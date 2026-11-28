@@ -37,7 +37,8 @@ static bool sink(void *c,uint64_t at,const uint8_t *p,size_t n){return fwrite(p,
 int main(int argc,char **argv){
  if(argc!=3&&argc!=4)return 1;
  bool install=!strcmp(argv[1],"newtea107");
- bool explorer=!strcmp(argv[1],"newtea121");
+ bool explorer125=!strcmp(argv[1],"newtea125");
+ bool explorer=explorer125||!strcmp(argv[1],"newtea121");
  bool check_explorer=!strcmp(argv[1],"check121");
  bool ids=install||explorer||!strcmp(argv[1],"new50")||!strcmp(argv[1],"check50");
  bool stream=!strcmp(argv[1],"newtea103");
@@ -83,6 +84,7 @@ int main(int argc,char **argv){
   struct sd64_key k={.parent=5,.length=15,.name="Native-peer.tea"};
   /* Stream fixture uses a different basename: approval is content-based. */
   if(stream)memcpy(k.name,"Stream-demo.tea",15);
+  if(explorer125){memset(k.name,0,sizeof k.name);memcpy(k.name,"Explorer.tea",12);k.length=12;}
   if(ok)ok=pp64_put(&b,&l,&w,nodes,32,runs,previous,32,pair.sequence,&k,6,0,tea69_size,source69,0,&pair)==PP64_OK;
  }
  if(ok&&install){

@@ -251,7 +251,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
   }
 #endif
   slot->context.gpr[0]=status;slot->context.gpr[3]=value;
-#if defined(STYLEOS_FILE_PROBE_92) || defined(STYLEOS_EXPLORER_PROBE_121)
+#if defined(STYLEOS_FILE_PROBE_92) || defined(STYLEOS_EXPLORER_PROBE_121) || defined(STYLEOS_EXPLORER_APP_125)
   if(operation>=EX113_ROW&&operation<=EX120_REFRESH){
    arch_puts("STYLEOS EXPLORER114 CALL");fld848("pid",ticket->pid);fld848("op",operation);
    fld848("status",status);fld848("value",value);arch_putc('\n');
@@ -301,7 +301,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
    slot->context.gpr[3]=pixel==NWC_OK?generation:0;
    volatile uint8_t *wipe=wire;
    for(size_t j=0;j<sizeof native_text_stage124;++j)wipe[j]=0;
-#ifdef STYLEOS_NATIVE_PINNED_CATALOG
+#if defined(STYLEOS_NATIVE_PINNED_CATALOG) || defined(STYLEOS_EXPLORER_APP_125)
    arch_puts("STYLEOS NATIVE TEXT-CALL");fld848("pid",ticket->pid);fld848("gen",ticket->handle);
    fld848("root",ticket->child_root);fld848("window",pending860.gpr[1]);fld848("bytes",bytes);
    fld848("status",pixel);fld848("generation",slot->context.gpr[3]);arch_putc('\n');

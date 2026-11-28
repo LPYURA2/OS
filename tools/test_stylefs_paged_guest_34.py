@@ -78,7 +78,7 @@ def build(folder, n):
             "-DSTYLEOS_PAGED_GUEST_34=1" in manifest["flags"] and
             "kernel/ata_runtime_48.c" in manifest["sources"],"profile proof")
     return folder/"x86_64/StyleOS-owned-shell-865.iso"
-def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, save44=False, cold44=False, namespace46=None, tea69=None, tea_stop_only=False, native_file88=False, file_probe92=False, file_probe94=False, file_probe103=False, cold103=False, install107=False, installed107=False, explorer_probe121=False):
+def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, save44=False, cold44=False, namespace46=None, tea69=None, tea_stop_only=False, native_file88=False, file_probe92=False, file_probe94=False, file_probe103=False, cold103=False, install107=False, installed107=False, explorer_probe121=False, explorer_app125_pages=0):
     folder.mkdir()
     uart = folder/"debug.log"; nvram = folder/"OVMF_VARS.fd"
     shutil.copyfile(fw[1], nvram)
@@ -219,7 +219,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                     d.key("a")
                     d.key("ctrl-s")
                     wait_exact(b"SFS44 SAVE PASS")
-                elif not cold44 and not cold103 and not namespace46 and not file_probe94 and not file_probe103 and not install107 and not installed107 and not explorer_probe121:
+                elif not cold44 and not cold103 and not namespace46 and not file_probe94 and not file_probe103 and not install107 and not installed107 and not explorer_probe121 and not explorer_app125_pages:
                     d.key("a")
                     wait_exact(b"SFS43 EDIT REFUSED")
                 d.key("f2")
@@ -381,6 +381,29 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             if any(v=={"pid":pid_num,"gen":gen} for _,v in parks):break
                             time.sleep(.05)
                         else:raise RuntimeError("stop-test app never parked")
+                        if explorer_app125_pages:
+                            # Actual app has read all three root entries and END.
+                            calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                            wanted=[(0x140,0),(0x143,0)]*3+[(0x140,0),(0x143,10)]
+                            require([(v["op"],v["status"]) for v in calls if v["status"]!=4]==wanted,"Explorer real root enumeration")
+                            grants=records(lines,b"STYLEOS EXPLORER125 GRANT",("pid",))
+                            require([v for _,v in grants]==[{"pid":pid_num}],"Explorer exact read scope")
+                            texts=records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))
+                            require(any(v["pid"]==pid_num and v["status"]==0 and v["bytes"]==12+17*280 for _,v in texts),"Explorer actual text layer")
+                            # Check the composed window, not just successful traps.
+                            deadline=time.monotonic()+40
+                            while time.monotonic()<deadline and proc.poll() is None:
+                                try:
+                                    shot=d.screen("explorer-125-visible")
+                                    shot.check(700,420,"303238")
+                                    shot.check(90,130,"25272c")
+                                    require(shot.contains_color(268,199,234,20,bytes.fromhex("e8e9eb")),"visible directory name glyphs")
+                                    break
+                                except (AssertionError,RuntimeError,ValueError):
+                                    time.sleep(.1)
+                            else:raise RuntimeError("Explorer composed window missing")
+                            (folder/"explorer-125.json").write_text(json.dumps({"pid":pid_num,"calls":calls,"text":[v for _,v in texts]},indent=2)+"\n")
+                            print("EXPLORER125 independent application root rows and composed window PASS",flush=True)
                         if file_probe92:
                             calls=records(lines,b"STYLEOS FILE92 CALL",("pid","op","status","value"))
                             calls=[v for _,v in calls if v["pid"]==pid_num]
@@ -491,7 +514,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                         wait_prefix(b"STYLEOS TEA70 RESOURCES ",2*(prior_cycles+1))
                         lines=complete_lines(uart.read_bytes())
                         resources=records(lines,b"STYLEOS TEA70 RESOURCES",("phase","pid","resident","pages","owners","windows","ports"))
-                        require([tuple(v.values()) for _,v in resources]==expected+[(1,pid_num,1,4 if file_probe103 else 3,1,1,1),(2,pid_num,0,0,0,0,0)],"forced waiting cleanup")
+                        require([tuple(v.values()) for _,v in resources]==expected+[(1,pid_num,1,explorer_app125_pages if explorer_app125_pages else 4 if file_probe103 else 3,1,1,1),(2,pid_num,0,0,0,0,0)],"forced waiting cleanup")
                         require(not any(v["pid"]==pid_num for _,v in records(lines,b"STYLEOS TEA70 WAKE",("pid","gen"))),"stop-test app woke unexpectedly")
                         waiting_retired=records(lines,b"STYLEOS TEA70 WAIT-RETIRED",("pid","gen","wait-gen","wait-window"))
                         require([tuple(v.values()) for _,v in waiting_retired]==[(pid_num,gen,0,0)],"wait broker retirement")

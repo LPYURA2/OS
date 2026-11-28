@@ -265,7 +265,23 @@ def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_pr
         '#define '+prefix+'bytes '+str(len(package))+'u\n'+arr(prefix+'manifest',meta)+
         arr(prefix+'pkg_hash',hashlib.sha256(package).digest())+
         arr(prefix+'elf_hash',hashlib.sha256(blob).digest()))
-def build(folder,file_probe_92=False,file_probe_94=False,file_probe_103=False,explorer_probe_121=False):
+def build(folder,file_probe_92=False,file_probe_94=False,file_probe_103=False,explorer_probe_121=False,explorer_app_125=False):
+    if explorer_app_125:
+        from build_explorer_123 import build as build_explorer
+        target=folder/'explorer-app-125'
+        build_explorer(target)
+        tea=target/'Explorer.tea'
+        blob=(target/'Explorer.elf').read_bytes()
+        package=tea.read_bytes()
+        with zipfile.ZipFile(tea) as z:meta=z.read('manifest.json')
+        assert 16384<len(package)<=136*1024
+        def arr(name,data):return 'static const uint8_t '+name+'[]={'+','.join(str(x) for x in data)+'};\n'
+        pin=('#define sample69_1_bytes '+str(len(package))+'u\n'+arr('sample69_1_manifest',meta)+
+             arr('sample69_1_pkg_hash',hashlib.sha256(package).digest())+
+             arr('sample69_1_elf_hash',hashlib.sha256(blob).digest()))
+        (folder/'native_sample_69.h').write_text(make(folder,0,'Native-sample',0x2579a1)+pin)
+        assert hashlib.sha256((folder/'Native-sample.elf').read_bytes()).digest()!=hashlib.sha256(blob).digest()
+        return
     (folder/'native_sample_69.h').write_text(
         make(folder,0,'Native-sample',0x2579a1)+make(folder,1,'Native-peer',0x976332,file_probe_92=file_probe_92,file_probe_94=file_probe_94,file_probe_103=file_probe_103,explorer_probe_121=explorer_probe_121))
     # Both approved packages must carry independent executable identities.

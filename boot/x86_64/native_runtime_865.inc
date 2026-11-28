@@ -594,7 +594,11 @@ struct sample69_entry {
  sizeof sample69_##n##_manifest,sample69_##n##_bytes},label,{x,y,160,120}}
 static const struct sample69_entry sample69_catalog[]={
  SAMPLE69(0,sample69_0_package,"Native-sample",80,80),
+#ifdef STYLEOS_EXPLORER_APP_125
+ SAMPLE69(1,0,"Explorer",80,80)
+#else
  SAMPLE69(1,0,"Native-peer",280,80)
+#endif
 };
 #undef SAMPLE69
 #define SAMPLE69_COUNT (sizeof sample69_catalog/sizeof sample69_catalog[0])
@@ -770,6 +774,10 @@ static bool sample104_consume_file(void *opaque,const uint8_t *bytes,size_t size
     !sample69_session_ready())return false;
  const struct ntr104_record *a=&approved104.entries[slot];
  struct ws_bounds bounds={280+(int)slot*24,80+(int)slot*24,160,120};
+#ifdef STYLEOS_EXPLORER_APP_125
+ /* Registry slot 0 is pinned to exact built Explorer bytes in this profile. */
+ if(slot==0)bounds=(struct ws_bounds){80,80,640,400};
+#endif
  if(s865_native_launch_tea(bytes,size,&pin,sample69_session,a->title,bounds,&c->out)!=PS_OK)return false;
  c->index=slot+1;return true;
 }
@@ -805,6 +813,17 @@ if(index==1){
  if(!dst)fail("file92-delivery");
  for(unsigned i=0;i<8;++i)dst[i]=(uint8_t)(token>>(8*i));
  arch_puts("STYLEOS FILE92 GRANT");field("pid",p->pid);field("token",token);arch_putc('\n');
+#elif defined(STYLEOS_EXPLORER_APP_125)
+ const struct pr_entry *p=pr_find(pr_global(),c.out.pid);
+ if(!p)fail("explorer125-owner");
+ /* No namespace write authority; trusted scope only after exact package
+  * match and before the first user dispatch. On failure retire normally. */
+ if(s113_explorer_offer(p->pid,p->scheduler_handle,p->page_root,1)!=PO64_OK){
+  if(s865_native_stop(p->pid,p->scheduler_handle,true)!=PS_OK||!native_audit(0))
+   fail("explorer125-grant-rollback");
+  return false;
+ }
+ arch_puts("STYLEOS EXPLORER125 GRANT");field("pid",p->pid);arch_putc('\n');
 #elif defined(STYLEOS_EXPLORER_PROBE_121)
  const struct pr_entry *p=pr_find(pr_global(),c.out.pid);
  if(!p||s113_explorer_offer(p->pid,p->scheduler_handle,p->page_root,3)!=PO64_OK||

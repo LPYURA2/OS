@@ -1,0 +1,31 @@
+name: StyleOS Explorer application guest 125
+on:
+  push:
+    branches: [feature/styleos-explorer-125]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  explorer-application-guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install guest tools
+        run: |
+          set -euo pipefail
+          opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${opts[@]}" update
+          sudo apt-get "${opts[@]}" install -y clang lld qemu-system-x86 qemu-utils ovmf dosfstools mtools xorriso
+      - name: Actual independent Explorer window and retirement
+        run: python3 tools/test_explorer_app_125_guest.py --output build/explorer-125
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: explorer-application-125
+          path: |
+            build/explorer-125/
+            !build/explorer-125/**/*.raw
+          if-no-files-found: warn
