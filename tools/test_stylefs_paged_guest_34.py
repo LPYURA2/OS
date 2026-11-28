@@ -389,20 +389,57 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             grants=records(lines,b"STYLEOS EXPLORER125 GRANT",("pid",))
                             require([v for _,v in grants]==[{"pid":pid_num}],"Explorer exact read scope")
                             texts=records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))
-                            require(any(v["pid"]==pid_num and v["status"]==0 and v["bytes"]==12+17*280 for _,v in texts),"Explorer actual text layer")
+                            require(any(v["pid"]==pid_num and v["status"]==0 and v["bytes"]==12+23*280 for _,v in texts),"Explorer actual text layer")
                             # Check the composed window, not just successful traps.
                             deadline=time.monotonic()+40
                             while time.monotonic()<deadline and proc.poll() is None:
                                 try:
                                     shot=d.screen("explorer-125-visible")
                                     shot.check(700,420,"303238")
-                                    shot.check(90,130,"25272c")
-                                    require(shot.contains_color(268,199,234,20,bytes.fromhex("e8e9eb")),"visible directory name glyphs")
+                                    shot.check(90,285,"25272c")
+                                    require(shot.contains_color(268,229,234,20,bytes.fromhex("e8e9eb")),"visible directory name glyphs")
                                     break
                                 except (AssertionError,RuntimeError,ValueError):
                                     time.sleep(.1)
                             else:raise RuntimeError("Explorer composed window missing")
-                            (folder/"explorer-125.json").write_text(json.dumps({"pid":pid_num,"calls":calls,"text":[v for _,v in texts]},indent=2)+"\n")
+                            # Real input routing through the native window. Each click
+                            # requires a fresh successful text receipt before proceeding.
+                            def click_explorer(x,y,expected_runs,label):
+                                old=len(records(complete_lines(uart.read_bytes()),b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation")))
+                                ev=events(complete_lines(uart.read_bytes()))
+                                require(bool(ev),"pointer origin")
+                                d.x,d.y=ev[-1]["x"],ev[-1]["y"]
+                                d.click(x,y)
+                                deadline=time.monotonic()+40
+                                while time.monotonic()<deadline and proc.poll() is None:
+                                    lines=complete_lines(uart.read_bytes())
+                                    rows=records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))
+                                    if len(rows)>old and rows[-1][1]["pid"]==pid_num and rows[-1][1]["status"]==0 and rows[-1][1]["bytes"]==12+expected_runs*280:
+                                        d.screen(label);return
+                                    time.sleep(.05)
+                                raise RuntimeError("missing Explorer navigation frame: "+label)
+                            # Root: a, d, e. Select d and enter; then back,
+                            # forward, properties on x.txt, and actual volume.
+                            click_explorer(290,265,23,"explorer-126-selected")
+                            d.key("ret")
+                            wait_prefix(b"STYLEOS NATIVE TEXT-CALL ",3)
+                            deadline=time.monotonic()+40
+                            while time.monotonic()<deadline:
+                                rows=records(complete_lines(uart.read_bytes()),b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))
+                                if rows and rows[-1][1]["pid"]==pid_num and rows[-1][1]["bytes"]==12+17*280 and rows[-1][1]["status"]==0:break
+                                time.sleep(.05)
+                            else:raise RuntimeError("Explorer child view")
+                            d.screen("explorer-126-child")
+                            click_explorer(92,125,23,"explorer-126-back")
+                            click_explorer(138,125,17,"explorer-126-forward")
+                            click_explorer(260,160,18,"explorer-126-properties")
+                            click_explorer(260,160,17,"explorer-126-properties-close")
+                            click_explorer(95,235,14,"explorer-126-volume")
+                            click_explorer(95,205,23,"explorer-126-root")
+                            lines=complete_lines(uart.read_bytes())
+                            calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                            require(sum(v["op"]==0x141 and v["status"]==0 for v in calls)==2 and sum(v["op"]==0x142 and v["status"]==0 for v in calls)==2 and any(v["op"]==0x144 and v["status"]==0 for v in calls),"real scoped navigation and volume requests")
+                            (folder/"explorer-125.json").write_text(json.dumps({"pid":pid_num,"calls":calls,"text":[v for _,v in records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))]},indent=2)+"\n")
                             print("EXPLORER125 independent application root rows and composed window PASS",flush=True)
                         if file_probe92:
                             calls=records(lines,b"STYLEOS FILE92 CALL",("pid","op","status","value"))
@@ -515,7 +552,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                         lines=complete_lines(uart.read_bytes())
                         resources=records(lines,b"STYLEOS TEA70 RESOURCES",("phase","pid","resident","pages","owners","windows","ports"))
                         require([tuple(v.values()) for _,v in resources]==expected+[(1,pid_num,1,explorer_app125_pages if explorer_app125_pages else 4 if file_probe103 else 3,1,1,1),(2,pid_num,0,0,0,0,0)],"forced waiting cleanup")
-                        require(not any(v["pid"]==pid_num for _,v in records(lines,b"STYLEOS TEA70 WAKE",("pid","gen"))),"stop-test app woke unexpectedly")
+                        require(bool(explorer_app125_pages)==any(v["pid"]==pid_num for _,v in records(lines,b"STYLEOS TEA70 WAKE",("pid","gen"))),"unexpected input wake evidence")
                         waiting_retired=records(lines,b"STYLEOS TEA70 WAIT-RETIRED",("pid","gen","wait-gen","wait-window"))
                         require([tuple(v.values()) for _,v in waiting_retired]==[(pid_num,gen,0,0)],"wait broker retirement")
                         (folder/"waiting-stop.json").write_text(json.dumps({"pid":pid_num,"gen":gen,"state_before":3,"status":0,"resources":[v for _,v in resources[-2:]]},indent=2)+"\n")

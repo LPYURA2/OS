@@ -31,15 +31,22 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  assert(operation==STY_YIELD);return (struct sty_reply){0,0};
 }
 int main(void){
- load();assert(v.count==8&&v.more&&v.rows[0].kind==2&&render()&&nt==32);
- key(0x1c);assert(v.depth==1&&!v.count&&v.status==0&&render());
- key(0x0e);assert(!v.depth&&v.count==8);
- for(unsigned i=0;i<8;++i)key(0x150);
- assert(v.first==8&&v.count==3&&!v.more&&render());
- key(0x148);assert(v.first==0&&v.count==8);
+ load();assert(v.count==ROWS&&v.more&&v.rows[0].kind==2&&render()&&nt==32);
+ key(0x1c);assert(v.depth==1&&v.trail==1&&!v.count&&v.status==0&&render());
+ assert(v.path[0].id==2&&v.path[0].name[0]=='a');
+ assert(pointer(12,45)&&!v.depth&&v.count==ROWS);
+ assert(pointer(54,45)&&v.depth==1&&!v.count&&render());
+ assert(pointer(110,45)&&!v.depth&&v.count==ROWS);
+ assert(pointer(190,177)&&v.selected==1);
+ assert(pointer(180,80)&&v.properties&&render());
+ assert(pointer(180,80)&&!v.properties);
+ v.selected=0;
+ for(unsigned i=0;i<ROWS;++i)key(0x150);
+ assert(v.first==ROWS&&v.count==5&&!v.more&&render());
+ key(0x148);assert(v.first==0&&v.count==ROWS);
  key(0x0f);assert(v.computer&&v.volume.volume_bytes==UINT64_C(1099511627776)&&render());
  key(0x40);assert(v.warm&&render());key(0x0f);assert(!v.computer);
  fail_row=true;load();assert(v.status==STY_F_STALE&&!v.count&&render());
- fail_row=false;key(0x3f);assert(v.status==0&&v.count==8&&render());
+ fail_row=false;key(0x3f);assert(v.status==0&&v.count==ROWS&&!v.trail&&render());
  return 0;
 }

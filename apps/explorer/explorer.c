@@ -3,13 +3,15 @@
  * Trusted launcher must authorize a real root and supply 640x400 client bounds. */
 #include <styleos/explorer_v1.h>
 #include <styleos/graphics_v1.h>
-enum { WIDTH=640,HEIGHT=400,ROWS=8 };
+enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=15 };
 struct view {
  struct sty_explorer_row rows[ROWS];
  struct sty_explorer_volume volume;
  uint64_t first,status;
  unsigned count,selected,depth;
- bool more,computer,warm;
+ bool more,computer,warm,properties;
+ unsigned trail;
+ struct {uint64_t ordinal,id;uint32_t len;uint8_t name[256];} path[DEPTH];
 };
 static struct view v;
 static uint8_t wire[STY_EXPLORER_ROW_BYTES],input[STY_INPUT_BYTES],text[STY_TEXT_WIRE_MAX];
@@ -48,13 +50,49 @@ static void load(void){
   v.rows[v.count++]=item;
  }
 }
+/* Path entries come only from successful scoped navigation. An upward move
+ * keeps the branch as forward history; selecting a new child discards it. */
 static void change_directory(bool up){
+ if(v.computer||v.properties||v.status!=STY_F_OK)return;
  if(up&&!v.depth)return;
- if(!up&&(v.selected>=v.count||v.rows[v.selected].kind!=2))return;
- uint64_t s=request(up?STY_EX_UP:STY_EX_ENTER,up?0:v.first+v.selected,0);
+ if(!up&&(v.depth>=DEPTH||v.selected>=v.count||v.rows[v.selected].kind!=2||v.first>UINT64_MAX-v.selected))return;
+ uint64_t ordinal=up?0:v.first+v.selected;
+ uint64_t s=request(up?STY_EX_UP:STY_EX_ENTER,ordinal,0);
  if(s!=STY_F_OK){v.status=s;v.count=0;return;}
- if(up)--v.depth;else ++v.depth;
+ if(up)--v.depth;
+ else{
+  const struct sty_explorer_row *r=&v.rows[v.selected];
+  v.path[v.depth].ordinal=ordinal;v.path[v.depth].id=r->id;v.path[v.depth].len=r->name_bytes;
+  for(unsigned i=0;i<r->name_bytes;++i)v.path[v.depth].name[i]=r->name[i];
+  ++v.depth;v.trail=v.depth;
+ }
  v.first=0;load();
+}
+static void forward(void){
+ if(v.computer||v.properties||v.status!=STY_F_OK||v.depth>=v.trail)return;
+ uint64_t ordinal=v.path[v.depth].ordinal;
+ struct sty_explorer_row r;
+ uint64_t s=request(STY_EX_ROW,ordinal,sizeof wire);
+ if(s!=STY_F_OK||!sty_explorer_decode(wire,sizeof wire,&r)||r.kind!=2||r.id!=v.path[v.depth].id||r.name_bytes!=v.path[v.depth].len){
+  v.status=s==STY_F_OK?STY_F_STALE:s;v.count=0;v.trail=v.depth;return;
+ }
+ for(unsigned i=0;i<r.name_bytes;++i)if(r.name[i]!=v.path[v.depth].name[i]){
+  v.status=STY_F_STALE;v.count=0;v.trail=v.depth;return;
+ }
+ s=request(STY_EX_ENTER,ordinal,0);
+ if(s!=STY_F_OK){v.status=s;v.count=0;return;}
+ ++v.depth;v.first=0;load();
+}
+static void root(void){
+ if(v.computer){v.computer=false;load();}
+ v.properties=false;
+ while(v.depth&&v.status==STY_F_OK)change_directory(true);
+}
+static void computer(void){
+ v.properties=false;v.computer=true;load();
+}
+static void properties(void){
+ if(!v.computer&&v.status==STY_F_OK&&v.count&&v.selected<v.count)v.properties=!v.properties;
 }
 static void refresh(void){
  struct sty_reply q=sty_ex_refresh();
@@ -66,7 +104,7 @@ static void refresh(void){
   if(q.status==STY_F_OK){
    struct sty_ex_receipt at;
    if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&at))q.status=STY_F_CORRUPT;
-   else{v.depth=0;v.first=0;}
+   else{v.depth=0;v.trail=0;v.first=0;v.properties=false;}
   }
  }
  if(q.status!=STY_F_OK){v.status=q.status;v.count=0;return;}
@@ -99,9 +137,33 @@ static struct sty_text_run *line(unsigned x,unsigned y,unsigned width,uint32_t f
 static void label(unsigned x,unsigned y,unsigned width,uint32_t fg,uint32_t bg,const char *s){
  struct sty_text_run *r=line(x,y,width,fg,bg);r->count=literal(r,0,s);
 }
+/* Clip by measured glyph width, preserving UTF-8 boundaries and indicating
+ * omitted text. Full raw name stays in the row (used for identity checks). */
+static unsigned clipped(struct sty_text_run *r,unsigned at,const uint8_t *p,size_t n){
+ uint32_t width=0,advance=0,ellipsis=0;
+ for(unsigned i=0;i<at;++i)if(sty_glyph_advance(r->cp[i],&advance))width+=advance;
+ (void)sty_glyph_advance(0x2026,&ellipsis);
+ while(n&&at<STY_TEXT_GLYPHS){
+  uint32_t cp;size_t k;
+  if(!sty_utf8_next(p,n,&cp,&k)||!sty_glyph_advance(cp,&advance))break;
+  if(width>r->width||advance>r->width-width||
+     (n>k&&(at+1==STY_TEXT_GLYPHS||ellipsis>r->width-width-advance)))break;
+  r->cp[at++]=cp;width+=advance;p+=k;n-=k;
+ }
+ if(n&&at<STY_TEXT_GLYPHS&&width<=r->width&&ellipsis<=r->width-width)r->cp[at++]=0x2026;
+ return at;
+}
+static unsigned breadcrumb(struct sty_text_run *r){
+ unsigned at=literal(r,0,"StyleFS");
+ if(v.computer)return literal(r,0,"Мой компьютер");
+ /* Keep current component visible, indicate omitted ancestors. */
+ if(v.depth){at=literal(r,at,v.depth>1?" / ... / ":" / ");
+  at=clipped(r,at,v.path[v.depth-1].name,v.path[v.depth-1].len);}
+ return at;
+}
 static const char *status(void){
  switch(v.status){
- case STY_F_OK:return v.computer?"Сведения о томе":v.count?"Enter: открыть  /  Backspace: вверх":"Пустая папка";
+ case STY_F_OK:return v.properties?"Свойства выбранного объекта":v.computer?"Сведения о томе":v.count?"Enter: открыть  /  Backspace: вверх":"Пустая папка";
  case STY_F_DENIED:return "Нет разрешения";
  case STY_F_STALE:return "Данные изменились — F5";
  case STY_F_END:return "Нет доступного тома";
@@ -114,45 +176,64 @@ static bool render(void){
  const struct theme *t=&palettes[v.warm?1:0];
  nr=nt=0;
  rect(0,0,WIDTH,HEIGHT,t->body);
- rect(0,0,WIDTH,36,t->bar);rect(0,36,174,HEIGHT-36,t->panel);
- rect(174,36,WIDTH-174,40,t->panel);rect(0,370,WIDTH,30,t->bar);
- rect(4,v.computer?112:80,166,28,t->selection);
- if(!v.computer&&v.status==STY_F_OK&&v.count)
-  rect(184,116+v.selected*28,446,26,t->selection);
- label(12,8,600,t->fg,t->bar,"Проводник  |  F5 обновить  /  F6 тема");
- label(12,84,150,t->fg,v.computer?t->panel:t->selection,"Каталог");
- label(12,116,150,t->fg,v.computer?t->selection:t->panel,"Мой компьютер");
- label(188,45,434,t->fg,t->panel,v.computer?"Мой компьютер":"Каталог StyleFS");
- if(!v.computer){
-  rect(184,82,446,28,t->bar);
-  label(188,86,234,t->fg,t->bar,"Имя");
-  label(426,86,72,t->fg,t->bar,"Тип");
-  label(502,86,126,t->fg,t->bar,"Размер");
- }
- if(v.computer&&v.status==STY_F_OK){
-  struct sty_text_run *r=line(188,110,434,t->fg,t->body);
+ rect(0,0,WIDTH,32,t->bar);rect(0,32,WIDTH,36,t->panel);
+ rect(0,68,WIDTH,36,t->bar);rect(0,104,174,266,t->panel);
+ rect(0,370,WIDTH,30,t->bar);
+ rect(4,v.computer?148:112,166,28,t->selection);
+ if(!v.computer&&!v.properties&&v.status==STY_F_OK&&v.count)
+  rect(184,144+v.selected*32,446,30,t->selection);
+ label(12,6,600,t->fg,t->bar,"Проводник");
+ label(12,40,40,v.depth&&!v.computer?t->fg:t->accent,t->panel,"<");
+ label(54,40,40,v.depth<v.trail&&!v.computer?t->fg:t->accent,t->panel,">");
+ label(96,40,48,v.depth&&!v.computer?t->fg:t->accent,t->panel,"Вверх");
+ struct sty_text_run *address=line(150,40,476,t->fg,t->panel);
+ address->count=breadcrumb(address);
+ label(12,76,142,t->fg,t->bar,"Обновить");
+ label(166,76,142,t->fg,t->bar,v.properties?"Закрыть":"Свойства");
+ label(320,76,142,t->fg,t->bar,"Тема");
+ label(12,116,150,t->fg,v.computer?t->panel:t->selection,"Каталог");
+ label(12,152,150,t->fg,v.computer?t->selection:t->panel,"Мой компьютер");
+ if(v.properties&&v.status==STY_F_OK&&v.count){
+  const struct sty_explorer_row *a=&v.rows[v.selected];
+  label(188,112,434,t->fg,t->body,"Свойства");
+  struct sty_text_run *r=line(188,144,434,t->fg,t->body);
+  r->count=clipped(r,literal(r,0,"Имя: "),a->name,a->name_bytes);
+  label(188,176,434,t->fg,t->body,a->kind==2?"Тип: папка":"Тип: файл");
+  r=line(188,208,434,t->fg,t->body);
+  r->count=literal(r,0,"Размер: ");
+  if(a->kind==1){r->count=decimal(r,r->count,a->bytes);r->count=literal(r,r->count," байт");}
+  else r->count=literal(r,r->count,"—");
+  r=line(188,240,434,t->fg,t->body);r->count=decimal(r,literal(r,0,"ID: "),a->id);
+  r=line(188,272,434,t->fg,t->body);
+  r->count=a->kind==1?decimal(r,literal(r,0,"Ревизия: "),a->revision):literal(r,0,"Ревизия: —");
+  label(188,304,434,t->accent,t->body,"Даты: недоступны в SDK");
+ }else if(v.computer&&v.status==STY_F_OK){
+  struct sty_text_run *r=line(188,120,434,t->fg,t->body);
   r->count=decimal(r,literal(r,0,"Том: "),v.volume.volume_bytes);
   r->count=literal(r,r->count," байт");
-  r=line(188,150,434,t->fg,t->body);
+  r=line(188,154,434,t->fg,t->body);
   r->count=decimal(r,literal(r,0,"Свободно: "),v.volume.free_bytes);
   r->count=literal(r,r->count," байт");
-  label(188,190,434,t->accent,t->body,v.volume.writable?"Доступен для записи":"Только чтение");
-  rect(188,226,420,8,t->panel);
+  label(188,188,434,t->accent,t->body,v.volume.writable?"Том допускает запись":"Том только для чтения");
+  rect(188,222,420,8,t->panel);
   uint64_t scale=v.volume.volume_bytes/420+1;
   unsigned fill=(unsigned)(v.volume.free_bytes/scale);
-  if(fill)rect(188,226,fill,8,t->accent);
- }else if(!v.computer&&v.status==STY_F_OK){
-  /* Seven headings, eight rows x three columns, one footer. */
-  for(unsigned i=0;i<v.count;++i){
+  if(fill)rect(188,222,fill,8,t->accent);
+ }else if(!v.computer){
+  rect(184,110,446,28,t->bar);
+  label(188,114,234,t->fg,t->bar,"Имя");
+  label(426,114,72,t->fg,t->bar,"Тип");
+  label(502,114,126,t->fg,t->bar,"Размер");
+  if(v.status==STY_F_OK)for(unsigned i=0;i<v.count;++i){
    const struct sty_explorer_row *a=&v.rows[i];
-   unsigned y=119+i*28;
+   unsigned y=149+i*32;
    uint32_t bg=i==v.selected?t->selection:t->body;
    struct sty_text_run *r=line(188,y,234,t->fg,bg);
-   r->count=utf(r,0,a->name,a->name_bytes,22);
+   r->count=clipped(r,0,a->name,a->name_bytes);
    label(426,y,72,t->fg,bg,a->kind==2?"Папка":"Файл");
    r=line(502,y,126,t->fg,bg);
    if(a->kind==2)r->count=literal(r,0,"—");
-   else {
+   else{
     uint64_t n=a->bytes;unsigned unit=0;
     const char *units[]={" Б"," КиБ"," МиБ"," ГиБ"," ТиБ"," ПиБ"," ЭиБ"};
     while(n>=1024&&unit<6){n/=1024;++unit;}
@@ -170,8 +251,10 @@ static bool render(void){
 static void key(uint32_t k){
  if(k==0x3f){refresh();return;} /* F5 */
  if(k==0x40){v.warm=!v.warm;return;} /* F6 */
- if(k==0x0f){v.computer=!v.computer;load();return;} /* Tab */
- if(v.computer)return;
+ if(k==0x41){properties();return;} /* F7 */
+ if(k==0x0f){if(v.computer){v.computer=false;load();}else computer();return;} /* Tab */
+ if(k==0x43){forward();return;} /* F9 */
+ if(v.computer||v.properties)return;
  if(v.status!=STY_F_OK)return;
  if(k==0x1c){change_directory(false);return;}
  if(k==0x0e){change_directory(true);return;}
@@ -182,6 +265,24 @@ static void key(uint32_t k){
   if(v.selected)--v.selected;
   else if(v.first){v.first=v.first>=ROWS?v.first-ROWS:0;load();}
  }
+}
+static bool pointer(int32_t x,int32_t y){
+ if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
+ if(y>=32&&y<68&&x<144){
+  if(x<96){if(x<52)change_directory(true);else forward();}
+  else change_directory(true);
+  return true;
+ }
+ if(y>=68&&y<104){
+  if(x<154)refresh();else if(x<308)properties();else if(x<462)v.warm=!v.warm;else return false;
+  return true;
+ }
+ if(x<174&&y>=112&&y<176){if(y<144)root();else computer();return true;}
+ if(!v.computer&&!v.properties&&v.status==STY_F_OK&&x>=184&&x<630&&y>=144&&y<144+ROWS*32){
+  unsigned i=(unsigned)(y-144)/32;
+  if(i<v.count){v.selected=i;return true;}
+ }
+ return false;
 }
 void explorer_main(void){
  load();
@@ -196,11 +297,7 @@ void explorer_main(void){
    if(ev.kind==STY_KEY&&ev.down){if(ev.code==0x01)return;key(ev.code);break;}
    if(ev.kind==STY_POINTER&&ev.down){
     int32_t x=(int32_t)sty_le32(ev.bytes),y=(int32_t)sty_le32(ev.bytes+4);
-    if(x>=0&&x<174&&y>=80&&y<140){v.computer=y>=112;load();break;}
-    if(!v.computer&&v.status==STY_F_OK&&x>=184&&x<630&&y>=116&&y<116+ROWS*28){
-     unsigned i=(unsigned)(y-116)/28;
-     if(i<v.count){v.selected=i;break;}
-    }
+    if(pointer(x,y))break;
    }
   }
  }
