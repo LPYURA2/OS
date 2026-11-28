@@ -1,0 +1,67 @@
+name: StyleOS independent Explorer audit at 126
+on:
+  push:
+    branches: [audit/styleos-explorer-126]
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  published-guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: explorer-application-125
+          run-id: 46163750244
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/published-126
+      - name: Install QEMU and UEFI firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${opts[@]}" update
+          sudo apt-get "${opts[@]}" install -y qemu-system-x86 ovmf
+      - name: Provision private test data and audit the published ISO and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -Iinclude \
+            tools/stylefs_paged_fixture_34.c \
+            kernel/{stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c \
+            -o "$RUNNER_TEMP/fixture"
+          PYTHONPATH=tools python3 docs/test-results/explorer-126-audit/replay.py \
+            "$RUNNER_TEMP/published-126" "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/audit-126"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-explorer-126-evidence
+          path: |
+            ${{ runner.temp }}/audit-126/*.json
+            ${{ runner.temp }}/audit-126/*.log
+            ${{ runner.temp }}/audit-126/*.ppm
+          if-no-files-found: error
+
+  keyboard-navigation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Arrow Up must select the preceding entry across a page boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+              -fno-pie -no-pie -Isdk/native/include \
+              docs/test-results/explorer-126-audit/navigation.c sdk/native/graphics.c -o "$RUNNER_TEMP/nav-$cc"
+            "$RUNNER_TEMP/nav-$cc" || failed=1
+          done
+          exit "$failed"

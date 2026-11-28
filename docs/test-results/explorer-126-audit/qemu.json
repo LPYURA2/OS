@@ -1,0 +1,37 @@
+{
+  "qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1)",
+  "package_sha256": "28dd6f6b69a49bbd846474a6c4f396d0ed5327480f438cff196075e7ca0a58ed",
+  "iso_sha256": "2d9bbe75cbd0e0080fa995d8ebf5008e0a8eca788ae51d594c9befda2597780f",
+  "idle": {
+    "wall_seconds": 10.005591954,
+    "qemu_cpu_seconds": 10.02,
+    "qemu_cpu_percent_one_host_core": 100.14399993589825,
+    "qemu_rss_before_bytes": 138465280,
+    "qemu_rss_after_bytes": 138465280,
+    "app_text_frames": 0,
+    "explorer_calls": 0,
+    "reads": 0
+  },
+  "unhandled_key_text_bytes": [
+    6452
+  ],
+  "f10_same_owner_and_file_properties": true,
+  "f6_language_in_shell": true,
+  "f6_app_text_frames": 0,
+  "theme_button_warm": true,
+  "refresh_three_root_rows": {
+    "rd_operations": 716,
+    "rd_bytes": 366592,
+    "wr_bytes": 0
+  },
+  "f5_app_refresh_calls": 0,
+  "disk_writes": 0,
+  "owner": {
+    "pid": 1,
+    "gen": 1,
+    "root": 94892032,
+    "window": 1
+  },
+  "matched_directory_syscalls": 24,
+  "confirmed_int80_in_app_root": 108
+}
