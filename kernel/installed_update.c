@@ -247,3 +247,16 @@ enum iu_request_result iu_request_take(struct iu_journal *j,struct iu_import_req
     if(!iu_request_cancel(j))return IU_REQ_IO;
     *out=r;return IU_REQ_READY;
 }
+
+bool iu_view_read(const struct iu_journal *j,struct iu_view *out){
+    if(!j||!j->valid||!out)return false;
+    struct iu_view view={.state=j->state,.writable=j->writable,
+                         .request_status=IU_REQ_INVALID};
+    if(request_ready(j)){
+        view.request_status=iu_request_peek(j,&view.request);
+        view.can_submit=view.request_status==IU_REQ_NONE;
+        view.can_cancel=view.request_status==IU_REQ_READY||
+                        view.request_status==IU_REQ_INVALID;
+    }
+    *out=view;return true;
+}

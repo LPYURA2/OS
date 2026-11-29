@@ -117,6 +117,27 @@ int main(void){
     req.name.name[0]='U';assert(iu_request_submit(&j,&req));
     f.fail=2;assert(iu_request_take(&j,&got)==IU_REQ_IO&&!j.valid);
     f.fail=0;cold(&f,&j);assert(iu_request_take(&j,&got)==IU_REQ_NONE);
+    setup(&f,&j);
+    struct iu_view view;
+    w=f.writes;
+    assert(iu_view_read(&j,&view)&&view.state.active_build==10&&
+           view.can_submit&&!view.can_cancel&&view.request_status==IU_REQ_NONE&&f.writes==w);
+    req.build=11;
+    assert(iu_request_submit(&j,&req));
+    w=f.writes;
+    assert(iu_view_read(&j,&view)&&!view.can_submit&&view.can_cancel&&
+           view.request_status==IU_REQ_READY&&view.request.build==11&&f.writes==w);
+    f.bytes[2][80]^=1;
+    assert(iu_view_read(&j,&view)&&!view.can_submit&&view.can_cancel&&
+           view.request_status==IU_REQ_INVALID&&f.writes==w);
+    assert(iu_request_cancel(&j));
+    step(&f,&j,IU_PREPARE,11);
+    assert(iu_view_read(&j,&view)&&!view.can_submit&&!view.can_cancel&&
+           view.state.phase==IU_PREPARING&&view.state.candidate_build==11);
+    step(&f,&j,IU_ABORT,0);
+    f.layout.redundant=false;cold(&f,&j);
+    assert(iu_view_read(&j,&view)&&!view.writable&&!view.can_submit&&!view.can_cancel);
+    puts("INSTALLED UPDATE VIEW PASS: read-only status, request, cancellation, busy and degraded state");
     puts("INSTALLED UPDATE REQUEST PASS: single use, invalid digest/CRC, stale sequence, invalid name, uncertain consume");
     puts("INSTALLED UPDATE JOURNAL PASS: transitions, recovery, foreign disk, torn/flush/readback failures, stale records, protected control bounds");
     return 0;

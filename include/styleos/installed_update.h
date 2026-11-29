@@ -67,4 +67,15 @@ bool iu_request_cancel(struct iu_journal *);
 bool s130_queue_update(const struct iu_import_request *);
 enum iu_request_result s130_update_status(struct iu_import_request *);
 bool s130_cancel_update(void);
+/* Read-only coherent view for a trusted update controller. A stored request
+ * is not proof of signature verification. Previous build is recorded,
+ * not a guarantee that its contents still authenticate. */
+struct iu_view {
+    struct iu_state state;
+    struct iu_import_request request;
+    enum iu_request_result request_status;
+    bool writable, can_submit, can_cancel;
+};
+bool iu_view_read(const struct iu_journal *,struct iu_view *);
+bool s130_read_update_view(struct iu_view *);
 #endif

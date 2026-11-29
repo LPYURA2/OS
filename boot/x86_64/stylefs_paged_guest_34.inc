@@ -1040,6 +1040,19 @@ bool s130_cancel_update(void){
  g->request_only=g->journal_only=false;
  return ok;
 }
+bool s130_read_update_view(struct iu_view *out){
+ struct s34_guard *g=&s34_work.guard;
+ s863_shell_guard();
+ if(!out||!g->writable||!g->tagged||g->denied||g->journal_only||
+    !g->admitted.redundant||!s34_work.volume.objects.active||
+    !s34_work.native_files.ready)return false;
+ struct iu_io io={g,s130_jread,s130_jwrite,s130_jflush};
+ struct iu_journal j;
+ g->journal_only=g->request_only=true;
+ bool ok=iu_open(&j,&g->admitted,&io)&&iu_view_read(&j,out);
+ g->request_only=g->journal_only=false;
+ return ok;
+}
 static bool s130_confirm(void){
  const struct iu_boot_ticket *ticket=installed_trial_ticket();
  if(!ticket)return true; /* direct/active boot: no journal writes */
