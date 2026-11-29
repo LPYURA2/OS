@@ -202,11 +202,19 @@ def main():
                 f.write(bytes(512))
             elif mode=="delete":
                 f.write(header)
-        results.append(boot(out/mode,disk,parts,mode))
+        # Account for the deliberate host-side header change, but never allow
+        # the guest to alter protected bytes, including in degraded mode.
+        before_boot=protected_digest(disk,parts)
         if mode!="degraded":
-            require(protected_digest(disk,parts)==initial,"protected disk data changed")
+            require(before_boot==initial,"protected disk data changed before boot")
+        results.append(boot(out/mode,disk,parts,mode))
+        require(protected_digest(disk,parts)==before_boot,"protected disk data changed during boot")
         with disk.open("rb") as f:
             run_image(program,"verify",f,args.efi)
+            # Unrelated namespace edits, recovery and deletion must not damage
+            # either draft committed during the first guest run.
+            run_image(program,"check",f,"Users/1/Документы","Документ-12.txt",doc)
+            run_image(program,"check",f,"Users/1/Документы","Заметка-13.txt",note)
             if mode=="delete":
                 run_image(program,"absent",f,"Apps","y.txt")
             else:
