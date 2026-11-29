@@ -29,3 +29,15 @@
 
 
 130.21: 130.20 (ea9495d6094e645d91e301f3527dcc9e38a8b130) confirmed all seven workflows, 49/49 successful, installed CI 46302349291 job 141469879958. The __chkstk fix links; scoped host wizard and real signed QEMU A/B boot/rollback pass. New candidate adds ig_import_size and trusted s130_wizard_size: bounded read-only size hint of an exact selected file before scratch allocation, using the same lookup as import and the same preview scope. Missing, invalid, too-small/zero-budget requests leave output untouched; fixture allocates from the hint and exercises rejection without writes. Size is untrusted metadata, never authorization; signature, exact digest/build/length and stage readback remain mandatory. This does not implement allocator, asynchronous worker, renderer or a guest invocation. New CI pending at publication. No changes to main or the approved visual design.
+
+## 130.22 — повторно получены оригиналы, оконный renderer
+
+Владелец повторно предоставил архив; шесть PNG 1000×630 визуально сверены. Окно x=64 y=57, 872×510; titlebar 36 px, content x=27..845, footer y=453, кнопки y=464..500 (координаты окна). Основные цвета из пикселей: #292828, #222121, #242323, #66615A, #D2A162, #E5E1DC. SHA256 оригиналов:
+- updates-01-source.png: 1fe2dece5843587a9859752c534f70d89408fef0960be02cd5a3d7546967f9dd
+- updates-02-verify.png: 59ceaf1c5edb4159f1f5b27cf9b37d52c6ab931812606b2821047e83da8b9f66
+- updates-03-changes.png: 855b510ce1db6afad3b31717a51cc584a784e8b0068ea16c4cb7802748b1a76b
+- updates-04-progress.png: 19f1bee403a591d604fa58ea7e4063911d0e9834a5acff40a22df674026608b3
+- updates-05-ready.png: 0b31841de31eecce75860ce0139df2765974d01b7d0c49ceacc5ba9db3ce3c83
+- updates-06-failed.png: 5e790a7b2b18069302f1d9871fc4c640c68d4851331e9fb9c484b22a79a99bd2
+
+uw_paint/uw_hit — оконный renderer с callback для рисования, без дискового доступа; действия — намерения, не полномочия. Источник выбранного имени и снимок текущей версии передаёт доверенный контроллер; прогресс — число завершённых этапов из пяти, не проценты байт. Release notes отсутствуют в STYUPD02, ошибка подготовки отличается от ошибки подписи. Ready требует IG_PUBLISHED. Host fixture проверяет геометрию и действия всех шести экранов, в том числе отсутствие действий в progress. Это ещё не подключение к compositor, не проверка шрифтов/скриншотов и не worker. Оригинальный архив не добавлен в Git; при визуальной приёмке использовать PNG владельца.

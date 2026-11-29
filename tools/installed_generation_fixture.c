@@ -51,6 +51,25 @@ static uint8_t *load(const char *path,size_t *n){
     if(fclose(f)||!ok){free(b);return NULL;}
     return b;
 }
+struct paint_probe {unsigned fills,texts;};
+static void paint_fill(void *ctx,int x,int y,int w,int h,uint32_t rgb){
+    struct paint_probe *p=ctx;
+    assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=UW_WIDTH&&y+h<=UW_HEIGHT&&rgb<=0xffffff);
+    p->fills++;
+}
+static void paint_text(void *ctx,int x,int y,int w,const char *s,uint32_t rgb,
+                       unsigned pixels,bool bold,bool right){
+    struct paint_probe *p=ctx;(void)bold;(void)right;
+    assert(x>=0&&y>=0&&w>0&&x+w<=UW_WIDTH&&y+(int)pixels<=UW_HEIGHT&&s&&rgb<=0xffffff);
+    p->texts++;
+}
+static void check_paint(const struct uw_state *s,const struct sd64_key *name,enum uw_action expected){
+    struct paint_probe p={0};
+    const struct uw_painter painter={&p,paint_fill,paint_text};
+    assert(uw_paint(s,100,name,&painter)&&p.fills>5&&p.texts>5);
+    assert(uw_hit(s,name,800,480)==expected);
+    assert(uw_hit(s,name,800,463)==UW_ACT_NONE&&uw_hit(s,name,851,480)==UW_ACT_NONE);
+}
 static void progress(void *context,enum ig_progress p){
     unsigned *count=context;
     assert((unsigned)p==*count+1);(*count)++;
@@ -81,6 +100,8 @@ int main(int argc,char **argv){
         struct sd64_key name={.parent=1,.length=14};
         memcpy(name.name,"Update.supdate",14);
         struct uw_state state;uw_reset(&state);
+        check_paint(&state,&name,UW_ACT_CHECK);
+        check_paint(&state,NULL,UW_ACT_NONE);
         uint8_t *buf=NULL;unsigned steps=0;uint64_t before=disk.writes;
         struct installed_disk layout;struct iu_journal journal;
         struct iu_boot_context context;
@@ -106,15 +127,30 @@ int main(int argc,char **argv){
             ok=uw_verify(&state,&work,&restricted,disk.sectors,&name,key,buf,hint);
         }else assert(hint==SIZE_MAX);
         assert(disk.writes==before);
-        assert(disk.writes==before);
         if(ok){
             assert(state.screen==UW_VERIFY&&state.selected.bytes==n);
+            check_paint(&state,&name,UW_ACT_NEXT);
             assert(uw_next(&state)&&state.screen==UW_CHANGES);
+            check_paint(&state,&name,UW_ACT_PREPARE);
+            struct uw_state progress_view=state;progress_view.screen=UW_PROGRESS;
+            for(unsigned step=0;step<=IG_PUBLISHED;step++){
+                progress_view.completed=(enum ig_progress)step;
+                check_paint(&progress_view,&name,UW_ACT_NONE);
+            }
+            struct uw_state failure_view=state;failure_view.screen=UW_FAILED;
+            failure_view.failure=UW_VERIFY_FAILED;
+            check_paint(&failure_view,&name,UW_ACT_OTHER);
+            failure_view.failure=UW_PREPARE_FAILED;
+            check_paint(&failure_view,&name,UW_ACT_OTHER);
             assert(uw_back(&state)&&uw_next(&state)&&disk.writes==before);
             assert(iu_open(&journal,&layout,&io));
             assert(iu_scope_open(&journal,&context,disk.sectors,true,&scoped.scope));
             ok=uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,n,progress,&steps);
             assert(ok&&state.screen==UW_READY&&steps==5&&disk.writes>before);
+            check_paint(&state,&name,UW_ACT_REBOOT);
+            assert(uw_hit(&state,&name,650,480)==UW_ACT_LATER);
+            struct uw_state forged=state;forged.completed=IG_WRITTEN;
+            assert(uw_hit(&forged,&name,800,480)==UW_ACT_NONE);
             assert(!uw_back(&state)&&!uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,n,progress,&steps));
         }else assert((buf?state.screen==UW_FAILED:state.screen==UW_SOURCE)&&disk.writes==before);
         assert(!scoped.denied);

@@ -30,4 +30,21 @@ bool s130_wizard_verify(struct uw_state *,struct ig_workspace *,
                          const struct sd64_key *,uint8_t *,size_t);
 bool s130_wizard_prepare(struct uw_state *,struct ig_workspace *,
                           uint8_t *,size_t,ig_observe,void *);
+/* Pure window renderer and button hit-testing in the owner's 872x510
+ * reference window (not the whole desktop). The compositor owns scaling,
+ * clipping, typography and copied, serialized state. No disk calls here.
+ * Actions are intents only: the trusted controller must revalidate them. */
+enum { UW_WIDTH=872, UW_HEIGHT=510 };
+enum uw_action { UW_ACT_NONE, UW_ACT_CANCEL, UW_ACT_CHECK, UW_ACT_BACK,
+    UW_ACT_NEXT, UW_ACT_PREPARE, UW_ACT_LATER, UW_ACT_REBOOT,
+    UW_ACT_CLOSE, UW_ACT_OTHER };
+struct uw_painter {
+    void *context;
+    void (*fill)(void *,int x,int y,int w,int h,uint32_t rgb);
+    void (*text)(void *,int x,int y,int width,const char *,uint32_t rgb,
+                 unsigned pixels,bool bold,bool right);
+};
+bool uw_paint(const struct uw_state *,uint64_t current_build,
+              const struct sd64_key *source,const struct uw_painter *);
+enum uw_action uw_hit(const struct uw_state *,const struct sd64_key *source,int x,int y);
 #endif
