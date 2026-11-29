@@ -929,9 +929,8 @@ bool s46_input(unsigned key,unsigned mods,uint32_t cp,uint64_t protected_id){
 }
 #endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
-/* Opening an exact package in the root Updates folder is a user-initiated
- * read-only preview. No staging action is wired here. Revalidate the cached
- * row against the live snapshot before translating its external selector. */
+/* Opening an exact package selects the source in the trusted modal.
+ * No signature check or staging until an explicit wizard action. */
 static bool s130_open_preview(const struct po64_row *selected){
  const struct sd64_key *k=&selected->entry.key;
  static const char suffix[]=".supdate";
@@ -947,18 +946,16 @@ static bool s130_open_preview(const struct po64_row *selected){
  char name[SD64_NAME+1];
  for(unsigned i=0;i<k->length;i++)name[i]=(char)k->name[i];
  name[k->length]=0;
- struct uw_state state;uw_reset(&state);
  struct sd64_key source=*k;source.parent=1;
+ struct iu_view view;
  bool ok=s865_executor_idle()&&
     draft129_find(fs,snap,k->parent,name,&exact)==PO64_OK&&
     exact.entry.kind==SD64_FILE&&exact.entry.target==selected->entry.target&&
     exact.revision==selected->revision&&exact.bytes==selected->bytes&&
-    sd64_compare(&exact.entry.key,k)==0&&s130_private_verify(&state,&source);
- s46.message=ok?"Пакет проверен; установка не начата":"Проверка пакета не пройдена";
- if(ok){
-  arch_puts("STYLEOS AB PREVIEW VERIFIED");field("active",state.active_build);
-  field("candidate",state.selected.build);field("bytes",state.selected.bytes);arch_putc('\n');
- }else arch_puts("STYLEOS AB PREVIEW REFUSED\n");
+    sd64_compare(&exact.entry.key,k)==0&&s130_read_update_view(&view)&&
+    desk_update_open(&source,view.state.active_build);
+ s46.message=ok?"Открыт мастер обновлений":"Мастер обновлений недоступен";
+ if(!ok)arch_puts("STYLEOS AB WIZARD OPEN REFUSED\n");
  return true;
 }
 #endif

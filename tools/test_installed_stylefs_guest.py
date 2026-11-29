@@ -113,26 +113,49 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
             wait(d,b"STYLEOS FILE88 BOOT-STATE ready")
             wait(d,b"STYLEOS S863 READY ")
             baseline = stats(d)
-            if mode=="update-preview":
+            if mode in ("update-preview","update-prepare"):
                 require(preview_build is not None and preview_bytes is not None,"missing preview expectation")
                 require(b"STYLEOS AB PREVIEW " not in uart.read_bytes(),"update ran without user input")
                 # Root contains Apps, Users, Обновления. In the latter Bad sorts before Update.
                 keys(d,["f2","down","down","ret"])
                 wait(d,b"SFS42 ENTER DIRECTORY")
                 d.key("ret")
+                wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=0")
+                d.screen("source")
+                require(b"STYLEOS AB PREVIEW " not in uart.read_bytes(),"opening source verified without consent")
+                d.key("ret")
                 wait(d,b"STYLEOS AB PREVIEW REFUSED",seconds=110)
+                wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=5")
+                d.screen("failed")
                 after_bad=stats(d)
                 require(after_bad["wr_bytes"]==baseline["wr_bytes"],"bad package wrote disk")
-                d.key("down");d.key("ret")
+                keys(d,["esc","down","ret"])
+                wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=0",occurrence=2)
+                d.key("ret")
                 row=wait(d,b"STYLEOS AB PREVIEW VERIFIED ",seconds=110)
-                got={k.decode():int(v,16) for k,v in re.findall(rb"([a-z]+)=0x([0-9a-fA-F]+)",row)}
+                got={k.decode():int(v) for k,v in re.findall(rb"([a-z]+)-dec=([0-9]+)",row)}
                 require(got.get("candidate")==preview_build and got.get("bytes")==preview_bytes,
                         "wrong verified package: "+repr(row))
-                d.screen(mode);d.call("stop");end=stats(d)
-                require(end["wr_bytes"]==baseline["wr_bytes"] and end["rd_bytes"]>baseline["rd_bytes"],
-                        "preview must read real disk without writing")
-                require(b"STYLEOS AB IMPORT STAGED" not in uart.read_bytes(),"preview staged an update")
-                return dict(mode=mode,receipt=got,rd_bytes=end["rd_bytes"]-baseline["rd_bytes"],wr_bytes=0)
+                wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=1")
+                d.screen("verified")
+                d.key("ret")
+                wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=2")
+                d.screen("changes")
+                require(stats(d)["wr_bytes"]==baseline["wr_bytes"],"changes screen wrote disk")
+                if mode=="update-prepare":
+                    d.key("ctrl-ret")
+                    wait(d,b"STYLEOS AB WIZARD STAGED",seconds=180)
+                    wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=4")
+                    d.screen("ready")
+                    d.key("esc")
+                    wait(d,b"STYLEOS AB WIZARD LATER")
+                else:
+                    require(b"STYLEOS AB WIZARD STAGED" not in uart.read_bytes(),"preview staged an update")
+                d.call("stop");end=stats(d)
+                require(end["rd_bytes"]>baseline["rd_bytes"],"preview must read real disk")
+                require((end["wr_bytes"]>baseline["wr_bytes"])==(mode=="update-prepare"),"wrong write accounting")
+                return dict(mode=mode,receipt=got,rd_bytes=end["rd_bytes"]-baseline["rd_bytes"],
+                            wr_bytes=end["wr_bytes"]-baseline["wr_bytes"])
             if mode in ("draft","draft-cold"):
                 if mode=="draft":
                     keys(d,["f3","ctrl-n","a","b","c","ctrl-s"])

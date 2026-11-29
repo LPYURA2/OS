@@ -26,6 +26,10 @@ void desk_round(struct desk_box b, uint32_t rgb);
 void desk_outline(struct desk_box b, uint32_t rgb);
 void desk_line(int x, int y, int ex, int ey, uint32_t rgb);
 int desk_text(int x, int y, int right, const char *string, uint32_t rgb);
+#ifdef STYLEOS_INSTALLED_STYLEFS
+/* Same licensed bitmap font, scaled within a bounded text rectangle. */
+void desk_text_scaled(int x,int y,int w,const char *,uint32_t,unsigned pixels,bool bold,bool right);
+#endif
 int desk_glyph(int x, int y, int right, uint32_t cp, uint32_t rgb);
 uint32_t desk_utf8(const char *s, size_t remaining, size_t *used);
 void desk_icon(int x, int y, int size, unsigned icon, uint32_t rgb);

@@ -212,6 +212,46 @@ int desk_text(int x, int y, int right, const char *label, uint32_t rgb)
     return x;
 }
 
+#ifdef STYLEOS_INSTALLED_STYLEFS
+static int scaled_step(uint32_t cp,unsigned size){
+    return hi(1,(desk_font_lookup(cp)->step*(int)size+10)/20);
+}
+void desk_text_scaled(int x,int y,int w,const char *s,uint32_t rgb,unsigned size,bool bold,bool right){
+    if(!s||w<=0||size<10||size>28||!desk_clip_visible((struct desk_box){x,y,w,(int)size}))return;
+    size_t len=0;while(s[len])++len;
+    int edge=x+w;
+    if(right){
+        int total=0;
+        for(size_t off=0;off<len&&total<w;){
+            size_t n;uint32_t cp=desk_utf8(s+off,len-off,&n);
+            total+=scaled_step(cp,size);off+=n;
+        }
+        if(total<w)x+=w-total;
+    }
+    uint32_t color=native(rgb);
+    for(size_t off=0;off<len&&x<edge;){
+        size_t n;uint32_t cp=desk_utf8(s+off,len-off,&n);off+=n;
+        const struct desk_font_glyph *f=desk_font_lookup(cp);
+        int step=scaled_step(cp,size);
+        int cols=hi(1,(16*(int)size+19)/20);
+        for(unsigned row=0;row<size;row++){
+            int yy=y+(int)row;if(yy<clip.y||yy>=clip.y+clip.h)continue;
+            uint32_t mask=f->rows[row*20/size];
+            uint32_t *line=strip+(size_t)(yy-clip.y)*clip.w;
+            for(int col=0;col<cols&&x+col<edge;col++){
+                int xx=x+col;if(xx<clip.x||xx>=clip.x+clip.w)continue;
+                unsigned src=(unsigned)col*20/size;
+                if(src>=16)continue;
+                unsigned alpha=(mask>>(src*2))&3u;
+                if(bold&&src&&col<step)alpha=(unsigned)hi((int)alpha,(int)((mask>>((src-1)*2))&3u));
+                if(alpha){int i=xx-clip.x;line[i]=alpha==3?color:mix(line[i],color,alpha,3);}
+            }
+        }
+        x+=step;
+    }
+}
+#endif
+
 static void app_icon(int x, int y, int size, unsigned app)
 {
     if (size <= 0 || !desk_clip_visible((struct desk_box){x, y, size, size})) return;

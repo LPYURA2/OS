@@ -48,6 +48,8 @@ bool s130_wizard_prepare(struct uw_state *,struct ig_workspace *,
  * Explicit user intent and scheduler integration belong to the caller. */
 bool s130_private_verify(struct uw_state *,const struct sd64_key *);
 bool s130_private_prepare(struct uw_state *,ig_observe,void *);
+/* Trusted shell entry; a selected source is a name, not a disk capability. */
+bool desk_update_open(const struct sd64_key *,uint64_t current_build);
 /* Pure window renderer and button hit-testing in the owner's 872x510
  * reference window (not the whole desktop). The compositor owns scaling,
  * clipping, typography and copied, serialized state. No disk calls here.

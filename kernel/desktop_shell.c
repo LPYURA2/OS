@@ -5,6 +5,9 @@
 #endif
 #include <styleos/arch.h>
 #include <styleos/desktop_v0.h>
+#ifdef STYLEOS_INSTALLED_STYLEFS
+#include <styleos/update_wizard_130.h>
+#endif
 #include <styleos/desktop_stylefs.h>
 #ifdef STYLEOS_LIVE_VOLUME_39
 #include <styleos/desktop_paged_view.h>
@@ -776,10 +779,136 @@ static uint32_t shell_native_target;
 #endif
 #endif
 
+#ifdef STYLEOS_INSTALLED_STYLEFS
+/* Modal controller is shell-owned. No SDK or raw disk capability. The
+ * current root is single-CPU/IF=0: preparation remains synchronous here. */
+static struct uw_state update_state;
+static struct sd64_key update_source;
+static uint64_t update_current;
+static bool update_visible,update_dirty,update_drawn,update_capture;
+static void shell_reboot_request(void);
+static struct desk_box update_box(void){
+    return (struct desk_box){(width-UW_WIDTH)/2,(work_area().h-UW_HEIGHT)/2,UW_WIDTH,UW_HEIGHT};
+}
+static void update_fill(void *ctx,int x,int y,int w,int h,uint32_t rgb){
+    const struct desk_box *b=ctx;desk_fill(b->x+x,b->y+y,w,h,rgb);
+}
+static void update_text(void *ctx,int x,int y,int w,const char *s,uint32_t rgb,unsigned size,bool bold,bool right){
+    const struct desk_box *b=ctx;desk_text_scaled(b->x+x,b->y+y,w,s,rgb,size,bold,right);
+}
+static void update_draw(void){
+    struct desk_box b=update_box();
+    if(update_visible&&desk_clip_visible(b)){
+        const struct uw_painter p={&b,update_fill,update_text};
+        (void)uw_paint(&update_state,update_current,&update_source,&p);
+    }
+}
+static void update_progress_draw(void){
+    update_draw();
+    for(int i=0;i<14;i++)desk_fill(mx,my+i,i/2+2,1,0x0b1018);
+    for(int i=1;i<12;i++)desk_fill(mx+1,my+i,i/2+1,1,0xf3f0e9);
+    desk_line(mx+4,my+10,mx+8,my+16,LIGHT);
+}
+static void update_present_progress(void){
+    struct desk_damage damage={0};desk_damage_add(&damage,update_box());
+    (void)desk_present(&damage,update_progress_draw);
+}
+static void update_observe(void *ctx,enum ig_progress phase){
+    (void)ctx;
+    /* Only paint the already clipped private window during scoped I/O.
+     * No input dispatch, scheduler, other window or filesystem access. */
+    if(update_state.screen==UW_PROGRESS&&update_state.completed==phase)
+        update_present_progress();
+}
+bool desk_update_open(const struct sd64_key *name,uint64_t current_build){
+    if(update_visible||width<UW_WIDTH||work_area().h<UW_HEIGHT||
+       !name||name->parent!=1||!sd64_key_valid(name))return false;
+    uw_reset(&update_state);update_source=*name;update_current=current_build;
+    update_visible=update_dirty=true;update_drawn=false;
+    menu=false;drag=-1;transfer.id=-1;transfer.lifted=false;native_drag_cancel();
+    arch_puts("STYLEOS AB WIZARD SOURCE\n");
+    return true;
+}
+static void update_close(void){
+    update_visible=false;update_dirty=true;update_drawn=false;
+    uw_reset(&update_state);update_source=(struct sd64_key){0};
+}
+static void update_action(enum uw_action action){
+    if(!update_visible||!update_drawn||action==UW_ACT_NONE)return;
+    update_drawn=false;update_dirty=true;
+    switch(action){
+    case UW_ACT_CHECK:
+        if(update_state.screen!=UW_SOURCE)break;
+        if(s130_private_verify(&update_state,&update_source)){
+            arch_puts("STYLEOS AB PREVIEW VERIFIED");
+            process_field(" active-dec=",update_state.active_build);
+            process_field(" candidate-dec=",update_state.selected.build);
+            process_field(" bytes-dec=",update_state.selected.bytes);arch_putc('\n');
+        }else{
+            update_state.failure=UW_VERIFY_FAILED;update_state.screen=UW_FAILED;
+            arch_puts("STYLEOS AB PREVIEW REFUSED\n");
+        }
+        break;
+    case UW_ACT_NEXT:
+        if(uw_next(&update_state))arch_puts("STYLEOS AB WIZARD CHANGES\n");
+        break;
+    case UW_ACT_BACK:
+        (void)uw_back(&update_state);break;
+    case UW_ACT_PREPARE:
+        if(update_state.screen!=UW_CHANGES)break;
+        /* Display zero completed steps before doing any storage work.
+         * Restore the verified state for the real controller transition. */
+        update_state.screen=UW_PROGRESS;update_present_progress();update_state.screen=UW_CHANGES;
+        if(s130_private_prepare(&update_state,update_observe,0))
+            arch_puts("STYLEOS AB WIZARD STAGED\n");
+        else{
+            update_state.failure=UW_PREPARE_FAILED;update_state.screen=UW_FAILED;
+            arch_puts("STYLEOS AB WIZARD PREPARE REFUSED\n");
+        }
+        break;
+    case UW_ACT_REBOOT:{
+        struct iu_view v;
+        if(update_state.screen!=UW_READY||!s130_read_update_view(&v)||!v.writable||
+           v.state.phase!=IU_STAGED||v.state.active_build!=update_state.active_build||
+           v.state.candidate_build!=update_state.selected.build)break;
+        /* Do not force native clients or unsaved documents to exit. The
+         * ordinary reboot path still performs its own unsaved-text check. */
+        if(nwc_port_count(nwc_global())||desk_sessions_has_unsaved(desk_sessions_global())){
+            update_close();arch_puts("STYLEOS AB REBOOT DEFERRED\n");break;
+        }
+        update_close();shell_reboot_request();break;
+    }
+    case UW_ACT_LATER:
+        if(update_state.screen==UW_READY){arch_puts("STYLEOS AB WIZARD LATER\n");update_close();}
+        break;
+    case UW_ACT_CANCEL:case UW_ACT_CLOSE:case UW_ACT_OTHER:
+        if(update_state.screen!=UW_PROGRESS&&update_state.screen!=UW_READY)update_close();
+        break;
+    default:break;
+    }
+}
+static bool update_keyboard(unsigned key,unsigned mods){
+    if(!update_visible)return false;
+    if(!update_drawn)return true;
+    if(key==0x01&&!mods){
+        if(update_state.screen==UW_READY)update_action(UW_ACT_LATER);
+        else if(update_state.screen==UW_CHANGES||update_state.screen==UW_VERIFY)update_action(UW_ACT_BACK);
+        else if(update_state.screen==UW_SOURCE||update_state.screen==UW_FAILED)update_action(UW_ACT_CLOSE);
+    }else if((key==0x1c||key==0x11c)&&!mods){
+        if(update_state.screen==UW_SOURCE)update_action(UW_ACT_CHECK);
+        else if(update_state.screen==UW_VERIFY)update_action(UW_ACT_NEXT);
+    }else if((key==0x1c||key==0x11c)&&mods==DESK_CTRL&&update_state.screen==UW_CHANGES)
+        update_action(UW_ACT_PREPARE);
+    return true;
+}
+#endif
 static bool keyboard(unsigned key, unsigned mods)
 {
     last_file_click.at = 0;
     current_file_click.id = -1;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    if(update_keyboard(key,mods))return true;
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
     /* Until native close/activation IPC exists, do not close or switch
@@ -1589,6 +1718,9 @@ static void draw(void)
     }
     struct desk_box target = drop_target(mx, my);
     if (target.w) desk_outline(target, GOLD);
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    update_draw();
+#endif
     /* Draw a visible cursor last without using any firmware callbacks. */
     for (int i = 0; i < 14; ++i) desk_fill(mx, my + i, i / 2 + 2, 1, 0x0b1018);
     for (int i = 1; i < 12; ++i) desk_fill(mx + 1, my + i, i / 2 + 1, 1, 0xf3f0e9);
@@ -1601,6 +1733,20 @@ static bool mouse(const struct desk_event *event)
     my = clamp(my + event->dy, 0, height - 1);
     bool down = (event->buttons & 1) != 0;
     bool pressed = down && !mouse_down;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    if(update_visible||update_capture){
+        if(pressed&&update_visible){
+            update_capture=true;
+            struct desk_box b=update_box();
+            enum uw_action a=uw_hit(&update_state,&update_source,mx-b.x,my-b.y);
+            if(mx>=b.x+824&&mx<b.x+872&&my>=b.y&&my<b.y+36)
+                a=update_state.screen==UW_READY?UW_ACT_LATER:UW_ACT_CLOSE;
+            update_action(a);
+        }
+        if(!down)update_capture=false;
+        mouse_down=down;return true;
+    }
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
     const bool blocked=menu||drag>=0||transfer.id>=0;
     const bool released=!down&&mouse_down;
@@ -1962,7 +2108,13 @@ static void desktop_shell_step(void *opaque)
     }
     process_refresh=false;process_dirty=false;process_was_visible=process_shown;
 #endif
-    if (captured || clock || imported || shell_refreshed || native_changes || process_changed) {
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    bool update_changed=update_dirty;
+    if(update_changed){desk_damage_add(&damage,update_box());update_dirty=false;}
+#else
+    const bool update_changed=false;
+#endif
+    if (captured || clock || imported || shell_refreshed || native_changes || process_changed || update_changed) {
         if (shell_refreshed) { damage.all = true; shell_refreshed = false; }
         bool cursor_only = false;
         if (captured) {
@@ -1979,6 +2131,12 @@ static void desktop_shell_step(void *opaque)
             cursor_only = false;
         }
         size_t writes = desk_present(&damage, draw);
+#ifdef STYLEOS_INSTALLED_STYLEFS
+        if(update_changed&&update_visible&&writes){
+            update_drawn=true;
+            arch_puts("STYLEOS AB WIZARD FRAME");process_field(" screen-dec=",update_state.screen);arch_putc('\n');
+        }
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
         if(process_pending&&active()==TASKS&&!menu&&writes)process_confirm_drawn=true;
         if(shell_action&&writes)arch_puts("STYLEOS SHELL ACTION RENDERED\n");

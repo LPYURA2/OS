@@ -159,6 +159,19 @@ def run(efi, fixture, out):
         require(before_preview==tuple(span_digest(disk,*part) for part in parts),
                 "guest preview changed protected or user partitions")
         view("preview",200,0,200)
+        # Separate disposable clone: prove staging from the real GUI without
+        # replacing the established EFI-mailbox acceptance path below.
+        gui_disk=out/"gui-stage.raw"
+        subprocess.run(["cp","--sparse=always","--reflink=auto",disk,gui_disk],check=True)
+        gui_before=tuple(span_digest(gui_disk,*part) for part in parts)
+        boot(out/"gui-stage",gui_disk,parts,"update-prepare",
+             preview_build=201,preview_bytes=b.stat().st_size)
+        require(all(gui_before[i]==span_digest(gui_disk,*parts[i]) for i in (0,2,4)),
+                "GUI stage changed ESP, active generation or user data")
+        with gui_disk.open("rb") as f:
+            subprocess.run([fixture,"active",str(f.fileno()),public,a],pass_fds=(f.fileno(),),check=True)
+            subprocess.run([fixture,"pending",str(f.fileno()),public,b],pass_fds=(f.fileno(),),check=True)
+        gui_disk.unlink()
         data = span_digest(disk, *parts[4])
         esp = span_digest(disk, *parts[0])
         active = span_digest(disk, *parts[2])
