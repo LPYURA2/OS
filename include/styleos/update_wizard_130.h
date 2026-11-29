@@ -14,6 +14,20 @@ struct uw_state {
     uint64_t active_build;
     struct iu_import_request selected;
 };
+/* Bounded private scratch lease, serialized trusted caller only. The
+ * backing must already be mapped, disjoint from metadata and exclusively
+ * owned. Not a general allocator; no raw pointers are exported to apps.
+ * Acquire and release wipe all leased bytes. A stale serial cannot release
+ * a newer operation. A retained raw pointer is not revocable by this API. */
+enum { UW_SCRATCH_LIMIT=2*1024*1024 };
+struct uw_scratch {
+    uint8_t *base;
+    size_t capacity,used;
+    uint64_t serial;
+};
+bool uw_scratch_init(struct uw_scratch *,uint8_t *,size_t);
+bool uw_scratch_take(struct uw_scratch *,size_t,uint64_t *);
+bool uw_scratch_drop(struct uw_scratch *,uint64_t);
 void uw_reset(struct uw_state *);
 bool uw_verify(struct uw_state *,struct ig_workspace *,const struct iu_io *,uint64_t,
                const struct sd64_key *,const uint8_t[32],uint8_t *,size_t);
@@ -30,6 +44,10 @@ bool s130_wizard_verify(struct uw_state *,struct ig_workspace *,
                          const struct sd64_key *,uint8_t *,size_t);
 bool s130_wizard_prepare(struct uw_state *,struct ig_workspace *,
                           uint8_t *,size_t,ig_observe,void *);
+/* Installed kernel private reserve: synchronous, no raw scratch argument.
+ * Explicit user intent and scheduler integration belong to the caller. */
+bool s130_private_verify(struct uw_state *,const struct sd64_key *);
+bool s130_private_prepare(struct uw_state *,ig_observe,void *);
 /* Pure window renderer and button hit-testing in the owner's 872x510
  * reference window (not the whole desktop). The compositor owns scaling,
  * clipping, typography and copied, serialized state. No disk calls here.

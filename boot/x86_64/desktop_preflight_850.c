@@ -1111,6 +1111,8 @@ void s863_shell_observe(const struct desk_event *ev,unsigned x,unsigned y,unsign
    if(writes){
     arch_puts(s130_context_ready()?"STYLEOS AB CONTEXT READY\n":"STYLEOS AB CONTEXT UNAVAILABLE\n");
     (void)s130_confirm();
+    s130_private_available=s130_private_start();
+    arch_puts(s130_private_available?"STYLEOS AB SCRATCH READY\n":"STYLEOS AB SCRATCH UNAVAILABLE\n");
     struct iu_view view;
     if(s130_read_update_view(&view)){
      arch_puts("STYLEOS AB VIEW");field("active",view.state.active_build);
@@ -1599,6 +1601,15 @@ _Noreturn void s850_preflight(const struct s842_root *base,const struct s842_cac
  if(arch_paging_attest_image_writable(p,(uintptr_t)&s34_storage,sizeof s34_storage)!=PG_OK)fail("sfs34-workspace");
  for(size_t i=0;i<sizeof s34_storage;i+=4096)
   if(!identity((uintptr_t)&s34_storage+i,PG_WRITE))fail("sfs34-page");
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ if(arch_paging_attest_image_writable(p,(uintptr_t)&s130_private,sizeof s130_private)!=PG_OK||
+    arch_paging_attest_image_writable(p,(uintptr_t)s130_scratch,sizeof s130_scratch)!=PG_OK)fail("130-private-workspace");
+ for(size_t i=0;i<sizeof s130_private;i+=4096)
+  if(!identity((uintptr_t)&s130_private+i,PG_WRITE))fail("130-private-page");
+ for(size_t i=0;i<sizeof s130_scratch;i+=4096)
+  if(!identity((uintptr_t)s130_scratch+i,PG_WRITE))fail("130-scratch-page");
+ s130_private_admitted=true;
+#endif
 #endif
  disk_preflight863=true;
 #endif

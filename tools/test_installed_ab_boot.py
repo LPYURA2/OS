@@ -122,6 +122,7 @@ def run(efi, fixture, out):
             require(marker in log, f"missing signed loader marker: {marker!r}")
             require(b"STYLEOS x86_64 ExitBootServices OK" in log, "no actual kernel handoff")
             require(b"STYLEOS AB CONTEXT READY" in log,"no installed update trust context")
+            require(b"STYLEOS AB SCRATCH READY" in log,"no admitted and cleared private update scratch")
             return result
 
         call("active", a)

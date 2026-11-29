@@ -203,6 +203,17 @@ static _Alignas(4096) union {
 } s34_storage;
 _Static_assert(sizeof s34_storage%4096==0,"whole pages");
 #define s34_work (s34_storage.value)
+#ifdef STYLEOS_INSTALLED_STYLEFS
+/* Separate image-owned pages, never borrow the process arena. The mapping
+ * is attested with the existing inherited and owned-root proof before use. */
+static _Alignas(4096) union {
+ struct {struct ig_workspace work;struct uw_scratch lease;} value;
+ uint8_t pages[S34_ROUND(sizeof(struct ig_workspace)+sizeof(struct uw_scratch)+4096)];
+} s130_private;
+static _Alignas(4096) uint8_t s130_scratch[UW_SCRATCH_LIMIT];
+_Static_assert(sizeof s130_private%4096==0&&sizeof s130_scratch%4096==0,"update pages");
+static bool s130_private_admitted;
+#endif
 static _Noreturn void s34_end(const char *s){
  arch_puts(s);arch_putc('\n');arch_halt();for(;;)__asm__ volatile("hlt");
 }
@@ -1134,6 +1145,52 @@ bool s130_wizard_prepare(struct uw_state *state,struct ig_workspace *work,
  bool ok=uw_prepare(state,work,&io,g->ata.sectors,installed_boot_context()->public_key,
                     scratch,capacity,observer,context);
  g->update_scope=0;
+ return ok;
+}
+/* Startup checks only the private lease, not a selected package or disk.
+ * No automatic verification, preparation or change of the journal. */
+static bool s130_private_start(void){
+ s863_shell_guard();
+ if(!s130_private_admitted)return false;
+ struct uw_scratch *s=&s130_private.value.lease;
+ if(!uw_scratch_init(s,s130_scratch,sizeof s130_scratch))return false;
+ uint64_t serial=0,other=0;
+ if(!uw_scratch_take(s,4096,&serial))return false;
+ for(size_t i=0;i<4096;i++)if(s130_scratch[i])return false;
+ s130_scratch[0]=0xa5;s130_scratch[4095]=0x5a;
+ if(uw_scratch_take(s,1,&other)||uw_scratch_drop(s,serial+1)||
+    !uw_scratch_drop(s,serial)||s->used)return false;
+ for(size_t i=0;i<4096;i++)if(s130_scratch[i])return false;
+ return true;
+}
+static bool s130_private_available;
+bool s130_private_verify(struct uw_state *state,const struct sd64_key *name){
+ s863_shell_guard();
+ struct ig_workspace *work=&s130_private.value.work;
+ struct uw_scratch *s=&s130_private.value.lease;
+ if(!s130_private_available||!state||state->screen!=UW_SOURCE||s->used||work->poisoned)return false;
+ size_t n=0;uint64_t serial=0;
+ if(!s130_wizard_size(work,name,s->capacity,&n)||!uw_scratch_take(s,n,&serial)){
+  state->failure=UW_VERIFY_FAILED;state->screen=UW_FAILED;return false;
+ }
+ bool ok=s130_wizard_verify(state,work,name,s->base,s->used);
+ if(!uw_scratch_drop(s,serial))fail("130-scratch-release");
+ if(!ok&&state->screen==UW_SOURCE){state->failure=UW_VERIFY_FAILED;state->screen=UW_FAILED;}
+ return ok;
+}
+bool s130_private_prepare(struct uw_state *state,ig_observe observer,void *context){
+ s863_shell_guard();
+ struct ig_workspace *work=&s130_private.value.work;
+ struct uw_scratch *s=&s130_private.value.lease;
+ if(!s130_private_available||!state||state->screen!=UW_CHANGES||s->used||work->poisoned)return false;
+ uint64_t serial=0;
+ if(!state->selected.bytes||state->selected.bytes>s->capacity||
+    !uw_scratch_take(s,(size_t)state->selected.bytes,&serial)){
+  state->failure=UW_PREPARE_FAILED;state->screen=UW_FAILED;return false;
+ }
+ bool ok=s130_wizard_prepare(state,work,s->base,s->used,observer,context);
+ if(!uw_scratch_drop(s,serial))fail("130-scratch-release");
+ if(!ok&&state->screen==UW_CHANGES){state->failure=UW_PREPARE_FAILED;state->screen=UW_FAILED;}
  return ok;
 }
 static bool s130_confirm(void){

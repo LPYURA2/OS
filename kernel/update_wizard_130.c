@@ -1,5 +1,32 @@
 #include <styleos/update_wizard_130.h>
 
+static bool scratch_disjoint(const void *a,size_t n,const void *b,size_t m){
+    uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
+    return x&&y&&n&&m&&n<=UINTPTR_MAX-x&&m<=UINTPTR_MAX-y&&(x+n<=y||y+m<=x);
+}
+static bool scratch_shape(const struct uw_scratch *s){
+    return s&&s->base&&s->capacity&&s->capacity<=UW_SCRATCH_LIMIT&&
+        s->used<=s->capacity&&scratch_disjoint(s,sizeof *s,s->base,s->capacity);
+}
+static void scratch_zero(uint8_t *b,size_t n){
+    volatile uint8_t *p=b;for(size_t i=0;i<n;i++)p[i]=0;
+}
+bool uw_scratch_init(struct uw_scratch *s,uint8_t *b,size_t n){
+    if(!s||s->base||s->capacity||s->used||s->serial||n>UW_SCRATCH_LIMIT||
+       !scratch_disjoint(s,sizeof *s,b,n))return false;
+    scratch_zero(b,n);
+    s->base=b;s->capacity=n;return true;
+}
+bool uw_scratch_take(struct uw_scratch *s,size_t n,uint64_t *serial){
+    if(!scratch_shape(s)||s->used||!n||n>s->capacity||s->serial==UINT64_MAX||
+       !scratch_disjoint(s,sizeof *s,serial,sizeof *serial)||
+       !scratch_disjoint(s->base,s->capacity,serial,sizeof *serial))return false;
+    scratch_zero(s->base,n);s->used=n;*serial=++s->serial;return true;
+}
+bool uw_scratch_drop(struct uw_scratch *s,uint64_t serial){
+    if(!scratch_shape(s)||!s->used||!serial||serial!=s->serial)return false;
+    scratch_zero(s->base,s->used);s->used=0;return true;
+}
 void uw_reset(struct uw_state *s){if(s)*s=(struct uw_state){.screen=UW_SOURCE};}
 static bool failed(struct uw_state *s,enum uw_failure reason){
     s->failure=reason;s->screen=UW_FAILED;return false;

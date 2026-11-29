@@ -70,6 +70,25 @@ static void check_paint(const struct uw_state *s,const struct sd64_key *name,enu
     assert(uw_hit(s,name,800,480)==expected);
     assert(uw_hit(s,name,800,463)==UW_ACT_NONE&&uw_hit(s,name,851,480)==UW_ACT_NONE);
 }
+static void check_scratch(void){
+    uint8_t backing[32];struct uw_scratch s={0};uint64_t first=0,second=0;
+    memset(backing,0x7f,sizeof backing);
+    assert(!uw_scratch_init(&s,backing,0));
+    assert(uw_scratch_init(&s,backing,sizeof backing));
+    assert(!uw_scratch_init(&s,backing,sizeof backing));
+    for(size_t i=0;i<sizeof backing;i++)assert(!backing[i]);
+    assert(!uw_scratch_take(&s,0,&first)&&!uw_scratch_take(&s,33,&first)&&!first);
+    assert(uw_scratch_take(&s,17,&first)&&first==1&&s.used==17);
+    memset(backing,0xcc,17);
+    assert(!uw_scratch_take(&s,1,&second)&&!second);
+    assert(!uw_scratch_drop(&s,first+1)&&backing[16]==0xcc);
+    assert(uw_scratch_drop(&s,first)&&!s.used);
+    for(size_t i=0;i<sizeof backing;i++)assert(!backing[i]);
+    assert(uw_scratch_take(&s,32,&second)&&second==2);
+    assert(!uw_scratch_drop(&s,first)&&uw_scratch_drop(&s,second));
+    s.serial=UINT64_MAX;
+    assert(!uw_scratch_take(&s,1,&first)&&first==1&&!s.used);
+}
 static void progress(void *context,enum ig_progress p){
     unsigned *count=context;
     assert((unsigned)p==*count+1);(*count)++;
@@ -99,10 +118,12 @@ int main(int argc,char **argv){
     else if(!strcmp(argv[1],"wizard")){
         struct sd64_key name={.parent=1,.length=14};
         memcpy(name.name,"Update.supdate",14);
+        check_scratch();
         struct uw_state state;uw_reset(&state);
         check_paint(&state,&name,UW_ACT_CHECK);
         check_paint(&state,NULL,UW_ACT_NONE);
-        uint8_t *buf=NULL;unsigned steps=0;uint64_t before=disk.writes;
+        uint8_t *buf=NULL;struct uw_scratch scratch={0};uint64_t lease=0;
+        unsigned steps=0;uint64_t before=disk.writes;
         struct installed_disk layout;struct iu_journal journal;
         struct iu_boot_context context;
         struct scoped_disk scoped={.disk=&disk};
@@ -123,8 +144,11 @@ int main(int argc,char **argv){
         if(ig_import_size(&work,&restricted,disk.sectors,&name,n,&hint)){
             assert(hint==n&&disk.writes==before&&!scoped.denied);
             buf=malloc(hint);assert(buf);
+            assert(uw_scratch_init(&scratch,buf,hint)&&uw_scratch_take(&scratch,hint,&lease));
             assert(!uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,hint,progress,&steps));
             ok=uw_verify(&state,&work,&restricted,disk.sectors,&name,key,buf,hint);
+            assert(uw_scratch_drop(&scratch,lease));
+            for(size_t i=0;i<hint;i++)assert(!buf[i]);
         }else assert(hint==SIZE_MAX);
         assert(disk.writes==before);
         if(ok){
@@ -145,7 +169,10 @@ int main(int argc,char **argv){
             assert(uw_back(&state)&&uw_next(&state)&&disk.writes==before);
             assert(iu_open(&journal,&layout,&io));
             assert(iu_scope_open(&journal,&context,disk.sectors,true,&scoped.scope));
+            assert(uw_scratch_take(&scratch,n,&lease));
             ok=uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,n,progress,&steps);
+            assert(uw_scratch_drop(&scratch,lease));
+            for(size_t i=0;i<n;i++)assert(!buf[i]);
             assert(ok&&state.screen==UW_READY&&steps==5&&disk.writes>before);
             check_paint(&state,&name,UW_ACT_REBOOT);
             assert(uw_hit(&state,&name,650,480)==UW_ACT_LATER);
