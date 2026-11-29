@@ -27,6 +27,8 @@ jobs:
           for cc in gcc clang; do
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_installed_update.c kernel/installed_update.c -o "build/installed/journal-$cc"
             "build/installed/journal-$cc"
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude -Ithird_party/monocypher tests/test_installed_manifest.c kernel/installed_manifest.c third_party/monocypher/{monocypher,monocypher-ed25519}.c -o "build/installed/manifest-$cc"
+            "build/installed/manifest-$cc"
           done
           mkdir -p build/installed
           for cc in gcc clang; do
