@@ -237,8 +237,10 @@ int main(int argc,char **argv){
         assert(!disk.writes&&!scoped.denied);
         if(ok)puts("INSTALLED STREAM LARGE PASS: package larger than scratch, no writes");
     }
-    else if(!strcmp(argv[1],"stream-stage")){
+    else if(!strcmp(argv[1],"stream-stage")||!strcmp(argv[1],"stream-stage-full")){
+        bool full=!strcmp(argv[1],"stream-stage-full");
         struct sd64_key name={.parent=1,.length=11,.name="Bad.supdate"};
+        if(full){name.length=12;memcpy(name.name,"Full.supdate",12);}
         struct iu_import_request r={0};
         struct installed_disk layout;struct iu_journal journal;struct iu_boot_context context;
         struct scoped_disk scoped={.disk=&disk};
@@ -253,10 +255,19 @@ int main(int argc,char **argv){
         assert(!ig_stage_stream(&work,&transfer,&restricted,disk.sectors,&wrong,key,progress,&steps));
         assert(!disk.writes&&!steps&&!scoped.denied);
         ok=ig_stage_stream(&work,&transfer,&restricted,disk.sectors,&r,key,progress,&steps);
-        assert(ok&&steps==5&&disk.writes&&!scoped.denied);
+        fprintf(stderr,"STREAM STAGE result=%u full=%u steps=%u writes=%llu denied=%llu source_poison=%u destination_poison=%u\n",
+                (unsigned)ok,(unsigned)full,steps,(unsigned long long)disk.writes,
+                (unsigned long long)scoped.denied,(unsigned)transfer.input.poisoned,(unsigned)work.poisoned);
         assert(!work.volume.attached&&!transfer.input.volume.attached&&!transfer.reader.active);
         for(size_t i=0;i<sizeof transfer.window;i++)assert(!transfer.window[i]);
-        if(ok)puts("INSTALLED STREAM STAGE PASS: >2 MiB signed source, bounded copy, cold authentication and publication");
+        if(full){
+            assert(!ok&&steps==1&&!disk.writes&&!scoped.denied);
+            assert(iu_open(&journal,&layout,&io)&&journal.state.phase==IU_IDLE);
+            puts("INSTALLED STREAM FULL PASS: verified source, insufficient extent space, no writes");
+        }else{
+            assert(ok&&steps==5&&disk.writes&&!scoped.denied);
+            puts("INSTALLED STREAM STAGE PASS: >2 MiB signed source, bounded copy, cold authentication and publication");
+        }
     }
     else if(!strcmp(argv[1],"checked-import")){
         struct iu_import_request r={.name={.parent=1,.length=14},.bytes=n};

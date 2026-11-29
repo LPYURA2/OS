@@ -80,7 +80,7 @@ def run(efi, out):
         bad.write_bytes(broken)
 
         def call(action, pkg, expected=True):
-            with disk.open("r+b" if action in ("seed","stage","trial","accept","abort","revert","import","checked-import","wizard","stream-stage") else "rb") as f:
+            with disk.open("r+b" if action in ("seed","stage","trial","accept","abort","revert","import","checked-import","wizard","stream-stage","stream-stage-full") else "rb") as f:
                 rc = subprocess.run([exe, action, str(f.fileno()), public, pkg],
                                     pass_fds=(f.fileno(),)).returncode
             require(rc == (0 if expected else 1), f"{action}: unexpected status {rc}")
@@ -166,14 +166,49 @@ def run(efi, out):
         call("import", imported, False)  # already attempted build
         call("wizard", imported, False)  # no write on rejected replay
         require(digest(1)==control,"replayed import wrote journal")
-        # Stage the large authenticated diagnostic envelope with the bounded
-        # transfer backend. No EFI execution of this synthetic overlay.
+        # A package as large as the entire inactive partition is valid as
+        # a signed envelope but cannot fit its filesystem metadata, much
+        # less the retained current/previous extents. Exercise real refusal
+        # before PREPARE on the original, tightly sized installation.
+        full_efi=out/"full-preview.efi"
+        full_efi.write_bytes(efi.read_bytes())
+        with full_efi.open("ab") as f:
+            f.truncate(parts[2][1]*512-512)
+        full=out/"full-preview.supdate"
+        sign(full_efi,full,107,private)
+        with disk.open("r+b") as f:
+            run_image(program,"put-update-full",f,full)
+        data=digest(4)
+        protected=tuple(digest(i) for i in (1,2,3))
+        call("stream-stage-full",full,False)
+        require(tuple(digest(i) for i in (1,2,3))==protected,
+                "insufficient space changed protected state")
+
+        # Independent larger installation with explicit generation growth
+        # budget. Keep all historical tight-slot regression above intact.
+        # This is a positive storage test, not execution of an overlay.
+        disk=out/"generation-stream.raw"
+        parts=install(efi,disk,20_000_000_000,max(large.stat().st_size,efi.stat().st_size)*2)
+        data=digest(4);esp=digest(0)
+        call("seed",a)
+        call("stage",b)
+        call("trial",b)
+        call("accept",b)
+        call("stage",c)
+        call("trial",c)
+        call("abort",c)
+        call("active",b)
+        active_b=digest(3)
+        with disk.open("r+b") as f:
+            run_image(program,"put-update-bad",f,large)
+        data=digest(4)
         call("stream-stage",large)
         require(digest(3)==active_b,"stream staging changed active generation")
         call("pending",large)
         call("trial",large)
         call("abort",large)
         call("active",b)
+        disk.unlink()
     print("INSTALLED GENERATION HOST PASS: actual StyleFS, signed stage, cold readback, protected data, model trial/accept/abort/revert", flush=True)
 
 
