@@ -171,6 +171,20 @@ def run(efi, fixture, out):
         with gui_disk.open("rb") as f:
             subprocess.run([fixture,"active",str(f.fileno()),public,a],pass_fds=(f.fileno(),),check=True)
             subprocess.run([fixture,"pending",str(f.fileno()),public,b],pass_fds=(f.fileno(),),check=True)
+        # Later retains a real durable candidate. Boot the clone without
+        # submitting a mailbox request or staging it from the host.
+        boot(out/"gui-trial",gui_disk,parts,"draft-cold",pci_watchdog=True)
+        gui_log=(out/"gui-trial"/"serial.log").read_bytes()
+        require(b"STYLEOS AB TRIAL 201" in gui_log and b"STYLEOS AB ACCEPTED" in gui_log and
+                b"STYLEOS AB PCI WATCHDOG DISARMED" in gui_log and
+                b"STYLEOS AB IMPORT STAGED" not in gui_log,
+                "GUI-prepared generation did not boot and accept directly")
+        view("gui-trial",201,200,201)
+        with gui_disk.open("rb") as f:
+            subprocess.run([fixture,"active",str(f.fileno()),public,b],pass_fds=(f.fileno(),),check=True)
+            subprocess.run([fixture,"previous",str(f.fileno()),public,a],pass_fds=(f.fileno(),),check=True)
+        require(all(gui_before[i]==span_digest(gui_disk,*parts[i]) for i in (0,2,4)),
+                "GUI trial changed ESP, previous generation or user data")
         gui_disk.unlink()
         data = span_digest(disk, *parts[4])
         esp = span_digest(disk, *parts[0])

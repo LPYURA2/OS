@@ -1140,7 +1140,7 @@ static bool s130_runtime_flush(void *ctx){
 static bool s130_scope_begin(struct s34_guard *g,struct iu_scope *scope,bool stage){
  s863_shell_guard();
  const struct iu_boot_context *context=installed_boot_context();
- if(!context||!g->update_trusted||!g->writable||!g->tagged||g->denied||
+ if(!context||!s865_executor_idle()||!g->update_trusted||!g->writable||!g->tagged||g->denied||
     g->journal_only||g->update_scope||g->ata.busy||g->ata.pending_flush||g->ata.quarantined||
     !g->admitted.redundant||!s34_work.volume.objects.active||
     s34_work.volume.objects.busy||!s34_work.native_files.ready||

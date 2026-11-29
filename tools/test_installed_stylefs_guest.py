@@ -19,10 +19,30 @@ def require(value, message):
         raise RuntimeError(message)
 
 
+def complete_serial_lines(data):
+    # The guest emits serial receipts one byte at a time. A final partial
+    # line may already start with a valid marker but lack essential fields.
+    return [line.removesuffix(b"\r") for line in data.split(b"\n")[:-1]]
+
+
+def check_serial_framing():
+    marker=b"STYLEFS INSTALLED DATA "
+    receipt=marker+b"first=0x1 sectors=0x2 disk-sectors=0x3 writable=0x1"
+    data=b"earlier\r\n"+receipt+b"\r\n"
+    for cut in range(len(b"earlier\r\n"),len(data)):
+        require(not any(line.startswith(marker) for line in complete_serial_lines(data[:cut])),
+                "partial serial receipt accepted")
+    require(complete_serial_lines(data)==[b"earlier",receipt],"complete serial receipt lost")
+    require(complete_serial_lines(data+b"STYLEOS AB FAIL")==[b"earlier",receipt],
+            "partial failure marker accepted")
+    require(complete_serial_lines(data+receipt+b"\n")==[b"earlier",receipt,receipt],
+            "repeated serial receipt lost")
+
+
 def wait(d, marker, seconds=50, occurrence=1):
     end = time.monotonic() + seconds
     while time.monotonic() < end and d.proc.poll() is None:
-        lines = d.uart.read_bytes().splitlines() if d.uart.exists() else []
+        lines = complete_serial_lines(d.uart.read_bytes()) if d.uart.exists() else []
         for line in reversed(lines):
             if b" FAIL " in line:
                 raise RuntimeError(line.decode(errors="replace"))
@@ -111,10 +131,19 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                     fields.get("disk-sectors")==disk.stat().st_size//512 and
                     fields.get("writable")==int(mode!="degraded"), "wrong admitted data geometry: "+repr(row))
             wait(d,b"STYLEOS FILE88 BOOT-STATE ready")
-            wait(d,b"STYLEOS S863 READY ")
+            ready=wait(d,b"STYLEOS S863 READY ")
             baseline = stats(d)
             if mode in ("update-preview","update-prepare"):
                 require(preview_build is not None and preview_bytes is not None,"missing preview expectation")
+                pointer={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",ready)}
+                d.x,d.y=pointer["x"],pointer["y"]
+                # Native admitted mode is 1280x800; panel 54 px, modal 872x510.
+                ox,oy=(1280-872)//2,(800-54-510)//2
+                def primary():
+                    if mode=="update-prepare":
+                        d.click(ox+800,oy+480)
+                    else:
+                        d.key("ret")
                 require(b"STYLEOS AB PREVIEW " not in uart.read_bytes(),"update ran without user input")
                 # Root contains Apps, Users, Обновления. In the latter Bad sorts before Update.
                 keys(d,["f2","down","down","ret"])
@@ -123,7 +152,7 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=0")
                 d.screen("source")
                 require(b"STYLEOS AB PREVIEW " not in uart.read_bytes(),"opening source verified without consent")
-                d.key("ret")
+                primary()
                 wait(d,b"STYLEOS AB PREVIEW REFUSED",seconds=110)
                 wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=5")
                 d.screen("failed")
@@ -131,23 +160,28 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 require(after_bad["wr_bytes"]==baseline["wr_bytes"],"bad package wrote disk")
                 keys(d,["esc","down","ret"])
                 wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=0",occurrence=2)
-                d.key("ret")
+                primary()
                 row=wait(d,b"STYLEOS AB PREVIEW VERIFIED ",seconds=110)
                 got={k.decode():int(v) for k,v in re.findall(rb"([a-z]+)-dec=([0-9]+)",row)}
                 require(got.get("candidate")==preview_build and got.get("bytes")==preview_bytes,
                         "wrong verified package: "+repr(row))
                 wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=1")
                 d.screen("verified")
-                d.key("ret")
+                primary()
                 wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=2")
                 d.screen("changes")
                 require(stats(d)["wr_bytes"]==baseline["wr_bytes"],"changes screen wrote disk")
+                # Ordinary Enter on Changes must never grant preparation.
+                d.key("ret")
+                require(stats(d)["wr_bytes"]==baseline["wr_bytes"] and
+                        b"STYLEOS AB WIZARD STAGED" not in uart.read_bytes(),
+                        "implicit preparation without explicit action")
                 if mode=="update-prepare":
-                    d.key("ctrl-ret")
+                    d.click(ox+800,oy+480)
                     wait(d,b"STYLEOS AB WIZARD STAGED",seconds=180)
                     wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=4")
                     d.screen("ready")
-                    d.key("esc")
+                    d.click(ox+650,oy+480)
                     wait(d,b"STYLEOS AB WIZARD LATER")
                 else:
                     require(b"STYLEOS AB WIZARD STAGED" not in uart.read_bytes(),"preview staged an update")
@@ -235,6 +269,7 @@ def protected_digest(disk, parts):
 
 
 def main():
+    check_serial_framing()
     p = argparse.ArgumentParser()
     p.add_argument("--disk",type=Path,required=True)
     p.add_argument("--efi",type=Path,required=True)
