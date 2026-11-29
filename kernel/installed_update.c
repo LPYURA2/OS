@@ -231,12 +231,19 @@ bool iu_request_cancel(struct iu_journal *j){
     if(!request_ready(j))return false;
     const uint8_t p[SECTOR]={0};return request_persist(j,p);
 }
-enum iu_request_result iu_request_take(struct iu_journal *j,struct iu_import_request *out){
+enum iu_request_result iu_request_peek(const struct iu_journal *j,struct iu_import_request *out){
     if(!request_ready(j)||!out)return IU_REQ_INVALID;
     uint8_t p[SECTOR];struct iu_import_request r;
     if(!j->io.read(j->io.context,sector(&j->layout,2),p))return IU_REQ_IO;
     if(blank(p,SECTOR))return IU_REQ_NONE;
     if(!request_decode(j,p,&r))return IU_REQ_INVALID;
+    *out=r;return IU_REQ_READY;
+}
+enum iu_request_result iu_request_take(struct iu_journal *j,struct iu_import_request *out){
+    if(!out)return IU_REQ_INVALID;
+    struct iu_import_request r;
+    enum iu_request_result result=iu_request_peek(j,&r);
+    if(result!=IU_REQ_READY)return result;
     if(!iu_request_cancel(j))return IU_REQ_IO;
     *out=r;return IU_REQ_READY;
 }

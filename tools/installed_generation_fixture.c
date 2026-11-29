@@ -53,6 +53,17 @@ int main(int argc,char **argv){
             ok=iu_request_submit(&j,&r);
         }
     }
+    else if(!strcmp(argv[1],"checked-import")){
+        struct iu_import_request r={.name={.parent=1,.length=14},.bytes=n};
+        memcpy(r.name.name,"Update.supdate",14);
+        if(n>=640){
+            for(unsigned i=0;i<8;i++)r.build|=(uint64_t)package[16+i]<<(8*i);
+            memcpy(r.digest,package+40,64);
+            uint8_t *buf=malloc(n);
+            ok=buf&&ig_import_checked(&work,&io,disk.sectors,&r,key,buf,n);
+            free(buf);
+        }
+    }
     else if(!strcmp(argv[1],"import")){
         struct sd64_key name={.parent=1,.length=14};
         memcpy(name.name,"Update.supdate",14);

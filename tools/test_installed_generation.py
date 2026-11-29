@@ -80,7 +80,7 @@ def run(efi, out):
         bad.write_bytes(broken)
 
         def call(action, pkg, expected=True):
-            with disk.open("r+b" if action in ("seed","stage","trial","accept","abort","revert","import") else "rb") as f:
+            with disk.open("r+b" if action in ("seed","stage","trial","accept","abort","revert","import","checked-import") else "rb") as f:
                 rc = subprocess.run([exe, action, str(f.fileno()), public, pkg],
                                     pass_fds=(f.fileno(),)).returncode
             require(rc == (0 if expected else 1), f"{action}: unexpected status {rc}")
@@ -128,7 +128,20 @@ def run(efi, out):
             run_image(program,"put-update",f,imported)
         data = digest(4)
         active_b = digest(3)
-        call("import", imported)
+        # Valid signature alone cannot authorize a different selected package.
+        wrong_build=out/"wrong-build.supdate"
+        sign(efi,wrong_build,105,private)
+        other_efi=out/"other.efi"
+        altered=bytearray(efi.read_bytes());altered[-1]^=1
+        other_efi.write_bytes(altered)
+        wrong_digest=out/"wrong-digest.supdate"
+        sign(other_efi,wrong_digest,104,private)
+        protected=(digest(1),digest(2),digest(3))
+        call("checked-import",wrong_build,False)
+        call("checked-import",wrong_digest,False)
+        require((digest(1),digest(2),digest(3))==protected,
+                "unapproved signed package changed journal or system slot")
+        call("checked-import", imported)
         require(digest(3)==active_b,"import changed active generation")
         call("pending", imported)
         call("trial", imported)

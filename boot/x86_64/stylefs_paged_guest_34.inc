@@ -1011,6 +1011,35 @@ bool s130_queue_update(const struct iu_import_request *request){
  g->request_only=g->journal_only=false;
  return ok;
 }
+/* Status/cancel for the future trusted update interface; no user syscall.
+ * Read access is limited to the selector and mailbox; cancel only mailbox. */
+enum iu_request_result s130_update_status(struct iu_import_request *out){
+ struct s34_guard *g=&s34_work.guard;
+ s863_shell_guard();
+ if(!out||!g->writable||!g->tagged||g->denied||g->journal_only||
+    !g->admitted.redundant||!s34_work.volume.objects.active||
+    !s34_work.native_files.ready)return IU_REQ_INVALID;
+ struct iu_io io={g,s130_jread,s130_jwrite,s130_jflush};
+ struct iu_journal j;
+ g->journal_only=g->request_only=true;
+ enum iu_request_result result=iu_open(&j,&g->admitted,&io)?
+     iu_request_peek(&j,out):IU_REQ_IO;
+ g->request_only=g->journal_only=false;
+ return result;
+}
+bool s130_cancel_update(void){
+ struct s34_guard *g=&s34_work.guard;
+ s863_shell_guard();
+ if(!g->writable||!g->tagged||g->denied||g->journal_only||
+    !g->admitted.redundant||!s34_work.volume.objects.active||
+    !s34_work.native_files.ready)return false;
+ struct iu_io io={g,s130_jread,s130_jwrite,s130_jflush};
+ struct iu_journal j;
+ g->journal_only=g->request_only=true;
+ bool ok=iu_open(&j,&g->admitted,&io)&&iu_request_cancel(&j);
+ g->request_only=g->journal_only=false;
+ return ok;
+}
 static bool s130_confirm(void){
  const struct iu_boot_ticket *ticket=installed_trial_ticket();
  if(!ticket)return true; /* direct/active boot: no journal writes */

@@ -92,6 +92,15 @@ def run(efi, fixture, out):
             return result
 
         call("active", a)
+        # Archive the exact pristine installed disk before destructive tests.
+        # GNU tar preserves sparse holes, not a 20 GB dense archive.
+        (out/"TEST-IMAGE.txt").write_text(
+            "StyleOS 130 signed installed GPT disk, 20 GB logical size.\n"
+            "Temporary CI key; NOT a production release or a Secure Boot trust anchor.\n"
+            "QEMU Q35, OVMF, IDE disk. No physical hardware or VirtualBox acceptance.\n"
+            "Extract with GNU tar --sparse -xzf signed-installed-test.tar.gz.\n")
+        subprocess.run(["tar","--sparse","-czf",out/"signed-installed-test.tar.gz",
+                        "-C",out,"boot.raw","test-public.bin","TEST-IMAGE.txt"],check=True)
         evidence("draft", "active", b"STYLEOS AB ACTIVE 200")
         program=helper(out)
         with disk.open("r+b") as source_disk:

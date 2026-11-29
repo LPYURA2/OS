@@ -59,8 +59,12 @@ struct iu_import_request {
 };
 enum iu_request_result { IU_REQ_NONE, IU_REQ_READY, IU_REQ_INVALID, IU_REQ_IO };
 bool iu_request_submit(struct iu_journal *,const struct iu_import_request *);
+/* Inspect without consuming or writing; output unchanged unless READY. */
+enum iu_request_result iu_request_peek(const struct iu_journal *,struct iu_import_request *);
 enum iu_request_result iu_request_take(struct iu_journal *,struct iu_import_request *);
 bool iu_request_cancel(struct iu_journal *);
 /* Trusted desktop supervisor API, not wired to UI or any user syscall yet. */
 bool s130_queue_update(const struct iu_import_request *);
+enum iu_request_result s130_update_status(struct iu_import_request *);
+bool s130_cancel_update(void);
 #endif

@@ -99,6 +99,11 @@ int main(void){
     assert(iu_request_take(&j,&got)==IU_REQ_NONE);
     assert(iu_request_submit(&j,&req)&&!iu_request_submit(&j,&req));
     cold(&f,&j);
+    w=f.writes;
+    assert(iu_request_peek(&j,&got)==IU_REQ_READY&&got.build==req.build&&f.writes==w);
+    assert(iu_request_peek(&j,&got)==IU_REQ_READY&&f.writes==w);
+    assert(iu_request_cancel(&j)&&iu_request_peek(&j,&got)==IU_REQ_NONE);
+    assert(iu_request_submit(&j,&req));
     assert(iu_request_take(&j,&got)==IU_REQ_READY&&got.build==req.build&&
            got.bytes==req.bytes&&!memcmp(got.digest,req.digest,64)&&
            got.name.length==14&&!memcmp(got.name.name,req.name.name,14));
