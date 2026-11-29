@@ -1,6 +1,12 @@
 /* Included only in the separately selected post-EBS test profile.
  * Existing safe-root/PCI/DMA guard remains authoritative. No general grant. */
 #include <styleos/ata_runtime_48.h>
+#ifdef STYLEOS_INSTALLED_STYLEFS
+#include <styleos/installed_disk.h>
+enum { S34_OBJECTS=256 };
+#else
+enum { S34_OBJECTS=32 };
+#endif
 #include <styleos/stylefs_paged_pair64.h>
 #define S34_N (UINT64_C(4096)<<21)
 #define S34_CAP UINT64_C(512)
@@ -46,6 +52,10 @@ struct s34_guard {
  struct {unsigned r;uint8_t v;} seq[13];
  unsigned len,pos,words;enum s34_action action;
  bool issued,tagged,denied;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ struct installed_part data;
+ bool writable;
+#endif
 };
 static bool s34_deny(struct s34_guard *g){g->denied=true;return false;}
 static bool s34_live(struct s34_guard *g){
@@ -59,8 +69,22 @@ static void s34_add(struct s34_guard *g,unsigned r,uint8_t v){
 static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
  if(g->denied||g->pos!=g->len||(g->issued&&g->words!=(g->action==S34_FLUSH?0u:256u)))return s34_deny(g);
  if((a==S34_WRITE||a==S34_FLUSH)&&!g->tagged)return s34_deny(g);
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ if(a==S34_WRITE||a==S34_FLUSH){
+  if(!g->writable)return s34_deny(g);
+ }
+ if(a==S34_READ||a==S34_WRITE){
+  if(!g->ata.bound||lba>=g->ata.sectors)return s34_deny(g);
+  bool in_data=lba>=g->data.first&&lba-g->data.first<g->data.sectors;
+  if(!g->data.sectors){
+   if(a!=S34_READ||(lba>=34&&g->ata.sectors-lba>33))return s34_deny(g);
+  }else if(!in_data||(!g->tagged&&lba-g->data.first>=2)||
+           (a==S34_WRITE&&lba-g->data.first<2))return s34_deny(g);
+ }
+#else
  if(a==S34_WRITE&&!(lba>=S34_START&&lba<S34_N))return s34_deny(g);
  if(a==S34_READ&&lba!=0&&!(lba>=S34_START&&lba<S34_N))return s34_deny(g);
+#endif
  if((a==S34_READ||a==S34_WRITE)&&g->ata.bound&&!g->ata.busy&&!g->ata.pending_flush&&!g->ata.quarantined){
   g->live->ops=0;
   if(!same_cache(&shell_cache863)||!s34_live(g))return s34_deny(g);
@@ -106,13 +130,28 @@ static bool s34_pause(void *ctx){
  return true;
 }
 static const struct ata_runtime_ops_863 s34_ops={{s34_status,s34_reg,s34_rd},s34_wr,s34_pause};
+static bool s34_physical_read(void *ctx,uint64_t lba,uint8_t *p){
+ struct s34_guard *g=ctx;
+ return g&&s34_begin(g,S34_READ,lba)&&ata48_read(&g->ata,lba,p);
+}
 static bool s34_read(void *ctx,uint64_t lba,uint8_t *p){
  struct s34_guard *g=ctx;
- return g&&g->tagged&&lba<S34_CAP&&s34_begin(g,S34_READ,S34_START+lba)&&ata48_read(&g->ata,S34_START+lba,p);
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ return g&&g->tagged&&lba<g->data.sectors&&s34_physical_read(g,g->data.first+lba,p);
+#else
+ return g&&g->tagged&&lba<S34_CAP&&s34_physical_read(g,S34_START+lba,p);
+#endif
 }
 static bool s34_write(void *ctx,uint64_t lba,const uint8_t *p){
  struct s34_guard *g=ctx;
- return g&&lba<S34_CAP&&s34_begin(g,S34_WRITE,S34_START+lba)&&ata48_write(&g->ata,S34_START+lba,p);
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ if(!g||!g->tagged||!g->writable||lba<2||lba>=g->data.sectors)return false;
+ uint64_t physical=g->data.first+lba;
+#else
+ if(!g||lba>=S34_CAP)return false;
+ uint64_t physical=S34_START+lba;
+#endif
+ return s34_begin(g,S34_WRITE,physical)&&ata48_write(&g->ata,physical,p);
 }
 static bool s34_flush(void *ctx){
  struct s34_guard *g=ctx;
@@ -123,8 +162,8 @@ static bool s34_flush(void *ctx){
 #define S34_ROUND(n) (((n)+4095u)&~(size_t)4095u)
 struct s34_work {
  struct pp64_stream_workspace stream;
- struct dc64_node nodes[32];
- struct sfs64_run current[32],previous[32];
+ struct dc64_node nodes[S34_OBJECTS];
+ struct sfs64_run current[S34_OBJECTS],previous[S34_OBJECTS];
 #ifdef STYLEOS_LIVE_VOLUME_39
  struct pv64_volume volume;
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -251,6 +290,13 @@ void s88_native_file_reconcile(void){
 }
 #ifdef STYLEOS_LIVE_VOLUME_44
 static bool s42_load(uint64_t,uint64_t);
+#ifdef STYLEOS_INSTALLED_STYLEFS
+static void installed_refresh(uint64_t parent,uint64_t first){
+ if(s42_load(parent,first))return;
+ s34_work.depth=0;
+ if(!s42_load(1,0))arch_puts("STYLEFS DIRECTORY UNAVAILABLE\n");
+}
+#endif
 #endif
 /* Only the safe supervisor poll may run one bounded request. No user
  * callback or disk I/O in the trap continuation. A transaction can still
@@ -271,6 +317,9 @@ void s90_native_file_pump(void){
    * Rebuild the trusted shell view, without changing the app's durable
    * completion receipt if the independent refresh fails. */
   if(q->files->fs->active&&sequence!=q->files->fs->pair.sequence){
+#ifdef STYLEOS_INSTALLED_STYLEFS
+   installed_refresh(s34_work.root_view.parent,s34_work.root_view.first);
+#else
    struct sd64_key k=s34_key(1,'a');
    uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
    if(s34_work.explorer.op==5&&s34_work.explorer.state==2&&s34_work.explorer.result==PO64_OK){
@@ -286,6 +335,7 @@ void s90_native_file_pump(void){
     (void)pv64_close(&s34_work.volume);
     arch_puts("SFS99 POSTCOMMIT VIEW UNAVAILABLE\n");
    }
+#endif
   }
 #endif
 #if defined(STYLEOS_FILE_PROBE_94)
@@ -458,6 +508,7 @@ enum po64_status s103_file_probe_offer(uint32_t pid,uint64_t handle,uint64_t roo
  return s93_native_file_offer(pid,handle,root,&row,PO64_READ|PO64_WRITE);
 }
 #endif
+#ifndef STYLEOS_INSTALLED_STYLEFS
 static void s39_read(void){
  struct po64_service *s=&s34_work.volume.objects;
  if(!s->active||s->busy||(!s34_work.token&&s34_work.observations>=2))return;
@@ -472,6 +523,7 @@ static void s39_read(void){
   arch_puts(s34_work.observations==1?"SFS39 DESKTOP READ PASS\n":"SFS39 INPUT READ PASS\n");
  }
 }
+#endif
 const struct dp41_view *s41_root_view(void){
  return s34_work.volume.objects.active&&s34_work.root_view.valid?&s34_work.root_view:0;
 }
@@ -481,6 +533,21 @@ static bool s42_load(uint64_t parent,uint64_t first){
  struct po64_snapshot snap;
  v->valid=false;v->count=0;v->more=false;v->selected=0;v->parent=parent;v->first=first;
  if(po64_snapshot(s,&snap)!=PO64_OK)return false;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ while(v->count<DP41_ROWS){
+  size_t take=DP41_ROWS-v->count,n=0;
+  if(take>PO64_PAGE_MAX)take=PO64_PAGE_MAX;
+  if(first>UINT64_MAX-v->count||po64_children(s,snap,parent,first+v->count,
+     &v->rows[v->count],take,&n)!=PO64_OK)return false;
+  v->count+=(unsigned)n;
+  if(n<take){v->valid=true;return true;}
+ }
+ struct po64_row next;
+ if(first>UINT64_MAX-DP41_ROWS)return false;
+ enum po64_status rc=po64_child_at(s,snap,parent,first+DP41_ROWS,&next);
+ v->more=rc==PO64_OK;v->valid=v->more||rc==PO64_END;
+ return v->valid;
+#else
  for(unsigned i=0;i<=DP41_ROWS;i++){
   struct po64_row row;
   if(first>UINT64_MAX-i)return false;
@@ -491,6 +558,7 @@ static bool s42_load(uint64_t parent,uint64_t first){
   v->rows[v->count++]=row;
  }
  return false;
+#endif
 }
 static bool s42_page(uint64_t parent,uint64_t first){
  if(s42_load(parent,first))return true;
@@ -549,10 +617,14 @@ enum po64_status s106_install_tea_file(const struct po64_row *row,const struct n
  enum po64_status rc=nts106_install(s,registry,406,row,apps_parent,
     s69_package_scratch,sizeof s69_package_scratch,slot);
  if(rc==PO64_OK){
+#ifdef STYLEOS_INSTALLED_STYLEFS
+  installed_refresh(parent,first);
+#else
   struct sd64_key k=s34_key(1,'a');
   if(po64_grant(s,101,&k,2,1,&s34_work.token)!=PO64_OK||!s42_load(parent,first)){
    (void)pv64_close(&s34_work.volume);arch_puts("SFS106 POSTCOMMIT VIEW UNAVAILABLE\n");
   }
+#endif
  }else if(!s->active)(void)pv64_close(&s34_work.volume);
  return rc;
 }
@@ -608,6 +680,9 @@ bool s44_save_text(struct po64_row *row,const char *text,size_t bytes){
  /* A durable commit invalidates every old token. Reauthorize the independent
   * diagnostic object and rebuild the Explorer snapshot, never reuse a grant. */
  row->revision++;row->bytes=bytes;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ installed_refresh(s34_work.root_view.parent,s34_work.root_view.first);
+#else
  struct sd64_key k=s34_key(1,'a');
  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
  if(po64_grant(s,101,&k,2,1,&s34_work.token)!=PO64_OK||
@@ -615,6 +690,7 @@ bool s44_save_text(struct po64_row *row,const char *text,size_t bytes){
   (void)pv64_close(&s34_work.volume);
   arch_puts("SFS44 POSTCOMMIT VIEW UNAVAILABLE\n");
  }
+#endif
  return true;
 }
 #endif
@@ -647,7 +723,11 @@ static bool s46_begin(unsigned op){
  if(!v||!s44_writable())return false;
  s46_cancel();
  if(op!=1&&(!v->count||v->selected>=v->count||
-    v->rows[v->selected].entry.kind!=SD64_FILE||v->rows[v->selected].entry.target==2)){
+    v->rows[v->selected].entry.kind!=SD64_FILE
+#ifndef STYLEOS_INSTALLED_STYLEFS
+    ||v->rows[v->selected].entry.target==2
+#endif
+    )){
   s46.message="Выберите обычный файл";return true;
  }
  if(po64_snapshot(&s34_work.volume.objects,&s46.snap)!=PO64_OK)return false;
@@ -715,12 +795,16 @@ static bool s46_commit(uint64_t protected_id){
   if(!s->active)(void)pv64_close(&s34_work.volume);
   s46.message="Операция не выполнена";arch_puts("SFS46 REFUSED\n");return true;
  }
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ installed_refresh(parent,0);
+#else
  struct sd64_key diagnostic=s34_key(1,'a');
  if(po64_grant(s,101,&diagnostic,2,1,&s34_work.token)!=PO64_OK||
     !s42_load(parent,0)){
   (void)pv64_close(&s34_work.volume);
   arch_puts("SFS46 POSTCOMMIT VIEW UNAVAILABLE\n");
  }
+#endif
  s46.message=op==1?"Файл создан":op==2?"Имя изменено":"Файл удалён";
  arch_puts(op==1?"SFS46 CREATE PASS\n":op==2?"SFS46 RENAME PASS\n":"SFS46 DELETE PASS\n");
  return true;
@@ -787,6 +871,42 @@ bool s42_navigate(unsigned key){
  default:return false;
  }
 }
+#ifdef STYLEOS_INSTALLED_STYLEFS
+static void s39_admit(void){
+ struct s34_guard *g=&s34_work.guard;
+ struct bs_service *svc=&disk863.s.block;
+ struct installed_disk installed;
+ struct pv64_geometry geometry;
+ bool redundant=false;
+ g->live=&disk863.s.live;
+ if(!s34_begin(g,S34_IDENT,0)||!ata48_discover(&g->ata,&s34_ops,g)){
+  arch_puts("STYLEFS INSTALL REFUSE device\n");return;
+ }
+ if(!installed_disk_open(s34_physical_read,g,g->ata.sectors,&installed)){
+  arch_puts("STYLEFS INSTALL REFUSE partition table\n");return;
+ }
+ g->data=installed.part[INST_DATA];
+ if(!installed_volume_open(s34_physical_read,g,&g->data,&geometry,&redundant)){
+  arch_puts("STYLEFS INSTALL REFUSE geometry\n");return;
+ }
+ uint64_t identity=UINT64_C(14695981039346656037),gen=0;
+ for(unsigned i=0;i<16;++i){identity^=g->data.id[i];identity*=UINT64_C(1099511628211);}
+ /* The broker also issues a fresh, non-reusable attachment generation. */
+ g->writable=installed.redundant&&redundant;g->tagged=true;
+ const struct bs_backend backend={g,identity?identity:1,g->data.sectors,g->writable,false,
+                                  s34_read,g->writable?s34_write:0,g->writable?s34_flush:0};
+ if(bs_attach(svc,&backend,&gen)!=BS_OK){arch_puts("STYLEFS INSTALL REFUSE attach\n");return;}
+ if(pv64_mount(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,g->writable,&s34_work.stream,
+    s34_work.nodes,S34_OBJECTS,s34_work.current,g->writable?s34_work.previous:0,S34_OBJECTS)!=PO64_OK||
+    !s34_work.volume.objects.pair.id_floor||!s42_load(1,0)){
+  (void)pv64_close(&s34_work.volume);(void)bs_detach(svc,gen);
+  g->writable=false;g->tagged=false;arch_puts("STYLEFS INSTALL REFUSE metadata\n");return;
+ }
+ arch_puts("STYLEFS INSTALLED DATA");field("first",g->data.first);field("sectors",g->data.sectors);
+ field("disk-sectors",g->ata.sectors);field("writable",g->writable);
+ field("id-floor",s34_work.volume.objects.pair.id_floor);field("sequence",s34_work.volume.objects.pair.sequence);arch_putc('\n');
+}
+#else
 static void s39_admit(void){
  struct s34_guard *g=&s34_work.guard;
  g->live=&disk863.s.live;uint8_t buf[512];uint64_t gen=0;
@@ -828,6 +948,7 @@ static void s39_admit(void){
  }
  arch_puts("SFS39 MOUNT PASS\n");
 }
+#endif
 #endif
 static _Noreturn void s34_run(void){
  s863_shell_guard();

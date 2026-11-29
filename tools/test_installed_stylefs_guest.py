@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Boot an installed GPT disk directly, edit a real file, then check a cold boot."""
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from install_stylefs import helper, run_image, sizes
+from test import firmware_path
+from test_desktop_v0 import Desktop
+
+
+def require(value, message):
+    if not value:
+        raise RuntimeError(message)
+
+
+def wait(d, marker, seconds=50, occurrence=1):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and d.proc.poll() is None:
+        lines = d.uart.read_bytes().splitlines() if d.uart.exists() else []
+        for line in reversed(lines):
+            if b" FAIL " in line:
+                raise RuntimeError(line.decode(errors="replace"))
+        found = [line for line in lines if line.startswith(marker)]
+        if len(found) >= occurrence:
+            return found[occurrence-1]
+        time.sleep(.05)
+    raise RuntimeError(f"missing {marker!r} in {d.uart}")
+
+
+def stats(d):
+    matches = [b["stats"] for b in d.call("query-blockstats") if b.get("qdev") in
+               ("installed", "/machine/peripheral/installed")]
+    require(len(matches) == 1, "installed disk QMP accounting")
+    return matches[0]
+
+
+def fnv(data):
+    value = 14695981039346656037
+    for byte in data:
+        value = (value ^ byte) * 1099511628211 & ((1 << 64)-1)
+    return f"{value:016x}".encode()
+
+
+def keys(d, sequence):
+    for key in sequence:
+        d.key(key)
+
+
+def boot(out, disk, parts, mode):
+    out.mkdir()
+    code = firmware_path("OVMF_CODE", "OVMF_CODE")
+    var = firmware_path("OVMF_VARS", "OVMF_VARS")
+    require(code and var, "OVMF required")
+    nvram = out/"vars.fd"
+    shutil.copyfile(var, nvram)
+    uart = out/"serial.log"
+    command = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg,thread=single",
+               "-smp", "1", "-m", "128M", "-display", "none", "-vga", "std", "-net", "none",
+               "-serial", f"file:{uart}", "-monitor", "none", "-qmp", "stdio", "-no-reboot", "-S",
+               "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
+               "-drive", f"if=pflash,format=raw,file={nvram}",
+               "-device", "piix3-ide,id=styleos-ide,bus=pcie.0,addr=0x5",
+               "-blockdev", json.dumps({"driver":"file","filename":str(disk),"node-name":"install-file"}),
+               "-blockdev", json.dumps({"driver":"raw","file":"install-file","node-name":"install-raw"}),
+               "-device", "ide-hd,id=installed,bus=styleos-ide.1,unit=0,drive=install-raw,bootindex=1"]
+    (out/"command.json").write_text(json.dumps(command, indent=2))
+    with (out/"qemu.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=log) as proc:
+        d = Desktop(proc, uart, out)
+        try:
+            require("QMP" in d.receive(), "QMP handshake")
+            d.call("qmp_capabilities")
+            d.call("cont")
+            row = wait(d, b"STYLEFS INSTALLED DATA ", seconds=110)
+            fields = {k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)", row)}
+            first, count = parts[-1]
+            require(fields.get("first")==first and fields.get("sectors")==count and
+                    fields.get("disk-sectors")==disk.stat().st_size//512 and
+                    fields.get("writable")==int(mode!="degraded"), "wrong admitted data geometry: "+repr(row))
+            wait(d,b"STYLEOS FILE88 BOOT-STATE ready")
+            wait(d,b"STYLEOS S863 READY ")
+            baseline = stats(d)
+            d.key("f2")
+            d.key("ret")  # Apps is first in this freshly installed root.
+            wait(d,b"SFS42 ENTER DIRECTORY")
+            if mode == "edit":
+                keys(d,["ctrl-n","z","dot","t","x","t","ret"])
+                wait(d,b"SFS46 CREATE PASS")
+                keys(d,["ctrl-r","y","dot","t","x","t","ret"])
+                wait(d,b"SFS46 RENAME PASS")
+                d.key("ret")
+                wait(d,b"SFS43 TEXT OPEN "+fnv(b""))
+                keys(d,["a","b","c","ctrl-s"])
+                wait(d,b"SFS44 SAVE PASS")
+            else:
+                d.key("ret")
+                wait(d,b"SFS43 TEXT OPEN "+fnv(b"abc"))
+                if mode == "degraded":
+                    keys(d,["a","ctrl-s"])
+                    wait(d,b"SFS43 EDIT REFUSED")
+                elif mode == "delete":
+                    keys(d,["alt-f4","f2","delete","ret"])
+                    wait(d,b"SFS46 DELETE PASS")
+            d.screen(mode)
+            d.call("stop")
+            end = stats(d)
+            numbers = {k:end[k]-baseline[k] for k in ("rd_bytes","wr_bytes","rd_operations","wr_operations")}
+            require(numbers["wr_bytes"]>0 if mode in ("edit","delete") else numbers["wr_bytes"]==0,
+                    "unexpected guest write accounting")
+            return dict(mode=mode, receipt=fields, **numbers)
+        finally:
+            if proc.poll() is None:
+                try:
+                    d.call("quit")
+                except (BrokenPipeError,RuntimeError):
+                    pass
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            d.ready.close()
+
+
+def protected_digest(disk, parts):
+    # Every byte of the ESP, update reserve, both generation slots and GPT.
+    h = hashlib.sha256()
+    first = parts[-1][0]
+    with disk.open("rb") as src:
+        remaining = (first+2)*512
+        while remaining:
+            data = src.read(min(1<<20,remaining))
+            require(data, "truncated protected span")
+            remaining -= len(data)
+            h.update(data)
+        src.seek(-33*512,2)
+        h.update(src.read())
+    return h.hexdigest()
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--disk",type=Path,required=True)
+    p.add_argument("--efi",type=Path,required=True)
+    p.add_argument("--output",type=Path,required=True)
+    args=p.parse_args()
+    disk=args.disk.resolve()
+    out=args.output.resolve()
+    out.mkdir(parents=True,exist_ok=False)
+    require(subprocess.check_output(["qemu-system-x86_64","--version"],text=True).startswith(
+            "QEMU emulator version 8.2.2 "), "validated QEMU 8.2.2 required")
+    efi_bytes=args.efi.stat().st_size
+    parts=sizes(disk.stat().st_size,efi_bytes,efi_bytes)
+    program=helper(out)
+    initial=protected_digest(disk,parts)
+    expected=out/"expected.txt"
+    expected.write_bytes(b"abc")
+    results=[]
+    for mode in ("edit","cold","degraded","delete"):
+        # Damage one geometry copy, on this disposable disk only. The surviving
+        # copy allows reading but conveys no authority to change file data.
+        with disk.open("r+b") as f:
+            f.seek(parts[-1][0]*512)
+            if mode=="degraded":
+                header=f.read(512)
+                f.seek(-512,1)
+                f.write(bytes(512))
+            elif mode=="delete":
+                f.write(header)
+        results.append(boot(out/mode,disk,parts,mode))
+        if mode!="degraded":
+            require(protected_digest(disk,parts)==initial,"protected disk data changed")
+        with disk.open("rb") as f:
+            run_image(program,"verify",f,args.efi)
+            if mode=="delete":
+                run_image(program,"absent",f,"Apps","y.txt")
+            else:
+                run_image(program,"check",f,"Apps","y.txt",expected)
+            run_image(program,"absent",f,"Apps","z.txt")
+    (out/"results.json").write_text(json.dumps(results,indent=2)+"\n")
+    print("INSTALLED STYLEFS GUEST PASS",flush=True)
+
+
+if __name__=="__main__":
+    main()

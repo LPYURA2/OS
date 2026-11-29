@@ -54,24 +54,25 @@ def _partition_array() -> bytes:
 
 
 def _gpt_header(current_lba: int, backup_lba: int, array_lba: int,
-                array_crc: int) -> bytes:
+                array_crc: int, *, disk_sectors: int = DISK_SECTORS,
+                disk_guid: uuid.UUID = DISK_GUID) -> bytes:
     header = bytearray(SECTOR_SIZE)
     struct.pack_into(
         "<8sIIIIQQQQ16sQIII", header, 0,
         b"EFI PART", 0x00010000, 92, 0, 0,
         current_lba, backup_lba, 2 + GPT_ARRAY_SECTORS,
-        DISK_SECTORS - GPT_ARRAY_SECTORS - 2, DISK_GUID.bytes_le,
+        disk_sectors - GPT_ARRAY_SECTORS - 2, disk_guid.bytes_le,
         array_lba, GPT_ENTRY_COUNT, GPT_ENTRY_SIZE, array_crc,
     )
     struct.pack_into("<I", header, 16, zlib.crc32(header[:92]))
     return bytes(header)
 
 
-def _protective_mbr() -> bytes:
+def _protective_mbr(disk_sectors: int = DISK_SECTORS) -> bytes:
     mbr = bytearray(SECTOR_SIZE)
     struct.pack_into("<I", mbr, 440, VOLUME_ID)
     struct.pack_into("<B3sB3sII", mbr, 446, 0, b"\x00\x02\x00",
-                     0xEE, b"\xff\xff\xff", 1, DISK_SECTORS - 1)
+                     0xEE, b"\xff\xff\xff", 1, min(disk_sectors - 1, 0xffffffff))
     mbr[510:512] = b"\x55\xaa"
     return bytes(mbr)
 

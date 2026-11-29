@@ -1094,7 +1094,9 @@ void s863_shell_observe(const struct desk_event *ev,unsigned x,unsigned y,unsign
  shell_boundary863();
  if(inputs!=3||batch>32||(!ev)!=(!batch))fail("863-shell-input");
 #ifdef STYLEOS_LIVE_VOLUME_39
+#ifndef STYLEOS_INSTALLED_STYLEFS
  if(s34_work.observations<2)s39_read();
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
  if(!ev){
   /* Before the interactive desktop-ready receipt, independently of

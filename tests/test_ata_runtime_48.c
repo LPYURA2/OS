@@ -65,6 +65,13 @@ int main(void){
         assert(f.nregs==3&&f.regs[2]==7&&f.values[2]==0xea);
         f.nregs=0;assert(ata48_read(&a,lba,out)&&!memcmp(in,out,512));trace(&f,lba,0x24);
     }
+    a=(struct ata_runtime_48){0};f=model(&a,39062500);
+    assert(ata48_discover(&a,&ops,&f)&&a.sectors==39062500&&f.commands==1&&f.command==0xec);
+    for(unsigned j=0;j<3;++j){
+        a=(struct ata_runtime_48){0};f=model(&a,j==0?0:j==1?ATA48_SECTORS+1:39062500);
+        if(j==2)f.identify[83]&=(uint16_t)~0x2000u;
+        assert(!ata48_discover(&a,&ops,&f)&&a.quarantined&&!a.bound&&f.commands==1);
+    }
     const uint64_t cap=UINT64_C(1)<<33,lba=UINT64_C(0x123456789);
     a=(struct ata_runtime_48){0};f=model(&a,cap);
     assert(ata48_bind(&a,&ops,&f,serial,cap));f.nregs=0;

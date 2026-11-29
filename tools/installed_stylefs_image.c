@@ -1,0 +1,208 @@
+#define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
+#include <styleos/installed_disk.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+struct image { int fd; uint64_t first,sectors; };
+struct source { int fd; uint64_t size; };
+static struct pp64_stream_workspace work;
+static struct dc64_node nodes[256];
+static struct sfs64_run runs[256],previous[256];
+static struct bs_service block;
+
+static bool read_sector(void *opaque,uint64_t n,uint8_t *out){
+    const struct image *image=opaque;
+    return n<image->sectors&&pread(image->fd,out,512,(off_t)((image->first+n)*512))==512;
+}
+static bool write_sector(void *opaque,uint64_t n,const uint8_t *in){
+    const struct image *image=opaque;
+    return n<image->sectors&&pwrite(image->fd,in,512,(off_t)((image->first+n)*512))==512;
+}
+static bool flush(void *opaque){return fdatasync(((struct image *)opaque)->fd)==0;}
+static bool file_source(void *opaque,uint64_t at,uint8_t *out,size_t bytes){
+    const struct source *s=opaque;
+    return at<=s->size&&bytes<=s->size-at&&pread(s->fd,out,bytes,(off_t)at)==(ssize_t)bytes;
+}
+static bool file_equal(void *opaque,uint64_t at,const uint8_t *data,size_t bytes){
+    struct source *s=opaque;
+    uint8_t buffer[4096];
+    while(bytes){
+        size_t n=bytes<sizeof buffer?bytes:sizeof buffer;
+        if(!file_source(s,at,buffer,n)||memcmp(buffer,data,n))return false;
+        data+=n;at+=n;bytes-=n;
+    }
+    return true;
+}
+static struct sd64_key key(uint64_t parent,const char *name){
+    struct sd64_key k={.parent=parent};
+    size_t n=strlen(name);
+    if(!n||n>SD64_NAME)return k;
+    k.length=(uint16_t)n;memcpy(k.name,name,n);
+    return k;
+}
+static bool create_folder(struct po64_service *fs,uint64_t parent,const char *name,uint64_t *id){
+    struct sd64_key k=key(parent,name);
+    struct po64_snapshot snap;
+    if(po64_snapshot(fs,&snap)!=PO64_OK||po64_mkdir(fs,snap,&k,0)!=PO64_OK)return false;
+    *id=fs->pair.id_floor;
+    return true;
+}
+static bool import_file(struct po64_service *fs,uint64_t parent,const char *name,const char *path){
+    int fd=open(path,O_RDONLY|O_CLOEXEC);
+    if(fd<0)return false;
+    struct stat statbuf;
+    bool ok=fstat(fd,&statbuf)==0&&S_ISREG(statbuf.st_mode)&&statbuf.st_size>=0;
+    struct source source={fd,ok?(uint64_t)statbuf.st_size:0};
+    struct sd64_key k=key(parent,name);
+    struct po64_snapshot snap;
+    uint64_t token=0;
+    if(ok)ok=po64_snapshot(fs,&snap)==PO64_OK&&po64_create_empty(fs,snap,&k,0)==PO64_OK;
+    uint64_t id=fs->pair.id_floor;
+    if(ok)ok=po64_grant_access(fs,1,&k,id,1,PO64_WRITE,&token)==PO64_OK&&
+             po64_write(fs,1,token,source.size,file_source,&source)==PO64_OK;
+    if(ok)ok=po64_grant(fs,1,&k,id,2,&token)==PO64_OK&&po64_read(fs,1,token,file_equal,&source)==PO64_OK&&
+             po64_revoke(fs,1,token)==PO64_OK;
+    return close(fd)==0&&ok;
+}
+/* Resolve exact directory components against one verified snapshot. */
+static enum po64_status child(struct po64_service *fs,struct po64_snapshot snap,
+                              uint64_t parent,const char *name,struct po64_row *result){
+    struct sd64_key wanted=key(parent,name);
+    if(!wanted.length)return PO64_INVALID;
+    for(uint64_t first=0;;){
+        struct po64_row rows[PO64_PAGE_MAX];
+        size_t count=0;
+        enum po64_status rc=po64_children(fs,snap,parent,first,rows,PO64_PAGE_MAX,&count);
+        if(rc!=PO64_OK)return rc;
+        for(size_t i=0;i<count;++i){
+            const struct sd64_key *k=&rows[i].entry.key;
+            if(k->length==wanted.length&&!memcmp(k->name,name,k->length)){*result=rows[i];return PO64_OK;}
+        }
+        if(count<PO64_PAGE_MAX)return PO64_END;
+        first+=count;
+    }
+}
+static bool check_entry(struct po64_service *fs,uint64_t parent,const char *name,
+                        const char *expected,bool absent,uint64_t *id){
+    struct po64_snapshot snap;
+    struct po64_row row;
+    if(po64_snapshot(fs,&snap)!=PO64_OK)return false;
+    enum po64_status rc=child(fs,snap,parent,name,&row);
+    if(absent)return rc==PO64_END;
+    if(rc!=PO64_OK)return false;
+    if(id)*id=row.entry.target;
+    if(!expected)return row.entry.kind==SD64_DIRECTORY;
+    if(row.entry.kind!=SD64_FILE)return false;
+    int fd=open(expected,O_RDONLY|O_CLOEXEC);
+    if(fd<0)return false;
+    struct stat sb;
+    struct source source={fd,row.bytes};
+    uint64_t token=0;
+    bool ok=!fstat(fd,&sb)&&S_ISREG(sb.st_mode)&&sb.st_size>=0&&(uint64_t)sb.st_size==row.bytes&&
+        po64_grant(fs,1,&row.entry.key,row.entry.target,row.revision,&token)==PO64_OK&&
+        po64_read(fs,1,token,file_equal,&source)==PO64_OK&&po64_revoke(fs,1,token)==PO64_OK;
+    if(ok)printf("FILE object=%llu revision=%llu bytes=%llu\n",(unsigned long long)row.entry.target,
+                 (unsigned long long)row.revision,(unsigned long long)row.bytes);
+    return close(fd)==0&&ok;
+}
+static bool provision(struct image *image,const struct pv64_geometry *g){
+    const unsigned rw=BS_READ|BS_WRITE;
+    uint64_t generation;
+    uint64_t data=g->sectors-2-g->dir_sectors-g->inode_sectors;
+    const struct bs_backend backend={image,1,image->sectors,true,false,read_sector,write_sector,flush};
+    struct pp64_layout layout={.owner=1,.dir_sectors=g->dir_sectors,.inode_sectors=g->inode_sectors,
+                              .data_sectors=data,.data_start=g->data_start};
+    bool ok=bs_attach(&block,&backend,&generation)==BS_OK;
+    if(!ok)return false;
+    uint64_t start=g->start;
+    ok=bs_grant_range(&block,generation,1,start,2,rw,&layout.receipt)==BS_OK&&
+       bs_grant_range(&block,generation,1,start+2,g->dir_sectors,rw,&layout.dir)==BS_OK&&
+       bs_grant_range(&block,generation,1,start+2+g->dir_sectors,g->inode_sectors,rw,&layout.inode)==BS_OK&&
+       bs_grant_range(&block,generation,1,start+2+g->dir_sectors+g->inode_sectors,data,rw,&layout.data)==BS_OK;
+    struct pp64_pair pair;
+    if(ok)ok=dc64_provision(&block,1,layout.dir,g->dir_sectors)==DC64_OK&&
+             ir64_provision(&block,1,layout.inode,g->inode_sectors,data,g->data_start)==IP64_OK&&
+             pp64_provision_ids(&block,&layout,&work.pair,nodes,256,runs,256,&pair)==PP64_OK;
+    bool retired=bs_revoke_owner(&block,1)==BS_OK&&bs_detach(&block,generation)==BS_OK;
+    return ok&&retired;
+}
+static const char *const folders[]={"Загрузки","Документы","Проекты","Музыка","Изображения","Видео"};
+static bool populate(struct po64_service *fs,unsigned role,const char *efi,const char *tea){
+    uint64_t id=0,ignored=0;
+    if(role==INST_SYSTEM_B)return true;
+    if(role==INST_SYSTEM_A)return create_folder(fs,1,"System",&id)&&import_file(fs,id,"Kernel.efi",efi);
+    if(!create_folder(fs,1,"Apps",&id)||(tea&&!import_file(fs,id,"Explorer.tea",tea)))return false;
+    if(!create_folder(fs,1,"Users",&id)||!create_folder(fs,id,"1",&id))return false;
+    for(size_t i=0;i<sizeof folders/sizeof folders[0];++i)
+        if(!create_folder(fs,id,folders[i],&ignored))return false;
+    return create_folder(fs,1,"Обновления",&ignored);
+}
+static bool verify_install(struct po64_service *fs,unsigned role,const char *efi,const char *tea){
+    uint64_t parent=0;
+    if(role==INST_SYSTEM_B)return fs->work->pair.dir.count==0;
+    if(role==INST_SYSTEM_A)return check_entry(fs,1,"System",NULL,false,&parent)&&
+                                  check_entry(fs,parent,"Kernel.efi",efi,false,NULL);
+    if(!check_entry(fs,1,"Apps",NULL,false,&parent)||
+       (tea&&!check_entry(fs,parent,"Explorer.tea",tea,false,NULL))||
+       !check_entry(fs,1,"Users",NULL,false,&parent)||
+       !check_entry(fs,parent,"1",NULL,false,&parent))return false;
+    for(size_t i=0;i<sizeof folders/sizeof folders[0];++i)
+        if(!check_entry(fs,parent,folders[i],NULL,false,NULL))return false;
+    return check_entry(fs,1,"Обновления",NULL,false,NULL);
+}
+struct query { const char *folder,*name,*expected; bool absent; };
+static bool visit(struct image disk,const struct installed_part *part,unsigned role,bool format,
+                  const char *efi,const char *tea,const struct query *query){
+    struct pv64_geometry g;
+    bool redundant=false;
+    if(!installed_volume_open(read_sector,&disk,part,&g,&redundant)||(format&&!redundant))return false;
+    struct image image={disk.fd,part->first,part->sectors};
+    if(format&&!provision(&image,&g))return false;
+    const struct bs_backend be={&image,1,image.sectors,format,false,read_sector,
+                                format?write_sector:NULL,format?flush:NULL};
+    uint64_t generation=0;
+    if(bs_attach(&block,&be,&generation)!=BS_OK)return false;
+    struct pv64_volume v={0};
+    bool ok=pv64_mount(&v,&block,generation,1,&g,format,&work,nodes,256,runs,format?previous:NULL,256)==PO64_OK&&
+            v.objects.pair.id_floor;
+    if(ok&&format)ok=populate(&v.objects,role,efi,tea);
+    else if(ok&&efi)ok=verify_install(&v.objects,role,efi,tea);
+    if(ok&&query&&role==INST_DATA){
+        uint64_t parent=0;
+        ok=check_entry(&v.objects,1,query->folder,NULL,false,&parent)&&
+           check_entry(&v.objects,parent,query->name,query->expected,query->absent,NULL);
+    }
+    if(ok)printf("VOLUME role=%u first=%llu sectors=%llu sequence=%llu id_floor=%llu\n",role,
+                 (unsigned long long)part->first,(unsigned long long)part->sectors,
+                 (unsigned long long)v.objects.pair.sequence,(unsigned long long)v.objects.pair.id_floor);
+    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,generation)==BS_OK;
+    return ok&&retired;
+}
+int main(int argc,char **argv){
+    bool format=argc>=4&&argc<=5&&!strcmp(argv[1],"provision");
+    bool verify=argc>=3&&argc<=5&&!strcmp(argv[1],"verify");
+    bool check=argc==6&&!strcmp(argv[1],"check"),absent=argc==5&&!strcmp(argv[1],"absent");
+    if(!format&&!verify&&!check&&!absent)return 2;
+    /* Installer passes an inherited fd for its private unpublished regular file. */
+    char *end=NULL;errno=0;
+    long fd=strtol(argv[2],&end,10);
+    struct stat st;
+    if(errno||*end||fd<0||fd>INT32_MAX||fstat((int)fd,&st)||!S_ISREG(st.st_mode)||
+       st.st_size<=0||st.st_size%512)return 2;
+    struct image disk={(int)fd,0,(uint64_t)st.st_size/512};
+    struct installed_disk layout;
+    if(!installed_disk_open(read_sector,&disk,disk.sectors,&layout)||(format&&!layout.redundant))return 1;
+    struct query lookup={0};
+    if(check||absent)lookup=(struct query){argv[3],argv[4],check?argv[5]:NULL,absent};
+    const char *efi=(format||verify)&&argc>=4?argv[3]:NULL;
+    const char *tea=(format||verify)&&argc==5?argv[4]:NULL;
+    for(unsigned role=INST_SYSTEM_A;role<=INST_DATA;++role)
+        if(!visit(disk,&layout.part[role],role,format,efi,tea,(check||absent)?&lookup:NULL))return 1;
+    return 0;
+}

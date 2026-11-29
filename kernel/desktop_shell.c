@@ -55,7 +55,9 @@ static struct file_click {
 } last_file_click, current_file_click = {.id = -1};
 static bool second_file_click;
 static unsigned current_folder, input_flags;
+#ifndef STYLEOS_INSTALLED_STYLEFS
 static uint32_t data_sectors;
+#endif
 static char incoming[DESK_STYLEFS_TEXT_LIMIT];
 #ifdef STYLEOS_LIVE_VOLUME_39
 static bool paged_editor_open;
@@ -1925,9 +1927,11 @@ _Noreturn void desktop_v0_run(const struct desktop_surface *surface)
 #endif
     desk_sessions_init(desk_sessions_global());
     desk_draw_init(surface);
+#ifndef STYLEOS_INSTALLED_STYLEFS
     data_sectors = desk_ata_probe();
     desk_fs_mount(&filesystem, data_sectors);
     if (data_sectors == 4096) desk_store_mount(&store);
+#endif
 #ifdef STYLEOS_DESKTOP_UPDATE
     arch_puts(!data_sectors ? "STYLEOS DESKTOP DATA ABSENT\n" :
               filesystem.disk.mounted ? "STYLEOS DESKTOP DATA STYLEFS\n" :

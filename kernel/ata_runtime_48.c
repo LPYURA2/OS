@@ -1,15 +1,19 @@
 #include <styleos/ata_runtime_48.h>
 enum { BSY=128, DRDY=64, DF=32, DRQ=8, ERR=1 };
 
+static uint64_t sector_count(const uint16_t w[256])
+{
+    uint64_t count=0;
+    for(unsigned i=0;i<4;++i)count|=(uint64_t)w[100+i]<<(16*i);
+    return count;
+}
 bool ata48_geometry(const uint16_t w[256],uint64_t expected)
 {
     if(!w||!expected||expected>ATA48_SECTORS||!w[0]||w[0]==UINT16_MAX||
        (w[0]&0x8000u)||!(w[49]&0x200u)||
        (w[83]&0xc000u)!=0x4000u||!(w[83]&0x0400u)||!(w[83]&0x2000u)||
        (w[106]&0xd000u)==0x5000u)return false;
-    uint64_t sectors=0;
-    for(unsigned i=0;i<4;++i)sectors|=(uint64_t)w[100+i]<<(16*i);
-    return sectors==expected;
+    return sector_count(w)==expected;
 }
 static bool sample(struct ata_runtime_48 *a,uint8_t *s)
 {return a->ops->read_ops.status(a->context,s)&&*s&&*s!=255;}
@@ -42,10 +46,10 @@ static bool select(struct ata_runtime_48 *a,uint8_t drive)
     return wait_status(a,false,ATA857_POLLS)&&reg(a,8,2)&&reg(a,6,drive)&&
         delay(a)&&wait_status(a,false,ATA857_POLLS);
 }
-bool ata48_bind(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *ops,
+static bool identify(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *ops,
                 void *ctx,const char serial[20],uint64_t expected)
 {
-    if(!a||!ops||!serial||!expected||expected>ATA48_SECTORS||
+    if(!a||!ops||expected>ATA48_SECTORS||
        !ops->read_ops.status||!ops->read_ops.write_reg||!ops->read_ops.read_data||
        !ops->write_data||a->ops||a->context||a->sectors||a->busy||a->bound||
        a->quarantined||a->pending_flush)return false;
@@ -56,9 +60,19 @@ bool ata48_bind(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *ops,
         return finish(a,false);
     for(unsigned i=0;i<256;++i)
         if(!ops->read_ops.read_data(ctx,&w[i]))return finish(a,false);
-    if(!delay(a)||!wait_status(a,false,ATA857_POLLS)||
-       !ata48_geometry(w,expected)||!ata864_serial_match(w,serial))return finish(a,false);
-    a->sectors=expected;a->bound=true;return finish(a,true);
+    uint64_t count=sector_count(w);
+    if(!delay(a)||!wait_status(a,false,ATA857_POLLS)||!ata48_geometry(w,count)||
+       (expected&&count!=expected)||(serial&&!ata864_serial_match(w,serial)))return finish(a,false);
+    a->sectors=count;a->bound=true;return finish(a,true);
+}
+bool ata48_bind(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *ops,
+                void *ctx,const char serial[20],uint64_t expected)
+{
+    return serial&&expected&&identify(a,ops,ctx,serial,expected);
+}
+bool ata48_discover(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *ops,void *ctx)
+{
+    return identify(a,ops,ctx,0,0);
 }
 static bool ready(const struct ata_runtime_48 *a)
 {return a&&a->bound&&!a->busy&&!a->quarantined&&a->sectors&&a->sectors<=ATA48_SECTORS;}
