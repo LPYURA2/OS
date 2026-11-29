@@ -1,7 +1,7 @@
 name: Installed paged StyleFS
 on:
   push:
-    branches: [feature/styleos-unified-stylefs-128, feature/styleos-unified-stylefs-129]
+    branches: [feature/styleos-unified-stylefs-128, feature/styleos-unified-stylefs-129, feature/styleos-unified-stylefs-130]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +23,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/test_installed_disk.py -v
+          mkdir -p build/installed
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_installed_update.c kernel/installed_update.c -o "build/installed/journal-$cc"
+            "build/installed/journal-$cc"
+          done
           mkdir -p build/installed
           for cc in gcc clang; do
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_ata_runtime_48.c kernel/{ata_runtime_48,ata_diag_857}.c -o "build/installed/ata-$cc"

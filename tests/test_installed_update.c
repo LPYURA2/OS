@@ -1,0 +1,89 @@
+#include <styleos/installed_update.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+struct fixture {
+    struct installed_disk layout;
+    uint8_t bytes[2][512];
+    unsigned reads,writes,flushes,fail;
+};
+static bool read_sector(void *ctx,uint64_t lba,uint8_t out[512]){
+    struct fixture *f=ctx;uint64_t first=f->layout.part[INST_CONTROL].first;
+    assert(lba>=first&&lba-first<2);
+    f->reads++;
+    if(f->fail==3)return false;
+    memcpy(out,f->bytes[lba-first],512);return true;
+}
+static bool write_sector(void *ctx,uint64_t lba,const uint8_t in[512]){
+    struct fixture *f=ctx;uint64_t first=f->layout.part[INST_CONTROL].first;
+    assert(lba>=first&&lba-first<2);
+    f->writes++;
+    if(f->fail==1){memcpy(f->bytes[lba-first],in,80);return false;}
+    memcpy(f->bytes[lba-first],in,512);return true;
+}
+static bool flush(void *ctx){struct fixture *f=ctx;f->flushes++;return f->fail!=2;}
+static struct iu_io io(struct fixture *f){return (struct iu_io){f,read_sector,write_sector,flush};}
+static void setup(struct fixture *f,struct iu_journal *j){
+    *f=(struct fixture){0};f->layout.id[0]=99;f->layout.redundant=true;
+    for(unsigned i=0;i<INST_ROLES;i++){
+        f->layout.part[i].first=UINT64_C(0x100000000)+2048*i;
+        f->layout.part[i].sectors=2048;f->layout.part[i].id[0]=(uint8_t)(i+1);
+    }
+    struct iu_io disk=io(f);
+    assert(!iu_open(j,&f->layout,&disk));
+    assert(iu_initialize(j,&f->layout,&disk,10));
+    assert(j->state.active==0&&j->state.active_build==10&&j->state.sequence==1);
+    assert(!iu_initialize(j,&f->layout,&disk,11));
+    assert(iu_open(j,&f->layout,&disk)&&j->writable);
+}
+static void cold(struct fixture *f,struct iu_journal *j){
+    struct iu_io disk=io(f);assert(iu_open(j,&f->layout,&disk));
+}
+static void step(struct fixture *f,struct iu_journal *j,enum iu_action a,uint64_t b){
+    unsigned w=f->writes;uint64_t seq=j->state.sequence;
+    assert(iu_change(j,a,b));assert(f->writes==w+1);
+    cold(f,j);assert(j->state.sequence==seq+1&&j->writable);
+}
+int main(void){
+    struct fixture f;struct iu_journal j;
+    setup(&f,&j);
+    unsigned w=f.writes;
+    assert(!iu_change(&j,IU_PREPARE,10)&&!iu_change(&j,IU_ACCEPT,0)&&
+           !iu_change(&j,IU_REVERT,0)&&!iu_change(&j,IU_PUBLISH,1)&&f.writes==w);
+    step(&f,&j,IU_PREPARE,11);
+    assert(j.state.active==0&&j.state.previous_build==0&&j.state.phase==IU_PREPARING);
+    step(&f,&j,IU_PUBLISH,0);step(&f,&j,IU_BEGIN_TRIAL,0);
+    assert(!iu_change(&j,IU_BEGIN_TRIAL,0));
+    step(&f,&j,IU_ACCEPT,0);
+    assert(j.state.active==1&&j.state.active_build==11&&j.state.previous_build==10);
+    step(&f,&j,IU_REVERT,0);
+    assert(j.state.active==0&&j.state.active_build==10&&j.state.high_build==11);
+    assert(!iu_change(&j,IU_PREPARE,11));
+    step(&f,&j,IU_PREPARE,12);assert(!j.state.previous_build);
+    step(&f,&j,IU_ABORT,0);assert(j.state.active_build==10&&!j.state.previous_build);
+    step(&f,&j,IU_PREPARE,13);step(&f,&j,IU_PUBLISH,0);step(&f,&j,IU_BEGIN_TRIAL,0);
+    step(&f,&j,IU_ABORT,0);assert(j.state.active_build==10&&j.state.high_build==13);
+    for(unsigned fail=1;fail<=3;fail++){
+        setup(&f,&j);f.fail=fail;
+        assert(!iu_change(&j,IU_PREPARE,11)&&!j.valid&&!j.writable);
+        f.fail=0;cold(&f,&j);assert(j.state.active==0&&j.state.active_build==10);
+        if(fail==1)assert(!j.writable);
+    }
+    setup(&f,&j);step(&f,&j,IU_PREPARE,11);step(&f,&j,IU_PUBLISH,0);
+    step(&f,&j,IU_BEGIN_TRIAL,0);
+    f.bytes[j.copy][0]^=1;cold(&f,&j);
+    assert(j.valid&&!j.writable&&j.state.active_build==10&&!iu_change(&j,IU_BEGIN_TRIAL,0));
+    f.bytes[j.copy][0]^=1;struct iu_io disk=io(&f);assert(!iu_open(&j,&f.layout,&disk));
+    setup(&f,&j);f.layout.redundant=false;cold(&f,&j);assert(!j.writable);
+    f.layout.id[0]^=1;disk=io(&f);assert(!iu_open(&j,&f.layout,&disk));
+    setup(&f,&j);f.layout.part[INST_DATA].first=f.layout.part[INST_SYSTEM_B].first;
+    disk=io(&f);assert(!iu_open(&j,&f.layout,&disk));
+    setup(&f,&j);step(&f,&j,IU_PREPARE,11);
+    uint8_t stale[512];memcpy(stale,f.bytes[j.copy],512);
+    step(&f,&j,IU_PUBLISH,0);step(&f,&j,IU_BEGIN_TRIAL,0);
+    step(&f,&j,IU_ACCEPT,0);memcpy(f.bytes[j.copy^1],stale,512);
+    disk=io(&f);assert(!iu_open(&j,&f.layout,&disk));
+    puts("INSTALLED UPDATE JOURNAL PASS: transitions, recovery, foreign disk, torn/flush/readback failures, stale records, protected control bounds");
+    return 0;
+}

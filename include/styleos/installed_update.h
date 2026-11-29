@@ -1,0 +1,38 @@
+#ifndef STYLEOS_INSTALLED_UPDATE_H
+#define STYLEOS_INSTALLED_UPDATE_H
+#include <styleos/installed_disk.h>
+
+/* Trusted boot/update control only. The layout must come from installed_disk_open.
+ * This interface does not authenticate a payload: the supervisor must verify it
+ * before calling iu_publish or iu_accept. Never expose these calls through SDK. */
+enum iu_phase { IU_IDLE, IU_PREPARING, IU_STAGED, IU_TRIAL };
+enum iu_action { IU_PREPARE, IU_PUBLISH, IU_BEGIN_TRIAL, IU_ACCEPT, IU_ABORT, IU_REVERT };
+struct iu_state {
+    uint64_t sequence, active_build, candidate_build, previous_build, high_build;
+    unsigned active, phase; /* active 0=A, 1=B; candidate/previous use other slot */
+};
+struct iu_io {
+    void *context;
+    installed_read read;
+    bool (*write)(void *,uint64_t,const uint8_t [512]);
+    bool (*flush)(void *);
+};
+struct iu_journal {
+    struct iu_io io;
+    struct installed_disk layout;
+    struct iu_state state;
+    unsigned copy;
+    bool valid, writable;
+};
+/* Initial provisioning is only for an authenticated fresh installation.
+ * Both control sectors must be entirely blank. */
+bool iu_initialize(struct iu_journal *,const struct installed_disk *,const struct iu_io *,uint64_t build);
+/* A single intact copy exposes only the recorded active slot, read-only.
+ * No candidate or explicit rollback may be launched from degraded state. */
+bool iu_open(struct iu_journal *,const struct installed_disk *,const struct iu_io *);
+/* PREPARE must be durable before writing the inactive generation.
+ * PUBLISH after authenticated durable readback; BEGIN_TRIAL before launch;
+ * ACCEPT only after actual healthy trial; REVERT after validating previous.
+ * build is used only by PREPARE; all other actions require zero. */
+bool iu_change(struct iu_journal *,enum iu_action,uint64_t build);
+#endif
