@@ -5,9 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from build_installed_boot import build
-from install_stylefs import ROOT
-from install_stylefs import install
+from install_stylefs import ROOT, install_signed
 from sign_installed_generation import sign
 from system_update import raw_public
 from test_installed_stylefs_guest import boot, fnv, protected_digest, require
@@ -21,7 +19,6 @@ def run(efi, fixture, out):
         subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", private], check=True)
         public = out / "test-public.bin"
         public.write_bytes(raw_public(private))
-        loader = build(public, out / "loader")
         a, b, c = out / "a.supdate", out / "b.supdate", out / "c.supdate"
         sign(efi, a, 200, private)
         sign(efi, b, 201, private)
@@ -43,7 +40,25 @@ def run(efi, fixture, out):
                         "/nodefaultlib","/out:"+str(stuck),*objects],check=True)
         sign(stuck,c,202,private)
         disk = out / "boot.raw"
-        parts = install(loader, disk, 20_000_000_000, 2 * efi.stat().st_size)
+        parts = install_signed(a, public, disk, 20_000_000_000, 2 * efi.stat().st_size)
+        # Rejected signature must not publish even a partial bootable image.
+        broken = out / "bad-initial.supdate"
+        damaged = bytearray(a.read_bytes())
+        damaged[104] ^= 1
+        broken.write_bytes(damaged)
+        rejected = out / "rejected.raw"
+        try:
+            install_signed(broken, public, rejected, 20_000_000_000, efi.stat().st_size)
+        except subprocess.CalledProcessError:
+            require(not rejected.exists(), "failed installation published an image")
+        else:
+            raise RuntimeError("tampered initial generation installed")
+        try:
+            install_signed(a, public, disk, 20_000_000_000, efi.stat().st_size)
+        except FileExistsError:
+            pass
+        else:
+            raise RuntimeError("existing disk was replaced")
 
         def call(action, pkg):
             with disk.open("r+b") as f:
@@ -57,7 +72,7 @@ def run(efi, fixture, out):
             require(b"STYLEOS x86_64 ExitBootServices OK" in log, "no actual kernel handoff")
             return result
 
-        call("seed", a)
+        call("active", a)
         evidence("draft", "active", b"STYLEOS AB ACTIVE 200")
         data = span_digest(disk, *parts[4])
         esp = span_digest(disk, *parts[0])

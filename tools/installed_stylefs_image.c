@@ -136,7 +136,7 @@ static const char *const folders[]={"Загрузки","Документы","П�
 static bool populate(struct po64_service *fs,unsigned role,const char *efi,const char *tea){
     uint64_t id=0,ignored=0;
     if(role==INST_SYSTEM_B)return true;
-    if(role==INST_SYSTEM_A)return create_folder(fs,1,"System",&id)&&import_file(fs,id,"Kernel.efi",efi);
+    if(role==INST_SYSTEM_A)return !efi||(create_folder(fs,1,"System",&id)&&import_file(fs,id,"Kernel.efi",efi));
     if(!create_folder(fs,1,"Apps",&id)||(tea&&!import_file(fs,id,"Explorer.tea",tea)))return false;
     if(!create_folder(fs,1,"Users",&id)||!create_folder(fs,id,"1",&id))return false;
     for(size_t i=0;i<sizeof folders/sizeof folders[0];++i)
@@ -146,8 +146,8 @@ static bool populate(struct po64_service *fs,unsigned role,const char *efi,const
 static bool verify_install(struct po64_service *fs,unsigned role,const char *efi,const char *tea){
     uint64_t parent=0;
     if(role==INST_SYSTEM_B)return fs->work->pair.dir.count==0;
-    if(role==INST_SYSTEM_A)return check_entry(fs,1,"System",NULL,false,&parent)&&
-                                  check_entry(fs,parent,"Kernel.efi",efi,false,NULL);
+    if(role==INST_SYSTEM_A)return efi?(check_entry(fs,1,"System",NULL,false,&parent)&&
+                                  check_entry(fs,parent,"Kernel.efi",efi,false,NULL)):fs->work->pair.dir.count==0;
     if(!check_entry(fs,1,"Apps",NULL,false,&parent)||
        (tea&&!check_entry(fs,parent,"Explorer.tea",tea,false,NULL))||
        !check_entry(fs,1,"Users",NULL,false,&parent)||
@@ -157,7 +157,7 @@ static bool verify_install(struct po64_service *fs,unsigned role,const char *efi
     return check_entry(fs,1,"Обновления",NULL,false,NULL);
 }
 struct query { const char *folder,*name,*expected; bool absent; };
-static bool visit(struct image disk,const struct installed_part *part,unsigned role,bool format,
+static bool visit(struct image disk,const struct installed_part *part,unsigned role,bool format,bool verify_layout,
                   const char *efi,const char *tea,const struct query *query){
     struct pv64_geometry g;
     bool redundant=false;
@@ -172,7 +172,7 @@ static bool visit(struct image disk,const struct installed_part *part,unsigned r
     bool ok=pv64_mount(&v,&block,generation,1,&g,format,&work,nodes,256,runs,format?previous:NULL,256)==PO64_OK&&
             v.objects.pair.id_floor;
     if(ok&&format)ok=populate(&v.objects,role,efi,tea);
-    else if(ok&&efi)ok=verify_install(&v.objects,role,efi,tea);
+    else if(ok&&verify_layout)ok=verify_install(&v.objects,role,efi,tea);
     if(ok&&query&&role==INST_DATA){
         uint64_t parent=0;
         parent=1;const char *at=query->folder;
@@ -193,8 +193,10 @@ static bool visit(struct image disk,const struct installed_part *part,unsigned r
     return ok&&retired;
 }
 int main(int argc,char **argv){
-    bool format=argc>=4&&argc<=5&&!strcmp(argv[1],"provision");
-    bool verify=argc>=3&&argc<=5&&!strcmp(argv[1],"verify");
+    bool empty_format=argc>=3&&argc<=4&&!strcmp(argv[1],"provision-empty");
+    bool empty_verify=argc>=3&&argc<=4&&!strcmp(argv[1],"verify-empty");
+    bool format=empty_format||(argc>=4&&argc<=5&&!strcmp(argv[1],"provision"));
+    bool verify=empty_verify||(argc>=3&&argc<=5&&!strcmp(argv[1],"verify"));
     bool check=argc==6&&!strcmp(argv[1],"check"),absent=argc==5&&!strcmp(argv[1],"absent");
     if(!format&&!verify&&!check&&!absent)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
@@ -208,9 +210,10 @@ int main(int argc,char **argv){
     if(!installed_disk_open(read_sector,&disk,disk.sectors,&layout)||(format&&!layout.redundant))return 1;
     struct query lookup={0};
     if(check||absent)lookup=(struct query){argv[3],argv[4],check?argv[5]:NULL,absent};
-    const char *efi=(format||verify)&&argc>=4?argv[3]:NULL;
-    const char *tea=(format||verify)&&argc==5?argv[4]:NULL;
+    bool empty=empty_format||empty_verify;
+    const char *efi=!empty&&(format||verify)&&argc>=4?argv[3]:NULL;
+    const char *tea=empty?(argc==4?argv[3]:NULL):((format||verify)&&argc==5?argv[4]:NULL);
     for(unsigned role=INST_SYSTEM_A;role<=INST_DATA;++role)
-        if(!visit(disk,&layout.part[role],role,format,efi,tea,(check||absent)?&lookup:NULL))return 1;
+        if(!visit(disk,&layout.part[role],role,format,empty_verify||(verify&&efi),efi,tea,(check||absent)?&lookup:NULL))return 1;
     return 0;
 }

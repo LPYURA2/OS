@@ -97,15 +97,53 @@ def run_image(program, command, f, *args):
 
 
 def install(efi, output, disk_bytes, growth_bytes, app=None):
-    output = Path(output)
-    efi = Path(efi)
+    """Historical direct EFI diagnostic profile; not a signed A/B release."""
+    return _install(Path(efi), Path(output), disk_bytes, growth_bytes, app)
+
+
+def generation_helper(directory):
+    program = directory / "install-generation"
+    vendor = ROOT / "third_party/monocypher"
+    subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                    "-I", ROOT / "include", "-I", vendor,
+                    ROOT / "tools/installed_generation_install.c",
+                    *(ROOT / "kernel" / f"{name}.c" for name in
+                      (*SOURCES, "installed_update", "installed_manifest", "installed_generation")),
+                    vendor / "monocypher.c", vendor / "monocypher-ed25519.c",
+                    "-o", program], check=True)
+    return program
+
+
+def install_signed(package, public, output, disk_bytes, growth_bytes, app=None):
+    """Build trusted ESP from supplied public key and publish only verified A."""
+    from build_installed_boot import build
+    import stat
+    output, package, public = map(Path, (output, package, public))
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
-    parts = sizes(disk_bytes, efi.stat().st_size, growth_bytes)
+    if not stat.S_ISREG(package.stat().st_mode) or package.stat().st_size < 640:
+        raise ValueError("expected a regular signed generation package")
+    with tempfile.TemporaryDirectory(prefix=".styleos-signed-", dir=output.parent) as d:
+        directory = Path(d)
+        # A single key snapshot binds the generated ESP and verification.
+        trusted = directory / "public.bin"
+        trusted.write_bytes(public.read_bytes())
+        loader = build(trusted, directory / "loader")
+        return _install(loader, output, disk_bytes, growth_bytes, app, package, trusted)
+
+
+def _install(efi, output, disk_bytes, growth_bytes, app=None, package=None, public=None):
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    signed = package is not None
+    if signed != (public is not None):
+        raise ValueError("package and public key must be paired")
+    parts = sizes(disk_bytes, (package if signed else efi).stat().st_size, growth_bytes)
     ids = [uuid.uuid4() for _ in parts]
     with tempfile.TemporaryDirectory(prefix=".styleos-install-", dir=output.parent) as d:
         directory = Path(d)
         program = helper(directory)
+        generation = generation_helper(directory) if signed else None
         boot = make_disk.create_disk(efi, directory/"firmware.img")
         image = directory/"installed.img"
         with image.open("x+b") as f, boot.open("rb") as source:
@@ -130,9 +168,17 @@ def install(efi, output, disk_bytes, growth_bytes, app=None):
                 f.write(geometry_sector(count, ids[i])*2)
             f.flush()
             os.fsync(f.fileno())
-            run_image(program, "provision", f, efi, *([app] if app else []))
+            if signed:
+                run_image(program, "provision-empty", f, *([app] if app else []))
+                run_image(program, "verify-empty", f, *([app] if app else []))
+                run_image(generation, "seed", f, public, package)
+            else:
+                run_image(program, "provision", f, efi, *([app] if app else []))
         with image.open("rb") as f:
-            run_image(program, "verify", f, efi, *([app] if app else []))
+            if signed:
+                run_image(generation, "verify", f, public, package)
+            else:
+                run_image(program, "verify", f, efi, *([app] if app else []))
         # No overwrite even if another installer published the pathname mid-run.
         os.link(image, output)
         parent_fd = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -145,13 +191,22 @@ def install(efi, output, disk_bytes, growth_bytes, app=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--efi", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--efi", type=Path, help="direct EFI diagnostic only")
+    mode.add_argument("--generation", type=Path, help="signed STYUPD02 generation")
+    parser.add_argument("--public", type=Path, help="trusted raw Ed25519 public key for signed install")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--disk-bytes", type=int, default=20_000_000_000)
     parser.add_argument("--growth-bytes", type=int,
                         help="per-generation growth budget, by default one additional current kernel")
     parser.add_argument("--explorer", type=Path, help="stage this application on the data volume")
     args = parser.parse_args()
-    budget = args.growth_bytes if args.growth_bytes is not None else args.efi.stat().st_size
-    for label, (first, sectors) in zip(LABELS, install(args.efi, args.output, args.disk_bytes, budget, args.explorer)):
+    if (args.generation is None) != (args.public is None):
+        parser.error("--generation and --public must be supplied together")
+    budget = args.growth_bytes if args.growth_bytes is not None else (args.generation or args.efi).stat().st_size
+    if args.generation:
+        parts = install_signed(args.generation, args.public, args.output, args.disk_bytes, budget, args.explorer)
+    else:
+        parts = install(args.efi, args.output, args.disk_bytes, budget, args.explorer)
+    for label, (first, sectors) in zip(LABELS, parts):
         print(f"{label}: first={first}, sectors={sectors}")
