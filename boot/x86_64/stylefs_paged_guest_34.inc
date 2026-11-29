@@ -207,11 +207,10 @@ _Static_assert(sizeof s34_storage%4096==0,"whole pages");
 /* Separate image-owned pages, never borrow the process arena. The mapping
  * is attested with the existing inherited and owned-root proof before use. */
 static _Alignas(4096) union {
- struct {struct ig_workspace work;struct uw_scratch lease;} value;
- uint8_t pages[S34_ROUND(sizeof(struct ig_workspace)+sizeof(struct uw_scratch)+4096)];
+ struct {struct ig_workspace work;struct ig_transfer transfer;} value;
+ uint8_t pages[S34_ROUND(sizeof(struct ig_workspace)+sizeof(struct ig_transfer)+4096)];
 } s130_private;
-static _Alignas(4096) uint8_t s130_scratch[UW_SCRATCH_LIMIT];
-_Static_assert(sizeof s130_private%4096==0&&sizeof s130_scratch%4096==0,"update pages");
+_Static_assert(sizeof s130_private%4096==0,"update pages");
 static bool s130_private_admitted;
 #endif
 static _Noreturn void s34_end(const char *s){
@@ -1193,34 +1192,31 @@ bool s130_wizard_prepare(struct uw_state *state,struct ig_workspace *work,
  g->update_scope=0;
  return ok;
 }
-/* Startup checks only the private lease, not a selected package or disk.
- * No automatic verification, preparation or change of the journal. */
+/* Startup checks the admitted private workspaces and transfer window only.
+ * No source or disk I/O. Static zero initialization occurs once at boot. */
 static bool s130_private_start(void){
  s863_shell_guard();
  if(!s130_private_admitted)return false;
- struct uw_scratch *s=&s130_private.value.lease;
- if(!uw_scratch_init(s,s130_scratch,sizeof s130_scratch))return false;
- uint64_t serial=0,other=0;
- if(!uw_scratch_take(s,4096,&serial))return false;
- for(size_t i=0;i<4096;i++)if(s130_scratch[i])return false;
- s130_scratch[0]=0xa5;s130_scratch[4095]=0x5a;
- if(uw_scratch_take(s,1,&other)||uw_scratch_drop(s,serial+1)||
-    !uw_scratch_drop(s,serial)||s->used)return false;
- for(size_t i=0;i<4096;i++)if(s130_scratch[i])return false;
+ struct ig_workspace *w=&s130_private.value.work;
+ struct ig_transfer *t=&s130_private.value.transfer;
+ if(w->poisoned||w->volume.attached||t->input.poisoned||t->input.volume.attached||
+    t->reader.active||t->reader.busy||t->used||t->taken||t->received||t->consumed||t->done)return false;
+ for(size_t i=0;i<sizeof t->window;i++)if(t->window[i])return false;
  return true;
 }
 static bool s130_private_available;
 bool s130_private_verify(struct uw_state *state,const struct sd64_key *name){
  s863_shell_guard();
  struct ig_workspace *work=&s130_private.value.work;
- struct uw_scratch *s=&s130_private.value.lease;
- if(!s130_private_available||!state||state->screen!=UW_SOURCE||s->used||work->poisoned)return false;
+ struct ig_transfer *t=&s130_private.value.transfer;
+ if(!s130_private_available||!state||state->screen!=UW_SOURCE||work->poisoned||t->input.poisoned)return false;
  struct s34_guard *g=&s34_work.guard;struct iu_scope scope;
  if(!s130_scope_begin(g,&scope,false))return false;
  const struct iu_io io={g,s130_runtime_read,s130_runtime_write,s130_runtime_flush};
- /* Keep the preparation budget for now, but preview needs no lease. */
+ /* Actual inactive slot capacity is still checked by import_row.
+  * No RAM-sized artificial source limit. */
  bool ok=uw_verify_stream(state,work,&io,g->ata.sectors,name,
-                          installed_boot_context()->public_key,s->capacity);
+                          installed_boot_context()->public_key,SIZE_MAX);
  g->update_scope=0;
  if(!ok&&state->screen==UW_SOURCE){state->failure=UW_VERIFY_FAILED;state->screen=UW_FAILED;}
  return ok;
@@ -1228,16 +1224,20 @@ bool s130_private_verify(struct uw_state *state,const struct sd64_key *name){
 bool s130_private_prepare(struct uw_state *state,ig_observe observer,void *context){
  s863_shell_guard();
  struct ig_workspace *work=&s130_private.value.work;
- struct uw_scratch *s=&s130_private.value.lease;
- if(!s130_private_available||!state||state->screen!=UW_CHANGES||s->used||work->poisoned)return false;
- uint64_t serial=0;
- if(!state->selected.bytes||state->selected.bytes>s->capacity||
-    !uw_scratch_take(s,(size_t)state->selected.bytes,&serial)){
-  state->failure=UW_PREPARE_FAILED;state->screen=UW_FAILED;return false;
- }
- bool ok=s130_wizard_prepare(state,work,s->base,s->used,observer,context);
- if(!uw_scratch_drop(s,serial))fail("130-scratch-release");
+ struct ig_transfer *t=&s130_private.value.transfer;
+ if(!s130_private_available||!state||state->screen!=UW_CHANGES||
+    work->poisoned||t->input.poisoned)return false;
+ struct s34_guard *g=&s34_work.guard;struct iu_scope scope;
+ if(!s130_scope_begin(g,&scope,true))return false;
+ const struct iu_io io={g,s130_runtime_read,s130_runtime_write,s130_runtime_flush};
+ bool ok=uw_prepare_stream(state,work,t,&io,g->ata.sectors,
+                           installed_boot_context()->public_key,observer,context);
+ g->update_scope=0;
+ if(work->volume.attached||t->input.volume.attached||t->reader.active)
+  fail("130-stream-retire");
+ for(size_t i=0;i<sizeof t->window;i++)if(t->window[i])fail("130-stream-wipe");
  if(!ok&&state->screen==UW_CHANGES){state->failure=UW_PREPARE_FAILED;state->screen=UW_FAILED;}
+ if(ok)arch_puts("STYLEOS AB STREAM STAGED\n");
  return ok;
 }
 static bool s130_confirm(void){

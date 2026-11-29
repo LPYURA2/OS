@@ -92,6 +92,25 @@ bool uw_prepare(struct uw_state *s,struct ig_workspace *w,const struct iu_io *io
     s->screen=UW_READY;return true;
 }
 
+bool uw_prepare_stream(struct uw_state *s,struct ig_workspace *w,struct ig_transfer *t,
+                       const struct iu_io *io,uint64_t sectors,const uint8_t key[32],
+                       ig_observe observe,void *context){
+    if(!s||s->screen!=UW_CHANGES)return false;
+    struct installed_disk d;struct iu_journal j;struct iu_import_request pending;
+    if(!io||!io->read||!installed_disk_open(io->read,io->context,sectors,&d)||
+       !iu_open(&j,&d,io)||!j.writable||j.state.phase!=IU_IDLE||
+       j.state.active_build!=s->active_build||
+       iu_request_peek(&j,&pending)!=IU_REQ_NONE)return failed(s,UW_PREPARE_FAILED);
+    s->screen=UW_PROGRESS;
+    struct progress p={s,observe,context};
+    if(!ig_stage_stream(w,t,io,sectors,&s->selected,key,completed,&p)||
+       s->completed!=IG_PUBLISHED||!iu_open(&j,&d,io)||!j.writable||
+       j.state.phase!=IU_STAGED||j.state.active_build!=s->active_build||
+       j.state.candidate_build!=s->selected.build)
+        return failed(s,UW_PREPARE_FAILED);
+    s->screen=UW_READY;return true;
+}
+
 /* Geometry sampled from the six owner PNGs; all coordinates are relative
  * to the window at (64,57) in the 1000x630 reference. */
 enum { UW_BG=0x292828, UW_PANEL=0x222121, UW_FOOT=0x242323,

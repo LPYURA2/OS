@@ -122,7 +122,7 @@ def run(efi, fixture, out):
             require(marker in log, f"missing signed loader marker: {marker!r}")
             require(b"STYLEOS x86_64 ExitBootServices OK" in log, "no actual kernel handoff")
             require(b"STYLEOS AB CONTEXT READY" in log,"no installed update trust context")
-            require(b"STYLEOS AB SCRATCH READY" in log,"no admitted and cleared private update scratch")
+            require(b"STYLEOS AB STREAM READY" in log,"no admitted private streaming workspaces")
             return result
 
         call("active", a)
@@ -185,7 +185,34 @@ def run(efi, fixture, out):
             subprocess.run([fixture,"previous",str(f.fileno()),public,a],pass_fds=(f.fileno(),),check=True)
         require(all(gui_before[i]==span_digest(gui_disk,*parts[i]) for i in (0,2,4)),
                 "GUI trial changed ESP, previous generation or user data")
+        require(b"STYLEOS AB STREAM STAGED" in (out/"gui-stage"/"serial.log").read_bytes(),
+                "GUI did not exercise the streaming backend")
         gui_disk.unlink()
+        # Separate spacious signed installation. Use the same genuine GUI
+        # consent path, with a signed diagnostic overlay beyond 2 MiB.
+        # Authenticate and inspect pending, never execute the overlay.
+        large_efi=out/"gui-large.efi"
+        large_efi.write_bytes(efi.read_bytes())
+        with large_efi.open("ab") as f:
+            f.truncate(max(large_efi.stat().st_size,2*1024*1024+4096))
+        large=out/"gui-large.supdate"
+        sign(large_efi,large,205,private)
+        large_disk=out/"gui-large.raw"
+        large_parts=install_signed(a,public,large_disk,20_000_000_000,2*large.stat().st_size)
+        with large_disk.open("r+b") as source_disk:
+            run_image(program,"put-update",source_disk,large)
+            run_image(program,"put-update-bad",source_disk,bad_preview)
+        large_before=tuple(span_digest(large_disk,*part) for part in large_parts)
+        boot(out/"gui-large",large_disk,large_parts,"update-prepare",
+             preview_build=205,preview_bytes=large.stat().st_size)
+        require(b"STYLEOS AB STREAM STAGED" in (out/"gui-large"/"serial.log").read_bytes(),
+                "large GUI stage did not exercise streaming backend")
+        require(all(large_before[i]==span_digest(large_disk,*large_parts[i]) for i in (0,2,4)),
+                "large GUI stage changed ESP, active or DATA")
+        with large_disk.open("rb") as f:
+            subprocess.run([fixture,"active",str(f.fileno()),public,a],pass_fds=(f.fileno(),),check=True)
+            subprocess.run([fixture,"pending",str(f.fileno()),public,large],pass_fds=(f.fileno(),),check=True)
+        large_disk.unlink()
         data = span_digest(disk, *parts[4])
         esp = span_digest(disk, *parts[0])
         active = span_digest(disk, *parts[2])
