@@ -168,20 +168,34 @@ bool ig_seed(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
     struct iu_journal j;
     return iu_initialize(&j,&d,io,m.build);
 }
-bool ig_stage(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
-              const uint8_t *package,size_t n,const uint8_t public_key[32]){
+static bool stage(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+              const uint8_t *package,size_t n,const uint8_t public_key[32],
+              ig_observe observe,void *context){
     struct installed_disk d;struct iu_journal j;struct im_manifest m;struct bytes b={package,n};
     if(!inputs(w,io,sectors,package,n,public_key,&d)||!iu_open(&j,&d,io)||
        !j.writable||j.state.phase!=IU_IDLE||j.state.sequence>UINT64_MAX-4)return false;
     unsigned slot=j.state.active^1;
     if(!verify_source(&b,public_key,&d.part[INST_SYSTEM_A+slot],&m)||m.build<=j.state.high_build||
        !mount(w,io,&d,slot,true))return false;
+    if(observe)observe(context,IG_VERIFIED);
     bool ok=room(&w->volume.objects,n)&&iu_change(&j,IU_PREPARE,m.build);
-    if(ok)ok=store(&w->volume.objects,&b,true);
-    if(!unmount(w)||!ok||!verify_disk(w,io,&d,slot,&b))return false;
+    if(ok){
+        if(observe)observe(context,IG_RESERVED);
+        ok=store(&w->volume.objects,&b,true);
+    }
+    if(!unmount(w)||!ok)return false;
+    if(observe)observe(context,IG_WRITTEN);
+    if(!verify_disk(w,io,&d,slot,&b))return false;
+    if(observe)observe(context,IG_READBACK);
     /* The exact authenticated source was compared byte-for-byte against the
      * cold RO file read. No staged authority before durable verification. */
-    return iu_change(&j,IU_PUBLISH,0);
+    if(!iu_change(&j,IU_PUBLISH,0))return false;
+    if(observe)observe(context,IG_PUBLISHED);
+    return true;
+}
+bool ig_stage(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+              const uint8_t *package,size_t n,const uint8_t public_key[32]){
+    return stage(w,io,sectors,package,n,public_key,0,0);
 }
 static bool select_slot(const struct iu_journal *j,enum ig_which which,
                         unsigned *slot,uint64_t *build){
@@ -229,9 +243,9 @@ bool ig_read(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
     *length=b.size;*manifest=m;return true;
 }
 
-static bool import_file(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
-               const struct sd64_key *name,const struct iu_import_request *expected,
-               const uint8_t public_key[32],uint8_t *buffer,size_t capacity){
+static bool read_import(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+               const struct sd64_key *name,const uint8_t public_key[32],
+               uint8_t *buffer,size_t capacity,struct iu_import_request *out){
     struct installed_disk d;struct iu_journal j;
     if(!inputs(w,io,sectors,buffer,capacity,public_key,&d)||
        !separate(w,sizeof *w,name,sizeof *name)||!separate(buffer,capacity,name,sizeof *name)||
@@ -253,22 +267,39 @@ static bool import_file(struct ig_workspace *w,const struct iu_io *io,uint64_t s
     }
     if(!unmount(w)||!ok)return false;
     /* Source bytes are immutable in trusted scratch. No data volume grants
-     * survive into the write path; ig_stage repeats all signature checks. */
-    if(expected){
-        struct bytes b={buffer,(size_t)row.bytes};struct im_manifest m;
-        if(row.bytes!=expected->bytes||
-           !verify_source(&b,public_key,&d.part[INST_SYSTEM_A+(j.state.active^1)],&m)||
-           m.build!=expected->build||!same(m.digest,expected->digest,64))return false;
-    }
-    return ig_stage(w,io,sectors,buffer,(size_t)row.bytes,public_key);
+     * survive into the write path. The read-only preview does not publish. */
+    struct bytes b={buffer,(size_t)row.bytes};struct im_manifest m;
+    if(!verify_source(&b,public_key,&d.part[INST_SYSTEM_A+(j.state.active^1)],&m)||
+       m.build<=j.state.high_build)return false;
+    struct iu_import_request r={.name=*name,.build=m.build,.bytes=row.bytes};
+    for(unsigned i=0;i<64;i++)r.digest[i]=m.digest[i];
+    *out=r;return true;
+}
+bool ig_preview(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+                const struct sd64_key *name,const uint8_t public_key[32],
+                uint8_t *buffer,size_t capacity,struct iu_import_request *out){
+    if(!separate(w,sizeof *w,out,sizeof *out)||!separate(buffer,capacity,out,sizeof *out)||
+       !separate(public_key,32,out,sizeof *out)||!separate(name,sizeof *name,out,sizeof *out))return false;
+    return read_import(w,io,sectors,name,public_key,buffer,capacity,out);
 }
 bool ig_import(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
                const struct sd64_key *name,const uint8_t public_key[32],uint8_t *buffer,size_t capacity){
-    return import_file(w,io,sectors,name,0,public_key,buffer,capacity);
+    struct iu_import_request r;
+    return ig_preview(w,io,sectors,name,public_key,buffer,capacity,&r)&&
+           stage(w,io,sectors,buffer,(size_t)r.bytes,public_key,0,0);
+}
+bool ig_import_progress(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+                        const struct iu_import_request *r,const uint8_t public_key[32],uint8_t *buffer,size_t capacity,
+                        ig_observe observe,void *context){
+    if(!r||!separate(w,sizeof *w,r,sizeof *r)||!separate(buffer,capacity,r,sizeof *r)||
+       !separate(public_key,32,r,sizeof *r)||r->bytes>capacity)return false;
+    struct iu_import_request exact;
+    if(!ig_preview(w,io,sectors,&r->name,public_key,buffer,capacity,&exact)||
+       exact.bytes!=r->bytes||exact.build!=r->build||!same(exact.digest,r->digest,64))return false;
+    return stage(w,io,sectors,buffer,(size_t)exact.bytes,public_key,observe,context);
 }
 bool ig_import_checked(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
                        const struct iu_import_request *r,const uint8_t public_key[32],uint8_t *buffer,size_t capacity){
-    if(!r||!separate(w,sizeof *w,r,sizeof *r)||!separate(buffer,capacity,r,sizeof *r)||
-       !separate(public_key,32,r,sizeof *r)||r->bytes!=capacity)return false;
-    return import_file(w,io,sectors,&r->name,r,public_key,buffer,capacity);
+    if(!r||r->bytes!=capacity)return false;
+    return ig_import_progress(w,io,sectors,r,public_key,buffer,capacity,0,0);
 }

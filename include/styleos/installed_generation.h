@@ -47,4 +47,15 @@ bool ig_import(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
                const struct sd64_key *name,const uint8_t key[32],uint8_t *,size_t);
 bool ig_import_checked(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
                        const struct iu_import_request *,const uint8_t key[32],uint8_t *,size_t);
+/* Trusted pre-reboot update operations, no app/SDK capabilities.
+ * Progress callback is a read-only observer; it must not reenter storage,
+ * mutate buffers, or grant authority. Each event denotes a completed step. */
+enum ig_progress { IG_VERIFIED=1, IG_RESERVED, IG_WRITTEN, IG_READBACK, IG_PUBLISHED };
+typedef void (*ig_observe)(void *,enum ig_progress);
+bool ig_preview(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
+                const struct sd64_key *,const uint8_t key[32],uint8_t *,size_t,
+                struct iu_import_request *);
+bool ig_import_progress(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
+                        const struct iu_import_request *,const uint8_t key[32],uint8_t *,size_t,
+                        ig_observe,void *);
 #endif

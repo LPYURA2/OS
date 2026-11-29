@@ -54,7 +54,7 @@ def run(efi, out):
                     "-I", ROOT / "include", "-I", ROOT / "third_party/monocypher",
                     ROOT / "tools/installed_generation_fixture.c",
                     *(ROOT / "kernel" / f"{s}.c" for s in
-                      (*SOURCES, "installed_update", "installed_manifest", "installed_generation")),
+                      (*SOURCES, "installed_update", "installed_manifest", "installed_generation","update_wizard_130")),
                     *(ROOT / "third_party/monocypher" / f"{s}.c" for s in ("monocypher", "monocypher-ed25519")),
                     "-o", exe], check=True)
     disk = out / "generation.raw"
@@ -80,7 +80,7 @@ def run(efi, out):
         bad.write_bytes(broken)
 
         def call(action, pkg, expected=True):
-            with disk.open("r+b" if action in ("seed","stage","trial","accept","abort","revert","import","checked-import") else "rb") as f:
+            with disk.open("r+b" if action in ("seed","stage","trial","accept","abort","revert","import","checked-import","wizard") else "rb") as f:
                 rc = subprocess.run([exe, action, str(f.fileno()), public, pkg],
                                     pass_fds=(f.fileno(),)).returncode
             require(rc == (0 if expected else 1), f"{action}: unexpected status {rc}")
@@ -141,7 +141,7 @@ def run(efi, out):
         call("checked-import",wrong_digest,False)
         require((digest(1),digest(2),digest(3))==protected,
                 "unapproved signed package changed journal or system slot")
-        call("checked-import", imported)
+        call("wizard", imported)
         require(digest(3)==active_b,"import changed active generation")
         call("pending", imported)
         call("trial", imported)
@@ -149,6 +149,7 @@ def run(efi, out):
         call("active", b)
         control = digest(1)
         call("import", imported, False)  # already attempted build
+        call("wizard", imported, False)  # no write on rejected replay
         require(digest(1)==control,"replayed import wrote journal")
     print("INSTALLED GENERATION HOST PASS: actual StyleFS, signed stage, cold readback, protected data, model trial/accept/abort/revert", flush=True)
 
