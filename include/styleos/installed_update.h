@@ -48,4 +48,19 @@ _Static_assert(sizeof(struct iu_boot_ticket)==64,"trial boot options ABI");
 bool iu_make_ticket(const struct iu_journal *,struct iu_boot_ticket *);
 bool iu_confirm_ticket(struct iu_journal *,const struct iu_boot_ticket *);
 const struct iu_boot_ticket *installed_trial_ticket(void);
+/* Single-use, separately bounded request sector (CONTROL+2). It is a
+ * trusted supervisor intent, not a signature or SDK permission. A request
+ * binds exact source name, signed payload digest, build and byte length.
+ * The boot loader consumes it before staging and re-authenticates the file. */
+struct iu_import_request {
+    struct sd64_key name;
+    uint64_t build,bytes; /* total envelope length */
+    uint8_t digest[64];   /* signed payload SHA-512 */
+};
+enum iu_request_result { IU_REQ_NONE, IU_REQ_READY, IU_REQ_INVALID, IU_REQ_IO };
+bool iu_request_submit(struct iu_journal *,const struct iu_import_request *);
+enum iu_request_result iu_request_take(struct iu_journal *,struct iu_import_request *);
+bool iu_request_cancel(struct iu_journal *);
+/* Trusted desktop supervisor API, not wired to UI or any user syscall yet. */
+bool s130_queue_update(const struct iu_import_request *);
 #endif

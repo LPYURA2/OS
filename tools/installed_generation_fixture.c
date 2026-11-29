@@ -43,6 +43,16 @@ int main(int argc,char **argv){
     bool ok=false;
     if(!strcmp(argv[1],"seed"))ok=ig_seed(&work,&io,disk.sectors,package,n,key);
     else if(!strcmp(argv[1],"stage"))ok=ig_stage(&work,&io,disk.sectors,package,n,key);
+    else if(!strcmp(argv[1],"request")){
+        struct installed_disk d;struct iu_journal j;
+        if(n>=640&&installed_disk_open(read_disk,&disk,disk.sectors,&d)&&iu_open(&j,&d,&io)){
+            struct iu_import_request r={.name={.parent=1,.length=14},.bytes=n};
+            memcpy(r.name.name,"Update.supdate",14);
+            for(unsigned i=0;i<8;i++)r.build|=(uint64_t)package[16+i]<<(8*i);
+            memcpy(r.digest,package+40,64);
+            ok=iu_request_submit(&j,&r);
+        }
+    }
     else if(!strcmp(argv[1],"import")){
         struct sd64_key name={.parent=1,.length=14};
         memcpy(name.name,"Update.supdate",14);

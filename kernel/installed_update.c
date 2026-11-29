@@ -176,3 +176,67 @@ bool iu_confirm_ticket(struct iu_journal *j,const struct iu_boot_ticket *t){
         return false;
     return iu_change(j,IU_ACCEPT,0);
 }
+
+static bool request_ready(const struct iu_journal *j){
+    return j&&j->valid&&j->writable&&j->state.phase==IU_IDLE&&j->state.sequence<=UINT64_MAX-4;
+}
+static bool request_valid(const struct iu_journal *j,const struct iu_import_request *r){
+    if(!r||r->name.parent!=1||!r->name.length||r->name.length>SD64_NAME||
+       r->build<=j->state.high_build||r->bytes<640||blank(r->digest,64))return false;
+    uint64_t sectors=j->layout.part[INST_SYSTEM_A+(j->state.active^1)].sectors;
+    if(sectors>UINT64_MAX/512||r->bytes>sectors*512)return false;
+    for(unsigned i=0;i<r->name.length;i++)
+        if(!r->name.name[i]||r->name.name[i]=='/'||r->name.name[i]=='\\')return false;
+    if(r->name.length==1&&r->name.name[0]=='.')return false;
+    if(r->name.length==2&&r->name.name[0]=='.'&&r->name.name[1]=='.')return false;
+    return true;
+}
+static void request_encode(const struct iu_journal *j,const struct iu_import_request *r,uint8_t p[SECTOR]){
+    for(unsigned i=0;i<SECTOR;i++)p[i]=0;
+    const uint8_t magic[8]={'S','T','Y','R','E','Q','0','1'};
+    for(unsigned i=0;i<8;i++)p[i]=magic[i];
+    for(unsigned i=0;i<16;i++){
+        p[8+i]=j->layout.id[i];p[24+i]=j->layout.part[INST_CONTROL].id[i];
+        p[40+i]=j->layout.part[INST_DATA].id[i];
+    }
+    put64(p+56,j->state.sequence);put64(p+64,r->build);put64(p+72,r->bytes);
+    for(unsigned i=0;i<64;i++)p[80+i]=r->digest[i];
+    p[144]=(uint8_t)r->name.length;
+    for(unsigned i=0;i<r->name.length;i++)p[145+i]=r->name.name[i];
+    uint32_t c=crc(p,SECTOR);
+    for(unsigned i=0;i<4;i++)p[400+i]=(uint8_t)(c>>(8*i));
+}
+static bool request_decode(const struct iu_journal *j,const uint8_t p[SECTOR],struct iu_import_request *out){
+    struct iu_import_request r={.name={.parent=1,.length=p[144]},.build=get64(p+64),.bytes=get64(p+72)};
+    for(unsigned i=0;i<64;i++)r.digest[i]=p[80+i];
+    for(unsigned i=0;i<r.name.length;i++)r.name.name[i]=p[145+i];
+    if(!request_valid(j,&r))return false;
+    uint8_t canonical[SECTOR];request_encode(j,&r,canonical);
+    if(!same(p,canonical,SECTOR))return false;
+    *out=r;return true;
+}
+static bool request_persist(struct iu_journal *j,const uint8_t p[SECTOR]){
+    uint8_t r[SECTOR];uint64_t at=sector(&j->layout,2);
+    if(j->io.write(j->io.context,at,p)&&j->io.flush(j->io.context)&&
+       j->io.read(j->io.context,at,r)&&same(p,r,SECTOR))return true;
+    j->valid=j->writable=false;return false;
+}
+bool iu_request_submit(struct iu_journal *j,const struct iu_import_request *r){
+    if(!request_ready(j)||!request_valid(j,r))return false;
+    uint8_t p[SECTOR];
+    if(!j->io.read(j->io.context,sector(&j->layout,2),p)||!blank(p,SECTOR))return false;
+    request_encode(j,r,p);return request_persist(j,p);
+}
+bool iu_request_cancel(struct iu_journal *j){
+    if(!request_ready(j))return false;
+    const uint8_t p[SECTOR]={0};return request_persist(j,p);
+}
+enum iu_request_result iu_request_take(struct iu_journal *j,struct iu_import_request *out){
+    if(!request_ready(j)||!out)return IU_REQ_INVALID;
+    uint8_t p[SECTOR];struct iu_import_request r;
+    if(!j->io.read(j->io.context,sector(&j->layout,2),p))return IU_REQ_IO;
+    if(blank(p,SECTOR))return IU_REQ_NONE;
+    if(!request_decode(j,p,&r))return IU_REQ_INVALID;
+    if(!iu_request_cancel(j))return IU_REQ_IO;
+    *out=r;return IU_REQ_READY;
+}

@@ -229,8 +229,9 @@ bool ig_read(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
     *length=b.size;*manifest=m;return true;
 }
 
-bool ig_import(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
-               const struct sd64_key *name,const uint8_t public_key[32],uint8_t *buffer,size_t capacity){
+static bool import_file(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+               const struct sd64_key *name,const struct iu_import_request *expected,
+               const uint8_t public_key[32],uint8_t *buffer,size_t capacity){
     struct installed_disk d;struct iu_journal j;
     if(!inputs(w,io,sectors,buffer,capacity,public_key,&d)||
        !separate(w,sizeof *w,name,sizeof *name)||!separate(buffer,capacity,name,sizeof *name)||
@@ -253,5 +254,21 @@ bool ig_import(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
     if(!unmount(w)||!ok)return false;
     /* Source bytes are immutable in trusted scratch. No data volume grants
      * survive into the write path; ig_stage repeats all signature checks. */
+    if(expected){
+        struct bytes b={buffer,(size_t)row.bytes};struct im_manifest m;
+        if(row.bytes!=expected->bytes||
+           !verify_source(&b,public_key,&d.part[INST_SYSTEM_A+(j.state.active^1)],&m)||
+           m.build!=expected->build||!same(m.digest,expected->digest,64))return false;
+    }
     return ig_stage(w,io,sectors,buffer,(size_t)row.bytes,public_key);
+}
+bool ig_import(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+               const struct sd64_key *name,const uint8_t public_key[32],uint8_t *buffer,size_t capacity){
+    return import_file(w,io,sectors,name,0,public_key,buffer,capacity);
+}
+bool ig_import_checked(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+                       const struct iu_import_request *r,const uint8_t public_key[32],uint8_t *buffer,size_t capacity){
+    if(!r||!separate(w,sizeof *w,r,sizeof *r)||!separate(buffer,capacity,r,sizeof *r)||
+       !separate(public_key,32,r,sizeof *r)||r->bytes!=capacity)return false;
+    return import_file(w,io,sectors,&r->name,r,public_key,buffer,capacity);
 }

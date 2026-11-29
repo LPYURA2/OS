@@ -45,4 +45,6 @@ bool ig_size(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
  * No staging is attempted until the exact source is read and closed. */
 bool ig_import(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
                const struct sd64_key *name,const uint8_t key[32],uint8_t *,size_t);
+bool ig_import_checked(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
+                       const struct iu_import_request *,const uint8_t key[32],uint8_t *,size_t);
 #endif

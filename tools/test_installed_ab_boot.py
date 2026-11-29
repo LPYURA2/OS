@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from install_stylefs import ROOT, install_signed
+from install_stylefs import ROOT, install_signed, helper, run_image
 from sign_installed_generation import sign
 from system_update import raw_public
 from test_installed_stylefs_guest import boot, fnv, protected_digest, require
@@ -93,13 +93,16 @@ def run(efi, fixture, out):
 
         call("active", a)
         evidence("draft", "active", b"STYLEOS AB ACTIVE 200")
+        program=helper(out)
+        with disk.open("r+b") as source_disk:
+            run_image(program,"put-update",source_disk,b)
         data = span_digest(disk, *parts[4])
         esp = span_digest(disk, *parts[0])
         active = span_digest(disk, *parts[2])
-        call("stage", b)
+        call("request", b)
         evidence("draft-cold", "trial", b"STYLEOS AB TRIAL 201",pci_watchdog=True)
         healthy=(out/"trial"/"serial.log").read_bytes()
-        require(b"STYLEOS AB PCI WATCHDOG ARMED" in healthy and
+        require(b"STYLEOS AB IMPORT STAGED" in healthy and b"STYLEOS AB PCI WATCHDOG ARMED" in healthy and
                 b"STYLEOS AB PCI WATCHDOG DISARMED" in healthy and b"STYLEOS AB ACCEPTED" in healthy,
                 "actual desktop did not acknowledge and disarm independent watchdog")
         require(active == span_digest(disk, *parts[2]), "trial overwrote previous generation")

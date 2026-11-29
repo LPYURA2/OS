@@ -145,7 +145,7 @@ static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t *
         hardware=tw_arm();
         if(hardware==TW_REFUSED){
             arch_puts("STYLEOS AB PCI WATCHDOG REFUSED\n");
-            if(watchdog(bs,0)!=EFI_SUCCESS||tw_disarm()==TW_REFUSED)arch_halt();
+            if(watchdog(bs,0)!=EFI_SUCCESS)arch_halt();
             typedef EFI_STATUS (EFIAPI *unload_fn)(EFI_HANDLE);
             unload_fn unload=(unload_fn)bs->unload_image;
             if(unload)(void)unload(child);
@@ -191,6 +191,21 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     struct iu_journal j;
     if(!iu_open(&j,&layout,&io)){arch_puts("STYLEOS AB REFUSE JOURNAL\n");return EFI_DEVICE_ERROR;}
     uint8_t *buffer=0;struct im_manifest m;
+    if(j.writable&&j.state.phase==IU_IDLE){
+        struct iu_import_request request;
+        enum iu_request_result result=iu_request_take(&j,&request);
+        if(result==IU_REQ_READY){
+            if(request.bytes<=SIZE_MAX&&
+               bs->allocate_pool(EFI_LOADER_DATA,(size_t)request.bytes,(void **)&buffer)==EFI_SUCCESS&&buffer){
+                bool ok=ig_import_checked(&work,&io,d.sectors,&request,installed_boot_key,buffer,(size_t)request.bytes);
+                if(bs->free_pool(buffer)!=EFI_SUCCESS)goto refused;
+                buffer=0;
+                arch_puts(ok?"STYLEOS AB IMPORT STAGED\n":"STYLEOS AB IMPORT REFUSED\n");
+            }else arch_puts("STYLEOS AB IMPORT MEMORY REFUSED\n");
+        }else if(result!=IU_REQ_NONE)arch_puts("STYLEOS AB REQUEST REFUSED\n");
+        /* Re-read durable state after consumption/staging or any uncertainty. */
+        if(!iu_open(&j,&layout,&io))goto refused;
+    }
     if(j.writable&&j.state.phase==IU_STAGED){
         if(read_generation(bs,&io,d.sectors,IG_PENDING,&buffer,&m)){
             if(!iu_change(&j,IU_BEGIN_TRIAL,0))goto refused;

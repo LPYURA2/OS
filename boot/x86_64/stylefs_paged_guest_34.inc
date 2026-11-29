@@ -57,7 +57,7 @@ struct s34_guard {
 #ifdef STYLEOS_INSTALLED_STYLEFS
  struct installed_part data,control;
  struct installed_disk admitted;
- bool writable,journal_only;
+ bool writable,journal_only,request_only;
 #endif
 };
 static bool s34_deny(struct s34_guard *g){g->denied=true;return false;}
@@ -80,7 +80,9 @@ static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
   if(!g->ata.bound||lba>=g->ata.sectors)return s34_deny(g);
   bool in_data=lba>=g->data.first&&lba-g->data.first<g->data.sectors;
   if(g->journal_only){
-   if(!g->tagged||!g->writable||lba<g->control.first||lba-g->control.first>=2)return s34_deny(g);
+   if(!g->tagged||!g->writable||lba<g->control.first)return s34_deny(g);
+   uint64_t offset=lba-g->control.first;
+   if(g->request_only?(offset>=3||(a==S34_WRITE&&offset!=2)):offset>=2)return s34_deny(g);
   }else if(!g->data.sectors){
    if(a!=S34_READ||(lba>=34&&g->ata.sectors-lba>33))return s34_deny(g);
   }else if(!in_data||(!g->tagged&&lba-g->data.first>=2)||
@@ -994,6 +996,20 @@ static bool s130_jwrite(void *ctx,uint64_t lba,const uint8_t in[512]){
 static bool s130_jflush(void *ctx){
  struct s34_guard *g=ctx;
  return g&&g->journal_only&&s34_flush(g);
+}
+bool s130_queue_update(const struct iu_import_request *request){
+ struct s34_guard *g=&s34_work.guard;
+ /* Trusted caller after explicit user approval only; not a syscall. */
+ s863_shell_guard();
+ if(!request||!g->writable||!g->tagged||g->denied||g->journal_only||
+    !g->admitted.redundant||!s34_work.volume.objects.active||
+    !s34_work.native_files.ready)return false;
+ struct iu_io io={g,s130_jread,s130_jwrite,s130_jflush};
+ struct iu_journal j;
+ g->journal_only=g->request_only=true;
+ bool ok=iu_open(&j,&g->admitted,&io)&&iu_request_submit(&j,request);
+ g->request_only=g->journal_only=false;
+ return ok;
 }
 static bool s130_confirm(void){
  const struct iu_boot_ticket *ticket=installed_trial_ticket();

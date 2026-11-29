@@ -5,19 +5,19 @@
 
 struct fixture {
     struct installed_disk layout;
-    uint8_t bytes[2][512];
+    uint8_t bytes[3][512];
     unsigned reads,writes,flushes,fail;
 };
 static bool read_sector(void *ctx,uint64_t lba,uint8_t out[512]){
     struct fixture *f=ctx;uint64_t first=f->layout.part[INST_CONTROL].first;
-    assert(lba>=first&&lba-first<2);
+    assert(lba>=first&&lba-first<3);
     f->reads++;
     if(f->fail==3)return false;
     memcpy(out,f->bytes[lba-first],512);return true;
 }
 static bool write_sector(void *ctx,uint64_t lba,const uint8_t in[512]){
     struct fixture *f=ctx;uint64_t first=f->layout.part[INST_CONTROL].first;
-    assert(lba>=first&&lba-first<2);
+    assert(lba>=first&&lba-first<3);
     f->writes++;
     if(f->fail==1){memcpy(f->bytes[lba-first],in,80);return false;}
     memcpy(f->bytes[lba-first],in,512);return true;
@@ -93,6 +93,26 @@ int main(void){
     step(&f,&j,IU_PUBLISH,0);step(&f,&j,IU_BEGIN_TRIAL,0);
     step(&f,&j,IU_ACCEPT,0);memcpy(f.bytes[j.copy^1],stale,512);
     disk=io(&f);assert(!iu_open(&j,&f.layout,&disk));
+    setup(&f,&j);
+    struct iu_import_request req={.name={.parent=1,.length=14},.build=11,.bytes=2048,.digest={1}},got={0};
+    memcpy(req.name.name,"Update.supdate",14);
+    assert(iu_request_take(&j,&got)==IU_REQ_NONE);
+    assert(iu_request_submit(&j,&req)&&!iu_request_submit(&j,&req));
+    cold(&f,&j);
+    assert(iu_request_take(&j,&got)==IU_REQ_READY&&got.build==req.build&&
+           got.bytes==req.bytes&&!memcmp(got.digest,req.digest,64)&&
+           got.name.length==14&&!memcmp(got.name.name,req.name.name,14));
+    assert(iu_request_take(&j,&got)==IU_REQ_NONE);
+    assert(iu_request_submit(&j,&req));f.bytes[2][80]^=1;
+    assert(iu_request_take(&j,&got)==IU_REQ_INVALID&&iu_request_cancel(&j));
+    assert(iu_request_submit(&j,&req));step(&f,&j,IU_PREPARE,12);step(&f,&j,IU_ABORT,0);
+    assert(iu_request_take(&j,&got)==IU_REQ_INVALID&&iu_request_cancel(&j));
+    assert(!iu_request_submit(&j,&req));
+    req.build=13;req.name.name[0]='/';assert(!iu_request_submit(&j,&req));
+    req.name.name[0]='U';assert(iu_request_submit(&j,&req));
+    f.fail=2;assert(iu_request_take(&j,&got)==IU_REQ_IO&&!j.valid);
+    f.fail=0;cold(&f,&j);assert(iu_request_take(&j,&got)==IU_REQ_NONE);
+    puts("INSTALLED UPDATE REQUEST PASS: single use, invalid digest/CRC, stale sequence, invalid name, uncertain consume");
     puts("INSTALLED UPDATE JOURNAL PASS: transitions, recovery, foreign disk, torn/flush/readback failures, stale records, protected control bounds");
     return 0;
 }
