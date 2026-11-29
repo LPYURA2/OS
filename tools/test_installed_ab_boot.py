@@ -39,6 +39,25 @@ def run(efi, fixture, out):
         subprocess.run(["lld-link","/subsystem:efi_application","/entry:efi_main","/machine:x64",
                         "/nodefaultlib","/out:"+str(stuck),*objects],check=True)
         sign(stuck,c,202,private)
+        post = out / "post-ebs.c"
+        post.write_text('#include "exit_boot.h"\n#include <styleos/arch.h>\n'
+                        'EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){'
+                        'struct boot_info info={0};arch_console_init();'
+                        'EFI_STATUS r=styleos_exit_boot_services(table->boot_services,image,&info);'
+                        'if(r!=EFI_SUCCESS)return r;'
+                        'arch_puts("STYLEOS AB TEST POST-EBS STUCK\\n");arch_halt();}\n')
+        objects=[]
+        for src in (post,ROOT/"arch/x86_64/serial.c",ROOT/"boot/x86_64/exit_boot.c",ROOT/"kernel/runtime.c"):
+            obj=out/("post-"+src.stem+".obj")
+            subprocess.run(["clang","--target=x86_64-pc-win32-coff","-ffreestanding","-fno-builtin",
+                            "-fno-stack-protector","-mno-red-zone","-mno-sse","-Wall","-Wextra","-Werror",
+                            "-I",ROOT/"include","-I",ROOT/"boot/x86_64","-c",src,"-o",obj],check=True)
+            objects.append(obj)
+        post_efi=out/"post-ebs.efi"
+        subprocess.run(["lld-link","/subsystem:efi_application","/entry:efi_main","/machine:x64",
+                        "/nodefaultlib","/out:"+str(post_efi),*objects],check=True)
+        dpackage=out/"d.supdate"
+        sign(post_efi,dpackage,203,private)
         disk = out / "boot.raw"
         parts = install_signed(a, public, disk, 20_000_000_000, 2 * efi.stat().st_size)
         # Rejected signature must not publish even a partial bootable image.
@@ -65,8 +84,8 @@ def run(efi, fixture, out):
                 subprocess.run([fixture, action, str(f.fileno()), public, pkg],
                                pass_fds=(f.fileno(),), check=True)
 
-        def evidence(mode, name, marker):
-            result = boot(out / name, disk, parts, mode)
+        def evidence(mode, name, marker, pci_watchdog=False):
+            result = boot(out / name, disk, parts, mode,pci_watchdog=pci_watchdog)
             log = (out / name / "serial.log").read_bytes()
             require(marker in log, f"missing signed loader marker: {marker!r}")
             require(b"STYLEOS x86_64 ExitBootServices OK" in log, "no actual kernel handoff")
@@ -78,9 +97,11 @@ def run(efi, fixture, out):
         esp = span_digest(disk, *parts[0])
         active = span_digest(disk, *parts[2])
         call("stage", b)
-        evidence("draft-cold", "trial", b"STYLEOS AB TRIAL 201")
-        require(b"STYLEOS AB ACCEPTED" in (out / "trial" / "serial.log").read_bytes(),
-                "actual desktop did not acknowledge")
+        evidence("draft-cold", "trial", b"STYLEOS AB TRIAL 201",pci_watchdog=True)
+        healthy=(out/"trial"/"serial.log").read_bytes()
+        require(b"STYLEOS AB PCI WATCHDOG ARMED" in healthy and
+                b"STYLEOS AB PCI WATCHDOG DISARMED" in healthy and b"STYLEOS AB ACCEPTED" in healthy,
+                "actual desktop did not acknowledge and disarm independent watchdog")
         require(active == span_digest(disk, *parts[2]), "trial overwrote previous generation")
         call("active", b)
         call("previous", a)
@@ -101,7 +122,19 @@ def run(efi, fixture, out):
         require(data == span_digest(disk, *parts[4]) and esp == span_digest(disk, *parts[0]) and
                 active_b == span_digest(disk, *parts[3]), "protected bytes changed")
         call("active", b)
-        print("INSTALLED AB BOOT PASS: signed actual EFI, post-EBS accept, automatic pre-EBS watchdog reset and rollback, unchanged active/ESP/data",
+        call("stage",dpackage)
+        boot(out/"post-watchdog",disk,parts,"draft-cold",automatic_watchdog=True,
+             pci_watchdog=True,post_ebs=True)
+        log=(out/"post-watchdog"/"serial.log").read_bytes()
+        pos=-1
+        for marker in (b"STYLEOS AB TRIAL 203",b"STYLEOS AB PCI WATCHDOG ARMED",
+                       b"STYLEOS AB TEST POST-EBS STUCK",b"STYLEOS AB ROLLBACK",b"STYLEOS AB ACTIVE 201"):
+            pos=log.find(marker,pos+1)
+            require(pos>=0,f"missing ordered post-EBS marker {marker!r}")
+        require(data==span_digest(disk,*parts[4]) and esp==span_digest(disk,*parts[0]) and
+                active_b==span_digest(disk,*parts[3]),"post-EBS rollback changed protected bytes")
+        call("active",b)
+        print("INSTALLED AB BOOT PASS: signed actual EFI, post-EBS accept, independent pre/post-EBS watchdog reset and rollback, unchanged active/ESP/data",
               flush=True)
 
 

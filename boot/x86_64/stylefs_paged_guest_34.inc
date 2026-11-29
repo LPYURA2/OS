@@ -4,6 +4,7 @@
 #ifdef STYLEOS_INSTALLED_STYLEFS
 #include <styleos/installed_disk.h>
 #include <styleos/installed_update.h>
+#include <styleos/trial_watchdog.h>
 enum { S34_OBJECTS=256 };
 #else
 enum { S34_OBJECTS=32 };
@@ -1005,6 +1006,11 @@ static bool s130_confirm(void){
  g->journal_only=true;
  bool ok=iu_open(&j,&g->admitted,&io)&&iu_confirm_ticket(&j,ticket);
  g->journal_only=false;
+ if(ok){
+  enum tw_result stopped=tw_disarm();
+  if(stopped==TW_REFUSED){arch_puts("STYLEOS AB PCI WATCHDOG DISARM REFUSED\n");arch_halt();}
+  if(stopped==TW_OK)arch_puts("STYLEOS AB PCI WATCHDOG DISARMED\n");
+ }
  arch_puts(ok?"STYLEOS AB ACCEPTED\n":"STYLEOS AB ACCEPT REFUSED\n");
  return ok;
 }

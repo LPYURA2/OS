@@ -1,6 +1,7 @@
 #include "efi.h"
 #include <styleos/arch.h>
 #include <styleos/installed_generation.h>
+#include <styleos/trial_watchdog.h>
 #include "installed_boot_key.h"
 
 /* Standalone UEFI boot manager. No fallback to unsigned ESP kernel.
@@ -139,8 +140,22 @@ static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t *
         arch_puts("STYLEOS AB WATCHDOG REFUSED\n");
         return EFI_DEVICE_ERROR;
     }
-    if(ticket)arch_puts("STYLEOS AB WATCHDOG ARMED\n");
+    enum tw_result hardware=TW_ABSENT;
+    if(ticket){
+        hardware=tw_arm();
+        if(hardware==TW_REFUSED){
+            arch_puts("STYLEOS AB PCI WATCHDOG REFUSED\n");
+            if(watchdog(bs,0)!=EFI_SUCCESS||tw_disarm()==TW_REFUSED)arch_halt();
+            typedef EFI_STATUS (EFIAPI *unload_fn)(EFI_HANDLE);
+            unload_fn unload=(unload_fn)bs->unload_image;
+            if(unload)(void)unload(child);
+            return EFI_DEVICE_ERROR;
+        }
+        arch_puts("STYLEOS AB WATCHDOG ARMED\n");
+        if(hardware==TW_OK)arch_puts("STYLEOS AB PCI WATCHDOG ARMED\n");
+    }
     r=start(child,0,0);
+    if(hardware==TW_OK&&tw_disarm()!=TW_OK)arch_halt();
     if(ticket&&watchdog(bs,0)!=EFI_SUCCESS){
         arch_puts("STYLEOS AB WATCHDOG DISARM REFUSED\n");
         /* Do not launch anything else with an unknown watchdog state. */

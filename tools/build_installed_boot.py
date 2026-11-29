@@ -17,7 +17,7 @@ def build(public, output):
         "static const unsigned char installed_boot_key[32]={" +
         ",".join(str(x) for x in key) + "};\n")
     vendor = ROOT / "third_party/monocypher"
-    sources = [ROOT / "boot/x86_64/installed_boot.c", ROOT / "arch/x86_64/serial.c",
+    sources = [ROOT / "boot/x86_64/installed_boot.c", ROOT / "boot/x86_64/trial_watchdog.c", ROOT / "arch/x86_64/serial.c",
                ROOT / "kernel/runtime.c",
                *(ROOT / "kernel" / f"{s}.c" for s in
                  (*SOURCES, "installed_update", "installed_manifest", "installed_generation")),
