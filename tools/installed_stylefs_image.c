@@ -198,7 +198,8 @@ int main(int argc,char **argv){
     bool format=empty_format||(argc>=4&&argc<=5&&!strcmp(argv[1],"provision"));
     bool verify=empty_verify||(argc>=3&&argc<=5&&!strcmp(argv[1],"verify"));
     bool check=argc==6&&!strcmp(argv[1],"check"),absent=argc==5&&!strcmp(argv[1],"absent");
-    if(!format&&!verify&&!check&&!absent)return 2;
+    bool put_update=argc==4&&!strcmp(argv[1],"put-update");
+    if(!format&&!verify&&!check&&!absent&&!put_update)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -208,6 +209,22 @@ int main(int argc,char **argv){
     struct image disk={(int)fd,0,(uint64_t)st.st_size/512};
     struct installed_disk layout;
     if(!installed_disk_open(read_sector,&disk,disk.sectors,&layout)||(format&&!layout.redundant))return 1;
+    /* Offline image test/maintenance helper: one exact data path only.
+     * Never opens a system slot writable. */
+    if(put_update){
+        struct pv64_geometry g;bool redundant=false;
+        const struct installed_part *part=&layout.part[INST_DATA];
+        if(!layout.redundant||!installed_volume_open(read_sector,&disk,part,&g,&redundant)||!redundant)return 1;
+        struct image image={disk.fd,part->first,part->sectors};
+        struct bs_backend be={&image,1,image.sectors,true,false,read_sector,write_sector,flush};
+        uint64_t generation=0,parent=0;struct pv64_volume v={0};
+        if(bs_attach(&block,&be,&generation)!=BS_OK)return 1;
+        bool ok=pv64_mount(&v,&block,generation,1,&g,true,&work,nodes,256,runs,previous,256)==PO64_OK&&
+                check_entry(&v.objects,1,"Обновления",NULL,false,&parent)&&
+                import_file(&v.objects,parent,"Update.supdate",argv[3]);
+        bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,generation)==BS_OK;
+        return ok&&retired?0:1;
+    }
     struct query lookup={0};
     if(check||absent)lookup=(struct query){argv[3],argv[4],check?argv[5]:NULL,absent};
     bool empty=empty_format||empty_verify;

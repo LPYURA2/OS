@@ -48,8 +48,8 @@ static bool unmount(struct ig_workspace *w){
 }
 static bool mount(struct ig_workspace *w,const struct iu_io *io,
                   const struct installed_disk *d,unsigned slot,bool write){
-    if(w->poisoned||w->volume.attached||slot>1)return false;
-    const struct installed_part *p=&d->part[INST_SYSTEM_A+slot];
+    if(w->poisoned||w->volume.attached||slot>2||(slot==2&&write))return false;
+    const struct installed_part *p=&d->part[slot==2?INST_DATA:INST_SYSTEM_A+slot];
     struct pv64_geometry geo;bool redundant=false;
     if(!installed_volume_open(io->read,io->context,p,&geo,&redundant)||
        (write&&(!d->redundant||!redundant||!io->write||!io->flush)))return false;
@@ -183,6 +183,30 @@ bool ig_stage(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
      * cold RO file read. No staged authority before durable verification. */
     return iu_change(&j,IU_PUBLISH,0);
 }
+static bool select_slot(const struct iu_journal *j,enum ig_which which,
+                        unsigned *slot,uint64_t *build){
+    *slot=j->state.active;*build=j->state.active_build;
+    if(which==IG_ACTIVE)return true;
+    if(!j->writable)return false;
+    *slot^=1;
+    if(which==IG_PENDING&&(j->state.phase==IU_STAGED||j->state.phase==IU_TRIAL))*build=j->state.candidate_build;
+    else if(which==IG_PREVIOUS&&j->state.phase==IU_IDLE&&j->state.previous_build)*build=j->state.previous_build;
+    else return false;
+    return true;
+}
+bool ig_size(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+             enum ig_which which,size_t *out){
+    struct installed_disk d;struct iu_journal j;unsigned slot;uint64_t build;
+    if(!w||w->poisoned||!io||!io->read||!separate(w,sizeof *w,out,sizeof *out)||
+       !installed_disk_open(io->read,io->context,sectors,&d)||!iu_open(&j,&d,io)||
+       !select_slot(&j,which,&slot,&build)||!mount(w,io,&d,slot,false))return false;
+    struct po64_row row;
+    uint64_t cap=d.part[INST_SYSTEM_A+slot].sectors;
+    bool ok=lookup(&w->volume.objects,&row)&&row.bytes>=IM_HEADER+128&&
+            row.bytes<=SIZE_MAX&&cap<=UINT64_MAX/512&&row.bytes<=cap*512;
+    if(!unmount(w)||!ok)return false;
+    *out=(size_t)row.bytes;return true;
+}
 bool ig_read(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
              enum ig_which which,const uint8_t public_key[32],uint8_t *out,size_t capacity,
              size_t *length,struct im_manifest *manifest){
@@ -193,14 +217,8 @@ bool ig_read(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
        !separate(length,sizeof *length,manifest,sizeof *manifest)||
        !separate(public_key,32,length,sizeof *length)||!separate(public_key,32,manifest,sizeof *manifest)||
        !iu_open(&j,&d,io))return false;
-    unsigned slot=j.state.active;uint64_t build=j.state.active_build;
-    if(which!=IG_ACTIVE){
-        if(!j.writable)return false;
-        slot^=1;
-        if(which==IG_PENDING&&(j.state.phase==IU_STAGED||j.state.phase==IU_TRIAL))build=j.state.candidate_build;
-        else if(which==IG_PREVIOUS&&j.state.phase==IU_IDLE&&j.state.previous_build)build=j.state.previous_build;
-        else return false;
-    }
+    unsigned slot;uint64_t build;
+    if(!select_slot(&j,which,&slot,&build))return false;
     if(!mount(w,io,&d,slot,false))return false;
     struct po64_row row;struct destination dst={out,capacity};
     bool ok=lookup(&w->volume.objects,&row)&&row.bytes<=capacity&&
@@ -209,4 +227,31 @@ bool ig_read(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
     struct bytes b={out,(size_t)row.bytes};struct im_manifest m;
     if(!verify_source(&b,public_key,&d.part[INST_SYSTEM_A+slot],&m)||m.build!=build)return false;
     *length=b.size;*manifest=m;return true;
+}
+
+bool ig_import(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+               const struct sd64_key *name,const uint8_t public_key[32],uint8_t *buffer,size_t capacity){
+    struct installed_disk d;struct iu_journal j;
+    if(!inputs(w,io,sectors,buffer,capacity,public_key,&d)||
+       !separate(w,sizeof *w,name,sizeof *name)||!separate(buffer,capacity,name,sizeof *name)||
+       !separate(public_key,32,name,sizeof *name)||!sd64_key_valid(name)||name->parent!=1||
+       !iu_open(&j,&d,io)||!j.writable||j.state.phase!=IU_IDLE||
+       !mount(w,io,&d,2,false))return false;
+    struct po64_service *s=&w->volume.objects;
+    struct po64_snapshot snap;struct po64_row folder_row,row;
+    struct sd64_key dir=key(1,"Обновления"),file=*name;
+    struct destination dst={buffer,capacity};
+    bool ok=po64_snapshot(s,&snap)==PO64_OK&&find(s,snap,&dir,&folder_row)==PO64_OK&&
+            folder_row.entry.kind==SD64_DIRECTORY;
+    if(ok){
+        file.parent=folder_row.entry.target;
+        uint64_t cap=d.part[INST_SYSTEM_A+(j.state.active^1)].sectors;
+        ok=find(s,snap,&file,&row)==PO64_OK&&row.entry.kind==SD64_FILE&&
+           row.bytes>=IM_HEADER+128&&row.bytes<=capacity&&cap<=UINT64_MAX/512&&
+           row.bytes<=cap*512&&read_file(s,&row,collect,&dst);
+    }
+    if(!unmount(w)||!ok)return false;
+    /* Source bytes are immutable in trusted scratch. No data volume grants
+     * survive into the write path; ig_stage repeats all signature checks. */
+    return ig_stage(w,io,sectors,buffer,(size_t)row.bytes,public_key);
 }

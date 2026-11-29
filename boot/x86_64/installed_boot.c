@@ -108,12 +108,16 @@ static EFI_STATUS watchdog(struct efi_boot_services *bs,UINTN seconds){
     efi_watchdog_fn set=*(efi_watchdog_fn *)((uint8_t *)bs+EFI_WATCHDOG_OFFSET);
     return set?set(seconds,0,0,0):EFI_UNSUPPORTED;
 }
-static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t *package,
+static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t **package,
                          const struct im_manifest *m,struct iu_boot_ticket *ticket){
     load_fn load=(load_fn)bs->load_image;start_fn start=(start_fn)bs->start_image;
     if(!load||!start)return EFI_UNSUPPORTED;
     EFI_HANDLE child=0;
-    EFI_STATUS r=load(0,image,0,package+IM_HEADER,m->bytes,&child);
+    EFI_STATUS r=load(0,image,0,*package+IM_HEADER,m->bytes,&child);
+    /* LoadImage copies the source image before returning. Release its
+     * temporary allocation before transferring control to the kernel. */
+    if(bs->free_pool(*package)!=EFI_SUCCESS)return EFI_DEVICE_ERROR;
+    *package=0;
     if(r!=EFI_SUCCESS||!child)return EFI_DEVICE_ERROR;
     if(ticket){
         void *p=0;
@@ -144,6 +148,19 @@ static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t *
     }
     return r;
 }
+static bool read_generation(struct efi_boot_services *bs,const struct iu_io *io,
+                            uint64_t sectors,enum ig_which which,uint8_t **buffer,
+                            struct im_manifest *m){
+    size_t capacity=0,length=0;
+    if(*buffer||!ig_size(&work,io,sectors,which,&capacity)||
+       bs->allocate_pool(EFI_LOADER_DATA,capacity,(void **)buffer)!=EFI_SUCCESS||!*buffer)
+        return false;
+    build_note("STYLEOS AB BUFFER ",capacity);
+    if(ig_read(&work,io,sectors,which,installed_boot_key,*buffer,capacity,&length,m)&&length==capacity)
+        return true;
+    if(bs->free_pool(*buffer)==EFI_SUCCESS)*buffer=0;
+    return false;
+}
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     arch_console_init();arch_puts("STYLEOS AB LOADER\n");
     if(!table||table->hdr.signature!=EFI_SYSTEM_TABLE_SIGNATURE||!table->boot_services)return EFI_INVALID_PARAMETER;
@@ -158,18 +175,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     struct iu_io io={&d,read_disk,writable?write_disk:0,writable?flush:0};
     struct iu_journal j;
     if(!iu_open(&j,&layout,&io)){arch_puts("STYLEOS AB REFUSE JOURNAL\n");return EFI_DEVICE_ERROR;}
-    uint64_t sectors=layout.part[INST_SYSTEM_A].sectors;
-    if(sectors>SIZE_MAX/512)return EFI_OUT_OF_RESOURCES;
-    size_t capacity=(size_t)sectors*512,length=0;
     uint8_t *buffer=0;struct im_manifest m;
-    if(bs->allocate_pool(EFI_LOADER_DATA,capacity,(void **)&buffer)!=EFI_SUCCESS||!buffer)return EFI_OUT_OF_RESOURCES;
     if(j.writable&&j.state.phase==IU_STAGED){
-        if(ig_read(&work,&io,d.sectors,IG_PENDING,installed_boot_key,buffer,capacity,&length,&m)){
+        if(read_generation(bs,&io,d.sectors,IG_PENDING,&buffer,&m)){
             if(!iu_change(&j,IU_BEGIN_TRIAL,0))goto refused;
             struct iu_boot_ticket ticket;
             if(!iu_make_ticket(&j,&ticket))goto refused;
             build_note("STYLEOS AB TRIAL ",m.build);
-            (void)launch(bs,image,buffer,&m,&ticket);
+            (void)launch(bs,image,&buffer,&m,&ticket);
             arch_puts("STYLEOS AB CANDIDATE RETURNED\n");
             if(!iu_open(&j,&layout,&io)||!j.writable||j.state.phase!=IU_TRIAL||
                j.state.sequence!=ticket.sequence)goto refused;
@@ -180,11 +193,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
         if(!iu_change(&j,IU_ABORT,0))goto refused;
         arch_puts("STYLEOS AB ROLLBACK\n");
     }
-    if(!ig_read(&work,&io,d.sectors,IG_ACTIVE,installed_boot_key,buffer,capacity,&length,&m))goto refused;
+    if(buffer||!read_generation(bs,&io,d.sectors,IG_ACTIVE,&buffer,&m))goto refused;
     build_note("STYLEOS AB ACTIVE ",m.build);
-    (void)launch(bs,image,buffer,&m,0);
+    (void)launch(bs,image,&buffer,&m,0);
 refused:
-    (void)bs->free_pool(buffer);
+    if(buffer)(void)bs->free_pool(buffer);
     arch_puts("STYLEOS AB REFUSE BOOT\n");
     return EFI_DEVICE_ERROR;
 }

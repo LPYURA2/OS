@@ -35,4 +35,14 @@ bool ig_stage(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
 bool ig_read(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
              enum ig_which,const uint8_t key[32],uint8_t *,size_t,
              size_t *,struct im_manifest *);
+/* Metadata size is only a bounded allocation hint; ig_read still verifies
+ * complete contents and the journal. No authority is derived from size. */
+bool ig_size(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
+             enum ig_which,size_t *);
+/* Explicit trusted import from one exact file in DATA/Обновления. Never
+ * scans or writes the data volume. Name is a validated UTF-8 component.
+ * Caller obtains user confirmation and provides a stable disjoint buffer.
+ * No staging is attempted until the exact source is read and closed. */
+bool ig_import(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
+               const struct sd64_key *name,const uint8_t key[32],uint8_t *,size_t);
 #endif

@@ -43,6 +43,13 @@ int main(int argc,char **argv){
     bool ok=false;
     if(!strcmp(argv[1],"seed"))ok=ig_seed(&work,&io,disk.sectors,package,n,key);
     else if(!strcmp(argv[1],"stage"))ok=ig_stage(&work,&io,disk.sectors,package,n,key);
+    else if(!strcmp(argv[1],"import")){
+        struct sd64_key name={.parent=1,.length=14};
+        memcpy(name.name,"Update.supdate",14);
+        uint8_t *buf=malloc(n);
+        ok=buf&&ig_import(&work,&io,disk.sectors,&name,key,buf,n);
+        free(buf);
+    }
     else if(!strcmp(argv[1],"trial")||!strcmp(argv[1],"accept")||
             !strcmp(argv[1],"abort")||!strcmp(argv[1],"revert")){
         struct installed_disk d;struct iu_journal j;
@@ -66,7 +73,9 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[1],"previous"))which=IG_PREVIOUS;
         else{free(key);free(package);return 2;}
         uint8_t *buf=malloc(n);size_t got=0;struct im_manifest m;
-        ok=buf&&ig_read(&work,&io,disk.sectors,which,key,buf,n,&got,&m)&&
+        size_t size=0;
+        ok=buf&&ig_size(&work,&io,disk.sectors,which,&size)&&size==n&&
+           ig_read(&work,&io,disk.sectors,which,key,buf,n,&got,&m)&&
            got==n&&!memcmp(buf,package,n);
         free(buf);
     }

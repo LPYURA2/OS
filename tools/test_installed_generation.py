@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from install_stylefs import ROOT, SOURCES, install
+from install_stylefs import ROOT, SOURCES, install, helper, run_image
 from sign_installed_generation import sign
 from system_update import raw_public
 
@@ -80,7 +80,7 @@ def run(efi, out):
         bad.write_bytes(broken)
 
         def call(action, pkg, expected=True):
-            with disk.open("r+b" if action in ("seed","stage","trial","accept","abort","revert") else "rb") as f:
+            with disk.open("r+b" if action in ("seed","stage","trial","accept","abort","revert","import") else "rb") as f:
                 rc = subprocess.run([exe, action, str(f.fileno()), public, pkg],
                                     pass_fds=(f.fileno(),)).returncode
             require(rc == (0 if expected else 1), f"{action}: unexpected status {rc}")
@@ -119,6 +119,24 @@ def run(efi, out):
         call("revert", b)
         call("active", b)
         call("previous", dpackage)
+        # Import from an actual user data file, not a direct host buffer.
+        imported = out / "build-104.supdate"
+        sign(efi, imported, 104, private)
+        program = helper(out)
+        call("import", imported, False)  # no source file
+        with disk.open("r+b") as f:
+            run_image(program,"put-update",f,imported)
+        data = digest(4)
+        active_b = digest(3)
+        call("import", imported)
+        require(digest(3)==active_b,"import changed active generation")
+        call("pending", imported)
+        call("trial", imported)
+        call("abort", imported)
+        call("active", b)
+        control = digest(1)
+        call("import", imported, False)  # already attempted build
+        require(digest(1)==control,"replayed import wrote journal")
     print("INSTALLED GENERATION HOST PASS: actual StyleFS, signed stage, cold readback, protected data, model trial/accept/abort/revert", flush=True)
 
 
