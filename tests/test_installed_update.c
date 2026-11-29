@@ -166,6 +166,41 @@ int main(void){
     assert(!iu_request_from_header(&req.name,header,2048,&parsed));
     header[40]=1;req.name.name[0]='/';
     assert(!iu_request_from_header(&req.name,header,2048,&parsed));
+    setup(&f,&j);
+    assert(iu_context_make(&j,false,1,public_key,&context));
+    struct iu_scope scope;
+    uint64_t sectors=f.layout.part[INST_DATA].first+f.layout.part[INST_DATA].sectors+33;
+    assert(iu_scope_open(&j,&context,sectors,false,&scope));
+    for(unsigned i=0;i<INST_ROLES;i++){
+        const struct installed_part *p=&f.layout.part[i];
+        for(uint64_t n=0;n<p->sectors;n++){
+            bool read=i==INST_DATA||i==INST_SYSTEM_B||(i==INST_CONTROL&&n<3);
+            assert(iu_scope_allow(&scope,p->first+n,false)==read);
+            assert(!iu_scope_allow(&scope,p->first+n,true));
+        }
+    }
+    assert(iu_scope_open(&j,&context,sectors,true,&scope));
+    for(unsigned i=0;i<INST_ROLES;i++){
+        const struct installed_part *p=&f.layout.part[i];
+        for(uint64_t n=0;n<p->sectors;n++)
+            assert(iu_scope_allow(&scope,p->first+n,true)==
+                   ((i==INST_CONTROL&&n<2)||(i==INST_SYSTEM_B&&n>=2)));
+    }
+    assert(iu_scope_allow(&scope,0,false)&&!iu_scope_allow(&scope,0,true));
+    assert(iu_scope_allow(&scope,sectors-1,false)&&!iu_scope_allow(&scope,sectors-1,true));
+    assert(!iu_scope_allow(&scope,sectors,false));
+    req.name.name[0]='U';req.build=11;
+    assert(iu_request_submit(&j,&req)&&!iu_scope_open(&j,&context,sectors,true,&scope));
+    assert(iu_request_cancel(&j));
+    step(&f,&j,IU_PREPARE,11);
+    assert(!iu_scope_open(&j,&context,sectors,true,&scope));
+    step(&f,&j,IU_PUBLISH,0);step(&f,&j,IU_BEGIN_TRIAL,0);
+    assert(iu_context_make(&j,true,1,public_key,&context));
+    step(&f,&j,IU_ACCEPT,0);
+    assert(iu_scope_open(&j,&context,sectors,true,&scope));
+    assert(iu_scope_allow(&scope,f.layout.part[INST_SYSTEM_A].first+2,true));
+    assert(!iu_scope_allow(&scope,f.layout.part[INST_SYSTEM_B].first+2,true));
+    puts("INSTALLED UPDATE SCOPE PASS: full partition sweep, read-only preview, inactive-only stage, pending/busy refusal, slot swap");
     puts("INSTALLED UPDATE HEADER PASS: metadata only, exact size/ABI, canonical header, name refusal");
     puts("INSTALLED UPDATE VIEW PASS: read-only status, request, cancellation, busy and degraded state");
     puts("INSTALLED UPDATE REQUEST PASS: single use, invalid digest/CRC, stale sequence, invalid name, uncertain consume");

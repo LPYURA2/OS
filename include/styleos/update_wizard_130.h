@@ -21,4 +21,11 @@ bool uw_next(struct uw_state *);
 bool uw_back(struct uw_state *);
 bool uw_prepare(struct uw_state *,struct ig_workspace *,const struct iu_io *,uint64_t,
                 const uint8_t[32],uint8_t *,size_t,ig_observe,void *);
+/* Kernel-only bridge. Called under shell root with interrupts disabled,
+ * stable private workspace/scratch, no outstanding FS mutation. This is
+ * synchronous; the future worker must schedule without blocking the UI. */
+bool s130_wizard_verify(struct uw_state *,struct ig_workspace *,
+                         const struct sd64_key *,uint8_t *,size_t);
+bool s130_wizard_prepare(struct uw_state *,struct ig_workspace *,
+                          uint8_t *,size_t,ig_observe,void *);
 #endif

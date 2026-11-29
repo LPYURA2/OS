@@ -297,3 +297,36 @@ bool iu_view_read(const struct iu_journal *j,struct iu_view *out){
     }
     *out=view;return true;
 }
+
+bool iu_scope_open(const struct iu_journal *j,const struct iu_boot_context *c,
+                   uint64_t sectors,bool stage,struct iu_scope *out){
+    if(!j||!j->valid||!j->writable||!c||!out||
+       c->magic!=IU_CONTEXT_MAGIC||!c->parent||blank(c->public_key,32)||
+       c->trial>1||c->sequence>j->state.sequence||
+       c->build!=j->state.active_build||c->slot!=j->state.active||
+       j->state.phase!=IU_IDLE||!same(c->disk_id,j->layout.id,16)||
+       !same(c->control_id,j->layout.part[INST_CONTROL].id,16)||
+       !same(c->data_id,j->layout.part[INST_DATA].id,16)||sectors<68)return false;
+    struct iu_import_request pending;
+    if(iu_request_peek(j,&pending)!=IU_REQ_NONE)return false;
+    const struct installed_part *data=&j->layout.part[INST_DATA];
+    if(data->first>sectors-33||data->sectors>sectors-33-data->first)return false;
+    *out=(struct iu_scope){.control=j->layout.part[INST_CONTROL],
+        .inactive=j->layout.part[INST_SYSTEM_A+(j->state.active^1)],
+        .data=*data,.sectors=sectors,.stage=stage};
+    return true;
+}
+static bool contains(const struct installed_part *p,uint64_t at){
+    return at>=p->first&&at-p->first<p->sectors;
+}
+bool iu_scope_allow(const struct iu_scope *s,uint64_t at,bool write){
+    if(!s||s->sectors<68||at>=s->sectors)return false;
+    if(contains(&s->control,at)){
+        uint64_t offset=at-s->control.first;
+        return write?s->stage&&offset<2:offset<3;
+    }
+    if(contains(&s->inactive,at))
+        return !write||(s->stage&&at-s->inactive.first>=2);
+    if(contains(&s->data,at))return !write;
+    return !write&&(at<34||s->sectors-at<=33);
+}

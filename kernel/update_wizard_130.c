@@ -11,6 +11,8 @@ bool uw_verify(struct uw_state *s,struct ig_workspace *w,const struct iu_io *io,
     if(!io||!io->read||!installed_disk_open(io->read,io->context,sectors,&d)||
        !iu_open(&j,&d,io)||!j.writable||j.state.phase!=IU_IDLE)
         return failed(s,UW_VERIFY_FAILED);
+    struct iu_import_request pending;
+    if(iu_request_peek(&j,&pending)!=IU_REQ_NONE)return failed(s,UW_VERIFY_FAILED);
     s->active_build=j.state.active_build;
     if(!ig_preview(w,io,sectors,name,key,scratch,capacity,&r))
         return failed(s,UW_VERIFY_FAILED);
@@ -40,6 +42,8 @@ bool uw_prepare(struct uw_state *s,struct ig_workspace *w,const struct iu_io *io
        !iu_open(&j,&d,io)||!j.writable||j.state.phase!=IU_IDLE||
        j.state.active_build!=s->active_build)
         return failed(s,UW_PREPARE_FAILED);
+    struct iu_import_request pending;
+    if(iu_request_peek(&j,&pending)!=IU_REQ_NONE)return failed(s,UW_PREPARE_FAILED);
     s->screen=UW_PROGRESS;
     struct progress p={s,observe,context};
     if(!ig_import_progress(w,io,sectors,&s->selected,key,scratch,capacity,completed,&p)||

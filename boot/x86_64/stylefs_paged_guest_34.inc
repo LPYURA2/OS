@@ -4,6 +4,7 @@
 #ifdef STYLEOS_INSTALLED_STYLEFS
 #include <styleos/installed_disk.h>
 #include <styleos/installed_update.h>
+#include <styleos/update_wizard_130.h>
 #include <styleos/trial_watchdog.h>
 enum { S34_OBJECTS=256 };
 #else
@@ -57,7 +58,8 @@ struct s34_guard {
 #ifdef STYLEOS_INSTALLED_STYLEFS
  struct installed_part data,control;
  struct installed_disk admitted;
- bool writable,journal_only,request_only;
+ bool writable,journal_only,request_only,update_trusted;
+ const struct iu_scope *update_scope;
 #endif
 };
 static bool s34_deny(struct s34_guard *g){g->denied=true;return false;}
@@ -79,7 +81,9 @@ static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
  if(a==S34_READ||a==S34_WRITE){
   if(!g->ata.bound||lba>=g->ata.sectors)return s34_deny(g);
   bool in_data=lba>=g->data.first&&lba-g->data.first<g->data.sectors;
-  if(g->journal_only){
+  if(g->update_scope){
+   if(!g->tagged||!g->writable||!iu_scope_allow(g->update_scope,lba,a==S34_WRITE))return s34_deny(g);
+  }else if(g->journal_only){
    if(!g->tagged||!g->writable||lba<g->control.first)return s34_deny(g);
    uint64_t offset=lba-g->control.first;
    if(g->request_only?(offset>=3||(a==S34_WRITE&&offset!=2)):offset>=2)return s34_deny(g);
@@ -162,6 +166,9 @@ static bool s34_write(void *ctx,uint64_t lba,const uint8_t *p){
 }
 static bool s34_flush(void *ctx){
  struct s34_guard *g=ctx;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ if(g&&g->update_scope&&!g->update_scope->stage)return false;
+#endif
  return g&&s34_begin(g,S34_FLUSH,0)&&ata48_flush(&g->ata);
 }
 
@@ -1066,6 +1073,58 @@ static bool s130_context_ready(void){
  g->journal_only=true;
  bool ok=iu_open(&j,&g->admitted,&io)&&iu_context_match(&j,context);
  g->journal_only=false;
+ if(ok)g->update_trusted=true;
+ return ok;
+}
+/* No user address, syscall or application callback reaches this bridge.
+ * The installed-volume broker is idle and the shell runs with IF=0.
+ * Private scope exists only for the duration of the trusted invocation. */
+static bool s130_runtime_read(void *ctx,uint64_t lba,uint8_t out[512]){
+ struct s34_guard *g=ctx;
+ return g&&g->update_scope&&s34_physical_read(g,lba,out);
+}
+static bool s130_runtime_write(void *ctx,uint64_t lba,const uint8_t in[512]){
+ struct s34_guard *g=ctx;
+ return g&&g->update_scope&&g->update_scope->stage&&
+        s34_begin(g,S34_WRITE,lba)&&ata48_write(&g->ata,lba,in);
+}
+static bool s130_runtime_flush(void *ctx){
+ struct s34_guard *g=ctx;
+ return g&&g->update_scope&&g->update_scope->stage&&s34_flush(g);
+}
+static bool s130_scope_begin(struct s34_guard *g,struct iu_scope *scope,bool stage){
+ s863_shell_guard();
+ const struct iu_boot_context *context=installed_boot_context();
+ if(!context||!g->update_trusted||!g->writable||!g->tagged||g->denied||
+    g->journal_only||g->update_scope||g->ata.busy||g->ata.pending_flush||g->ata.quarantined||
+    !g->admitted.redundant||!s34_work.volume.objects.active||
+    s34_work.volume.objects.busy||!s34_work.native_files.ready||
+    s34_work.native_files.busy||s34_work.native_queue.busy)return false;
+ struct iu_io io={g,s130_jread,s130_jwrite,s130_jflush};
+ struct iu_journal j;
+ g->journal_only=g->request_only=true;
+ bool ok=iu_open(&j,&g->admitted,&io)&&iu_scope_open(&j,context,g->ata.sectors,stage,scope);
+ g->request_only=g->journal_only=false;
+ if(ok)g->update_scope=scope;
+ return ok;
+}
+bool s130_wizard_verify(struct uw_state *state,struct ig_workspace *work,
+                         const struct sd64_key *name,uint8_t *scratch,size_t capacity){
+ struct s34_guard *g=&s34_work.guard;struct iu_scope scope;
+ if(!s130_scope_begin(g,&scope,false))return false;
+ const struct iu_io io={g,s130_runtime_read,s130_runtime_write,s130_runtime_flush};
+ bool ok=uw_verify(state,work,&io,g->ata.sectors,name,installed_boot_context()->public_key,scratch,capacity);
+ g->update_scope=0;
+ return ok;
+}
+bool s130_wizard_prepare(struct uw_state *state,struct ig_workspace *work,
+                          uint8_t *scratch,size_t capacity,ig_observe observer,void *context){
+ struct s34_guard *g=&s34_work.guard;struct iu_scope scope;
+ if(!s130_scope_begin(g,&scope,true))return false;
+ const struct iu_io io={g,s130_runtime_read,s130_runtime_write,s130_runtime_flush};
+ bool ok=uw_prepare(state,work,&io,g->ata.sectors,installed_boot_context()->public_key,
+                    scratch,capacity,observer,context);
+ g->update_scope=0;
  return ok;
 }
 static bool s130_confirm(void){

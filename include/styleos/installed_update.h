@@ -98,4 +98,15 @@ struct iu_view {
 };
 bool iu_view_read(const struct iu_journal *,struct iu_view *);
 bool s130_read_update_view(struct iu_view *);
+/* Exclusive trusted runtime I/O window. A valid, previously admitted boot
+ * context is a prerequisite; it is not a user capability. Scope copies the
+ * current inactive partition and permits no writes during preview. */
+struct iu_scope {
+    struct installed_part control,inactive,data;
+    uint64_t sectors;
+    bool stage;
+};
+bool iu_scope_open(const struct iu_journal *,const struct iu_boot_context *,
+                   uint64_t sectors,bool stage,struct iu_scope *);
+bool iu_scope_allow(const struct iu_scope *,uint64_t lba,bool write);
 #endif
