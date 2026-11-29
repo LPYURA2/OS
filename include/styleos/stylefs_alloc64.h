@@ -41,4 +41,10 @@ enum sfs64_alloc_status sfs64_plan_update(uint64_t capacity,uint64_t data_start,
     struct sfs64_inventory current,struct sfs64_inventory previous,
     struct sfs64_update_budget budget,struct sfs64_run *out,size_t slots,
     size_t *needed_runs,struct sfs64_update_plan *plan);
+/* Shared-pool ordinary allocation excludes the union of current,
+ * retained and durably held extents. Trusted immutable inventories. */
+enum sfs64_alloc_status sfs64_space_fenced(uint64_t,uint64_t,struct sfs64_inventory,
+    struct sfs64_inventory,struct sfs64_inventory,struct sfs64_space *);
+enum sfs64_alloc_status sfs64_allocate_fenced(uint64_t,uint64_t,struct sfs64_inventory,
+    struct sfs64_inventory,struct sfs64_inventory,uint64_t,struct sfs64_run *,size_t,size_t *);
 #endif
