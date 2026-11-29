@@ -43,6 +43,53 @@ static void exhaustive(void)
         }
     }
 }
+static void update_budget(void)
+{
+    /* Current and previous overlap: working generation is already charged.
+     * Each of four new objects needs its own rounded sector. */
+    const struct sfs64_run live[]={{4,3},{12,2}};
+    const struct sfs64_run old[]={{5,3},{15,1}};
+    const struct sfs64_inventory a={live,2},b={old,2},empty={0,0};
+    const struct sfs64_update_budget budget={1,513,1,1};
+    struct sfs64_update_plan p,before;
+    struct sfs64_run runs[8],saved[8];
+    memset(&p,0xa5,sizeof p);memcpy(&before,&p,sizeof p);
+    memset(runs,0x5a,sizeof runs);memcpy(saved,runs,sizeof runs);
+    size_t n=99;
+    assert(sfs64_plan_update(20,4,a,b,budget,runs,1,&n,&p)==SFS64_ALLOC_OUTPUT);
+    assert(n==2&&!memcmp(runs,saved,sizeof runs)&&!memcmp(&p,&before,sizeof p));
+    assert(sfs64_plan_update(20,4,a,b,budget,runs,8,&n,&p)==SFS64_ALLOC_OK);
+    assert(n==2&&p.free_before==9&&p.reserved_sectors==5&&p.free_after==4);
+    assert(p.download_sectors==1&&p.generation_sectors==2&&p.cow_sectors==1&&p.migration_sectors==1);
+    eq(runs[0],8,4);eq(runs[1],14,1);
+    memcpy(&before,&p,sizeof p);memcpy(saved,runs,sizeof runs);n=99;
+    struct sfs64_update_budget full={1,9*512,0,0};
+    assert(sfs64_plan_update(20,4,a,b,full,runs,8,&n,&p)==SFS64_ALLOC_FULL);
+    assert(n==99&&!memcmp(runs,saved,sizeof runs)&&!memcmp(&p,&before,sizeof p));
+    assert(sfs64_plan_update(20,4,a,b,(struct sfs64_update_budget){0},runs,8,&n,&p)==SFS64_ALLOC_INVALID);
+    assert(n==99&&!memcmp(runs,saved,sizeof runs)&&!memcmp(&p,&before,sizeof p));
+    assert(sfs64_plan_update(20,4,a,b,budget,runs,8,&n,(struct sfs64_update_plan *)(void *)runs)==SFS64_ALLOC_INVALID);
+    assert(n==99&&!memcmp(runs,saved,sizeof runs));
+    /* Local package is already accounted for in current extents. */
+    assert(sfs64_plan_update(20,4,a,b,(struct sfs64_update_budget){0,512,0,0},
+        runs,8,&n,&p)==SFS64_ALLOC_OK);
+    assert(n==1&&p.download_sectors==0&&p.reserved_sectors==1&&p.free_after==8);
+    /* No 32-bit or aggregate byte overflow at very large geometry. */
+    struct sfs64_update_budget wide={UINT64_C(100)*1024*1024*1024+1,
+        UINT64_C(100)*1024*1024*1024+1,4096,512};
+    assert(sfs64_plan_update(UINT64_C(1)<<40,4,empty,empty,wide,runs,8,&n,&p)==SFS64_ALLOC_OK);
+    assert(n==1&&p.reserved_sectors==2*sfs64_sectors(wide.generation_bytes)+9);
+    const struct sfs64_update_budget max={UINT64_MAX,UINT64_MAX,UINT64_MAX,UINT64_MAX};
+    assert(sfs64_plan_update(UINT64_MAX,4,empty,empty,max,runs,8,&n,&p)==SFS64_ALLOC_OK);
+    assert(n==1&&p.reserved_sectors==4*sfs64_sectors(UINT64_MAX));
+    eq(runs[0],4,p.reserved_sectors);
+    /* A retained root still owns its sectors even after logical deletion
+     * from current. Only disappearance from both inventories frees them. */
+    struct sfs64_space space;
+    assert(sfs64_space_query(20,4,empty,b,&space)==SFS64_ALLOC_OK&&space.free_sectors==12);
+    assert(sfs64_space_query(20,4,empty,empty,&space)==SFS64_ALLOC_OK&&space.free_sectors==16);
+    puts("STYLEFS UPDATE PLAN PASS: separate rounding, snapshot union, insufficient space, fragmented runs, 100 GiB, 64-bit aggregate, retained roots");
+}
 int main(void)
 {
     const struct sfs64_run live[]={{10,5},{20,5},{L,100}};
@@ -78,6 +125,7 @@ int main(void)
     eq(out[0],UINT64_MAX-2,2);
     assert(sfs64_allocate(UINT64_MAX,4,empty,empty,UINT64_MAX,out,8,&n)==SFS64_ALLOC_OK&&n==1);
     eq(out[0],4,sfs64_sectors(UINT64_MAX));
+    update_budget();
     exhaustive();
     puts("STYLEFS ALLOC64 PASS: 65536 snapshot pairs / 655360 requests, union protection, fragmentation, full disk, 64-bit limits, map roundtrip");
 }

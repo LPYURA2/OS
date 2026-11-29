@@ -20,4 +20,25 @@ enum sfs64_alloc_status sfs64_space_query(uint64_t capacity,uint64_t data_start,
 enum sfs64_alloc_status sfs64_allocate(uint64_t capacity,uint64_t data_start,
     struct sfs64_inventory current,struct sfs64_inventory previous,uint64_t bytes,
     struct sfs64_run *out,size_t slots,size_t *count);
+/* Temporary update capacity plan over the union of live and retained
+ * snapshot extents. Existing active/rollback generation extents must
+ * already occur in the inventories; do not charge them a second time.
+ * Each new allocation is sector-rounded independently. A local package
+ * already on disk has download_bytes=0. This is a read-only pool-level
+ * plan, not authority to allocate a file, write media or release a root.
+ * Exclusive allocator ownership and durable reservation publication are
+ * still required. File extent/metadata constraints must be checked by
+ * the consuming transaction. All output spans are disjoint from inputs.
+ * On FULL/INVALID no outputs change; OUTPUT returns only needed_runs. */
+struct sfs64_update_budget {
+    uint64_t download_bytes,generation_bytes,cow_bytes,migration_bytes;
+};
+struct sfs64_update_plan {
+    uint64_t download_sectors,generation_sectors,cow_sectors,migration_sectors;
+    uint64_t free_before,reserved_sectors,free_after;
+};
+enum sfs64_alloc_status sfs64_plan_update(uint64_t capacity,uint64_t data_start,
+    struct sfs64_inventory current,struct sfs64_inventory previous,
+    struct sfs64_update_budget budget,struct sfs64_run *out,size_t slots,
+    size_t *needed_runs,struct sfs64_update_plan *plan);
 #endif

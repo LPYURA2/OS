@@ -54,13 +54,13 @@ enum sfs64_alloc_status sfs64_space_query(uint64_t cap,uint64_t start,
     }
     *out=total;return SFS64_ALLOC_OK;
 }
-enum sfs64_alloc_status sfs64_allocate(uint64_t cap,uint64_t start,
-    struct sfs64_inventory a,struct sfs64_inventory b,uint64_t bytes,
+static enum sfs64_alloc_status allocate_sectors(uint64_t cap,uint64_t start,
+    struct sfs64_inventory a,struct sfs64_inventory b,uint64_t need,
     struct sfs64_run *out,size_t slots,size_t *count)
 {
     if(!count||(!out&&slots)||slots>SIZE_MAX/sizeof *out||!geometry(cap,start,a,b))
         return SFS64_ALLOC_INVALID;
-    uint64_t need=sfs64_sectors(bytes),left=need;
+    uint64_t left=need;
     struct scan s={start,cap,a,b,0,0};struct sfs64_run r;
     size_t required=0;
     while(left&&gap(&s,&r)){
@@ -78,4 +78,55 @@ enum sfs64_alloc_status sfs64_allocate(uint64_t cap,uint64_t start,
         out[i]=r;left-=r.sectors;
     }
     *count=required;return SFS64_ALLOC_OK;
+}
+
+enum sfs64_alloc_status sfs64_allocate(uint64_t cap,uint64_t start,
+    struct sfs64_inventory a,struct sfs64_inventory b,uint64_t bytes,
+    struct sfs64_run *out,size_t slots,size_t *count)
+{
+    return allocate_sectors(cap,start,a,b,sfs64_sectors(bytes),out,slots,count);
+}
+static bool disjoint(const void *a,size_t n,const void *b,size_t m)
+{
+    if(!n||!m)return true;
+    uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
+    return a&&b&&n<=UINTPTR_MAX-x&&m<=UINTPTR_MAX-y&&
+        (x+n<=y||y+m<=x);
+}
+enum sfs64_alloc_status sfs64_plan_update(uint64_t cap,uint64_t start,
+    struct sfs64_inventory a,struct sfs64_inventory b,
+    struct sfs64_update_budget budget,struct sfs64_run *out,size_t slots,
+    size_t *needed,struct sfs64_update_plan *plan)
+{
+    if(!needed||!plan||!budget.generation_bytes||(!out&&slots)||
+       slots>SIZE_MAX/sizeof *out||a.count>SIZE_MAX/sizeof *a.runs||
+       b.count>SIZE_MAX/sizeof *b.runs)return SFS64_ALLOC_INVALID;
+    const void *outputs[]={out,needed,plan};
+    const size_t sizes[]={slots*sizeof *out,sizeof *needed,sizeof *plan};
+    for(unsigned i=0;i<3;i++){
+        if(!disjoint(outputs[i],sizes[i],a.runs,a.count*sizeof *a.runs)||
+           !disjoint(outputs[i],sizes[i],b.runs,b.count*sizeof *b.runs))
+            return SFS64_ALLOC_INVALID;
+        for(unsigned j=0;j<i;j++)
+            if(!disjoint(outputs[i],sizes[i],outputs[j],sizes[j]))return SFS64_ALLOC_INVALID;
+    }
+    struct sfs64_space space;
+    enum sfs64_alloc_status rc=sfs64_space_query(cap,start,a,b,&space);
+    if(rc!=SFS64_ALLOC_OK)return rc;
+    struct sfs64_update_plan p={
+        .download_sectors=sfs64_sectors(budget.download_bytes),
+        .generation_sectors=sfs64_sectors(budget.generation_bytes),
+        .cow_sectors=sfs64_sectors(budget.cow_bytes),
+        .migration_sectors=sfs64_sectors(budget.migration_bytes),
+        .free_before=space.free_sectors
+    };
+    const uint64_t parts[]={p.download_sectors,p.generation_sectors,p.cow_sectors,p.migration_sectors};
+    for(unsigned i=0;i<4;i++){
+        if(parts[i]>space.free_sectors-p.reserved_sectors)return SFS64_ALLOC_FULL;
+        p.reserved_sectors+=parts[i];
+    }
+    p.free_after=space.free_sectors-p.reserved_sectors;
+    rc=allocate_sectors(cap,start,a,b,p.reserved_sectors,out,slots,needed);
+    if(rc==SFS64_ALLOC_OK)*plan=p;
+    return rc;
 }

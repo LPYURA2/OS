@@ -1007,13 +1007,17 @@ static void s39_admit(void){
  struct pv64_geometry geometry;
  bool redundant=false;
  g->live=&disk863.s.live;
+ arch_puts("STYLEFS INSTALL IDENTIFY BEGIN\n");
  if(!s34_begin(g,S34_IDENT,0)||!ata48_discover(&g->ata,&s34_ops,g)){
-  arch_puts("STYLEFS INSTALL REFUSE device\n");return;
+  arch_puts("STYLEFS INSTALL REFUSE device");field("denied",g->denied);
+  field("ata-quarantined",g->ata.quarantined);field("words",g->words);arch_putc('\n');return;
  }
+ arch_puts("STYLEFS INSTALL GPT BEGIN");field("disk-sectors",g->ata.sectors);arch_putc('\n');
  if(!installed_disk_open(s34_physical_read,g,g->ata.sectors,&installed)){
   arch_puts("STYLEFS INSTALL REFUSE partition table\n");return;
  }
  g->data=installed.part[INST_DATA];g->control=installed.part[INST_CONTROL];g->admitted=installed;
+ arch_puts("STYLEFS INSTALL GEOMETRY BEGIN\n");
  if(!installed_volume_open(s34_physical_read,g,&g->data,&geometry,&redundant)){
   arch_puts("STYLEFS INSTALL REFUSE geometry\n");return;
  }
@@ -1024,6 +1028,7 @@ static void s39_admit(void){
  const struct bs_backend backend={g,identity?identity:1,g->data.sectors,g->writable,false,
                                   s34_read,g->writable?s34_write:0,g->writable?s34_flush:0};
  if(bs_attach(svc,&backend,&gen)!=BS_OK){arch_puts("STYLEFS INSTALL REFUSE attach\n");return;}
+ arch_puts("STYLEFS INSTALL MOUNT BEGIN\n");
  enum po64_status mounted=pv64_mount(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,g->writable,&s34_work.stream,
     s34_work.nodes,S34_OBJECTS,s34_work.current,g->writable?s34_work.previous:0,S34_OBJECTS);
  bool floor_ok=mounted==PO64_OK&&s34_work.volume.objects.pair.id_floor;
