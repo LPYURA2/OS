@@ -29,7 +29,9 @@ enum im_result im_verify(im_read read,void *ctx,uint64_t total,uint64_t capacity
     if(m.bytes>capacity)return IM_CAPACITY;
     for(unsigned i=0;i<64;i++)m.digest[i]=h[40+i];
     crypto_sha512_ctx sha;crypto_sha512_init(&sha);
-    uint8_t data[4096],pe[94]={0};
+    /* Keep the freestanding PE/COFF kernel frame below the compiler's
+     * stack-probe threshold. Hash the same complete byte stream. */
+    uint8_t data[1024],pe[94]={0};
     uint64_t off=0,pe_at=0;
     while(off<m.bytes){
         uint64_t left=m.bytes-off;

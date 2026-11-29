@@ -9,7 +9,7 @@ static uint8_t package[IM_HEADER+SIZE];
 struct reader { size_t count;uint64_t length;bool fail; };
 static bool read_bytes(void *ctx,uint64_t at,uint8_t *out,size_t n){
     struct reader *r=ctx;r->count++;
-    assert(n<=4096&&at<=r->length&&n<=r->length-at);
+    assert(n<=1024&&at<=r->length&&n<=r->length-at);
     if(r->fail&&at>=IM_HEADER+4096)return false;
     memcpy(out,package+(size_t)at,n);return true;
 }
@@ -34,6 +34,7 @@ int main(void){
     struct im_manifest m={0};
     assert(im_verify(read_bytes,&r,r.length,SIZE,pk,&m)==IM_OK);
     assert(m.build==UINT64_C(0x100000001)&&m.bytes==SIZE&&!memcmp(m.digest,package+40,64));
+    assert(r.count==1+(SIZE+1023)/1024);
     struct im_manifest old=m;
     r.count=0;assert(im_verify(read_bytes,&r,r.length,SIZE-1,pk,&m)==IM_CAPACITY&&r.count==1);
     assert(im_verify(read_bytes,&r,r.length-1,SIZE,pk,&m)==IM_INVALID);

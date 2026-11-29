@@ -21,6 +21,25 @@ static bool write_disk(void *ctx,uint64_t at,const uint8_t in[512]){
     struct disk *d=ctx;d->writes++;return at<d->sectors&&pwrite(d->fd,in,512,(off_t)(at*512))==512;
 }
 static bool flush(void *ctx){return fdatasync(((struct disk *)ctx)->fd)==0;}
+/* Exercise the same scope predicate used by the actual ATA guard.
+ * The host wrapper refuses out-of-scope operations before issuing I/O.
+ * This is not a guest execution or a substitute for the ATA test. */
+struct scoped_disk {struct disk *disk;struct iu_scope scope;uint64_t denied;};
+static bool scope_read(void *ctx,uint64_t at,uint8_t out[512]){
+    struct scoped_disk *d=ctx;
+    if(!iu_scope_allow(&d->scope,at,false)){d->denied++;return false;}
+    return read_disk(d->disk,at,out);
+}
+static bool scope_write(void *ctx,uint64_t at,const uint8_t in[512]){
+    struct scoped_disk *d=ctx;
+    if(!iu_scope_allow(&d->scope,at,true)){d->denied++;return false;}
+    return write_disk(d->disk,at,in);
+}
+static bool scope_flush(void *ctx){
+    struct scoped_disk *d=ctx;
+    if(!d->scope.stage){d->denied++;return false;}
+    return flush(d->disk);
+}
 static uint8_t *load(const char *path,size_t *n){
     FILE *f=fopen(path,"rb");struct stat st;
     if(!f)return NULL;
@@ -63,17 +82,29 @@ int main(int argc,char **argv){
         memcpy(name.name,"Update.supdate",14);
         struct uw_state state;uw_reset(&state);
         uint8_t *buf=malloc(n);unsigned steps=0;uint64_t before=disk.writes;
-        assert(!uw_prepare(&state,&work,&io,disk.sectors,key,buf,n,progress,&steps));
-        ok=buf&&uw_verify(&state,&work,&io,disk.sectors,&name,key,buf,n);
+        struct installed_disk layout;struct iu_journal journal;
+        struct iu_boot_context context;
+        struct scoped_disk scoped={.disk=&disk};
+        const struct iu_io restricted={&scoped,scope_read,scope_write,scope_flush};
+        assert(installed_disk_open(read_disk,&disk,disk.sectors,&layout));
+        assert(iu_open(&journal,&layout,&io));
+        assert(iu_context_make(&journal,false,1,key,&context));
+        assert(iu_scope_open(&journal,&context,disk.sectors,false,&scoped.scope));
+        assert(!uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,n,progress,&steps));
+        ok=buf&&uw_verify(&state,&work,&restricted,disk.sectors,&name,key,buf,n);
         assert(disk.writes==before);
         if(ok){
             assert(state.screen==UW_VERIFY&&state.selected.bytes==n);
             assert(uw_next(&state)&&state.screen==UW_CHANGES);
             assert(uw_back(&state)&&uw_next(&state)&&disk.writes==before);
-            ok=uw_prepare(&state,&work,&io,disk.sectors,key,buf,n,progress,&steps);
+            assert(iu_open(&journal,&layout,&io));
+            assert(iu_scope_open(&journal,&context,disk.sectors,true,&scoped.scope));
+            ok=uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,n,progress,&steps);
             assert(ok&&state.screen==UW_READY&&steps==5&&disk.writes>before);
-            assert(!uw_back(&state)&&!uw_prepare(&state,&work,&io,disk.sectors,key,buf,n,progress,&steps));
+            assert(!uw_back(&state)&&!uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,n,progress,&steps));
         }else assert(state.screen==UW_FAILED&&disk.writes==before);
+        assert(!scoped.denied);
+        if(ok)puts("INSTALLED WIZARD SCOPED IO PASS: verified read-only preview, five durable steps, no out-of-scope requests");
         free(buf);
     }
     else if(!strcmp(argv[1],"checked-import")){
