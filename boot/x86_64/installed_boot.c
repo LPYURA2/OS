@@ -104,13 +104,24 @@ static void build_note(const char *prefix,uint64_t n){
     arch_puts(prefix);while(k)arch_putc(a[--k]);arch_putc('\n');
 }
 static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t *package,
-                         const struct im_manifest *m){
+                         const struct im_manifest *m,struct iu_boot_ticket *ticket){
     load_fn load=(load_fn)bs->load_image;start_fn start=(start_fn)bs->start_image;
     if(!load||!start)return EFI_UNSUPPORTED;
     EFI_HANDLE child=0;
     EFI_STATUS r=load(0,image,0,package+IM_HEADER,m->bytes,&child);
     if(r!=EFI_SUCCESS||!child)return EFI_DEVICE_ERROR;
-    /* LoadImage has copied the EFI image. The package is no longer needed. */
+    if(ticket){
+        void *p=0;
+        if(bs->handle_protocol(child,&loaded_guid,&p)!=EFI_SUCCESS||!p){
+            typedef EFI_STATUS (EFIAPI *unload_fn)(EFI_HANDLE);
+            unload_fn unload=(unload_fn)bs->unload_image;
+            if(unload)(void)unload(child);
+            return EFI_DEVICE_ERROR;
+        }
+        struct efi_loaded_image *loaded=p;
+        loaded->load_options_size=sizeof *ticket;loaded->load_options=ticket;
+    }
+    /* The ticket lives until StartImage returns. Child copies it pre-EBS. */
     return start(child,0,0);
 }
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
@@ -135,9 +146,13 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     if(j.writable&&j.state.phase==IU_STAGED){
         if(ig_read(&work,&io,d.sectors,IG_PENDING,installed_boot_key,buffer,capacity,&length,&m)){
             if(!iu_change(&j,IU_BEGIN_TRIAL,0))goto refused;
+            struct iu_boot_ticket ticket;
+            if(!iu_make_ticket(&j,&ticket))goto refused;
             build_note("STYLEOS AB TRIAL ",m.build);
-            (void)launch(bs,image,buffer,&m);
+            (void)launch(bs,image,buffer,&m,&ticket);
             arch_puts("STYLEOS AB CANDIDATE RETURNED\n");
+            if(!iu_open(&j,&layout,&io)||!j.writable||j.state.phase!=IU_TRIAL||
+               j.state.sequence!=ticket.sequence)goto refused;
         }
         if(!iu_change(&j,IU_ABORT,0))goto refused;
         arch_puts("STYLEOS AB ROLLBACK\n");
@@ -147,7 +162,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     }
     if(!ig_read(&work,&io,d.sectors,IG_ACTIVE,installed_boot_key,buffer,capacity,&length,&m))goto refused;
     build_note("STYLEOS AB ACTIVE ",m.build);
-    (void)launch(bs,image,buffer,&m);
+    (void)launch(bs,image,buffer,&m,0);
 refused:
     (void)bs->free_pool(buffer);
     arch_puts("STYLEOS AB REFUSE BOOT\n");

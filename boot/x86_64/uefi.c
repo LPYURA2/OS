@@ -1,6 +1,13 @@
 #include "exit_boot.h"
 #include <styleos/arch.h>
 #include <styleos/boot_memory.h>
+#ifdef STYLEOS_INSTALLED_STYLEFS
+#include <styleos/installed_update.h>
+static struct iu_boot_ticket boot_trial;
+const struct iu_boot_ticket *installed_trial_ticket(void){
+    return boot_trial.magic==IU_BOOT_MAGIC?&boot_trial:0;
+}
+#endif
 #if (defined(STYLEOS_TEST_DESKTOP_PREFLIGHT_850) || defined(STYLEOS_OWNED_SHELL_865)) || defined(STYLEOS_TEST_DESKTOP_DISPLAY) || defined(STYLEOS_DESKTOP_V0) || defined(STYLEOS_TEST_HW_PROBE_793) || defined(STYLEOS_TEST_PCI_PROBE_794) || defined(STYLEOS_TEST_PCI_APERTURE_795) || defined(STYLEOS_TEST_PCI_TOPOLOGY_796) || defined(STYLEOS_TEST_PCI_RANGE_799) || defined(STYLEOS_TEST_CACHE_800) || defined(STYLEOS_TEST_CACHE_801) || defined(STYLEOS_TEST_CACHE_803) || defined(STYLEOS_TEST_CACHE_804)
 #include "desktop_display.h"
 #endif
@@ -159,6 +166,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
         return EFI_UNSUPPORTED;
     }
     const struct efi_loaded_image *loaded = interface;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    if(loaded->parent_handle&&loaded->load_options&&loaded->load_options_size==sizeof boot_trial){
+        const uint8_t *src=loaded->load_options;uint8_t *dst=(uint8_t *)&boot_trial;
+        for(size_t i=0;i<sizeof boot_trial;i++)dst[i]=src[i];
+        if(boot_trial.magic!=IU_BOOT_MAGIC||boot_trial.reserved||boot_trial.slot>1||
+           !boot_trial.sequence||!boot_trial.build)boot_trial=(struct iu_boot_ticket){0};
+    }
+#endif
     if (!loaded->image_base ||
         bm_extent((uintptr_t)loaded->image_base, loaded->image_size,
                   &loaded_image)) {

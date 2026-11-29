@@ -3,6 +3,7 @@
 #include <styleos/ata_runtime_48.h>
 #ifdef STYLEOS_INSTALLED_STYLEFS
 #include <styleos/installed_disk.h>
+#include <styleos/installed_update.h>
 enum { S34_OBJECTS=256 };
 #else
 enum { S34_OBJECTS=32 };
@@ -53,8 +54,9 @@ struct s34_guard {
  unsigned len,pos,words;enum s34_action action;
  bool issued,tagged,denied;
 #ifdef STYLEOS_INSTALLED_STYLEFS
- struct installed_part data;
- bool writable;
+ struct installed_part data,control;
+ struct installed_disk admitted;
+ bool writable,journal_only;
 #endif
 };
 static bool s34_deny(struct s34_guard *g){g->denied=true;return false;}
@@ -76,7 +78,9 @@ static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
  if(a==S34_READ||a==S34_WRITE){
   if(!g->ata.bound||lba>=g->ata.sectors)return s34_deny(g);
   bool in_data=lba>=g->data.first&&lba-g->data.first<g->data.sectors;
-  if(!g->data.sectors){
+  if(g->journal_only){
+   if(!g->tagged||!g->writable||lba<g->control.first||lba-g->control.first>=2)return s34_deny(g);
+  }else if(!g->data.sectors){
    if(a!=S34_READ||(lba>=34&&g->ata.sectors-lba>33))return s34_deny(g);
   }else if(!in_data||(!g->tagged&&lba-g->data.first>=2)||
            (a==S34_WRITE&&lba-g->data.first<2))return s34_deny(g);
@@ -955,7 +959,7 @@ static void s39_admit(void){
  if(!installed_disk_open(s34_physical_read,g,g->ata.sectors,&installed)){
   arch_puts("STYLEFS INSTALL REFUSE partition table\n");return;
  }
- g->data=installed.part[INST_DATA];
+ g->data=installed.part[INST_DATA];g->control=installed.part[INST_CONTROL];g->admitted=installed;
  if(!installed_volume_open(s34_physical_read,g,&g->data,&geometry,&redundant)){
   arch_puts("STYLEFS INSTALL REFUSE geometry\n");return;
  }
@@ -975,6 +979,34 @@ static void s39_admit(void){
  arch_puts("STYLEFS INSTALLED DATA");field("first",g->data.first);field("sectors",g->data.sectors);
  field("disk-sectors",g->ata.sectors);field("writable",g->writable);
  field("id-floor",s34_work.volume.objects.pair.id_floor);field("sequence",s34_work.volume.objects.pair.sequence);arch_putc('\n');
+}
+/* Only this post-EBS health boundary can enable the two-sector selector
+ * window. All ordinary block grants remain partition-relative DATA grants. */
+static bool s130_jread(void *ctx,uint64_t lba,uint8_t out[512]){
+ struct s34_guard *g=ctx;
+ return g&&g->journal_only&&s34_physical_read(g,lba,out);
+}
+static bool s130_jwrite(void *ctx,uint64_t lba,const uint8_t in[512]){
+ struct s34_guard *g=ctx;
+ return g&&g->journal_only&&s34_begin(g,S34_WRITE,lba)&&ata48_write(&g->ata,lba,in);
+}
+static bool s130_jflush(void *ctx){
+ struct s34_guard *g=ctx;
+ return g&&g->journal_only&&s34_flush(g);
+}
+static bool s130_confirm(void){
+ const struct iu_boot_ticket *ticket=installed_trial_ticket();
+ if(!ticket)return true; /* direct/active boot: no journal writes */
+ struct s34_guard *g=&s34_work.guard;
+ if(!g->writable||!g->tagged||g->denied||!g->admitted.redundant||
+    !s34_work.volume.objects.active||!s34_work.native_files.ready)return false;
+ struct iu_io io={g,s130_jread,s130_jwrite,s130_jflush};
+ struct iu_journal j;
+ g->journal_only=true;
+ bool ok=iu_open(&j,&g->admitted,&io)&&iu_confirm_ticket(&j,ticket);
+ g->journal_only=false;
+ arch_puts(ok?"STYLEOS AB ACCEPTED\n":"STYLEOS AB ACCEPT REFUSED\n");
+ return ok;
 }
 #else
 static void s39_admit(void){

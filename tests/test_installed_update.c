@@ -55,7 +55,16 @@ int main(void){
     assert(j.state.active==0&&j.state.previous_build==0&&j.state.phase==IU_PREPARING);
     step(&f,&j,IU_PUBLISH,0);step(&f,&j,IU_BEGIN_TRIAL,0);
     assert(!iu_change(&j,IU_BEGIN_TRIAL,0));
-    step(&f,&j,IU_ACCEPT,0);
+    struct iu_boot_ticket ticket,wrong;
+    assert(iu_make_ticket(&j,&ticket));
+    wrong=ticket;wrong.build++;assert(!iu_confirm_ticket(&j,&wrong));
+    wrong=ticket;wrong.sequence++;assert(!iu_confirm_ticket(&j,&wrong));
+    wrong=ticket;wrong.disk_id[0]^=1;assert(!iu_confirm_ticket(&j,&wrong));
+    wrong=ticket;wrong.control_id[0]^=1;assert(!iu_confirm_ticket(&j,&wrong));
+    wrong=ticket;wrong.slot^=1;assert(!iu_confirm_ticket(&j,&wrong));
+    wrong=ticket;wrong.reserved=1;assert(!iu_confirm_ticket(&j,&wrong));
+    assert(iu_confirm_ticket(&j,&ticket));cold(&f,&j);
+    assert(!iu_confirm_ticket(&j,&ticket));
     assert(j.state.active==1&&j.state.active_build==11&&j.state.previous_build==10);
     step(&f,&j,IU_REVERT,0);
     assert(j.state.active==0&&j.state.active_build==10&&j.state.high_build==11);

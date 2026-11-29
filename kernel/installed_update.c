@@ -156,3 +156,23 @@ bool iu_change(struct iu_journal *j,enum iu_action act,uint64_t build){
     if(!persist(j,other,&next)){j->valid=j->writable=false;return false;}
     j->copy=other;j->state=next;return true;
 }
+
+bool iu_make_ticket(const struct iu_journal *j,struct iu_boot_ticket *out){
+    if(!j||!out||!j->valid||!j->writable||j->state.phase!=IU_TRIAL)return false;
+    struct iu_boot_ticket t={.magic=IU_BOOT_MAGIC,.sequence=j->state.sequence,
+        .build=j->state.candidate_build,.slot=j->state.active^1};
+    for(unsigned i=0;i<16;i++){
+        t.disk_id[i]=j->layout.id[i];
+        t.control_id[i]=j->layout.part[INST_CONTROL].id[i];
+    }
+    *out=t;return true;
+}
+bool iu_confirm_ticket(struct iu_journal *j,const struct iu_boot_ticket *t){
+    struct iu_boot_ticket expected;
+    if(!t||!iu_make_ticket(j,&expected)||t->magic!=expected.magic||
+       t->sequence!=expected.sequence||t->build!=expected.build||
+       t->slot!=expected.slot||t->reserved||
+       !same(t->disk_id,expected.disk_id,16)||!same(t->control_id,expected.control_id,16))
+        return false;
+    return iu_change(j,IU_ACCEPT,0);
+}

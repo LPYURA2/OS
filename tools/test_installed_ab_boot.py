@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Real EFI launch from signed A/B StyleFS and reset rollback (no health accept)."""
+"""Real EFI launch, post-EBS health acceptance, and cold rollback."""
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
 
 from build_installed_boot import build
+from install_stylefs import ROOT
 from install_stylefs import install
 from sign_installed_generation import sign
 from system_update import raw_public
@@ -21,9 +22,26 @@ def run(efi, fixture, out):
         public = out / "test-public.bin"
         public.write_bytes(raw_public(private))
         loader = build(public, out / "loader")
-        a, b = out / "a.supdate", out / "b.supdate"
+        a, b, c = out / "a.supdate", out / "b.supdate", out / "c.supdate"
         sign(efi, a, 200, private)
         sign(efi, b, 201, private)
+        # A genuinely distinct signed EFI which deliberately never acknowledges.
+        stub = out / "stuck.c"
+        stub.write_text('#include "efi.h"\n#include <styleos/arch.h>\n'
+                        'EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){'
+                        '(void)image;(void)table;arch_console_init();'
+                        'arch_puts("STYLEOS AB TEST STUCK\\n");for(;;)__asm__ volatile("pause");}\n')
+        objects = []
+        for src in (stub, ROOT / "arch/x86_64/serial.c"):
+            obj = out / (src.stem + ".obj")
+            subprocess.run(["clang","--target=x86_64-pc-win32-coff","-ffreestanding","-fno-builtin",
+                            "-fno-stack-protector","-mno-red-zone","-mno-sse","-Wall","-Wextra","-Werror",
+                            "-I",ROOT/"include","-I",ROOT/"boot/x86_64","-c",src,"-o",obj],check=True)
+            objects.append(obj)
+        stuck = out / "stuck.efi"
+        subprocess.run(["lld-link","/subsystem:efi_application","/entry:efi_main","/machine:x64",
+                        "/nodefaultlib","/out:"+str(stuck),*objects],check=True)
+        sign(stuck,c,202,private)
         disk = out / "boot.raw"
         parts = install(loader, disk, 20_000_000_000, 2 * efi.stat().st_size)
 
@@ -46,13 +64,24 @@ def run(efi, fixture, out):
         active = span_digest(disk, *parts[2])
         call("stage", b)
         evidence("draft-cold", "trial", b"STYLEOS AB TRIAL 201")
+        require(b"STYLEOS AB ACCEPTED" in (out / "trial" / "serial.log").read_bytes(),
+                "actual desktop did not acknowledge")
+        require(active == span_digest(disk, *parts[2]), "trial overwrote previous generation")
+        call("active", b)
+        call("previous", a)
+        evidence("draft-cold", "accepted-cold", b"STYLEOS AB ACTIVE 201")
+        active_b = span_digest(disk, *parts[3])
+        call("stage", c)
+        boot(out / "stuck",disk,parts,"ab-stall")
+        require(b"STYLEOS AB TRIAL 202" in (out / "stuck" / "serial.log").read_bytes(),
+                "failed generation was not actually launched")
         evidence("draft-cold", "rollback", b"STYLEOS AB ROLLBACK")
-        require(b"STYLEOS AB ACTIVE 200" in (out / "rollback" / "serial.log").read_bytes(),
+        require(b"STYLEOS AB ACTIVE 201" in (out / "rollback" / "serial.log").read_bytes(),
                 "rollback did not launch prior active generation")
         require(data == span_digest(disk, *parts[4]) and esp == span_digest(disk, *parts[0]) and
-                active == span_digest(disk, *parts[2]), "protected bytes changed")
-        call("active", a)
-        print("INSTALLED AB BOOT PASS: signed actual EFI, cold trial and reset rollback, unchanged active/ESP/data",
+                active_b == span_digest(disk, *parts[3]), "protected bytes changed")
+        call("active", b)
+        print("INSTALLED AB BOOT PASS: signed actual EFI, post-EBS accept, failed EFI cold rollback, unchanged active/ESP/data",
               flush=True)
 
 

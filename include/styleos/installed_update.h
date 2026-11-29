@@ -35,4 +35,17 @@ bool iu_open(struct iu_journal *,const struct installed_disk *,const struct iu_i
  * ACCEPT only after actual healthy trial; REVERT after validating previous.
  * build is used only by PREPARE; all other actions require zero. */
 bool iu_change(struct iu_journal *,enum iu_action,uint64_t build);
+/* Versioned, in-kernel trial receipt copied from the trusted EFI parent's
+ * load options before ExitBootServices. Not a secret or a user capability.
+ * The exact durable TRIAL state and disk identity must still match. */
+#define IU_BOOT_MAGIC UINT64_C(0x3130424159545353)
+struct iu_boot_ticket {
+    uint64_t magic,sequence,build;
+    uint8_t disk_id[16],control_id[16];
+    uint32_t slot,reserved;
+};
+_Static_assert(sizeof(struct iu_boot_ticket)==64,"trial boot options ABI");
+bool iu_make_ticket(const struct iu_journal *,struct iu_boot_ticket *);
+bool iu_confirm_ticket(struct iu_journal *,const struct iu_boot_ticket *);
+const struct iu_boot_ticket *installed_trial_ticket(void);
 #endif

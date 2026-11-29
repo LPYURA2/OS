@@ -77,6 +77,10 @@ def boot(out, disk, parts, mode):
             require("QMP" in d.receive(), "QMP handshake")
             d.call("qmp_capabilities")
             d.call("cont")
+            if mode=="ab-stall":
+                wait(d,b"STYLEOS AB TEST STUCK",seconds=110)
+                d.call("stop")
+                return dict(mode=mode)
             row = wait(d, b"STYLEFS INSTALLED DATA ", seconds=110)
             fields = {k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)", row)}
             first, count = parts[-1]
