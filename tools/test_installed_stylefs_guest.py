@@ -56,7 +56,8 @@ def keys(d, sequence):
         d.key(key)
 
 
-def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, post_ebs=False):
+def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, post_ebs=False,
+         returned_candidate=False):
     out.mkdir()
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")
@@ -88,7 +89,10 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
             if automatic_watchdog:
                 require(mode=="draft-cold","automatic watchdog requires cold data check")
                 wait(d,b"STYLEOS AB WATCHDOG ARMED",seconds=110)
-                if post_ebs:
+                if returned_candidate:
+                    wait(d,b"STYLEOS AB TEST RETURN",seconds=110)
+                    wait(d,b"STYLEOS AB COLD RESTART",seconds=110)
+                elif post_ebs:
                     require(pci_watchdog,"post-EBS test requires independent device")
                     wait(d,b"STYLEOS AB PCI WATCHDOG ARMED",seconds=110)
                     wait(d,b"STYLEOS AB TEST POST-EBS STUCK",seconds=110)

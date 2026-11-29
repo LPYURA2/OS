@@ -72,13 +72,19 @@ enum tw_result tw_arm(void){
     uint16_t checked=in16(0xcfc);
     if(checked!=(uint16_t)(command&~4u))return reject(old,flags,"command-readback",checked);
     receipt("command-after",checked);
+    /* QEMU 8.2.2 uses ESB_WDT_INTTYPE=0x11, not the physical
+     * two-bit field 0x03. Writing disabled=3 reads back 1 in this
+     * model, which is neither IRQ (0) nor SMI (2).
+     * Require reset enabled, slow clock and the exact modeled mode.
+     * This branch is only for the verified TCG virtual device. */
     select(6,0x60);out16(0xcfc,3);
     uint16_t config=in16(0xcfc);
-    if((config&0x27u)!=3u)return reject(old,flags,"config-readback",config);
+    receipt("config",config);
+    if(config!=1u)return reject(old,flags,"config-readback",config);
     volatile uint32_t *timers=(volatile uint32_t *)(uintptr_t)bar;
     volatile uint16_t *reload=(volatile uint16_t *)(uintptr_t)(bar+12u);
-    /* Two 20-second stages at the model's approximately 1 kHz rate.
-     * Use reset output, no stage-one interrupt. */
+    /* Two approximately 20.13-second stages: preload 20480 times
+     * 32768 times 30 ns in QEMU 8.2.2. No stage-one interrupt. */
     unlock(reload);timers[0]=40u<<9;
     unlock(reload);timers[1]=40u<<9;
     unlock(reload);*reload=0x300;

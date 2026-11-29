@@ -58,6 +58,23 @@ def run(efi, fixture, out):
                         "/nodefaultlib","/out:"+str(post_efi),*objects],check=True)
         dpackage=out/"d.supdate"
         sign(post_efi,dpackage,203,private)
+        returned=out/"return.c"
+        returned.write_text('#include "efi.h"\n#include <styleos/arch.h>\n'
+                            'EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){'
+                            '(void)image;(void)table;arch_console_init();'
+                            'arch_puts("STYLEOS AB TEST RETURN\\n");return EFI_DEVICE_ERROR;}\n')
+        objects=[]
+        for src in (returned,ROOT/"arch/x86_64/serial.c"):
+            obj=out/("return-"+src.stem+".obj")
+            subprocess.run(["clang","--target=x86_64-pc-win32-coff","-ffreestanding","-fno-builtin",
+                            "-fno-stack-protector","-mno-red-zone","-mno-sse","-Wall","-Wextra","-Werror",
+                            "-I",ROOT/"include","-I",ROOT/"boot/x86_64","-c",src,"-o",obj],check=True)
+            objects.append(obj)
+        returned_efi=out/"returned.efi"
+        subprocess.run(["lld-link","/subsystem:efi_application","/entry:efi_main","/machine:x64",
+                        "/nodefaultlib","/out:"+str(returned_efi),*objects],check=True)
+        epackage=out/"e.supdate"
+        sign(returned_efi,epackage,204,private)
         disk = out / "boot.raw"
         parts = install_signed(a, public, disk, 20_000_000_000, 2 * efi.stat().st_size)
         # Rejected signature must not publish even a partial bootable image.
@@ -146,7 +163,19 @@ def run(efi, fixture, out):
         require(data==span_digest(disk,*parts[4]) and esp==span_digest(disk,*parts[0]) and
                 active_b==span_digest(disk,*parts[3]),"post-EBS rollback changed protected bytes")
         call("active",b)
-        print("INSTALLED AB BOOT PASS: signed actual EFI, post-EBS accept, independent pre/post-EBS watchdog reset and rollback, unchanged active/ESP/data",
+        call("stage",epackage)
+        boot(out/"returned",disk,parts,"draft-cold",automatic_watchdog=True,returned_candidate=True)
+        log=(out/"returned"/"serial.log").read_bytes()
+        pos=-1
+        for marker in (b"STYLEOS AB TRIAL 204",b"STYLEOS AB TEST RETURN",
+                       b"STYLEOS AB CANDIDATE RETURNED",b"STYLEOS AB ROLLBACK",
+                       b"STYLEOS AB COLD RESTART",b"STYLEOS AB ACTIVE 201"):
+            pos=log.find(marker,pos+1)
+            require(pos>=0,f"missing ordered returned-EFI marker {marker!r}")
+        require(data==span_digest(disk,*parts[4]) and esp==span_digest(disk,*parts[0]) and
+                active_b==span_digest(disk,*parts[3]),"returned EFI rollback changed protected bytes")
+        call("active",b)
+        print("INSTALLED AB BOOT PASS: signed EFI, post-EBS accept, independent pre/post-EBS watchdog reset, returned EFI cold restart, unchanged active/ESP/data",
               flush=True)
 
 

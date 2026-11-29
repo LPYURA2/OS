@@ -104,6 +104,21 @@ static void build_note(const char *prefix,uint64_t n){
     do{a[k++]=(char)('0'+n%10);n/=10;}while(n);
     arch_puts(prefix);while(k)arch_putc(a[--k]);arch_putc('\n');
 }
+/* A candidate may have changed firmware/device state before returning.
+ * Do not launch another EFI in that session. ResetSystem is invoked only
+ * after a durable abort, while boot services are still available. */
+static void cold_restart(struct efi_system_table *table){
+    struct efi_table_header *rt=table->runtime_services;
+    typedef void (EFIAPI *reset_fn)(unsigned,EFI_STATUS,UINTN,void *);
+    if(rt&&rt->signature==UINT64_C(0x56524553544e5552)&&rt->header_size>=112){
+        reset_fn reset=*(reset_fn *)((uint8_t *)rt+104);
+        if(reset){
+            arch_puts("STYLEOS AB COLD RESTART\n");
+            reset(0,EFI_SUCCESS,0,0);
+        }
+    }
+    arch_puts("STYLEOS AB RESET REFUSED\n");
+}
 static EFI_STATUS watchdog(struct efi_boot_services *bs,UINTN seconds){
     if(bs->hdr.header_size<EFI_WATCHDOG_END)return EFI_UNSUPPORTED;
     efi_watchdog_fn set=*(efi_watchdog_fn *)((uint8_t *)bs+EFI_WATCHDOG_OFFSET);
@@ -215,7 +230,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
             (void)launch(bs,image,&buffer,&m,&ticket);
             arch_puts("STYLEOS AB CANDIDATE RETURNED\n");
             if(!iu_open(&j,&layout,&io)||!j.writable||j.state.phase!=IU_TRIAL||
-               j.state.sequence!=ticket.sequence)goto refused;
+               j.state.sequence!=ticket.sequence||!iu_change(&j,IU_ABORT,0))goto refused;
+            arch_puts("STYLEOS AB ROLLBACK\n");
+            cold_restart(table);
+            goto refused;
         }
         if(!iu_change(&j,IU_ABORT,0))goto refused;
         arch_puts("STYLEOS AB ROLLBACK\n");
