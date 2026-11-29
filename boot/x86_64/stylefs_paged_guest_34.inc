@@ -1025,10 +1025,22 @@ static void s39_admit(void){
  const struct bs_backend backend={g,identity?identity:1,g->data.sectors,g->writable,false,
                                   s34_read,g->writable?s34_write:0,g->writable?s34_flush:0};
  if(bs_attach(svc,&backend,&gen)!=BS_OK){arch_puts("STYLEFS INSTALL REFUSE attach\n");return;}
- if(pv64_mount(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,g->writable,&s34_work.stream,
-    s34_work.nodes,S34_OBJECTS,s34_work.current,g->writable?s34_work.previous:0,S34_OBJECTS)!=PO64_OK||
-    !s34_work.volume.objects.pair.id_floor||!s42_load(1,0)){
-  (void)pv64_close(&s34_work.volume);(void)bs_detach(svc,gen);
+ enum po64_status mounted=pv64_mount(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,g->writable,&s34_work.stream,
+    s34_work.nodes,S34_OBJECTS,s34_work.current,g->writable?s34_work.previous:0,S34_OBJECTS);
+ bool floor_ok=mounted==PO64_OK&&s34_work.volume.objects.pair.id_floor;
+ bool root_ok=floor_ok&&s42_load(1,0);
+ if(!root_ok){
+  /* Keep the original fail-closed path. Record which admission boundary
+   * actually failed before retiring the broker and volume. No retry. */
+  arch_puts("STYLEFS INSTALL METADATA DIAG");
+  field("mount",mounted);field("id-floor",s34_work.volume.objects.pair.id_floor);
+  field("sequence",s34_work.volume.objects.pair.sequence);field("root",root_ok);
+  field("denied",g->denied);field("ata-busy",g->ata.busy);
+  field("ata-quarantined",g->ata.quarantined);field("ata-pending-flush",g->ata.pending_flush);
+  arch_putc('\n');
+  enum po64_status closed=pv64_close(&s34_work.volume);
+  enum bs_status detached=bs_detach(svc,gen);
+  arch_puts("STYLEFS INSTALL METADATA RETIRE");field("close",closed);field("detach",detached);arch_putc('\n');
   g->writable=false;g->tagged=false;arch_puts("STYLEFS INSTALL REFUSE metadata\n");return;
  }
  arch_puts("STYLEFS INSTALLED DATA");field("first",g->data.first);field("sectors",g->data.sectors);

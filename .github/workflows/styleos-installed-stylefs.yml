@@ -35,15 +35,28 @@ jobs:
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_ata_runtime_48.c kernel/{ata_runtime_48,ata_diag_857}.c -o "build/installed/ata-$cc"
             "build/installed/ata-$cc"
           done
-      - name: Install, boot and recover the data volume
+      - name: Build installed kernel
+        id: installed-build
         run: |
           set -euo pipefail
           python3 tools/build.py --arch x86_64 --desktop-owned-shell-865 --installed-stylefs --output build/installed/kernel
+      - name: Host generation and capacity acceptance
+        id: generation-host
+        run: |
+          set -euo pipefail
+          python3 tools/test_installed_generation.py --efi build/installed/kernel/x86_64/BOOTX64.EFI --output build/installed/generation 2>&1 | tee build/installed/generation-host.log
+      - name: Install, boot and recover the data volume
+        if: ${{ !cancelled() && steps.installed-build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
           efi=build/installed/kernel/x86_64/BOOTX64.EFI
           python3 tools/install_stylefs.py --efi "$efi" --output build/installed/system.raw
           python3 tools/test_installed_stylefs_guest.py --efi "$efi" --disk build/installed/system.raw --output build/installed/guest
-          python3 tools/test_installed_generation.py --efi "$efi" --output build/installed/generation
-          python3 tools/test_installed_ab_boot.py --efi "$efi" --fixture build/installed/generation/generation-fixture --output build/installed/ab-boot
+      - name: Signed A/B guest acceptance
+        if: ${{ !cancelled() && steps.installed-build.outcome == 'success' && steps.generation-host.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 tools/test_installed_ab_boot.py --efi build/installed/kernel/x86_64/BOOTX64.EFI --fixture build/installed/generation/generation-fixture --output build/installed/ab-boot
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -53,6 +66,7 @@ jobs:
             build/installed/guest/*/*.ppm
             build/installed/guest/*/command.json
             build/installed/guest/results.json
+            build/installed/generation-host.log
             build/installed/ab-boot/*/*.log
             build/installed/ab-boot/*/*.ppm
             build/installed/ab-boot/*/command.json
