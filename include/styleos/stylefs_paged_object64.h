@@ -95,6 +95,11 @@ enum po64_status po64_child_at(struct po64_service *,struct po64_snapshot,
  * directory authority from a file token. All tokens expire on commit.
  * New file is empty. Destination NULL means unlink, otherwise move/rename.
  * No output or user ABI. */
+/* Atomic new file with payload: no empty-file intermediate commit.
+ * Trusted source only, explicit managed ID allocation, exact snapshot.
+ * Output metadata published only after durable successful commit. */
+enum po64_status po64_create_file(struct po64_service *,struct po64_snapshot,
+ const struct sd64_key *,uint64_t bytes,pp64_source,void *,struct po64_row *);
 enum po64_status po64_create_empty(struct po64_service *,struct po64_snapshot,
  const struct sd64_key *,uint64_t new_id);
 enum po64_status po64_change_file(struct po64_service *,struct po64_snapshot,

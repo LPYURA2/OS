@@ -86,6 +86,27 @@ def boot(out, disk, parts, mode):
             wait(d,b"STYLEOS FILE88 BOOT-STATE ready")
             wait(d,b"STYLEOS S863 READY ")
             baseline = stats(d)
+            if mode in ("draft","draft-cold"):
+                if mode=="draft":
+                    keys(d,["f3","ctrl-n","a","b","c","ctrl-s"])
+                    wait(d,b"SFS129 DOCUMENT SAVE PASS")
+                    keys(d,["f5","ctrl-n","d","e","f","ctrl-s"])
+                    wait(d,b"SFS129 NOTE SAVE PASS")
+                    # Switch back and save the document a second time.
+                    keys(d,["f3","g","ctrl-s"])
+                    wait(d,b"SFS129 DOCUMENT SAVE PASS",occurrence=2)
+                else:
+                    # Actual provisioned hierarchy: Users/1/Документы.
+                    keys(d,["f2","down","ret"])
+                    wait(d,b"SFS42 ENTER DIRECTORY")
+                    d.key("ret");wait(d,b"SFS42 ENTER DIRECTORY",occurrence=2)
+                    keys(d,["down","ret"]);wait(d,b"SFS42 ENTER DIRECTORY",occurrence=3)
+                    d.key("ret");wait(d,b"SFS43 TEXT OPEN "+fnv(b"abcg"))
+                    keys(d,["f2","down","ret"]);wait(d,b"SFS43 TEXT OPEN "+fnv(b"def"))
+                d.screen(mode);d.call("stop");end=stats(d)
+                numbers={k:end[k]-baseline[k] for k in ("rd_bytes","wr_bytes","rd_operations","wr_operations")}
+                require(numbers["wr_bytes"]>0 if mode=="draft" else numbers["wr_bytes"]==0,"draft write accounting")
+                return dict(mode=mode,receipt=fields,**numbers)
             d.key("f2")
             d.key("ret")  # Apps is first in this freshly installed root.
             wait(d,b"SFS42 ENTER DIRECTORY")
@@ -161,6 +182,15 @@ def main():
     expected=out/"expected.txt"
     expected.write_bytes(b"abc")
     results=[]
+    doc=out/"document.txt";doc.write_bytes(b"abcg")
+    note=out/"note.txt";note.write_bytes(b"def")
+    for mode in ("draft","draft-cold"):
+        results.append(boot(out/mode,disk,parts,mode))
+        require(protected_digest(disk,parts)==initial,"protected disk data changed by drafts")
+        with disk.open("rb") as f:
+            run_image(program,"verify",f,args.efi)
+            run_image(program,"check",f,"Users/1/Документы","Документ-12.txt",doc)
+            run_image(program,"check",f,"Users/1/Документы","Заметка-13.txt",note)
     for mode in ("edit","cold","degraded","delete"):
         # Damage one geometry copy, on this disposable disk only. The surviving
         # copy allows reading but conveys no authority to change file data.

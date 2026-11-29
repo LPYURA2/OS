@@ -1,7 +1,7 @@
 name: Installed paged StyleFS
 on:
   push:
-    branches: [feature/styleos-unified-stylefs-128]
+    branches: [feature/styleos-unified-stylefs-128, feature/styleos-unified-stylefs-129]
   workflow_dispatch:
 permissions:
   contents: read

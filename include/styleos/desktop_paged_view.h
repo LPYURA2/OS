@@ -28,5 +28,10 @@ bool s46_begin_create(void);
 void s46_cancel(void);
 const char *s46_footer(void);
 #endif
+#ifdef STYLEOS_INSTALLED_STYLEFS
+uint64_t s129_text_mount(void);
+bool s129_new_text(bool note,const char *text,size_t bytes,struct po64_row *,uint64_t *mount);
+bool s129_text_protected(uint64_t object);
+#endif
 bool s43_open_editor(const struct po64_row *);
 #endif

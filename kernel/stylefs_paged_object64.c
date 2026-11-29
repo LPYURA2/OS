@@ -395,6 +395,29 @@ enum po64_status po64_create_empty(struct po64_service *s,struct po64_snapshot s
   s->runs,s->previous,s->run_cap,snap.sequence,&copy,id,0,0,0,0,&next);
  return edit_finish(s,pr,&next);
 }
+enum po64_status po64_create_file(struct po64_service *s,struct po64_snapshot snap,
+ const struct sd64_key *key,uint64_t bytes,pp64_source source,void *ctx,struct po64_row *out){
+ enum po64_status rc=edit_ready(s,snap);
+ if(rc!=PO64_OK)return rc;
+ if(!span(s,key,sizeof *key)||!span(s,out,sizeof *out)||!sd64_key_valid(key)||
+    (bytes&&!source)||(!bytes&&source)||!s->pair.id_floor)return PO64_INVALID;
+ uint64_t id=0;
+ rc=edit_id(s,&id);if(rc!=PO64_OK)return rc;
+ if(!edit_parent(s,key->parent))return PO64_DENIED;
+ if(s->work->pair.dir.count>=s->node_cap)return PO64_FULL;
+ for(size_t i=0;i<(size_t)s->work->pair.dir.count;i++)
+  if(s->nodes[i].id==id)return PO64_DENIED;
+ uint64_t found=0;uint8_t kind=0;
+ rc=edit_lookup(s,key,&found,&kind);
+ if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ struct sd64_key copy=*key;struct pp64_pair next;
+ s->busy=true;
+ enum pp64_status pr=pp64_put(s->block,&s->layout,s->work,s->nodes,s->node_cap,
+  s->runs,s->previous,s->run_cap,snap.sequence,&copy,id,0,bytes,source,ctx,&next);
+ rc=edit_finish(s,pr,&next);
+ if(rc==PO64_OK)*out=(struct po64_row){.entry={copy,id,SD64_FILE},.bytes=bytes,.revision=1};
+ return rc;
+}
 enum po64_status po64_change_file(struct po64_service *s,struct po64_snapshot snap,
  const struct po64_row *old,const struct sd64_key *dest){
  enum po64_status rc=edit_ready(s,snap);

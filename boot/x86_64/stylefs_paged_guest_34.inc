@@ -693,6 +693,72 @@ bool s44_save_text(struct po64_row *row,const char *text,size_t bytes){
 #endif
  return true;
 }
+#ifdef STYLEOS_INSTALLED_STYLEFS
+uint64_t s129_text_mount(void){
+ struct po64_service *s=&s34_work.volume.objects;
+ return s->active?s->mount_id:0;
+}
+/* Trusted single installed profile. Resolve actual known directories;
+ * no ordinal, object ID or path supplied by an untrusted application. */
+static enum po64_status draft129_find(struct po64_service *s,struct po64_snapshot snap,
+ uint64_t parent,const char *name,struct po64_row *out){
+ size_t len=0;while(name[len])++len;
+ if(!len||len>SD64_NAME)return PO64_INVALID;
+ for(uint64_t first=0;;){
+  struct po64_row rows[PO64_PAGE_MAX];size_t n=0;
+  enum po64_status rc=po64_children(s,snap,parent,first,rows,PO64_PAGE_MAX,&n);
+  if(rc!=PO64_OK)return rc;
+  for(size_t i=0;i<n;i++){
+   const struct sd64_key *key=&rows[i].entry.key;
+   if(key->length!=len)continue;
+   size_t j=0;while(j<len&&key->name[j]==(uint8_t)name[j])++j;
+   if(j==len){*out=rows[i];return PO64_OK;}
+  }
+  if(n<PO64_PAGE_MAX)return PO64_END;
+  if(first>UINT64_MAX-n)return PO64_CORRUPT;
+  first+=n;
+ }
+}
+bool s129_new_text(bool note,const char *text,size_t bytes,struct po64_row *out,uint64_t *mount){
+ if(!s44_writable()||!text||!out||!mount||bytes>64u*1024u)return false;
+ struct po64_service *s=&s34_work.volume.objects;
+ struct po64_snapshot snap;struct po64_row row;
+ if(po64_snapshot(s,&snap)!=PO64_OK||!s->pair.id_floor||s->pair.id_floor==UINT64_MAX)return false;
+ const char *const path[]={"Users","1","Документы"};
+ uint64_t parent=1;
+ for(unsigned i=0;i<3;i++){
+  if(draft129_find(s,snap,parent,path[i],&row)!=PO64_OK||row.entry.kind!=SD64_DIRECTORY)return false;
+  parent=row.entry.target;
+ }
+ /* Automatically chosen names never replace an existing file. Try bounded
+  * suffixes if a user has already used the proposed name. */
+ struct sd64_key key={.parent=parent};char name[SD64_NAME+1];
+ const char *prefix=note?"Заметка-":"Документ-";
+ bool vacant=false;
+ for(unsigned attempt=0;attempt<32;attempt++){
+  uint64_t serial=s->pair.id_floor+1;
+  if(serial>UINT64_MAX-attempt)return false;
+  serial+=attempt;
+  unsigned n=0;while(prefix[n]){name[n]=prefix[n];++n;}
+  char digits[20];unsigned used=0;
+  do{digits[used++]=(char)('0'+serial%10);serial/=10;}while(serial);
+  while(used)name[n++]=digits[--used];
+  name[n++]='.';name[n++]='t';name[n++]='x';name[n++]='t';name[n]=0;
+  enum po64_status rc=draft129_find(s,snap,parent,name,&row);
+  if(rc==PO64_END){
+   key.length=(uint16_t)n;for(unsigned i=0;i<n;i++)key.name[i]=(uint8_t)name[i];
+   vacant=true;break;
+  }
+  if(rc!=PO64_OK)return false;
+ }
+ if(!vacant)return false;
+ struct s44_source_ctx source={text,bytes};
+ if(po64_create_file(s,snap,&key,bytes,bytes?s44_source:0,bytes?&source:0,&row)!=PO64_OK)return false;
+ *out=row;*mount=snap.mount;
+ installed_refresh(s34_work.root_view.parent,s34_work.root_view.first);
+ return true;
+}
+#endif
 #endif
 #ifdef STYLEOS_LIVE_VOLUME_46
 /* Private diagnostic fixture: IDs 1..4 provisioned; new IDs use the
@@ -760,7 +826,11 @@ static bool s46_commit(uint64_t protected_id){
  unsigned op=s46.op;
  enum po64_status rc=PO64_DENIED;
  if(!s44_writable()||s34_work.root_view.parent!=s46.parent||
-    (op!=1&&s46.row.entry.target==protected_id)){
+    (op!=1&&s46.row.entry.target==protected_id)
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    ||(op!=1&&s129_text_protected(s46.row.entry.target))
+#endif
+    ){
   s46_cancel();s46.message="Операция запрещена";arch_puts("SFS46 REFUSED\n");return true;
  }
 #ifdef STYLEOS_LIVE_VOLUME_50

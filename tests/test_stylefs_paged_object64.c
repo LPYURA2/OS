@@ -1287,6 +1287,30 @@ int main(void){
 #endif
 #endif
 #endif
+ /* Atomic new draft: managed ID, exact payload and stale/collision denial. */
+ reopen();
+ assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ struct sd64_key draft129=key('w');struct po64_row created129={0};
+ uint64_t next129=service.pair.id_floor+1;
+ p=(struct pattern){91,UINT64_MAX,0};before=writes;
+ assert(po64_create_file(&service,snap,&a,513,source,&p,&created129)==PO64_DENIED&&writes==before&&!created129.entry.target);
+ assert(po64_create_file(&service,snap,&draft129,513,source,&p,&created129)==PO64_OK);
+ assert(created129.entry.target==next129&&created129.revision==1&&created129.bytes==513);
+ before=writes;
+ assert(po64_create_file(&service,snap,&draft129,513,source,&p,&created129)==PO64_STALE&&writes==before);
+ assert(po64_unmount(&service)==PO64_OK);reopen();check('w',next129,1,513,91);
+ assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ struct sd64_key cancelled129=key('v');struct po64_row sentinel129={0};
+ p.cancel=0;
+ assert(po64_create_file(&service,snap,&cancelled129,513,source,&p,&sentinel129)!=PO64_OK&&!sentinel129.entry.target);
+ reopen();
+ assert(pair.id_floor==next129);
+ uint64_t absent129=0;uint8_t kind129=0;
+ assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&cancelled129,w.pair.dw.page,&absent129,&kind129)==SD64_MISSING);
+ check('w',next129,1,513,91);
+ puts("STYLEFS 129 ATOMIC DRAFT PASS");
  puts("STYLEFS 49 ID SERVICE PASS: explicit v2, auto allocate, no reuse after unlink and cold boot, folder and copy, damaged receipt refusal");
  puts("STYLEFS 48 COPY PASS: 32KiB+17, exact source, independent data, zero file, CRC rejection, no partial publication");
  puts("STYLEFS 47 DIRECTORY SERVICE PASS: mkdir, cross-parent move, cold reopen, cycle and nonempty refusal, empty rmdir");

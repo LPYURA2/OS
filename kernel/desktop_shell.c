@@ -64,6 +64,12 @@ static bool paged_editor_open;
 static char paged_editor_name[SD64_NAME+1];
 #ifdef STYLEOS_LIVE_VOLUME_44
 static struct po64_row paged_editor_row;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+static struct po64_row paged_note_row;
+static bool paged_note_open;
+static uint64_t paged_editor_mount,paged_note_mount;
+static char paged_note_name[SD64_NAME+1];
+#endif
 #endif
 #endif
 static bool russian, shell_refreshed;
@@ -118,6 +124,24 @@ extern void s863_storage_document(bool,unsigned,const char *,size_t);
 /* Access actual member names before the legacy editor alias macros. */
 static bool s43_editor_dirty(void){return desk_sessions_global()->editor.dirty;}
 static unsigned s43_name_length(const struct po64_row *row){return row->entry.key.length;}
+#ifdef STYLEOS_INSTALLED_STYLEFS
+bool s129_text_protected(uint64_t object){
+ uint64_t mount=s129_text_mount();
+ return mount&&((paged_editor_open&&paged_editor_mount==mount&&paged_editor_row.entry.target==object)||
+                (paged_note_open&&paged_note_mount==mount&&paged_note_row.entry.target==object));
+}
+static bool s129_is_note(const struct po64_row *row){
+ static const char prefix[]="Заметка-";
+ if(row->entry.key.length<sizeof prefix-1)return false;
+ for(unsigned i=0;i<sizeof prefix-1;i++)if(row->entry.key.name[i]!=(uint8_t)prefix[i])return false;
+ return true;
+}
+static void s129_name(char *out,const struct po64_row *row){
+ unsigned n=s43_name_length(row);
+ for(unsigned i=0;i<n;i++)out[i]=(char)row->entry.key.name[i];
+ out[n]=0;
+}
+#endif
 #endif
 #define document (current_draft()->document)
 #define doc_folder (current_draft()->doc_folder)
@@ -135,7 +159,11 @@ static struct {
 } transfer = {.id = -1};
 
 static bool data_writable(void) {
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    return s44_writable();
+#else
     return filesystem.mode ? filesystem.disk.mounted && filesystem.disk.io.write && filesystem.disk.io.flush : store.writable;
+#endif
 }
 static bool data_available(void) {
 #ifdef STYLEOS_LIVE_VOLUME_39
@@ -435,13 +463,20 @@ static void new_draft(int target)
     if (dirty) { notice = "Сначала сохраните текущий текст"; return; }
 #ifdef STYLEOS_LIVE_VOLUME_39
     if(target==NOTES)paged_editor_open=false;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    if(target==NOTE_WINDOW)paged_note_open=false;
+#endif
 #endif
     document = -1;
     doc_folder = filesystem.mode ? filesystem.folder : current_folder;
     length = caret = 0;
     scroll = 0;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    notice = target == NOTE_WINDOW ? "Новая заметка" : "Новый текстовый файл";
+#else
     notice = target == NOTE_WINDOW ? "Новая заметка" :
              (filesystem.mode ? "Новый текстовый файл" : "Новая заметка");
+#endif
 }
 static void new_document(void) { new_draft(NOTES); }
 static void new_note(void) { new_draft(NOTE_WINDOW); }
@@ -483,11 +518,23 @@ static void open_document(unsigned slot)
 #ifdef STYLEOS_LIVE_VOLUME_39
 bool s43_open_editor(const struct po64_row *row)
 {
+    if(!s43_text_supported(row))return false;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    bool note=s129_is_note(row);
+    int target=note?NOTE_WINDOW:NOTES;
+    if(note?desk_sessions_notes_unsaved(desk_sessions_global()):s43_editor_dirty()){
+        open_window(target);
+        if(active()==target)notice="Сначала сохраните текущий текст";
+        return false;
+    }
+#else
+    int target=NOTES;
     if(s43_editor_dirty()){
         open_window(NOTES);
         if(active()==NOTES)notice="Сначала сохраните текущий текст";
         return false;
     }
+#endif
     size_t bytes=0;
     if(!s43_read_text(row,incoming,sizeof incoming,&bytes))return false;
     for(size_t off=0;off<bytes;){
@@ -496,16 +543,28 @@ bool s43_open_editor(const struct po64_row *row)
            (cp==0xfffd&&used==1))return false;
         off+=used;
     }
-    open_window(NOTES);
-    if(active()!=NOTES)return false;
+    open_window(target);
+    if(active()!=target)return false;
     for(size_t i=0;i<bytes;i++)content[i]=incoming[i];
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    if(note){
+        s129_name(paged_note_name,row);paged_note_open=true;
+        paged_note_row=*row;paged_note_mount=s129_text_mount();
+    }else{
+        s129_name(paged_editor_name,row);paged_editor_open=true;
+        paged_editor_row=*row;paged_editor_mount=s129_text_mount();
+    }
+#else
     unsigned n=s43_name_length(row);
     for(unsigned i=0;i<n;i++)paged_editor_name[i]=(char)row->entry.key.name[i];
     paged_editor_name[n]=0;
     paged_editor_open=true;
-    document=-1;doc_folder=0;length=bytes;caret=0;scroll=0;dirty=false;
 #ifdef STYLEOS_LIVE_VOLUME_44
     paged_editor_row=*row;
+#endif
+#endif
+    document=-1;doc_folder=0;length=bytes;caret=0;scroll=0;dirty=false;
+#ifdef STYLEOS_LIVE_VOLUME_44
     notice=s44_writable()?"Открыто с диска":"Открыто с диска — только чтение";
 #else
     notice="Открыто с диска — только чтение";
@@ -521,7 +580,25 @@ bool s43_open_editor(const struct po64_row *row)
 #endif
 static void save(void)
 {
-#ifdef STYLEOS_LIVE_VOLUME_44
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    bool note=active()==NOTE_WINDOW;
+    if(active()!=NOTES&&!note)return;
+    bool *opened=note?&paged_note_open:&paged_editor_open;
+    struct po64_row *row=note?&paged_note_row:&paged_editor_row;
+    uint64_t *mount=note?&paged_note_mount:&paged_editor_mount;
+    char *name=note?paged_note_name:paged_editor_name;
+    if(*opened&&!dirty)return;
+    bool saved=*opened?(*mount&&*mount==s129_text_mount()&&s44_save_text(row,content,length)):
+                         s129_new_text(note,content,length,row,mount);
+    if(!saved){
+        notice="Не удалось сохранить — текст сохранён в редакторе";
+        arch_puts("SFS44 SAVE REFUSED\n");return;
+    }
+    if(!*opened){s129_name(name,row);*opened=true;}
+    dirty=false;notice="Сохранено на диске";
+    arch_puts(note?"SFS129 NOTE SAVE PASS\n":"SFS129 DOCUMENT SAVE PASS\n");
+    arch_puts("SFS44 SAVE PASS\n");return;
+#elif defined(STYLEOS_LIVE_VOLUME_44)
     /* Never fall through to the legacy slot backend in this profile. */
     if(active()!=NOTES||!paged_editor_open){notice="Сначала откройте текстовый файл";return;}
     if(!dirty)return;
@@ -624,6 +701,16 @@ static bool insert_drop(void)
 
 static void replace(size_t lo, size_t hi, uint32_t cp)
 {
+#ifdef STYLEOS_INSTALLED_STYLEFS
+    bool note=active()==NOTE_WINDOW;
+    bool opened=note?paged_note_open:paged_editor_open;
+    uint64_t mount=note?paged_note_mount:paged_editor_mount;
+    if(opened&&(!s44_writable()||mount!=s129_text_mount())){
+        notice="Файл доступен только для чтения";
+        arch_puts("SFS43 EDIT REFUSED\n");return;
+    }
+    desk_text_app_replace(current_draft(),lo,hi,cp,DESK_STYLEFS_TEXT_LIMIT);return;
+#endif
 #ifdef STYLEOS_LIVE_VOLUME_39
     if(active()==NOTES&&paged_editor_open
 #ifdef STYLEOS_LIVE_VOLUME_44
@@ -1007,6 +1094,9 @@ static void close_legacy_window(int id)
         if ((id == NOTES || id == NOTE_WINDOW) && modern_shell()) {
 #ifdef STYLEOS_LIVE_VOLUME_39
             if(id==NOTES)paged_editor_open=false;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+            if(id==NOTE_WINDOW)paged_note_open=false;
+#endif
 #endif
             document = -1; length = caret = 0; scroll = 0; notice = "";
         }
@@ -1152,7 +1242,9 @@ static void click(int x, int y)
             unsigned count = file_rows(items), at = (unsigned)(dy - TITLE - 12) / ROW;
             if (at < count) pick_file(items[at]);
         } else if (id == NOTES || id == NOTE_WINDOW) {
-            if (dy >= 52 && dy < 83 && dx >= 12 && dx < 88) new_document();
+            if (dy >= 52 && dy < 83 && dx >= 12 && dx < 88) {
+                if(id==NOTE_WINDOW)new_note();else new_document();
+            }
             else if (dy >= 52 && dy < 83 && modern_shell() && dx >= 94 && dx < 192) open_window(FILES);
             else if (dy >= 52 && dy < 83 && ((!modern_shell() && dx >= 94 && dx < 195) ||
                                                 (modern_shell() && dx >= 198 && dx < 304))) save();
@@ -1266,6 +1358,9 @@ static void draw_window(int id, int top)
                                               (document < 0 ? "Без имени" : files[document]);
 #ifdef STYLEOS_LIVE_VOLUME_39
         if(id==NOTES&&paged_editor_open)label=paged_editor_name;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+        if(id==NOTE_WINDOW&&paged_note_open)label=paged_note_name;
+#endif
 #endif
         if (modern_shell()) {
             desk_fill(b.x + 10, b.y + 89, b.w - 20, 1, STROKE);

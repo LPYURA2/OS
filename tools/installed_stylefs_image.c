@@ -175,8 +175,16 @@ static bool visit(struct image disk,const struct installed_part *part,unsigned r
     else if(ok&&efi)ok=verify_install(&v.objects,role,efi,tea);
     if(ok&&query&&role==INST_DATA){
         uint64_t parent=0;
-        ok=check_entry(&v.objects,1,query->folder,NULL,false,&parent)&&
-           check_entry(&v.objects,parent,query->name,query->expected,query->absent,NULL);
+        parent=1;const char *at=query->folder;
+        while(ok&&*at){
+            char component[SD64_NAME+1];size_t n=0;
+            while(at[n]&&at[n]!='/'){if(n==SD64_NAME){ok=false;break;}++n;}
+            if(!ok||!n){ok=false;break;}
+            memcpy(component,at,n);component[n]=0;
+            ok=check_entry(&v.objects,parent,component,NULL,false,&parent);
+            at+=n;if(*at=='/')++at;
+        }
+        if(ok)ok=check_entry(&v.objects,parent,query->name,query->expected,query->absent,NULL);
     }
     if(ok)printf("VOLUME role=%u first=%llu sectors=%llu sequence=%llu id_floor=%llu\n",role,
                  (unsigned long long)part->first,(unsigned long long)part->sectors,
