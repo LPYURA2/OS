@@ -1,6 +1,7 @@
 #include <styleos/trial_watchdog.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <styleos/arch.h>
 
 /* Register contract: Intel 6300ESB WDT, QEMU i6300esb model.
  * Restrict to existing TCG/Q35 platform and the explicitly provisioned
@@ -39,21 +40,41 @@ static enum tw_result finish(uint32_t old,uint64_t flags,enum tw_result r){
     irq_restore(flags);return r;
 }
 static void unlock(volatile uint16_t *reload){*reload=0x80;*reload=0x86;}
+static void receipt(const char *name,uint32_t value){
+    static const char hex[]="0123456789abcdef";
+    arch_puts("STYLEOS AB PCI WATCHDOG ");arch_puts(name);arch_puts(" 0x");
+    for(int i=28;i>=0;i-=4)arch_putc(hex[(value>>i)&15u]);
+    arch_putc('\n');
+}
+static enum tw_result reject(uint32_t old,uint64_t flags,const char *reason,uint32_t value){
+    receipt(reason,value);return finish(old,flags,TW_REFUSED);
+}
 enum tw_result tw_arm(void){
     if(!platform())return TW_ABSENT;
     uint64_t flags=irq_save();uint32_t old=in32(0xcf8);
     enum tw_result r=identify();
     if(r!=TW_OK)return finish(old,flags,r);
     /* Refuse to take over a locked or already-running watchdog. */
-    if(lock_state()&7u)return finish(old,flags,TW_REFUSED);
+    uint8_t state=lock_state();
+    if(state&7u)return reject(old,flags,"lock-state",state);
     uint32_t bar=cfg(6,0x10);
+    receipt("BAR",bar);
     if((bar&15u)||bar<UINT32_C(0x80000000)||bar>=UINT32_C(0xfec00000))
-        return finish(old,flags,TW_REFUSED);
+        return reject(old,flags,"bad-BAR",bar);
     select(6,4);
     uint16_t command=in16(0xcfc);
-    if(!(command&2u)||(command&4u))return finish(old,flags,TW_REFUSED);
+    receipt("command-before",command);
+    if(!(command&2u))return reject(old,flags,"memory-decode-off",command);
+    /* OVMF can enable bus mastering by default even for devices without
+     * DMA. This verified QEMU model has only a 16-byte MMIO watchdog.
+     * Disable that bit with a 16-bit command write; never touch status. */
+    if(command&4u)out16(0xcfc,(uint16_t)(command&~4u));
+    uint16_t checked=in16(0xcfc);
+    if(checked!=(uint16_t)(command&~4u))return reject(old,flags,"command-readback",checked);
+    receipt("command-after",checked);
     select(6,0x60);out16(0xcfc,3);
-    if((in16(0xcfc)&0x27u)!=3u)return finish(old,flags,TW_REFUSED);
+    uint16_t config=in16(0xcfc);
+    if((config&0x27u)!=3u)return reject(old,flags,"config-readback",config);
     volatile uint32_t *timers=(volatile uint32_t *)(uintptr_t)bar;
     volatile uint16_t *reload=(volatile uint16_t *)(uintptr_t)(bar+12u);
     /* Two 20-second stages at the model's approximately 1 kHz rate.
@@ -62,8 +83,9 @@ enum tw_result tw_arm(void){
     unlock(reload);timers[1]=40u<<9;
     unlock(reload);*reload=0x300;
     lock_set(2);
-    r=(lock_state()&7u)==2u?TW_OK:TW_REFUSED;
-    return finish(old,flags,r);
+    state=lock_state();
+    if((state&7u)!=2u)return reject(old,flags,"enable-readback",state);
+    return finish(old,flags,TW_OK);
 }
 enum tw_result tw_disarm(void){
     if(!platform())return TW_ABSENT;

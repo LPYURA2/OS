@@ -30,6 +30,10 @@ def wait(d, marker, seconds=50, occurrence=1):
         if len(found) >= occurrence:
             return found[occurrence-1]
         time.sleep(.05)
+    if d.uart.exists():
+        # Keep the precise failure boundary in the Actions job log, even
+        # without downloading the artifact. The complete log is retained.
+        print(d.uart.read_bytes()[-12000:].decode(errors="replace"),flush=True)
     raise RuntimeError(f"missing {marker!r} in {d.uart}")
 
 
