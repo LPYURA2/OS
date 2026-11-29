@@ -243,6 +243,33 @@ bool ig_read(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
     *length=b.size;*manifest=m;return true;
 }
 
+/* Shared lookup for sizing and the authenticated import. DATA is mounted
+ * read-only, and name.parent is the canonical external selector, not a grant. */
+static bool import_row(struct po64_service *s,const struct sd64_key *name,
+                       const struct installed_part *slot,size_t budget,struct po64_row *row){
+    struct po64_snapshot snap;struct po64_row folder_row;
+    struct sd64_key dir=key(1,"Обновления"),file=*name;
+    if(po64_snapshot(s,&snap)!=PO64_OK||find(s,snap,&dir,&folder_row)!=PO64_OK||
+       folder_row.entry.kind!=SD64_DIRECTORY)return false;
+    file.parent=folder_row.entry.target;
+    return find(s,snap,&file,row)==PO64_OK&&row->entry.kind==SD64_FILE&&
+           row->bytes>=IM_HEADER+128&&row->bytes<=budget&&
+           slot->sectors<=UINT64_MAX/512&&row->bytes<=slot->sectors*512;
+}
+bool ig_import_size(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+                    const struct sd64_key *name,size_t budget,size_t *out){
+    struct installed_disk d;struct iu_journal j;struct iu_import_request pending;
+    if(!w||w->poisoned||!io||!io->read||!budget||
+       !separate(w,sizeof *w,name,sizeof *name)||!separate(w,sizeof *w,out,sizeof *out)||
+       !separate(name,sizeof *name,out,sizeof *out)||!sd64_key_valid(name)||name->parent!=1||
+       !installed_disk_open(io->read,io->context,sectors,&d)||!iu_open(&j,&d,io)||
+       !j.writable||j.state.phase!=IU_IDLE||iu_request_peek(&j,&pending)!=IU_REQ_NONE||
+       !mount(w,io,&d,2,false))return false;
+    struct po64_row row;
+    bool ok=import_row(&w->volume.objects,name,&d.part[INST_SYSTEM_A+(j.state.active^1)],budget,&row);
+    if(!unmount(w)||!ok)return false;
+    *out=(size_t)row.bytes;return true;
+}
 static bool read_import(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
                const struct sd64_key *name,const uint8_t public_key[32],
                uint8_t *buffer,size_t capacity,struct iu_import_request *out){
@@ -253,18 +280,10 @@ static bool read_import(struct ig_workspace *w,const struct iu_io *io,uint64_t s
        !iu_open(&j,&d,io)||!j.writable||j.state.phase!=IU_IDLE||
        !mount(w,io,&d,2,false))return false;
     struct po64_service *s=&w->volume.objects;
-    struct po64_snapshot snap;struct po64_row folder_row,row;
-    struct sd64_key dir=key(1,"Обновления"),file=*name;
+    struct po64_row row;
     struct destination dst={buffer,capacity};
-    bool ok=po64_snapshot(s,&snap)==PO64_OK&&find(s,snap,&dir,&folder_row)==PO64_OK&&
-            folder_row.entry.kind==SD64_DIRECTORY;
-    if(ok){
-        file.parent=folder_row.entry.target;
-        uint64_t cap=d.part[INST_SYSTEM_A+(j.state.active^1)].sectors;
-        ok=find(s,snap,&file,&row)==PO64_OK&&row.entry.kind==SD64_FILE&&
-           row.bytes>=IM_HEADER+128&&row.bytes<=capacity&&cap<=UINT64_MAX/512&&
-           row.bytes<=cap*512&&read_file(s,&row,collect,&dst);
-    }
+    bool ok=import_row(s,name,&d.part[INST_SYSTEM_A+(j.state.active^1)],capacity,&row)&&
+            read_file(s,&row,collect,&dst);
     if(!unmount(w)||!ok)return false;
     /* Source bytes are immutable in trusted scratch. No data volume grants
      * survive into the write path. The read-only preview does not publish. */

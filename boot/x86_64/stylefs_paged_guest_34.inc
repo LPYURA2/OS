@@ -1108,6 +1108,15 @@ static bool s130_scope_begin(struct s34_guard *g,struct iu_scope *scope,bool sta
  if(ok)g->update_scope=scope;
  return ok;
 }
+bool s130_wizard_size(struct ig_workspace *work,const struct sd64_key *name,
+                       size_t budget,size_t *out){
+ struct s34_guard *g=&s34_work.guard;struct iu_scope scope;
+ if(!s130_scope_begin(g,&scope,false))return false;
+ const struct iu_io io={g,s130_runtime_read,s130_runtime_write,s130_runtime_flush};
+ bool ok=ig_import_size(work,&io,g->ata.sectors,name,budget,out);
+ g->update_scope=0;
+ return ok;
+}
 bool s130_wizard_verify(struct uw_state *state,struct ig_workspace *work,
                          const struct sd64_key *name,uint8_t *scratch,size_t capacity){
  struct s34_guard *g=&s34_work.guard;struct iu_scope scope;

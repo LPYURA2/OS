@@ -124,6 +124,7 @@ def run(efi, out):
         sign(efi, imported, 104, private)
         program = helper(out)
         call("import", imported, False)  # no source file
+        call("wizard", imported, False)  # missing package must not allocate or write
         with disk.open("r+b") as f:
             run_image(program,"put-update",f,imported)
         data = digest(4)

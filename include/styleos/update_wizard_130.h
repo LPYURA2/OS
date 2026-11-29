@@ -24,6 +24,8 @@ bool uw_prepare(struct uw_state *,struct ig_workspace *,const struct iu_io *,uin
 /* Kernel-only bridge. Called under shell root with interrupts disabled,
  * stable private workspace/scratch, no outstanding FS mutation. This is
  * synchronous; the future worker must schedule without blocking the UI. */
+/* Read-only size hint within caller budget; not a verification result. */
+bool s130_wizard_size(struct ig_workspace *,const struct sd64_key *,size_t,size_t *);
 bool s130_wizard_verify(struct uw_state *,struct ig_workspace *,
                          const struct sd64_key *,uint8_t *,size_t);
 bool s130_wizard_prepare(struct uw_state *,struct ig_workspace *,

@@ -81,7 +81,7 @@ int main(int argc,char **argv){
         struct sd64_key name={.parent=1,.length=14};
         memcpy(name.name,"Update.supdate",14);
         struct uw_state state;uw_reset(&state);
-        uint8_t *buf=malloc(n);unsigned steps=0;uint64_t before=disk.writes;
+        uint8_t *buf=NULL;unsigned steps=0;uint64_t before=disk.writes;
         struct installed_disk layout;struct iu_journal journal;
         struct iu_boot_context context;
         struct scoped_disk scoped={.disk=&disk};
@@ -90,8 +90,22 @@ int main(int argc,char **argv){
         assert(iu_open(&journal,&layout,&io));
         assert(iu_context_make(&journal,false,1,key,&context));
         assert(iu_scope_open(&journal,&context,disk.sectors,false,&scoped.scope));
-        assert(!uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,n,progress,&steps));
-        ok=buf&&uw_verify(&state,&work,&restricted,disk.sectors,&name,key,buf,n);
+        size_t hint=SIZE_MAX;
+        struct sd64_key missing={.parent=1,.length=7};
+        memcpy(missing.name,"missing",7);
+        assert(!ig_import_size(&work,&restricted,disk.sectors,&missing,n,&hint)&&hint==SIZE_MAX);
+        assert(!ig_import_size(&work,&restricted,disk.sectors,&name,0,&hint)&&hint==SIZE_MAX);
+        assert(!ig_import_size(&work,&restricted,disk.sectors,&name,n-1,&hint)&&hint==SIZE_MAX);
+        struct sd64_key invalid=name;invalid.parent=2;
+        assert(!ig_import_size(&work,&restricted,disk.sectors,&invalid,n,&hint)&&hint==SIZE_MAX);
+        assert(disk.writes==before&&!scoped.denied);
+        if(ig_import_size(&work,&restricted,disk.sectors,&name,n,&hint)){
+            assert(hint==n&&disk.writes==before&&!scoped.denied);
+            buf=malloc(hint);assert(buf);
+            assert(!uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,hint,progress,&steps));
+            ok=uw_verify(&state,&work,&restricted,disk.sectors,&name,key,buf,hint);
+        }else assert(hint==SIZE_MAX);
+        assert(disk.writes==before);
         assert(disk.writes==before);
         if(ok){
             assert(state.screen==UW_VERIFY&&state.selected.bytes==n);
@@ -102,9 +116,9 @@ int main(int argc,char **argv){
             ok=uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,n,progress,&steps);
             assert(ok&&state.screen==UW_READY&&steps==5&&disk.writes>before);
             assert(!uw_back(&state)&&!uw_prepare(&state,&work,&restricted,disk.sectors,key,buf,n,progress,&steps));
-        }else assert(state.screen==UW_FAILED&&disk.writes==before);
+        }else assert((buf?state.screen==UW_FAILED:state.screen==UW_SOURCE)&&disk.writes==before);
         assert(!scoped.denied);
-        if(ok)puts("INSTALLED WIZARD SCOPED IO PASS: verified read-only preview, five durable steps, no out-of-scope requests");
+        if(ok)puts("INSTALLED WIZARD SCOPED IO PASS: bounded read-only size hint and preview, five durable steps, no out-of-scope requests");
         free(buf);
     }
     else if(!strcmp(argv[1],"checked-import")){

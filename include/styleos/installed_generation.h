@@ -52,6 +52,12 @@ bool ig_import_checked(struct ig_workspace *,const struct iu_io *,uint64_t secto
  * mutate buffers, or grant authority. Each event denotes a completed step. */
 enum ig_progress { IG_VERIFIED=1, IG_RESERVED, IG_WRITTEN, IG_READBACK, IG_PUBLISHED };
 typedef void (*ig_observe)(void *,enum ig_progress);
+/* Read-only allocation hint for one selected DATA/Обновления file.
+ * Caller supplies a finite allocation budget. Success authenticates neither
+ * the package nor its build; preview/prepare must still reread and verify.
+ * Output remains untouched on refusal. */
+bool ig_import_size(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
+                    const struct sd64_key *,size_t budget,size_t *);
 bool ig_preview(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
                 const struct sd64_key *,const uint8_t key[32],uint8_t *,size_t,
                 struct iu_import_request *);
