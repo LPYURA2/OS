@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 
 from install_stylefs import ROOT, install_signed, helper, run_image
+from build_installed_system import install_built, check_profile
 from sign_installed_generation import sign
 from system_update import raw_public
 from test_installed_stylefs_guest import boot, fnv, protected_digest, require
@@ -76,7 +77,21 @@ def run(efi, fixture, out):
         epackage=out/"e.supdate"
         sign(returned_efi,epackage,204,private)
         disk = out / "boot.raw"
-        parts = install_signed(a, public, disk, 20_000_000_000, 2 * efi.stat().st_size)
+        require(check_profile(efi.parent)==efi,"wrong installed kernel profile")
+        parts = install_built(efi.parent,disk,200,private,20_000_000_000,2*efi.stat().st_size)
+        # A diagnostic receipt must fail before an installer can publish a disk.
+        wrong_profile=out/"wrong-profile"
+        wrong_profile.mkdir()
+        import json
+        receipt=json.loads((efi.parent/"owned-shell-compiler.json").read_text())
+        receipt["profile"]="owned-shell-candidate"
+        (wrong_profile/"owned-shell-compiler.json").write_text(json.dumps(receipt))
+        try:
+            check_profile(wrong_profile)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("diagnostic profile admitted as installed kernel")
         # Rejected signature must not publish even a partial bootable image.
         broken = out / "bad-initial.supdate"
         damaged = bytearray(a.read_bytes())
