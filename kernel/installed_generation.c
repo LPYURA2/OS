@@ -1,0 +1,212 @@
+#include <styleos/installed_generation.h>
+
+struct bytes { const uint8_t *data;size_t size; };
+struct destination { uint8_t *data;size_t size; };
+static bool separate(const void *a,size_t n,const void *b,size_t m){
+    uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
+    return a&&b&&n&&m&&n<=UINTPTR_MAX-x&&m<=UINTPTR_MAX-y&&(x+n<=y||y+m<=x);
+}
+static bool same(const uint8_t *a,const uint8_t *b,size_t n){
+    for(size_t i=0;i<n;i++)if(a[i]!=b[i])return false;
+    return true;
+}
+static bool blank(const uint8_t *a,size_t n){
+    for(size_t i=0;i<n;i++)if(a[i])return false;
+    return true;
+}
+static bool source(void *ctx,uint64_t at,uint8_t *out,size_t n){
+    const struct bytes *b=ctx;if(at>b->size||n>b->size-at)return false;
+    for(size_t i=0;i<n;i++)out[i]=b->data[(size_t)at+i];
+    return true;
+}
+static bool compare(void *ctx,uint64_t at,const uint8_t *in,size_t n){
+    const struct bytes *b=ctx;
+    return at<=b->size&&n<=b->size-at&&same(in,b->data+(size_t)at,n);
+}
+static bool collect(void *ctx,uint64_t at,const uint8_t *in,size_t n){
+    struct destination *b=ctx;if(at>b->size||n>b->size-at)return false;
+    for(size_t i=0;i<n;i++)b->data[(size_t)at+i]=in[i];
+    return true;
+}
+static bool read_slice(void *ctx,uint64_t at,uint8_t out[512]){
+    struct ig_slice *s=ctx;
+    return at<s->sectors&&s->io.read(s->io.context,s->first+at,out);
+}
+static bool write_slice(void *ctx,uint64_t at,const uint8_t in[512]){
+    struct ig_slice *s=ctx;
+    return at>=2&&at<s->sectors&&s->io.write(s->io.context,s->first+at,in);
+}
+static bool flush_slice(void *ctx){
+    struct ig_slice *s=ctx;return s->io.flush(s->io.context);
+}
+static bool unmount(struct ig_workspace *w){
+    uint64_t g=w->volume.generation;
+    if(pv64_close(&w->volume)!=PO64_OK||bs_detach(&w->block,g)!=BS_OK){
+        w->poisoned=true;return false;
+    }
+    return true;
+}
+static bool mount(struct ig_workspace *w,const struct iu_io *io,
+                  const struct installed_disk *d,unsigned slot,bool write){
+    if(w->poisoned||w->volume.attached||slot>1)return false;
+    const struct installed_part *p=&d->part[INST_SYSTEM_A+slot];
+    struct pv64_geometry geo;bool redundant=false;
+    if(!installed_volume_open(io->read,io->context,p,&geo,&redundant)||
+       (write&&(!d->redundant||!redundant||!io->write||!io->flush)))return false;
+    w->slice=(struct ig_slice){*io,p->first,p->sectors};
+    /* Private partition-relative backend. Never register on the SDK/data
+     * block broker. Geometry sectors are not writable even here. */
+    struct bs_backend b={&w->slice,slot+1,p->sectors,write,!write,read_slice,
+                         write?write_slice:0,write?flush_slice:0};
+    uint64_t g=0;
+    if(bs_attach(&w->block,&b,&g)!=BS_OK)return false;
+    enum po64_status r=pv64_mount(&w->volume,&w->block,g,1,&geo,write,&w->work,w->nodes,
+        IG_OBJECTS,w->runs,write?w->previous:0,IG_RUNS);
+    if(r!=PO64_OK){
+        if(w->volume.attached&&pv64_close(&w->volume)!=PO64_OK){w->poisoned=true;return false;}
+        if(bs_detach(&w->block,g)!=BS_OK)w->poisoned=true;
+        return false;
+    }
+    if(!w->volume.objects.pair.id_floor){(void)unmount(w);return false;}
+    return true;
+}
+static struct sd64_key key(uint64_t parent,const char *name){
+    struct sd64_key k={.parent=parent};
+    while(name[k.length]&&k.length<SD64_NAME){k.name[k.length]=(uint8_t)name[k.length];k.length++;}
+    return k;
+}
+static enum po64_status find(struct po64_service *s,struct po64_snapshot snap,
+                             const struct sd64_key *wanted,struct po64_row *out){
+    for(uint64_t off=0;;){
+        struct po64_row rows[PO64_PAGE_MAX];size_t n=0;
+        enum po64_status r=po64_children(s,snap,wanted->parent,off,rows,PO64_PAGE_MAX,&n);
+        if(r!=PO64_OK)return r;
+        for(size_t i=0;i<n;i++){
+            const struct sd64_key *k=&rows[i].entry.key;
+            if(k->length==wanted->length&&same(k->name,wanted->name,k->length)){
+                *out=rows[i];return PO64_OK;
+            }
+        }
+        if(n<PO64_PAGE_MAX)return PO64_END;
+        if(off>UINT64_MAX-n)return PO64_CORRUPT;
+        off+=n;
+    }
+}
+static bool folder(struct po64_service *s,bool create,uint64_t *id){
+    struct po64_snapshot snap;struct po64_row row;
+    struct sd64_key k=key(1,"System");
+    if(po64_snapshot(s,&snap)!=PO64_OK)return false;
+    enum po64_status r=find(s,snap,&k,&row);
+    if(r==PO64_END&&create){
+        if(po64_mkdir(s,snap,&k,0)!=PO64_OK||po64_snapshot(s,&snap)!=PO64_OK)return false;
+        r=find(s,snap,&k,&row);
+    }
+    if(r!=PO64_OK||row.entry.kind!=SD64_DIRECTORY)return false;
+    *id=row.entry.target;return true;
+}
+static bool lookup(struct po64_service *s,struct po64_row *row){
+    uint64_t id;struct po64_snapshot snap;
+    if(!folder(s,false,&id)||po64_snapshot(s,&snap)!=PO64_OK)return false;
+    struct sd64_key k=key(id,"Generation.supdate");
+    return find(s,snap,&k,row)==PO64_OK&&row->entry.kind==SD64_FILE;
+}
+static bool room(struct po64_service *s,size_t bytes){
+    struct po64_snapshot snap;struct sfs64_space sp;
+    return po64_snapshot(s,&snap)==PO64_OK&&po116_space(s,snap,0,&sp)==PO64_OK&&
+           (uint64_t)(bytes/512)+(bytes%512!=0)<=sp.free_sectors;
+}
+static bool store(struct po64_service *s,struct bytes *b,bool replace){
+    uint64_t id;struct po64_snapshot snap;struct po64_row row;
+    if(!folder(s,true,&id)||po64_snapshot(s,&snap)!=PO64_OK)return false;
+    struct sd64_key k=key(id,"Generation.supdate");
+    enum po64_status r=find(s,snap,&k,&row);
+    if(r==PO64_END)return po64_create_file(s,snap,&k,b->size,source,b,&row)==PO64_OK;
+    if(!replace||r!=PO64_OK||row.entry.kind!=SD64_FILE)return false;
+    uint64_t token=0;
+    if(po64_grant_access(s,1,&row.entry.key,row.entry.target,row.revision,PO64_WRITE,&token)!=PO64_OK)return false;
+    r=po64_write(s,1,token,b->size,source,b);
+    if(r!=PO64_OK&&s->active)(void)po64_revoke(s,1,token);
+    return r==PO64_OK;
+}
+static bool read_file(struct po64_service *s,const struct po64_row *row,pp64_sink sink,void *ctx){
+    uint64_t token=0;
+    if(po64_grant(s,1,&row->entry.key,row->entry.target,row->revision,&token)!=PO64_OK)return false;
+    enum po64_status r=po64_read(s,1,token,sink,ctx);
+    bool retired=s->active&&po64_revoke(s,1,token)==PO64_OK;
+    return r==PO64_OK&&retired;
+}
+static bool verify_source(struct bytes *b,const uint8_t public_key[32],const struct installed_part *p,
+                          struct im_manifest *m){
+    if(p->sectors>UINT64_MAX/512||b->size>p->sectors*512)return false;
+    return im_verify(source,b,b->size,p->sectors*512,public_key,m)==IM_OK;
+}
+static bool verify_disk(struct ig_workspace *w,const struct iu_io *io,const struct installed_disk *d,
+                        unsigned slot,struct bytes *b){
+    if(!mount(w,io,d,slot,false))return false;
+    struct po64_row row;
+    bool ok=lookup(&w->volume.objects,&row)&&row.bytes==b->size&&
+            read_file(&w->volume.objects,&row,compare,b);
+    return unmount(w)&&ok;
+}
+static bool inputs(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+                   const void *buf,size_t n,const uint8_t public_key[32],struct installed_disk *d){
+    return w&&!w->poisoned&&io&&io->read&&separate(w,sizeof *w,buf,n)&&
+           separate(w,sizeof *w,public_key,32)&&separate(buf,n,public_key,32)&&
+           installed_disk_open(io->read,io->context,sectors,d);
+}
+bool ig_seed(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+             const uint8_t *package,size_t n,const uint8_t public_key[32]){
+    struct installed_disk d;struct im_manifest m;struct bytes b={package,n};
+    if(!inputs(w,io,sectors,package,n,public_key,&d)||!d.redundant||!io->write||!io->flush||
+       !verify_source(&b,public_key,&d.part[INST_SYSTEM_A],&m))return false;
+    uint8_t p[512];
+    for(unsigned i=0;i<2;i++)
+        if(!io->read(io->context,d.part[INST_CONTROL].first+i,p)||!blank(p,sizeof p))return false;
+    if(!mount(w,io,&d,0,true))return false;
+    bool ok=room(&w->volume.objects,n)&&store(&w->volume.objects,&b,false);
+    if(!unmount(w)||!ok||!verify_disk(w,io,&d,0,&b))return false;
+    struct iu_journal j;
+    return iu_initialize(&j,&d,io,m.build);
+}
+bool ig_stage(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+              const uint8_t *package,size_t n,const uint8_t public_key[32]){
+    struct installed_disk d;struct iu_journal j;struct im_manifest m;struct bytes b={package,n};
+    if(!inputs(w,io,sectors,package,n,public_key,&d)||!iu_open(&j,&d,io)||
+       !j.writable||j.state.phase!=IU_IDLE||j.state.sequence>UINT64_MAX-4)return false;
+    unsigned slot=j.state.active^1;
+    if(!verify_source(&b,public_key,&d.part[INST_SYSTEM_A+slot],&m)||m.build<=j.state.high_build||
+       !mount(w,io,&d,slot,true))return false;
+    bool ok=room(&w->volume.objects,n)&&iu_change(&j,IU_PREPARE,m.build);
+    if(ok)ok=store(&w->volume.objects,&b,true);
+    if(!unmount(w)||!ok||!verify_disk(w,io,&d,slot,&b))return false;
+    /* The exact authenticated source was compared byte-for-byte against the
+     * cold RO file read. No staged authority before durable verification. */
+    return iu_change(&j,IU_PUBLISH,0);
+}
+bool ig_read(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+             enum ig_which which,const uint8_t public_key[32],uint8_t *out,size_t capacity,
+             size_t *length,struct im_manifest *manifest){
+    struct installed_disk d;struct iu_journal j;
+    if(!inputs(w,io,sectors,out,capacity,public_key,&d)||
+       !separate(w,sizeof *w,length,sizeof *length)||!separate(w,sizeof *w,manifest,sizeof *manifest)||
+       !separate(out,capacity,length,sizeof *length)||!separate(out,capacity,manifest,sizeof *manifest)||
+       !separate(length,sizeof *length,manifest,sizeof *manifest)||
+       !separate(public_key,32,length,sizeof *length)||!separate(public_key,32,manifest,sizeof *manifest)||
+       !iu_open(&j,&d,io))return false;
+    unsigned slot=j.state.active;uint64_t build=j.state.active_build;
+    if(which!=IG_ACTIVE){
+        if(!j.writable)return false;
+        slot^=1;
+        if(which==IG_PENDING&&(j.state.phase==IU_STAGED||j.state.phase==IU_TRIAL))build=j.state.candidate_build;
+        else if(which==IG_PREVIOUS&&j.state.phase==IU_IDLE&&j.state.previous_build)build=j.state.previous_build;
+        else return false;
+    }
+    if(!mount(w,io,&d,slot,false))return false;
+    struct po64_row row;struct destination dst={out,capacity};
+    bool ok=lookup(&w->volume.objects,&row)&&row.bytes<=capacity&&
+            read_file(&w->volume.objects,&row,collect,&dst);
+    if(!unmount(w)||!ok)return false;
+    struct bytes b={out,(size_t)row.bytes};struct im_manifest m;
+    if(!verify_source(&b,public_key,&d.part[INST_SYSTEM_A+slot],&m)||m.build!=build)return false;
+    *length=b.size;*manifest=m;return true;
+}

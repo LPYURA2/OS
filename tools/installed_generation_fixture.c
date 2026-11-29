@@ -1,0 +1,76 @@
+#define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
+#include <styleos/installed_generation.h>
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+/* Host-only fixture. The test runner passes an inherited exclusive regular
+ * file descriptor for a disposable installed image. No device paths. */
+struct disk {int fd;uint64_t sectors;};
+static struct ig_workspace work;
+static bool read_disk(void *ctx,uint64_t at,uint8_t out[512]){
+    struct disk *d=ctx;return at<d->sectors&&pread(d->fd,out,512,(off_t)(at*512))==512;
+}
+static bool write_disk(void *ctx,uint64_t at,const uint8_t in[512]){
+    struct disk *d=ctx;return at<d->sectors&&pwrite(d->fd,in,512,(off_t)(at*512))==512;
+}
+static bool flush(void *ctx){return fdatasync(((struct disk *)ctx)->fd)==0;}
+static uint8_t *load(const char *path,size_t *n){
+    FILE *f=fopen(path,"rb");struct stat st;
+    if(!f)return NULL;
+    if(fstat(fileno(f),&st)||!S_ISREG(st.st_mode)||st.st_size<=0||(uint64_t)st.st_size>SIZE_MAX){
+        fclose(f);return NULL;
+    }
+    *n=(size_t)st.st_size;uint8_t *b=malloc(*n);
+    bool ok=b&&fread(b,1,*n,f)==*n;
+    if(fclose(f)||!ok){free(b);return NULL;}
+    return b;
+}
+int main(int argc,char **argv){
+    if(argc!=5)return 2;
+    char *end;errno=0;long fd=strtol(argv[2],&end,10);struct stat st;
+    if(errno||*end||fd<0||fd>INT32_MAX||fstat((int)fd,&st)||!S_ISREG(st.st_mode)||
+       st.st_size<=0||st.st_size%512)return 2;
+    struct disk disk={(int)fd,(uint64_t)st.st_size/512};
+    const struct iu_io io={&disk,read_disk,write_disk,flush};
+    size_t kn=0,n=0;uint8_t *key=load(argv[3],&kn),*package=load(argv[4],&n);
+    if(!key||kn!=32||!package){free(key);free(package);return 2;}
+    bool ok=false;
+    if(!strcmp(argv[1],"seed"))ok=ig_seed(&work,&io,disk.sectors,package,n,key);
+    else if(!strcmp(argv[1],"stage"))ok=ig_stage(&work,&io,disk.sectors,package,n,key);
+    else if(!strcmp(argv[1],"trial")||!strcmp(argv[1],"accept")||
+            !strcmp(argv[1],"abort")||!strcmp(argv[1],"revert")){
+        struct installed_disk d;struct iu_journal j;
+        if(installed_disk_open(read_disk,&disk,disk.sectors,&d)&&iu_open(&j,&d,&io)){
+            enum iu_action a=!strcmp(argv[1],"trial")?IU_BEGIN_TRIAL:
+                !strcmp(argv[1],"accept")?IU_ACCEPT:!strcmp(argv[1],"abort")?IU_ABORT:IU_REVERT;
+            /* Model-only health acknowledgement; never proof of guest boot. */
+            if(a==IU_ABORT)ok=iu_change(&j,a,0);
+            else{
+                uint8_t *buf=malloc(n);size_t got=0;struct im_manifest m;
+                enum ig_which which=a==IU_REVERT?IG_PREVIOUS:IG_PENDING;
+                ok=buf&&ig_read(&work,&io,disk.sectors,which,key,buf,n,&got,&m)&&
+                   got==n&&!memcmp(buf,package,n)&&iu_change(&j,a,0);
+                free(buf);
+            }
+        }
+    }else{
+        enum ig_which which;
+        if(!strcmp(argv[1],"active"))which=IG_ACTIVE;
+        else if(!strcmp(argv[1],"pending"))which=IG_PENDING;
+        else if(!strcmp(argv[1],"previous"))which=IG_PREVIOUS;
+        else{free(key);free(package);return 2;}
+        uint8_t *buf=malloc(n);size_t got=0;struct im_manifest m;
+        ok=buf&&ig_read(&work,&io,disk.sectors,which,key,buf,n,&got,&m)&&
+           got==n&&!memcmp(buf,package,n);
+        free(buf);
+    }
+    free(key);free(package);
+    if(ok)printf("INSTALLED GENERATION %s PASS\n",argv[1]);
+    return ok?0:1;
+}

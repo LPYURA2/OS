@@ -42,6 +42,7 @@ jobs:
           efi=build/installed/kernel/x86_64/BOOTX64.EFI
           python3 tools/install_stylefs.py --efi "$efi" --output build/installed/system.raw
           python3 tools/test_installed_stylefs_guest.py --efi "$efi" --disk build/installed/system.raw --output build/installed/guest
+          python3 tools/test_installed_generation.py --efi "$efi" --output build/installed/generation
       - uses: actions/upload-artifact@v4
         if: always()
         with:
