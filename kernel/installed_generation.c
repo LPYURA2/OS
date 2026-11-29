@@ -115,18 +115,21 @@ static bool room(struct po64_service *s,size_t bytes){
     return po64_snapshot(s,&snap)==PO64_OK&&po116_space(s,snap,0,&sp)==PO64_OK&&
            (uint64_t)(bytes/512)+(bytes%512!=0)<=sp.free_sectors;
 }
-static bool store(struct po64_service *s,struct bytes *b,bool replace){
+static bool store_source(struct po64_service *s,size_t bytes,pp64_source supply,void *ctx,bool replace){
     uint64_t id;struct po64_snapshot snap;struct po64_row row;
     if(!folder(s,true,&id)||po64_snapshot(s,&snap)!=PO64_OK)return false;
     struct sd64_key k=key(id,"Generation.supdate");
     enum po64_status r=find(s,snap,&k,&row);
-    if(r==PO64_END)return po64_create_file(s,snap,&k,b->size,source,b,&row)==PO64_OK;
+    if(r==PO64_END)return po64_create_file(s,snap,&k,bytes,supply,ctx,&row)==PO64_OK;
     if(!replace||r!=PO64_OK||row.entry.kind!=SD64_FILE)return false;
     uint64_t token=0;
     if(po64_grant_access(s,1,&row.entry.key,row.entry.target,row.revision,PO64_WRITE,&token)!=PO64_OK)return false;
-    r=po64_write(s,1,token,b->size,source,b);
+    r=po64_write(s,1,token,bytes,supply,ctx);
     if(r!=PO64_OK&&s->active)(void)po64_revoke(s,1,token);
     return r==PO64_OK;
+}
+static bool store(struct po64_service *s,struct bytes *b,bool replace){
+    return store_source(s,b->size,source,b,replace);
 }
 static bool read_file(struct po64_service *s,const struct po64_row *row,pp64_sink sink,void *ctx){
     uint64_t token=0;
@@ -349,4 +352,103 @@ bool ig_import_checked(struct ig_workspace *w,const struct iu_io *io,uint64_t se
                        const struct iu_import_request *r,const uint8_t public_key[32],uint8_t *buffer,size_t capacity){
     if(!r||r->bytes!=capacity)return false;
     return ig_import_progress(w,io,sectors,r,public_key,buffer,capacity,0,0);
+}
+
+/* Copy from a separately mounted exact source revision. The input reader
+ * and output file transaction have distinct broker/workspace state.
+ * The small window is refilled only when fully drained. */
+static bool transfer_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+    struct ig_transfer *t=ctx;
+    if(!p||!n||at!=t->received||n>sizeof t->window-t->used||
+       n>UINT64_MAX-t->received)return false;
+    for(size_t i=0;i<n;i++)t->window[t->used+i]=p[i];
+    t->used+=n;t->received+=n;return true;
+}
+static bool transfer_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
+    struct ig_transfer *t=ctx;
+    if(!p||!n||at!=t->consumed||n>UINT64_MAX-t->consumed)return false;
+    while(n){
+        if(t->taken==t->used){
+            if(t->done)return false;
+            t->taken=t->used=0;
+            if(po96_step(&t->input.volume.objects,&t->reader,transfer_sink,t,&t->done)!=PO64_OK||
+               !t->used)return false;
+        }
+        size_t take=t->used-t->taken;if(take>n)take=n;
+        for(size_t i=0;i<take;i++)p[i]=t->window[t->taken+i];
+        t->taken+=take;t->consumed+=take;p+=take;n-=take;
+    }
+    return true;
+}
+static bool transfer_retire(struct ig_transfer *t,uint64_t token){
+    struct po64_service *s=&t->input.volume.objects;
+    bool ok=true;
+    if(t->reader.active&&po96_cancel(s,&t->reader)!=PO64_CANCELLED)ok=false;
+    if(token&&s->active&&po64_revoke(s,1,token)!=PO64_OK)ok=false;
+    if(!unmount(&t->input))ok=false;
+    if(!ok)t->input.poisoned=true;
+    volatile uint8_t *p=t->window;
+    for(size_t i=0;i<sizeof t->window;i++)p[i]=0;
+    t->used=t->taken=0;t->received=t->consumed=0;t->done=false;
+    return ok;
+}
+static bool request_matches(const struct iu_import_request *r,const struct im_manifest *m){
+    return r->bytes>=IM_HEADER&&m->bytes==r->bytes-IM_HEADER&&m->build==r->build&&
+           same(m->digest,r->digest,64);
+}
+bool ig_stage_stream(struct ig_workspace *w,struct ig_transfer *t,const struct iu_io *io,
+                     uint64_t sectors,const struct iu_import_request *r,
+                     const uint8_t public_key[32],ig_observe observe,void *context){
+    struct installed_disk d;struct iu_journal j;struct iu_import_request exact,pending;
+    if(!w||!t||w->poisoned||t->input.poisoned||w->volume.attached||
+       t->input.volume.attached||t->reader.active||t->reader.busy||
+       t->used||t->taken||t->received||t->consumed||t->done||
+       !io||!io->read||!io->write||!io->flush||
+       !separate(w,sizeof *w,t,sizeof *t)||!separate(w,sizeof *w,r,sizeof *r)||
+       !separate(t,sizeof *t,r,sizeof *r)||!separate(w,sizeof *w,public_key,32)||
+       !separate(t,sizeof *t,public_key,32)||!separate(r,sizeof *r,public_key,32)||
+       r->bytes>SIZE_MAX||!r->bytes||
+       !ig_preview_stream(w,io,sectors,&r->name,public_key,(size_t)r->bytes,&exact)||
+       exact.bytes!=r->bytes||exact.build!=r->build||!same(exact.digest,r->digest,64)||
+       !installed_disk_open(io->read,io->context,sectors,&d)||!iu_open(&j,&d,io)||
+       !j.writable||j.state.phase!=IU_IDLE||j.state.sequence>UINT64_MAX-4||
+       r->build<=j.state.high_build||iu_request_peek(&j,&pending)!=IU_REQ_NONE)return false;
+    unsigned slot=j.state.active^1;
+    const struct installed_part *part=&d.part[INST_SYSTEM_A+slot];
+    if(!mount(&t->input,io,&d,2,false))return false;
+    struct po64_service *s=&t->input.volume.objects;
+    struct po64_row row;
+    uint64_t token=0;
+    bool ok=import_row(s,&r->name,part,(size_t)r->bytes,&row)&&row.bytes==r->bytes&&
+       po64_grant(s,1,&row.entry.key,row.entry.target,row.revision,&token)==PO64_OK&&
+       po96_begin(s,1,token,&t->reader)==PO64_OK;
+    if(!ok||!mount(w,io,&d,slot,true)){
+        (void)transfer_retire(t,token);return false;
+    }
+    if(observe)observe(context,IG_VERIFIED);
+    ok=room(&w->volume.objects,(size_t)r->bytes)&&iu_change(&j,IU_PREPARE,r->build);
+    if(ok){
+        if(observe)observe(context,IG_RESERVED);
+        ok=store_source(&w->volume.objects,(size_t)r->bytes,transfer_source,t,true)&&
+            t->done&&t->received==r->bytes&&t->consumed==r->bytes&&t->taken==t->used;
+    }
+    bool input_closed=transfer_retire(t,token);
+    bool output_closed=unmount(w);
+    if(!ok||!input_closed||!output_closed)return false;
+    if(observe)observe(context,IG_WRITTEN);
+    if(!mount(w,io,&d,slot,false))return false;
+    struct im_manifest durable;
+    struct import_stream stream={&w->volume.objects,&row};
+    ok=lookup(stream.fs,&row)&&row.bytes==r->bytes&&
+       im_verify_stream(import_pump,&stream,row.bytes,part->sectors*512,public_key,&durable)==IM_OK&&
+       request_matches(r,&durable);
+    if(!unmount(w)||!ok)return false;
+    if(observe)observe(context,IG_READBACK);
+    /* A fresh signed payload digest, exact build and envelope length must
+     * match the approved request after cold readback. Unlike buffered stage,
+     * this compares authenticated identity, not literal signature bytes.
+     * No source or destination handle remains at journal publication. */
+    if(!iu_change(&j,IU_PUBLISH,0))return false;
+    if(observe)observe(context,IG_PUBLISHED);
+    return true;
 }

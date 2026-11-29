@@ -80,7 +80,7 @@ def run(efi, out):
         bad.write_bytes(broken)
 
         def call(action, pkg, expected=True):
-            with disk.open("r+b" if action in ("seed","stage","trial","accept","abort","revert","import","checked-import","wizard") else "rb") as f:
+            with disk.open("r+b" if action in ("seed","stage","trial","accept","abort","revert","import","checked-import","wizard","stream-stage") else "rb") as f:
                 rc = subprocess.run([exe, action, str(f.fileno()), public, pkg],
                                     pass_fds=(f.fileno(),)).returncode
             require(rc == (0 if expected else 1), f"{action}: unexpected status {rc}")
@@ -166,6 +166,14 @@ def run(efi, out):
         call("import", imported, False)  # already attempted build
         call("wizard", imported, False)  # no write on rejected replay
         require(digest(1)==control,"replayed import wrote journal")
+        # Stage the large authenticated diagnostic envelope with the bounded
+        # transfer backend. No EFI execution of this synthetic overlay.
+        call("stream-stage",large)
+        require(digest(3)==active_b,"stream staging changed active generation")
+        call("pending",large)
+        call("trial",large)
+        call("abort",large)
+        call("active",b)
     print("INSTALLED GENERATION HOST PASS: actual StyleFS, signed stage, cold readback, protected data, model trial/accept/abort/revert", flush=True)
 
 

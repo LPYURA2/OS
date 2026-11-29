@@ -70,4 +70,20 @@ bool ig_preview(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
 bool ig_import_progress(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
                         const struct iu_import_request *,const uint8_t key[32],uint8_t *,size_t,
                         ig_observe,void *);
+/* Private second mount and bounded transfer window. Zero initialize once;
+ * both workspaces must be disjoint and exclusively owned throughout the
+ * synchronous call. The reader's lifetime never crosses the call boundary.
+ * No package-sized allocation; no publication until cold authentication. */
+enum { IG_TRANSFER_BYTES=PP96_STEP_SECTORS*512 };
+struct ig_transfer {
+    struct ig_workspace input;
+    struct pp96_reader reader;
+    uint8_t window[IG_TRANSFER_BYTES];
+    size_t used,taken;
+    uint64_t received,consumed;
+    bool done;
+};
+bool ig_stage_stream(struct ig_workspace *,struct ig_transfer *,const struct iu_io *,
+                     uint64_t sectors,const struct iu_import_request *,
+                     const uint8_t key[32],ig_observe,void *);
 #endif

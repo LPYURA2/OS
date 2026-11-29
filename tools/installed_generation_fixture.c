@@ -14,6 +14,7 @@
  * file descriptor for a disposable installed image. No device paths. */
 struct disk {int fd;uint64_t sectors;uint64_t writes;};
 static struct ig_workspace work;
+static struct ig_transfer transfer;
 static bool read_disk(void *ctx,uint64_t at,uint8_t out[512]){
     struct disk *d=ctx;return at<d->sectors&&pread(d->fd,out,512,(off_t)(at*512))==512;
 }
@@ -235,6 +236,27 @@ int main(int argc,char **argv){
             r.bytes==n&&!memcmp(r.digest,package+40,64);
         assert(!disk.writes&&!scoped.denied);
         if(ok)puts("INSTALLED STREAM LARGE PASS: package larger than scratch, no writes");
+    }
+    else if(!strcmp(argv[1],"stream-stage")){
+        struct sd64_key name={.parent=1,.length=11,.name="Bad.supdate"};
+        struct iu_import_request r={0};
+        struct installed_disk layout;struct iu_journal journal;struct iu_boot_context context;
+        struct scoped_disk scoped={.disk=&disk};
+        const struct iu_io restricted={&scoped,scope_read,scope_write,scope_flush};
+        assert(n>UW_SCRATCH_LIMIT&&installed_disk_open(read_disk,&disk,disk.sectors,&layout));
+        assert(iu_open(&journal,&layout,&io)&&iu_context_make(&journal,false,1,key,&context));
+        assert(iu_scope_open(&journal,&context,disk.sectors,true,&scoped.scope));
+        assert(ig_preview_stream(&work,&restricted,disk.sectors,&name,key,n,&r));
+        assert(r.bytes==n&&!memcmp(r.digest,package+40,64));
+        struct iu_import_request wrong=r;wrong.digest[0]^=1;
+        unsigned steps=0;
+        assert(!ig_stage_stream(&work,&transfer,&restricted,disk.sectors,&wrong,key,progress,&steps));
+        assert(!disk.writes&&!steps&&!scoped.denied);
+        ok=ig_stage_stream(&work,&transfer,&restricted,disk.sectors,&r,key,progress,&steps);
+        assert(ok&&steps==5&&disk.writes&&!scoped.denied);
+        assert(!work.volume.attached&&!transfer.input.volume.attached&&!transfer.reader.active);
+        for(size_t i=0;i<sizeof transfer.window;i++)assert(!transfer.window[i]);
+        if(ok)puts("INSTALLED STREAM STAGE PASS: >2 MiB signed source, bounded copy, cold authentication and publication");
     }
     else if(!strcmp(argv[1],"checked-import")){
         struct iu_import_request r={.name={.parent=1,.length=14},.bytes=n};
