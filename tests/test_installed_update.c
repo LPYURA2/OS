@@ -137,6 +137,22 @@ int main(void){
     step(&f,&j,IU_ABORT,0);
     f.layout.redundant=false;cold(&f,&j);
     assert(iu_view_read(&j,&view)&&!view.writable&&!view.can_submit&&!view.can_cancel);
+    uint8_t header[512]={0};
+    memcpy(header,"STYUPD02",8);
+    header[8]=2;header[12]=0x64;header[13]=0x86;
+    header[16]=11;header[25]=6;header[32]=1;header[36]=1;header[40]=1;
+    struct iu_import_request parsed={0};
+    assert(iu_request_from_header(&req.name,header,2048,&parsed)&&
+           parsed.build==11&&parsed.bytes==2048&&parsed.digest[0]==1);
+    assert(!iu_request_from_header(&req.name,header,2049,&parsed)&&parsed.bytes==2048);
+    header[168]=1;assert(!iu_request_from_header(&req.name,header,2048,&parsed));
+    header[168]=0;header[36]=2;
+    assert(!iu_request_from_header(&req.name,header,2048,&parsed));
+    header[36]=1;header[40]=0;
+    assert(!iu_request_from_header(&req.name,header,2048,&parsed));
+    header[40]=1;req.name.name[0]='/';
+    assert(!iu_request_from_header(&req.name,header,2048,&parsed));
+    puts("INSTALLED UPDATE HEADER PASS: metadata only, exact size/ABI, canonical header, name refusal");
     puts("INSTALLED UPDATE VIEW PASS: read-only status, request, cancellation, busy and degraded state");
     puts("INSTALLED UPDATE REQUEST PASS: single use, invalid digest/CRC, stale sequence, invalid name, uncertain consume");
     puts("INSTALLED UPDATE JOURNAL PASS: transitions, recovery, foreign disk, torn/flush/readback failures, stale records, protected control bounds");

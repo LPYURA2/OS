@@ -58,6 +58,11 @@ struct iu_import_request {
     uint8_t digest[64];   /* signed payload SHA-512 */
 };
 enum iu_request_result { IU_REQ_NONE, IU_REQ_READY, IU_REQ_INVALID, IU_REQ_IO };
+/* Parse only canonical envelope metadata from the exact selected file.
+ * Not signature verification, not authorization. No output on failure.
+ * The caller must read the header and length from the same file snapshot. */
+bool iu_request_from_header(const struct sd64_key *,const uint8_t header[512],
+                            uint64_t total,struct iu_import_request *);
 bool iu_request_submit(struct iu_journal *,const struct iu_import_request *);
 /* Inspect without consuming or writing; output unchanged unless READY. */
 enum iu_request_result iu_request_peek(const struct iu_journal *,struct iu_import_request *);

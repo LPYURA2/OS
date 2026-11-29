@@ -180,16 +180,31 @@ bool iu_confirm_ticket(struct iu_journal *j,const struct iu_boot_ticket *t){
 static bool request_ready(const struct iu_journal *j){
     return j&&j->valid&&j->writable&&j->state.phase==IU_IDLE&&j->state.sequence<=UINT64_MAX-4;
 }
-static bool request_valid(const struct iu_journal *j,const struct iu_import_request *r){
+static bool request_shape(const struct iu_import_request *r){
     if(!r||r->name.parent!=1||!r->name.length||r->name.length>SD64_NAME||
-       r->build<=j->state.high_build||r->bytes<640||blank(r->digest,64))return false;
-    uint64_t sectors=j->layout.part[INST_SYSTEM_A+(j->state.active^1)].sectors;
-    if(sectors>UINT64_MAX/512||r->bytes>sectors*512)return false;
+       !r->build||r->bytes<640||blank(r->digest,64))return false;
     for(unsigned i=0;i<r->name.length;i++)
         if(!r->name.name[i]||r->name.name[i]=='/'||r->name.name[i]=='\\')return false;
     if(r->name.length==1&&r->name.name[0]=='.')return false;
     if(r->name.length==2&&r->name.name[0]=='.'&&r->name.name[1]=='.')return false;
     return true;
+}
+static bool request_valid(const struct iu_journal *j,const struct iu_import_request *r){
+    if(!request_shape(r)||r->build<=j->state.high_build)return false;
+    uint64_t sectors=j->layout.part[INST_SYSTEM_A+(j->state.active^1)].sectors;
+    return sectors<=UINT64_MAX/512&&r->bytes<=sectors*512;
+}
+bool iu_request_from_header(const struct sd64_key *name,const uint8_t h[512],
+                            uint64_t total,struct iu_import_request *out){
+    if(!name||!h||!out||total<640||
+       !same(h,(const uint8_t *)"STYUPD02",8)||
+       get64(h+8)!=UINT64_C(0x0000866400000002)||
+       get64(h+32)!=UINT64_C(0x0000000100000001)||
+       get64(h+24)!=total-512||!blank(h+168,344))return false;
+    struct iu_import_request r={.name=*name,.build=get64(h+16),.bytes=total};
+    for(unsigned i=0;i<64;i++)r.digest[i]=h[40+i];
+    if(!request_shape(&r))return false;
+    *out=r;return true;
 }
 static void request_encode(const struct iu_journal *j,const struct iu_import_request *r,uint8_t p[SECTOR]){
     for(unsigned i=0;i<SECTOR;i++)p[i]=0;

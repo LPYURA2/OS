@@ -134,6 +134,15 @@ def run(efi, fixture, out):
         subprocess.run(["tar","--sparse","-czf",out/"signed-installed-test.tar.gz",
                         "-C",out,"boot.raw","test-public.bin","TEST-IMAGE.txt"],check=True)
         evidence("draft", "active", b"STYLEOS AB ACTIVE 200")
+        import re
+        def view(name,active,previous,high):
+            log=(out/name/"serial.log").read_bytes()
+            rows=[line for line in log.splitlines() if line.startswith(b"STYLEOS AB VIEW ")]
+            require(len(rows)==1,"missing coherent in-kernel update view")
+            got={k.decode():int(v,16) for k,v in re.findall(rb"([a-z]+)=0x([0-9a-fA-F]+)",rows[0])}
+            require(got==dict(active=active,previous=previous,high=high,phase=0,submit=1,cancel=0),
+                    "wrong in-kernel update view: "+repr(got))
+        view("active",200,0,200)
         program=helper(out)
         with disk.open("r+b") as source_disk:
             run_image(program,"put-update",source_disk,b)
@@ -149,7 +158,9 @@ def run(efi, fixture, out):
         require(active == span_digest(disk, *parts[2]), "trial overwrote previous generation")
         call("active", b)
         call("previous", a)
+        view("trial",201,200,201)
         evidence("draft-cold", "accepted-cold", b"STYLEOS AB ACTIVE 201")
+        view("accepted-cold",201,200,201)
         active_b = span_digest(disk, *parts[3])
         call("stage", c)
         boot(out / "watchdog",disk,parts,"draft-cold",automatic_watchdog=True)
@@ -190,6 +201,7 @@ def run(efi, fixture, out):
         require(data==span_digest(disk,*parts[4]) and esp==span_digest(disk,*parts[0]) and
                 active_b==span_digest(disk,*parts[3]),"returned EFI rollback changed protected bytes")
         call("active",b)
+        view("returned",201,0,204)
         print("INSTALLED AB BOOT PASS: signed EFI, post-EBS accept, independent pre/post-EBS watchdog reset, returned EFI cold restart, unchanged active/ESP/data",
               flush=True)
 

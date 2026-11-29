@@ -1108,7 +1108,16 @@ void s863_shell_observe(const struct desk_event *ev,unsigned x,unsigned y,unsign
      s34_work.native_streams.queue==&s34_work.native_queue){
    arch_puts("STYLEOS FILE88 BOOT-STATE ready\n");
 #ifdef STYLEOS_INSTALLED_STYLEFS
-   if(writes)(void)s130_confirm();
+   if(writes){
+    (void)s130_confirm();
+    struct iu_view view;
+    if(s130_read_update_view(&view)){
+     arch_puts("STYLEOS AB VIEW");field("active",view.state.active_build);
+     field("previous",view.state.previous_build);field("high",view.state.high_build);
+     field("phase",view.state.phase);field("submit",view.can_submit);
+     field("cancel",view.can_cancel);arch_putc('\n');
+    }else arch_puts("STYLEOS AB VIEW UNAVAILABLE\n");
+   }
 #endif
   }else
    arch_puts("STYLEOS FILE88 BOOT-STATE unavailable\n");
