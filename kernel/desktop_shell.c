@@ -588,9 +588,9 @@ static void save(void)
     uint64_t *mount=note?&paged_note_mount:&paged_editor_mount;
     char *name=note?paged_note_name:paged_editor_name;
     if(*opened&&!dirty)return;
-    bool saved=*opened?(*mount&&*mount==s129_text_mount()&&s44_save_text(row,content,length)):
+    bool installed_saved=*opened?(*mount&&*mount==s129_text_mount()&&s44_save_text(row,content,length)):
                          s129_new_text(note,content,length,row,mount);
-    if(!saved){
+    if(!installed_saved){
         notice="Не удалось сохранить — текст сохранён в редакторе";
         arch_puts("SFS44 SAVE REFUSED\n");return;
     }
