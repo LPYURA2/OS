@@ -48,6 +48,21 @@ _Static_assert(sizeof(struct iu_boot_ticket)==64,"trial boot options ABI");
 bool iu_make_ticket(const struct iu_journal *,struct iu_boot_ticket *);
 bool iu_confirm_ticket(struct iu_journal *,const struct iu_boot_ticket *);
 const struct iu_boot_ticket *installed_trial_ticket(void);
+/* Separate UEFI configuration table, preserving the existing 64-byte
+ * trial ticket ABI. The installed loader supplies its public trust anchor
+ * only after verifying the running image. Firmware/ESP integrity is a
+ * prerequisite; this is not Secure Boot or a cryptographic attestation. */
+#define IU_CONTEXT_MAGIC UINT64_C(0x3158544359545353)
+struct iu_boot_context {
+    uint64_t magic,sequence,build,parent;
+    uint8_t disk_id[16],control_id[16],data_id[16],public_key[32];
+    uint32_t slot,trial;
+};
+_Static_assert(sizeof(struct iu_boot_context)==120,"installed context ABI");
+bool iu_context_make(const struct iu_journal *,bool trial,uint64_t parent,
+                     const uint8_t key[32],struct iu_boot_context *);
+bool iu_context_match(const struct iu_journal *,const struct iu_boot_context *);
+const struct iu_boot_context *installed_boot_context(void);
 /* Single-use, separately bounded request sector (CONTROL+2). It is a
  * trusted supervisor intent, not a signature or SDK permission. A request
  * binds exact source name, signed payload digest, build and byte length.

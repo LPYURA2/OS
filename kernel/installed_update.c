@@ -177,6 +177,28 @@ bool iu_confirm_ticket(struct iu_journal *j,const struct iu_boot_ticket *t){
     return iu_change(j,IU_ACCEPT,0);
 }
 
+bool iu_context_make(const struct iu_journal *j,bool trial,uint64_t parent,
+                     const uint8_t key[32],struct iu_boot_context *out){
+    if(!j||!j->valid||!parent||!key||blank(key,32)||!out||
+       (trial&&(!j->writable||j->state.phase!=IU_TRIAL)))return false;
+    struct iu_boot_context c={.magic=IU_CONTEXT_MAGIC,.sequence=j->state.sequence,
+        .build=trial?j->state.candidate_build:j->state.active_build,.parent=parent,
+        .slot=trial?j->state.active^1:j->state.active,.trial=trial};
+    for(unsigned i=0;i<16;i++){
+        c.disk_id[i]=j->layout.id[i];c.control_id[i]=j->layout.part[INST_CONTROL].id[i];
+        c.data_id[i]=j->layout.part[INST_DATA].id[i];
+    }
+    for(unsigned i=0;i<32;i++)c.public_key[i]=key[i];
+    *out=c;return true;
+}
+bool iu_context_match(const struct iu_journal *j,const struct iu_boot_context *c){
+    struct iu_boot_context expected;
+    if(!j||!j->writable||!c||c->trial>1||
+       !iu_context_make(j,c->trial!=0,c->parent,c->public_key,&expected))return false;
+    return c->magic==expected.magic&&c->sequence==expected.sequence&&c->build==expected.build&&
+           c->slot==expected.slot&&same(c->disk_id,expected.disk_id,16)&&
+           same(c->control_id,expected.control_id,16)&&same(c->data_id,expected.data_id,16);
+}
 static bool request_ready(const struct iu_journal *j){
     return j&&j->valid&&j->writable&&j->state.phase==IU_IDLE&&j->state.sequence<=UINT64_MAX-4;
 }

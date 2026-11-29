@@ -1109,6 +1109,7 @@ void s863_shell_observe(const struct desk_event *ev,unsigned x,unsigned y,unsign
    arch_puts("STYLEOS FILE88 BOOT-STATE ready\n");
 #ifdef STYLEOS_INSTALLED_STYLEFS
    if(writes){
+    arch_puts(s130_context_ready()?"STYLEOS AB CONTEXT READY\n":"STYLEOS AB CONTEXT UNAVAILABLE\n");
     (void)s130_confirm();
     struct iu_view view;
     if(s130_read_update_view(&view)){

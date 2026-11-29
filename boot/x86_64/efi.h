@@ -56,6 +56,9 @@ struct efi_guid {
     uint8_t d[8];
 };
 
+#define STYLEOS_UPDATE_CONTEXT_GUID {0xe0a7ca13,0x5e4d,0x4d4b,{0xa8,0x2b,0x2c,0xa4,0x92,0x09,0x30,0x13}}
+struct efi_config_entry {struct efi_guid guid;void *table;};
+_Static_assert(sizeof(struct efi_config_entry)==24,"UEFI configuration entry");
 struct efi_loaded_image {
     uint32_t revision;
     EFI_HANDLE parent_handle;

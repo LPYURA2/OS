@@ -124,8 +124,20 @@ static EFI_STATUS watchdog(struct efi_boot_services *bs,UINTN seconds){
     efi_watchdog_fn set=*(efi_watchdog_fn *)((uint8_t *)bs+EFI_WATCHDOG_OFFSET);
     return set?set(seconds,0,0,0):EFI_UNSUPPORTED;
 }
-static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t **package,
-                         const struct im_manifest *m,struct iu_boot_ticket *ticket){
+static struct efi_guid context_guid=STYLEOS_UPDATE_CONTEXT_GUID;
+static EFI_STATUS launch(struct efi_system_table *table,EFI_HANDLE image,uint8_t **package,
+                         const struct im_manifest *m,struct iu_boot_ticket *ticket,
+                         struct iu_boot_context *context){
+    struct efi_boot_services *bs=table->boot_services;
+    typedef EFI_STATUS (EFIAPI *install_fn)(struct efi_guid *,void *);
+    install_fn install=(install_fn)bs->install_configuration_table;
+    if(!install||!context||context->build!=m->build||
+       table->number_of_table_entries>4096||
+       (table->number_of_table_entries&&!table->configuration_table))return EFI_DEVICE_ERROR;
+    const struct efi_config_entry *entries=table->configuration_table;
+    for(UINTN i=0;i<table->number_of_table_entries;i++)
+        if(same((const uint8_t *)&entries[i].guid,(const uint8_t *)&context_guid,16))
+            return EFI_DEVICE_ERROR;
     load_fn load=(load_fn)bs->load_image;start_fn start=(start_fn)bs->start_image;
     if(!load||!start)return EFI_UNSUPPORTED;
     EFI_HANDLE child=0;
@@ -169,7 +181,17 @@ static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t *
         arch_puts("STYLEOS AB WATCHDOG ARMED\n");
         if(hardware==TW_OK)arch_puts("STYLEOS AB PCI WATCHDOG ARMED\n");
     }
-    r=start(child,0,0);
+    /* Keep the old trial load options exactly as before. The new public
+     * anchor is a separate table, copied by the child before EBS. */
+    bool installed=install(&context_guid,context)==EFI_SUCCESS;
+    if(installed)r=start(child,0,0);
+    else{
+        typedef EFI_STATUS (EFIAPI *unload_fn)(EFI_HANDLE);
+        unload_fn unload=(unload_fn)bs->unload_image;
+        if(unload)(void)unload(child);
+        r=EFI_DEVICE_ERROR;
+    }
+    if(installed&&install(&context_guid,0)!=EFI_SUCCESS)arch_halt();
     if(hardware==TW_OK&&tw_disarm()!=TW_OK)arch_halt();
     if(ticket&&watchdog(bs,0)!=EFI_SUCCESS){
         arch_puts("STYLEOS AB WATCHDOG DISARM REFUSED\n");
@@ -224,10 +246,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     if(j.writable&&j.state.phase==IU_STAGED){
         if(read_generation(bs,&io,d.sectors,IG_PENDING,&buffer,&m)){
             if(!iu_change(&j,IU_BEGIN_TRIAL,0))goto refused;
-            struct iu_boot_ticket ticket;
-            if(!iu_make_ticket(&j,&ticket))goto refused;
+            struct iu_boot_ticket ticket;struct iu_boot_context context;
+            if(!iu_make_ticket(&j,&ticket)||
+               !iu_context_make(&j,true,(uintptr_t)image,installed_boot_key,&context))goto refused;
             build_note("STYLEOS AB TRIAL ",m.build);
-            (void)launch(bs,image,&buffer,&m,&ticket);
+            (void)launch(table,image,&buffer,&m,&ticket,&context);
             arch_puts("STYLEOS AB CANDIDATE RETURNED\n");
             if(!iu_open(&j,&layout,&io)||!j.writable||j.state.phase!=IU_TRIAL||
                j.state.sequence!=ticket.sequence||!iu_change(&j,IU_ABORT,0))goto refused;
@@ -243,7 +266,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     }
     if(buffer||!read_generation(bs,&io,d.sectors,IG_ACTIVE,&buffer,&m))goto refused;
     build_note("STYLEOS AB ACTIVE ",m.build);
-    (void)launch(bs,image,&buffer,&m,0);
+    struct iu_boot_context active_context;
+    if(!iu_context_make(&j,false,(uintptr_t)image,installed_boot_key,&active_context))goto refused;
+    (void)launch(table,image,&buffer,&m,0,&active_context);
 refused:
     if(buffer)(void)bs->free_pool(buffer);
     arch_puts("STYLEOS AB REFUSE BOOT\n");

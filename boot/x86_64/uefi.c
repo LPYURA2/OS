@@ -4,6 +4,35 @@
 #ifdef STYLEOS_INSTALLED_STYLEFS
 #include <styleos/installed_update.h>
 static struct iu_boot_ticket boot_trial;
+static struct iu_boot_context boot_context;
+const struct iu_boot_context *installed_boot_context(void){
+    return boot_context.magic==IU_CONTEXT_MAGIC?&boot_context:0;
+}
+static void copy_update_context(const struct efi_system_table *table,
+                                const struct efi_loaded_image *loaded){
+    static const struct efi_guid guid=STYLEOS_UPDATE_CONTEXT_GUID;
+    if(!loaded->parent_handle||table->number_of_table_entries>4096||
+       (table->number_of_table_entries&&!table->configuration_table))return;
+    const struct efi_config_entry *entries=table->configuration_table;
+    const struct iu_boot_context *found=0;
+    for(UINTN i=0;i<table->number_of_table_entries;i++){
+        const uint8_t *a=(const uint8_t *)&entries[i].guid,*b=(const uint8_t *)&guid;
+        unsigned diff=0;for(unsigned k=0;k<16;k++)diff|=a[k]^b[k];
+        if(diff)continue;
+        if(found||!entries[i].table)return;
+        found=entries[i].table;
+    }
+    if(!found)return;
+    struct iu_boot_context c;
+    const uint8_t *src=(const uint8_t *)found;uint8_t *dst=(uint8_t *)&c;
+    for(size_t i=0;i<sizeof c;i++)dst[i]=src[i];
+    if(c.magic!=IU_CONTEXT_MAGIC||c.parent!=(uintptr_t)loaded->parent_handle||
+       !c.build||!c.sequence||c.slot>1||c.trial>1||
+       (!!c.trial)!=(boot_trial.magic==IU_BOOT_MAGIC))return;
+    if(c.trial&&(c.build!=boot_trial.build||c.sequence!=boot_trial.sequence||
+                 c.slot!=boot_trial.slot))return;
+    boot_context=c;
+}
 const struct iu_boot_ticket *installed_trial_ticket(void){
     return boot_trial.magic==IU_BOOT_MAGIC?&boot_trial:0;
 }
@@ -173,6 +202,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
         if(boot_trial.magic!=IU_BOOT_MAGIC||boot_trial.reserved||boot_trial.slot>1||
            !boot_trial.sequence||!boot_trial.build)boot_trial=(struct iu_boot_ticket){0};
     }
+    copy_update_context(table,loaded);
 #endif
     if (!loaded->image_base ||
         bm_extent((uintptr_t)loaded->image_base, loaded->image_size,

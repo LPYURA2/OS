@@ -1053,6 +1053,21 @@ bool s130_read_update_view(struct iu_view *out){
  g->request_only=g->journal_only=false;
  return ok;
 }
+/* The key is supplied by the already trusted installed loader, not a
+ * selected file, download server, .tea or writable data partition.
+ * Verify boot provenance against the physical disk before using it. */
+static bool s130_context_ready(void){
+ const struct iu_boot_context *context=installed_boot_context();
+ struct s34_guard *g=&s34_work.guard;
+ if(!context||!g->writable||!g->tagged||g->denied||g->journal_only||
+    !g->admitted.redundant||!s34_work.volume.objects.active)return false;
+ struct iu_io io={g,s130_jread,s130_jwrite,s130_jflush};
+ struct iu_journal j;
+ g->journal_only=true;
+ bool ok=iu_open(&j,&g->admitted,&io)&&iu_context_match(&j,context);
+ g->journal_only=false;
+ return ok;
+}
 static bool s130_confirm(void){
  const struct iu_boot_ticket *ticket=installed_trial_ticket();
  if(!ticket)return true; /* direct/active boot: no journal writes */

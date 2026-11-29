@@ -121,6 +121,7 @@ def run(efi, fixture, out):
             log = (out / name / "serial.log").read_bytes()
             require(marker in log, f"missing signed loader marker: {marker!r}")
             require(b"STYLEOS x86_64 ExitBootServices OK" in log, "no actual kernel handoff")
+            require(b"STYLEOS AB CONTEXT READY" in log,"no installed update trust context")
             return result
 
         call("active", a)
@@ -202,6 +203,7 @@ def run(efi, fixture, out):
                 active_b==span_digest(disk,*parts[3]),"returned EFI rollback changed protected bytes")
         call("active",b)
         view("returned",201,0,204)
+        require(b"STYLEOS AB CONTEXT READY" in log,"no trust context after returned EFI reset")
         print("INSTALLED AB BOOT PASS: signed EFI, post-EBS accept, independent pre/post-EBS watchdog reset, returned EFI cold restart, unchanged active/ESP/data",
               flush=True)
 

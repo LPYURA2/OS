@@ -49,6 +49,14 @@ int main(void){
     struct fixture f;struct iu_journal j;
     setup(&f,&j);
     unsigned w=f.writes;
+    uint8_t public_key[32]={1};struct iu_boot_context context,altered_context;
+    assert(iu_context_make(&j,false,1,public_key,&context)&&iu_context_match(&j,&context));
+    assert(context.build==10&&context.slot==0&&!context.trial&&context.public_key[0]==1);
+    altered_context=context;altered_context.data_id[0]^=1;assert(!iu_context_match(&j,&altered_context));
+    altered_context=context;altered_context.public_key[0]=0;assert(!iu_context_match(&j,&altered_context));
+    altered_context=context;altered_context.parent=0;assert(!iu_context_match(&j,&altered_context));
+    altered_context=context;altered_context.sequence++;assert(!iu_context_match(&j,&altered_context));
+    assert(!iu_context_make(&j,true,1,public_key,&altered_context));
     assert(!iu_change(&j,IU_PREPARE,10)&&!iu_change(&j,IU_ACCEPT,0)&&
            !iu_change(&j,IU_REVERT,0)&&!iu_change(&j,IU_PUBLISH,1)&&f.writes==w);
     step(&f,&j,IU_PREPARE,11);
@@ -57,6 +65,10 @@ int main(void){
     assert(!iu_change(&j,IU_BEGIN_TRIAL,0));
     struct iu_boot_ticket ticket,wrong;
     assert(iu_make_ticket(&j,&ticket));
+    assert(!iu_context_match(&j,&context));
+    assert(iu_context_make(&j,true,1,public_key,&context)&&iu_context_match(&j,&context));
+    assert(context.build==11&&context.slot==1&&context.trial);
+    altered_context=context;altered_context.build++;assert(!iu_context_match(&j,&altered_context));
     wrong=ticket;wrong.build++;assert(!iu_confirm_ticket(&j,&wrong));
     wrong=ticket;wrong.sequence++;assert(!iu_confirm_ticket(&j,&wrong));
     wrong=ticket;wrong.disk_id[0]^=1;assert(!iu_confirm_ticket(&j,&wrong));
@@ -65,6 +77,8 @@ int main(void){
     wrong=ticket;wrong.reserved=1;assert(!iu_confirm_ticket(&j,&wrong));
     assert(iu_confirm_ticket(&j,&ticket));cold(&f,&j);
     assert(!iu_confirm_ticket(&j,&ticket));
+    assert(!iu_context_match(&j,&context));
+    puts("INSTALLED BOOT CONTEXT PASS: active/trial identity, key shape, foreign disk and stale sequence");
     assert(j.state.active==1&&j.state.active_build==11&&j.state.previous_build==10);
     step(&f,&j,IU_REVERT,0);
     assert(j.state.active==0&&j.state.active_build==10&&j.state.high_build==11);
