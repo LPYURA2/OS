@@ -1,3 +1,4 @@
+#include "../sdk/native/include/styleos/theme_v1.h"
 #ifdef STYLEOS_DESKTOP_UPDATE
 #include <styleos/system_update.h>
 #include <styleos/desktop_import.h>
@@ -28,8 +29,8 @@ static void desktop_kernel_boundary864(void){
 #endif
 
 enum { FILES, NOTES, TASKS, ABOUT, NOTE_WINDOW, WINDOWS };
-enum { LIGHT = 0xf3f0e9, MUTED = 0xaeb8c7, GOLD = 0xe6ad63, FOLDER = 0xe7be80,
-       WINDOW = 0x171f2c, STROKE = 0x586272, PANEL = 0x101822, CELL = 11,
+enum { LIGHT = STY_THEME_TEXT, MUTED = STY_THEME_MUTED, GOLD = STY_THEME_ACCENT, FOLDER = 0xe7be80,
+       WINDOW = STY_THEME_WINDOW, STROKE = 0x586272, PANEL = STY_THEME_PANEL, CELL = 11,
        LINE = 24, TITLE = 42, ROW = 45, CURSOR_W = 10, CURSOR_H = 17 };
 
 static const char processes_name[] = "Процессы";
@@ -709,7 +710,10 @@ static bool keyboard(unsigned key, unsigned mods)
     if(key==0x01u||key==0x44u)native_drag_cancel();
     /* Global shell shortcuts retain precedence; selecting a legacy window
      * clears native keyboard focus. The driver currently emits key presses. */
-    const bool system_key=(key>=0x3bu&&key<=0x44u)||key==0x57u||key==0x58u||
+    /* Unmodified F5 refreshes the focused native window. With desktop
+     * focus the existing Notes shortcut still reaches the shell. */
+    const bool app_refresh=key==0x3fu&&!mods&&native_input.focus;
+    const bool system_key=((key>=0x3bu&&key<=0x44u)&&!app_refresh)||key==0x57u||key==0x58u||
                           key==DESK_KEY_LANGUAGE||key==0x15bu||
                           (key==0x01u&&mods==(DESK_CTRL|DESK_SHIFT))||
                           (key==0x0fu&&mods==DESK_ALT);

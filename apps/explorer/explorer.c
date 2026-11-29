@@ -3,9 +3,11 @@
  * Trusted launcher must authorize a real root and supply 640x400 client bounds. */
 #include <styleos/explorer_v1.h>
 #include <styleos/graphics_v1.h>
+#include <styleos/theme_v1.h>
 enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=15 };
 struct view {
- struct sty_explorer_row rows[ROWS];
+ struct sty_explorer_row rows[STY_EX_PAGE_ROWS];
+ struct sty_ex_receipt location;
  struct sty_explorer_volume volume;
  uint64_t first,status;
  unsigned count,selected,depth;
@@ -14,12 +16,12 @@ struct view {
  struct {uint64_t ordinal,id;uint32_t len;uint8_t name[256];} path[DEPTH];
 };
 static struct view v;
-static uint8_t wire[STY_EXPLORER_ROW_BYTES],input[STY_INPUT_BYTES],text[STY_TEXT_WIRE_MAX];
+static uint8_t wire[STY_EX_PAGE_BYTES],input[STY_INPUT_BYTES],text[STY_TEXT_WIRE_MAX];
 static struct sty_rect frame[16];
 static struct sty_text_run runs[STY_TEXT_RUNS];
 struct theme {uint32_t body,panel,bar,selection,fg,accent;};
 static const struct theme palettes[]={
- {0x303238,0x25272c,0x1f2125,0x454c57,0xe8e9eb,0x9eabbc},
+ {STY_THEME_WINDOW,STY_THEME_PANEL,STY_THEME_BUTTON,STY_THEME_SELECTION,STY_THEME_TEXT,STY_THEME_ACCENT},
  {0x46423d,0x312e2a,0x282521,0x61584d,0xede5d8,0xe4bd83}
 };
 static uint64_t request(unsigned op,uint64_t ordinal,size_t n){
@@ -39,16 +41,14 @@ static void load(void){
   if(v.status==STY_F_OK&&!sty_explorer_volume_decode(wire,STY_EXPLORER_VOLUME_BYTES,&v.volume))v.status=STY_F_CORRUPT;
   return;
  }
- for(unsigned i=0;i<=ROWS;++i){
-  if(v.first>UINT64_MAX-i){v.status=STY_F_INVALID;v.count=0;return;}
-  uint64_t s=request(STY_EX_ROW,v.first+i,sizeof wire);
-  if(s==STY_F_END){v.status=STY_F_OK;return;}
-  if(s!=STY_F_OK){v.count=0;v.status=s;return;}
-  struct sty_explorer_row item;
-  if(!sty_explorer_decode(wire,sizeof wire,&item)){v.count=0;v.status=STY_F_CORRUPT;return;}
-  if(i==ROWS){v.more=true;v.status=STY_F_OK;return;}
-  v.rows[v.count++]=item;
+ v.status=request(STY_EX_PAGE,v.first,STY_EX_PAGE_BYTES);
+ if(v.status!=STY_F_OK)return;
+ unsigned count;
+ if(!sty_ex_page_decode(wire,sizeof wire,&v.location,v.rows,STY_EX_PAGE_ROWS,&count)){
+  v.status=STY_F_CORRUPT;return;
  }
+ v.count=count>ROWS?ROWS:count;
+ v.more=count>ROWS;
 }
 /* Path entries come only from successful scoped navigation. An upward move
  * keeps the branch as forward history; selecting a new child discards it. */
@@ -72,8 +72,8 @@ static void forward(void){
  if(v.computer||v.properties||v.status!=STY_F_OK||v.depth>=v.trail)return;
  uint64_t ordinal=v.path[v.depth].ordinal;
  struct sty_explorer_row r;
- uint64_t s=request(STY_EX_ROW,ordinal,sizeof wire);
- if(s!=STY_F_OK||!sty_explorer_decode(wire,sizeof wire,&r)||r.kind!=2||r.id!=v.path[v.depth].id||r.name_bytes!=v.path[v.depth].len){
+ uint64_t s=request(STY_EX_ROW,ordinal,STY_EXPLORER_ROW_BYTES);
+ if(s!=STY_F_OK||!sty_explorer_decode(wire,STY_EXPLORER_ROW_BYTES,&r)||r.kind!=2||r.id!=v.path[v.depth].id||r.name_bytes!=v.path[v.depth].len){
   v.status=s==STY_F_OK?STY_F_STALE:s;v.count=0;v.trail=v.depth;return;
  }
  for(unsigned i=0;i<r.name_bytes;++i)if(r.name[i]!=v.path[v.depth].name[i]){
@@ -94,21 +94,40 @@ static void computer(void){
 static void properties(void){
  if(!v.computer&&v.status==STY_F_OK&&v.count&&v.selected<v.count)v.properties=!v.properties;
 }
-static void refresh(void){
- struct sty_reply q=sty_ex_refresh();
- if(q.status==STY_F_OK&&q.value){
+static void refresh(void)
+{
+ const bool show_properties=v.properties;
+ const uint64_t selected_id=v.selected<v.count?v.rows[v.selected].id:0;
+ const unsigned old_depth=v.depth;
+ const uint64_t old_first=v.first;
+ load();
+ if(v.status==STY_F_STALE){
+  struct sty_reply q=sty_ex_refresh();
+  if(q.status!=STY_F_OK||!q.value){
+   v.status=q.status==STY_F_OK?STY_F_CORRUPT:q.status;return;
+  }
   do{
    q.status=sty_explorer_take(q.value,wire,STY_EX_RECEIPT_BYTES).status;
    if(q.status==STY_F_BUSY)(void)sty_yield();
   }while(q.status==STY_F_BUSY);
-  if(q.status==STY_F_OK){
-   struct sty_ex_receipt at;
-   if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&at))q.status=STY_F_CORRUPT;
-   else{v.depth=0;v.trail=0;v.first=0;v.properties=false;}
+  struct sty_ex_receipt root_scope;
+  if(q.status!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&root_scope)){
+   v.status=q.status==STY_F_OK?STY_F_CORRUPT:q.status;return;
   }
+  /* The legacy refresh receipt resets the cursor. Re-enter only the same
+   * admitted IDs and names, never a replacement at the old ordinal. */
+  v.depth=0;v.first=0;v.properties=false;v.status=STY_F_OK;
+  while(v.depth<old_depth&&!v.computer&&v.status==STY_F_OK)forward();
+  if(v.depth==old_depth)v.first=old_first;
+  else {v.trail=v.depth;v.first=0;}
+  load();
  }
- if(q.status!=STY_F_OK){v.status=q.status;v.count=0;return;}
- load();
+ if(v.status!=STY_F_OK)return;
+ if(!v.computer&&v.first&&!v.count){v.first=0;load();}
+ v.properties=false;
+ for(unsigned i=0;i<v.count;++i)if(v.rows[i].id==selected_id){
+  v.selected=i;v.properties=show_properties;break;
+ }
 }
 static unsigned utf(struct sty_text_run *r,unsigned at,const uint8_t *p,size_t n,unsigned limit){
  while(n&&at<limit&&at<STY_TEXT_GLYPHS){
@@ -248,23 +267,58 @@ static bool render(void){
  size_t n=sty_text_wire_size(nt);
  return sty_text_encode(text,n,(uint32_t)g.value,runs,nt)&&sty_window_text(0,text,n).status==STY_OK;
 }
-static void key(uint32_t k){
- if(k==0x3f){refresh();return;} /* F5 */
- if(k==0x40){v.warm=!v.warm;return;} /* F6 */
- if(k==0x41){properties();return;} /* F7 */
- if(k==0x0f){if(v.computer){v.computer=false;load();}else computer();return;} /* Tab */
- if(k==0x43){forward();return;} /* F9 */
- if(v.computer||v.properties)return;
- if(v.status!=STY_F_OK)return;
- if(k==0x1c){change_directory(false);return;}
- if(k==0x0e){change_directory(true);return;}
- if(k==0x150||k==0x50){
-  if(v.selected+1<v.count)++v.selected;
-  else if(v.more&&v.first<=UINT64_MAX-v.count){v.first+=v.count;load();}
- }else if(k==0x148||k==0x48){
-  if(v.selected)--v.selected;
-  else if(v.first){v.first=v.first>=ROWS?v.first-ROWS:0;load();}
- }
+static bool key(uint32_t code, uint32_t modifiers)
+{
+    if (modifiers == STY_MOD_ALT) {
+        if (code == 0x1c && !v.computer && v.count && v.status == STY_F_OK) {
+            properties();
+            return true;
+        }
+        if (code == 0x14d && !v.computer && !v.properties && v.depth < v.trail) {
+            forward();
+            return true;
+        }
+        if (code != 0x14b && code != 0x148) return false;
+        code = 0x0e;
+    } else if (modifiers) {
+        return false;
+    }
+
+    if (code == 0x3f) {
+        refresh();
+        return true;
+    }
+    if (code == 0x0f) {
+        if (v.computer) { v.computer = false; load(); }
+        else computer();
+        return true;
+    }
+    if (v.computer || v.properties || v.status != STY_F_OK) return false;
+    switch (code) {
+    case 0x1c:
+        if (v.depth == DEPTH || v.selected >= v.count || v.rows[v.selected].kind != 2) return false;
+        change_directory(false);
+        return true;
+    case 0x0e:
+        if (!v.depth) return false;
+        change_directory(true);
+        return true;
+    case 0x150: case 0x50:
+        if (v.selected + 1 < v.count) ++v.selected;
+        else if (v.more && v.first <= UINT64_MAX - v.count) { v.first += v.count; load(); }
+        else return false;
+        return true;
+    case 0x148: case 0x48:
+        if (v.selected) --v.selected;
+        else if (v.first) {
+            v.first = v.first >= ROWS ? v.first - ROWS : 0;
+            load();
+            if (v.count) v.selected = v.count - 1;
+        } else return false;
+        return true;
+    default:
+        return false;
+    }
 }
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
@@ -280,7 +334,7 @@ static bool pointer(int32_t x,int32_t y){
  if(x<174&&y>=112&&y<176){if(y<144)root();else computer();return true;}
  if(!v.computer&&!v.properties&&v.status==STY_F_OK&&x>=184&&x<630&&y>=144&&y<144+ROWS*32){
   unsigned i=(unsigned)(y-144)/32;
-  if(i<v.count){v.selected=i;return true;}
+  if(i<v.count&&v.selected!=i){v.selected=i;return true;}
  }
  return false;
 }
@@ -294,7 +348,10 @@ void explorer_main(void){
    if(s!=STY_OK)return;
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
-   if(ev.kind==STY_KEY&&ev.down){if(ev.code==0x01)return;key(ev.code);break;}
+   if(ev.kind==STY_KEY&&ev.down){
+    if((ev.code==0x01&&!ev.modifiers)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
+    if(key(ev.code,ev.modifiers))break;
+   }
    if(ev.kind==STY_POINTER&&ev.down){
     int32_t x=(int32_t)sty_le32(ev.bytes),y=(int32_t)sty_le32(ev.bytes+4);
     if(pointer(x,y))break;

@@ -56,14 +56,7 @@ bool sty_utf8_next(const uint8_t *p,size_t n,uint32_t *cp,size_t *used){
 }
 bool sty_glyph_advance(uint32_t cp,uint32_t *advance){
  if(!advance||!scalar(cp))return false;
- const size_t n=sizeof desk_font/sizeof desk_font[0];
- uint32_t fallback=0;
- for(size_t i=0;i<n;++i){
-  if(desk_font[i].cp==cp){*advance=desk_font[i].step;return true;}
-  if(desk_font[i].cp==63)fallback=desk_font[i].step;
- }
- if(!fallback)return false;
- *advance=fallback;return true;
+ *advance=desk_font_lookup(cp)->step;return true;
 }
 bool sty_text_measure(const uint8_t *p,size_t n,uint32_t *width){
  if(!width||(!p&&n))return false;
@@ -144,11 +137,6 @@ static uint32_t blend(uint32_t old,uint32_t rgb,unsigned a){
  }
  return result;
 }
-static const struct desk_font_glyph *glyph(uint32_t cp){
- unsigned i=cp>=32&&cp<127?cp-32:cp==0x401?95:
- cp>=0x410&&cp<=0x44f?96+cp-0x410:cp==0x451?160:63-32;
- return &desk_font[i];
-}
 bool sty_surface_text(struct sty_surface *s,int32_t x,int32_t y,
  const uint8_t *p,size_t n,uint32_t rgb){
  if(!surface_valid(s)||rgb>0xffffffu||
@@ -162,7 +150,7 @@ bool sty_surface_text(struct sty_surface *s,int32_t x,int32_t y,
  while(n){
   uint32_t cp;size_t used;
   if(!sty_utf8_next(p,n,&cp,&used))return false;
-  const struct desk_font_glyph *f=glyph(cp);
+  const struct desk_font_glyph *f=desk_font_lookup(cp);
   for(unsigned row=0;row<20;++row){
    int64_t yy=(int64_t)y+row;
    if(yy<0||yy>=s->height)continue;

@@ -181,9 +181,7 @@ static unsigned paint_text(const struct nwc_text_run *run,const struct ws_bounds
     unsigned painted=(unsigned)box.w*(unsigned)box.h;
     for(unsigned i=0;i<run->count&&x<box.x+box.w;++i){
         uint32_t cp=run->cp[i];
-        unsigned index=cp>=32&&cp<127?cp-32:cp==0x401?95:
-            cp>=0x410&&cp<=0x44f?96+cp-0x410:cp==0x451?160:63-32;
-        const struct desk_font_glyph *g=&desk_font[index];
+        const struct desk_font_glyph *g=desk_font_lookup(cp);
         for(unsigned row=0;row<20;++row){
             int64_t y=top+row;
             if(y<box.y||y>=box.y+box.h)continue;

@@ -382,9 +382,9 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             time.sleep(.05)
                         else:raise RuntimeError("stop-test app never parked")
                         if explorer_app125_pages:
-                            # Actual app has read all three root entries and END.
+                            # One bounded read of the actual three-row root, verified in the composed image below.
                             calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
-                            wanted=[(0x140,0),(0x143,0)]*3+[(0x140,0),(0x143,10)]
+                            wanted=[(0x147,0),(0x143,0)]
                             require([(v["op"],v["status"]) for v in calls if v["status"]!=4]==wanted,"Explorer real root enumeration")
                             grants=records(lines,b"STYLEOS EXPLORER125 GRANT",("pid",))
                             require([v for _,v in grants]==[{"pid":pid_num}],"Explorer exact read scope")
@@ -395,9 +395,10 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             while time.monotonic()<deadline and proc.poll() is None:
                                 try:
                                     shot=d.screen("explorer-125-visible")
-                                    shot.check(700,420,"303238")
-                                    shot.check(90,285,"25272c")
-                                    require(shot.contains_color(268,229,234,20,bytes.fromhex("e8e9eb")),"visible directory name glyphs")
+                                    shot.check(700,420,"171f2c")
+                                    shot.check(90,285,"101822")
+                                    for y in (229,261,293):
+                                        require(shot.contains_color(268,y,234,20,bytes.fromhex("f3f0e9")),"visible directory name in each real row")
                                     break
                                 except (AssertionError,RuntimeError,ValueError):
                                     time.sleep(.1)
@@ -418,9 +419,37 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                         d.screen(label);return
                                     time.sleep(.05)
                                 raise RuntimeError("missing Explorer navigation frame: "+label)
+                            text_marker=b"STYLEOS NATIVE TEXT-CALL"
+                            text_keys=("pid","gen","root","window","bytes","status","generation")
+                            def refresh_stats():
+                                return next(row["stats"] for row in d.call("query-blockstats")
+                                            if row.get("qdev","").endswith(DEVICE))
+                            def checked_key(key, expect_frame):
+                                old=complete_lines(uart.read_bytes())
+                                old_frames=len(records(old,text_marker,text_keys))
+                                old_parks=sum(line.startswith(b"STYLEOS TEA70 PARK") for line in old)
+                                d.key(key)
+                                deadline=time.monotonic()+20
+                                while time.monotonic()<deadline:
+                                    log=complete_lines(uart.read_bytes())
+                                    if sum(line.startswith(b"STYLEOS TEA70 PARK") for line in log)>old_parks:break
+                                    time.sleep(.05)
+                                else:raise RuntimeError("Explorer did not park after "+key)
+                                frames=records(log,text_marker,text_keys)[old_frames:]
+                                require(len(frames)==int(expect_frame),"unexpected frames after "+key)
+                                if frames:require(frames[0][1]["pid"]==pid_num and frames[0][1]["status"]==0,"frame owner")
+                                return [v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value"))]
+                            click_explorer(290,265,23,"explorer-126-selected")
+                            before_refresh=refresh_stats()
+                            refreshed=checked_key("f5",True)
+                            after_refresh=refresh_stats()
+                            reads=after_refresh["rd_operations"]-before_refresh["rd_operations"]
+                            require(0<reads<716 and before_refresh["wr_bytes"]==after_refresh["wr_bytes"],"bounded refresh I/O")
+                            require([(v["op"],v["status"]) for v in refreshed if v["status"]!=4]==[(0x147,0),(0x143,0)],"F5 routed to Explorer")
+                            require(not checked_key("a",False),"unassigned key triggered a filesystem request")
+                            (folder/"refresh-127.json").write_text(json.dumps({"reads":reads,"bytes":after_refresh["rd_bytes"]-before_refresh["rd_bytes"],"writes":after_refresh["wr_bytes"]-before_refresh["wr_bytes"],"unhandled_frames":0})+"\n")
                             # Root: a, d, e. Select d and enter; then back,
                             # forward, properties on x.txt, and actual volume.
-                            click_explorer(290,265,23,"explorer-126-selected")
                             d.key("ret")
                             wait_prefix(b"STYLEOS NATIVE TEXT-CALL ",3)
                             deadline=time.monotonic()+40
@@ -433,6 +462,16 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             click_explorer(92,125,23,"explorer-126-back")
                             click_explorer(138,125,17,"explorer-126-forward")
                             click_explorer(260,160,18,"explorer-126-properties")
+                            saved=d.screen("explorer-127-before-restart")
+                            d.key("f10");wait_prefix(b"STYLEOS DESKTOP SHELL RESTART")
+                            click_explorer(260,160,17,"explorer-127-after-restart-close")
+                            click_explorer(260,160,18,"explorer-127-after-restart-properties")
+                            deadline=time.monotonic()+10
+                            while time.monotonic()<deadline:
+                                frame=d.screen("explorer-127-after-restart")
+                                if all(frame.pixels[(y*frame.w+267)*3:(y*frame.w+660)*3]==saved.pixels[(y*saved.w+267)*3:(y*saved.w+660)*3] for y in range(219,370)):break
+                                time.sleep(.05)
+                            else:raise RuntimeError("file properties changed across F10")
                             click_explorer(260,160,17,"explorer-126-properties-close")
                             click_explorer(95,235,14,"explorer-126-volume")
                             click_explorer(95,205,23,"explorer-126-root")

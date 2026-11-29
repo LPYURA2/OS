@@ -264,11 +264,32 @@ static enum po64_status row_read(struct po64_service *s,uint64_t index,struct sd
  if(rc==DC64_OK)return PO64_OK;
  clear(s);return rc==DC64_IO?PO64_IO:PO64_CORRUPT;
 }
-enum po64_status po64_child_at(struct po64_service *s,struct po64_snapshot snap,uint64_t parent,uint64_t ordinal,struct po64_row *out){
- if(!s||!parent||!snap.mount||!snap.sequence)return PO64_INVALID;
+bool po64_snapshot_available(const struct po64_service *s,struct po64_snapshot snap)
+{
+ if(!s||!s->active||s->mount_id!=snap.mount||s->pair.sequence!=snap.sequence)return false;
+ const uint64_t tokens[]={s->layout.receipt,s->layout.dir,s->layout.inode,s->layout.data};
+ for(unsigned i=0;i<4;++i){
+  bool found=false;
+  for(unsigned j=0;j<BS_GRANTS;++j){
+   const struct bs_grant *g=&s->block->grants[j];
+   if(g->token!=tokens[i]||!g->token||g->owner!=s->layout.owner||!(g->rights&BS_READ)||g->device>=BS_DEVICES)continue;
+   const struct bs_device *d=&s->block->devices[g->device];
+   found=d->generation&&g->generation==d->generation&&!d->recovery;
+   break;
+  }
+  if(!found)return false;
+ }
+ return true;
+}
+
+enum po64_status po64_children(struct po64_service *s,struct po64_snapshot snap,
+ uint64_t parent,uint64_t first,struct po64_row *rows,size_t capacity,size_t *returned)
+{
+ if(!s||!parent||!snap.mount||!snap.sequence||!capacity||capacity>PO64_PAGE_MAX)return PO64_INVALID;
  if(s->busy)return PO64_BUSY;
  if(!s->active)return PO64_STALE;
- if(!span(s,out,sizeof *out))return PO64_INVALID;
+ size_t bytes=capacity*sizeof *rows;
+ if(!span(s,rows,bytes)||!span(s,returned,sizeof *returned)||!sep(rows,bytes,returned,sizeof *returned))return PO64_INVALID;
  if(snap.mount!=s->mount_id||snap.sequence!=s->pair.sequence)return PO64_STALE;
  enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
  uint64_t count=s->work->pair.dir.count;
@@ -286,17 +307,30 @@ enum po64_status po64_child_at(struct po64_service *s,struct po64_snapshot snap,
   rc=row_read(s,m,&e);if(rc!=PO64_OK)return rc;
   if(e.key.parent<parent)lo=m+1;else hi=m;
  }
- if(ordinal>=count-lo)return PO64_END;
- rc=row_read(s,lo+ordinal,&e);if(rc!=PO64_OK)return rc;
- if(e.key.parent!=parent)return PO64_END;
- struct po64_row row={.entry=e};
- if(e.kind==SD64_FILE){
-  struct sfs64_file f;
-  enum ip64_status ir=ip64_stat(s->block,s->layout.owner,s->layout.inode,&s->work->pair.inode.root,e.target,&s->work->pair.iw,&f);
-  if(ir!=IP64_OK){clear(s);return ir==IP64_IO?PO64_IO:PO64_CORRUPT;}
-  row.bytes=f.bytes;row.revision=f.revision;
+ size_t n=0;
+ if(first<count-lo){
+  uint64_t index=lo+first;
+  while(n<capacity&&index<count){
+   rc=row_read(s,index++,&e);if(rc!=PO64_OK)return rc;
+   if(e.key.parent!=parent)break;
+   struct po64_row row={.entry=e};
+   if(e.kind==SD64_FILE){
+    struct sfs64_file f;
+    enum ip64_status ir=ip64_stat(s->block,s->layout.owner,s->layout.inode,&s->work->pair.inode.root,e.target,&s->work->pair.iw,&f);
+    if(ir!=IP64_OK){clear(s);return ir==IP64_IO?PO64_IO:PO64_CORRUPT;}
+    row.bytes=f.bytes;row.revision=f.revision;
+   }
+   rows[n++]=row;
+  }
  }
- *out=row;return PO64_OK;
+ *returned=n;
+ return PO64_OK;
+}
+
+enum po64_status po64_child_at(struct po64_service *s,struct po64_snapshot snap,uint64_t parent,uint64_t ordinal,struct po64_row *out){
+ size_t count=0;
+ enum po64_status rc=po64_children(s,snap,parent,ordinal,out,1,&count);
+ return rc==PO64_OK&&!count?PO64_END:rc;
 }
 
 /* Namespace calls are trusted supervisor requests, never token operations. */

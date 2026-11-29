@@ -166,4 +166,19 @@ static const struct desk_font_glyph {
     {1102,13,{0,0,0,0,0,0,0x2fd034,0xb47434,0x1d01c34,0x2c01d34,0x2c00ff4,0x2c01d34,0x1d01c34,0xb47834,0x2fe034,0,0,0,0,0}},
     {1103,10,{0,0,0,0,0,0,0x1ff90,0x1d074,0x1d034,0x1d074,0x1ffe0,0x1d280,0x1d0d0,0x1d070,0x1d028,0,0,0,0,0}},
     {1105,10,{0,0,0,0xb1c0,0xb1c0,0,0x6f90,0x1d0b4,0x28038,0x3802c,0x3fffc,0x1c,0x28,0x240b4,0xbf80,0,0,0,0,0}},
+    {8212,16,{0,0,0,0,0,0,0,0,0,0,0x7ffffffd,0,0,0,0,0,0,0,0,0}},
+    {8230,16,{0,0,0,0,0,0,0,0,0,0,0,0,0,0xe0280b0,0xe0280b0,0,0,0,0,0}},
 };
+
+static inline const struct desk_font_glyph *desk_font_lookup(uint32_t cp)
+{
+    if (cp >= 32 && cp < 127) return &desk_font[cp - 32];
+    unsigned lo = 95, hi = sizeof desk_font / sizeof desk_font[0];
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2;
+        if (desk_font[mid].cp < cp) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo < sizeof desk_font / sizeof desk_font[0] && desk_font[lo].cp == cp) return &desk_font[lo];
+    return &desk_font['?' - 32];
+}

@@ -5,7 +5,9 @@
  * LE version, kind, name length, reserved; id, size, revision; UTF-8 name
  * and zero padding. File IDs are metadata, not capabilities. */
 enum { STY_EXPLORER_ROW_BYTES=296, STY_EXPLORER_NAME=255 };
-enum sty_explorer_op { STY_EX_ROW=1, STY_EX_ENTER=2, STY_EX_UP=3, STY_EX_VOLUME=4 };
+enum { STY_EX_PAGE_ROWS=7, STY_EX_PAGE_HEADER=32,
+       STY_EX_PAGE_BYTES=STY_EX_PAGE_HEADER+STY_EX_PAGE_ROWS*STY_EXPLORER_ROW_BYTES };
+enum sty_explorer_op { STY_EX_ROW=1, STY_EX_ENTER=2, STY_EX_UP=3, STY_EX_VOLUME=4, STY_EX_PAGE=7 };
 struct sty_explorer_row { uint64_t id,bytes,revision; uint32_t kind,name_bytes; uint8_t name[256]; };
 static inline uint64_t sty_ex_le64(const uint8_t *p){
  return (uint64_t)sty_le32(p)|((uint64_t)sty_le32(p+4)<<32);
@@ -47,11 +49,11 @@ static inline bool sty_explorer_volume_decode(const uint8_t *p,size_t n,struct s
 /* Live candidate 113. Submit returns request ID in value; take consumes
  * exactly once when ready. A directory grant must be provided by supervisor. */
 static inline struct sty_reply sty_explorer_submit(unsigned op,uint64_t ordinal){
- if(op<STY_EX_ROW||op>STY_EX_VOLUME||(op==STY_EX_UP&&ordinal))return (struct sty_reply){STY_F_INVALID,0};
- return sty_call(op==STY_EX_VOLUME?0x144u:0x140u+op-1,ordinal,0,0);
+ if(op<STY_EX_ROW||(op>STY_EX_VOLUME&&op!=STY_EX_PAGE)||(op==STY_EX_UP&&ordinal))return (struct sty_reply){STY_F_INVALID,0};
+ return sty_call(op==STY_EX_PAGE?0x147u:op==STY_EX_VOLUME?0x144u:0x140u+op-1,ordinal,0,0);
 }
 static inline struct sty_reply sty_explorer_take(uint64_t id,uint8_t *packet,size_t size){
- if(!id||(!packet)!=(!size)||(size&&size!=STY_EXPLORER_ROW_BYTES&&size!=STY_EXPLORER_VOLUME_BYTES&&size!=24))
+ if(!id||(!packet)!=(!size)||(size&&size!=STY_EXPLORER_ROW_BYTES&&size!=STY_EXPLORER_VOLUME_BYTES&&size!=24&&size!=STY_EX_PAGE_BYTES))
   return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(0x143u,id,(uintptr_t)packet,size);
 }
@@ -80,6 +82,23 @@ static inline bool sty_ex_receipt_decode(const uint8_t *p,size_t n,struct sty_ex
  struct sty_ex_receipt v={sty_ex_le64(p),sty_ex_le64(p+8),sty_ex_le64(p+16)};
  if(!v.mount||!v.sequence||!v.directory)return false;
  *out=v;return true;
+}
+/* Input is immutable, and all outputs are disjoint from it and each other.
+ * Validate the entire packet before publishing rows or the receipt. */
+static inline bool sty_ex_page_decode(const uint8_t *p,size_t n,struct sty_ex_receipt *where,
+                                     struct sty_explorer_row *rows,size_t capacity,unsigned *count){
+ if(!p||n!=STY_EX_PAGE_BYTES||!where||!rows||!count||capacity<STY_EX_PAGE_ROWS||sty_le32(p)!=1)return false;
+ unsigned used=sty_le32(p+4);
+ struct sty_ex_receipt at;
+ if(used>STY_EX_PAGE_ROWS||!sty_ex_receipt_decode(p+8,STY_EX_RECEIPT_BYTES,&at))return false;
+ struct sty_explorer_row item;
+ for(unsigned i=0;i<used;++i){
+  if(!sty_explorer_decode(p+STY_EX_PAGE_HEADER+i*STY_EXPLORER_ROW_BYTES,STY_EXPLORER_ROW_BYTES,&item))return false;
+ }
+ for(size_t i=STY_EX_PAGE_HEADER+used*STY_EXPLORER_ROW_BYTES;i<n;++i)if(p[i])return false;
+ for(unsigned i=0;i<used;++i)
+  (void)sty_explorer_decode(p+STY_EX_PAGE_HEADER+i*STY_EXPLORER_ROW_BYTES,STY_EXPLORER_ROW_BYTES,&rows[i]);
+ *count=used;*where=at;return true;
 }
 static inline struct sty_reply sty_ex_edit_submit(const uint8_t *p,size_t n){
  if(!p||n!=STY_EX_EDIT_BYTES)return (struct sty_reply){STY_F_INVALID,0};

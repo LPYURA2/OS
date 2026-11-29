@@ -6,6 +6,7 @@
  * outlive request; close/reopen only when idle. Serial never reset.
  * Submit/take memory-only; pump may perform synchronous metadata I/O. */
 enum { EX112_WIRE_BYTES=296, EX120_EDIT_BYTES=320, EX120_RECEIPT_BYTES=24 };
+enum { EX127_PAGE_OP=7, EX127_PAGE_HEADER=32, EX127_PAGE_BYTES=EX127_PAGE_HEADER+PO64_PAGE_MAX*EX112_WIRE_BYTES };
 struct ex112_queue {
  struct ex111_scope scope;
  struct pv64_volume *volume; /* trusted visible volume; same object scope */
@@ -15,6 +16,8 @@ struct ex112_queue {
  enum po64_status result;
  uint8_t wire[EX112_WIRE_BYTES];
  uint8_t edit[EX120_EDIT_BYTES];
+ struct po64_row rows[PO64_PAGE_MAX];
+ size_t count;
 };
 enum po64_status ex112_submit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,unsigned,uint64_t,uint64_t *);
 /* Supervisor binds exact mounted volume after successful scoped admission. */

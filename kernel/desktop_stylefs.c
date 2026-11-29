@@ -1,3 +1,4 @@
+#include "../sdk/native/include/styleos/theme_v1.h"
 #include <styleos/desktop_stylefs.h>
 #include <styleos/desktop_extra_volume.h>
 #include <styleos/arch.h>
@@ -6,8 +7,8 @@
 #include <styleos/desktop_import.h>
 #endif
 
-enum { TEXT = 0xf3f0e9, DIM = 0xaeb8c7, AMBER = 0xe6ad63, BUTTON = 0x253143,
-       LINE = 0x49596f, SELECT = 0x76572f, DISABLED = 0x748297,
+enum { TEXT = STY_THEME_TEXT, DIM = STY_THEME_MUTED, AMBER = STY_THEME_ACCENT, BUTTON = STY_THEME_BUTTON,
+       LINE = 0x49596f, SELECT = STY_THEME_SELECTION, DISABLED = 0x748297,
        FILE_TOP = 154, ROW_H = 31, FOOT = 43, SIDEBAR = 222,
        SIDE_ROWS = 122, COMPUTER_ROW = 350,
        MAKE_DIR = 1, RENAME = 2, COMPUTER = SFS_ENTRIES,

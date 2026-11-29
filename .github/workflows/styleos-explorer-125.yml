@@ -1,7 +1,7 @@
 name: StyleOS Explorer application guest 125
 on:
   push:
-    branches: [feature/styleos-explorer-125, feature/styleos-explorer-126]
+    branches: [feature/styleos-explorer-125, feature/styleos-explorer-126, feature/styleos-explorer-127]
   workflow_dispatch:
 permissions:
   contents: read

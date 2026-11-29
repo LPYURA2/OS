@@ -179,10 +179,7 @@ uint32_t desk_utf8(const char *s, size_t n, size_t *used)
 
 int desk_glyph(int x, int y, int right, uint32_t cp, uint32_t rgb)
 {
-    unsigned g = cp >= 32 && cp < 127 ? cp - 32 :
-                 cp == 0x401 ? 95 : cp >= 0x410 && cp <= 0x44f ? 96 + cp - 0x410 :
-                 cp == 0x451 ? 160 : '?' - 32;
-    const struct desk_font_glyph *f = &desk_font[g];
+    const struct desk_font_glyph *f = desk_font_lookup(cp);
     if (!desk_clip_visible((struct desk_box){x, y, 16, 20})) return f->step;
     uint32_t color = native(rgb);
     for (int row = 0; row < 20; ++row) {

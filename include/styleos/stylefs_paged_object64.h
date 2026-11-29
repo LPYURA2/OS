@@ -79,6 +79,13 @@ enum po64_status po64_snapshot(struct po64_service *,struct po64_snapshot *);
  * RW uses owned previous scratch (argument NULL). RO caller supplies a
  * disjoint run_cap-sized array. No grants, writes, or user pointers. */
 enum po64_status po116_space(struct po64_service *,struct po64_snapshot,struct sfs64_run *,struct sfs64_space *);
+/* Read a bounded contiguous page under one full on-disk validation.
+ * Rows are private staging until success. On error no count is published. */
+enum { PO64_PAGE_MAX=7 };
+enum po64_status po64_children(struct po64_service *,struct po64_snapshot,
+ uint64_t parent,uint64_t first,struct po64_row *,size_t capacity,size_t *returned);
+/* Memory-only revocation check for queued results between pump and take. */
+bool po64_snapshot_available(const struct po64_service *,struct po64_snapshot);
 enum po64_status po64_child_at(struct po64_service *,struct po64_snapshot,
  uint64_t parent,uint64_t ordinal,struct po64_row *);
 /* Supervisor-only namespace mutation. Caller authorizes both directories

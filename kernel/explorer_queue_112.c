@@ -14,6 +14,10 @@ static bool authorized(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r){
  return q&&ex111_authorized(&q->scope,p,h,r);
 }
 static void clear(struct ex112_queue *q){
+ if(q->op==EX127_PAGE_OP){
+  for(unsigned i=0;i<PO64_PAGE_MAX;++i)q->rows[i]=(struct po64_row){0};
+ }
+ q->count=0;
  q->state=0;q->id=0;q->op=0;q->ordinal=0;q->result=PO64_INVALID;
  for(unsigned i=0;i<EX112_WIRE_BYTES;++i)q->wire[i]=0;
  for(unsigned i=0;i<EX120_EDIT_BYTES;++i)q->edit[i]=0;
@@ -25,7 +29,7 @@ enum po64_status ex117_bind_volume(struct ex112_queue *q,struct pv64_volume *v,s
  q->volume=v;q->volume_ro_scratch=scratch;return PO64_OK;
 }
 enum po64_status ex112_submit(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,unsigned op,uint64_t ordinal,uint64_t *id){
- if(!q||op<1||(op>4&&op!=6)||((op==3||op==6)&&ordinal)||!id)return PO64_INVALID;
+ if(!q||op<1||(op>4&&op!=6&&op!=EX127_PAGE_OP)||((op==3||op==6)&&ordinal)||!id)return PO64_INVALID;
  if(!authorized(q,p,h,r))return PO64_DENIED;
  if(op==4&&!q->volume)return PO64_DENIED;
  if(!external(q,id,sizeof *id))return PO64_INVALID;
@@ -57,6 +61,11 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  for(unsigned i=0;i<EX120_EDIT_BYTES;++i)q->edit[i]=packet[i];
  q->id=++q->serial;q->op=5;q->state=1;*id=q->id;return PO64_OK;
 }
+static void encode_row(uint8_t *wire,const struct po64_row *row){
+ put(wire,1,4);put(wire+4,row->entry.kind,4);put(wire+8,row->entry.key.length,4);
+ put(wire+16,row->entry.target,8);put(wire+24,row->bytes,8);put(wire+32,row->revision,8);
+ for(unsigned i=0;i<row->entry.key.length;++i)wire[40+i]=row->entry.key.name[i];
+}
 bool ex112_pump(struct ex112_queue *q){
  if(!q||q->state!=1)return false;
  struct nf85_owner o=q->scope.owner;
@@ -66,7 +75,10 @@ bool ex112_pump(struct ex112_queue *q){
  else if(q->op==2)rc=ex111_enter(&q->scope,o.pid,o.handle,o.root,q->ordinal);
  else if(q->op==3)rc=ex111_up(&q->scope,o.pid,o.handle,o.root);
  else if(!authorized(q,o.pid,o.handle,o.root))rc=PO64_DENIED;
- else if(q->op==5){
+ else if(q->op==EX127_PAGE_OP){
+  const struct ex111_scope *s=&q->scope;
+  rc=po64_children(s->fs,s->snapshot,s->dirs[s->depth-1],q->ordinal,q->rows,PO64_PAGE_MAX,&q->count);
+ }else if(q->op==5){
   const uint8_t *p=q->edit;
   unsigned len=(unsigned)get(p+12,4);
   rc=ex119_edit(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
@@ -77,11 +89,7 @@ bool ex112_pump(struct ex112_queue *q){
  if(rc==PO64_BUSY)return false;
  if(rc==PO64_OK&&q->op==1){
   if(!sd64_key_valid(&row.entry.key)||row.entry.target<2)rc=PO64_CORRUPT;
-  else{
-   put(q->wire,1,4);put(q->wire+4,row.entry.kind,4);put(q->wire+8,row.entry.key.length,4);
-   put(q->wire+16,row.entry.target,8);put(q->wire+24,row.bytes,8);put(q->wire+32,row.revision,8);
-   for(unsigned i=0;i<row.entry.key.length;++i)q->wire[40+i]=row.entry.key.name[i];
-  }
+  else encode_row(q->wire,&row);
  }
  if(rc==PO64_OK&&(q->op==5||q->op==6)){
   put(q->wire,q->scope.snapshot.mount,8);put(q->wire+8,q->scope.snapshot.sequence,8);
@@ -92,7 +100,7 @@ bool ex112_pump(struct ex112_queue *q){
 enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id,uint8_t *out,size_t n){
  if(!q||!id)return PO64_INVALID;
  if(!authorized(q,p,h,r)||q->id!=id)return PO64_DENIED;
- size_t expected=q->op==1?EX112_WIRE_BYTES:q->op==4?EX117_VOLUME_BYTES:(q->op==5||q->op==6)?EX120_RECEIPT_BYTES:0;
+ size_t expected=q->op==EX127_PAGE_OP?EX127_PAGE_BYTES:q->op==1?EX112_WIRE_BYTES:q->op==4?EX117_VOLUME_BYTES:(q->op==5||q->op==6)?EX120_RECEIPT_BYTES:0;
  if(expected?(!out||n!=expected||!external(q,out,n)):(out||n))return PO64_INVALID;
  if(q->state!=2)return PO64_BUSY;
  enum po64_status rc=q->result;
@@ -108,6 +116,15 @@ enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t
   }
   if(!present)rc=PO64_STALE;
  }
- if(rc==PO64_OK&&expected)for(size_t i=0;i<expected;++i)out[i]=q->wire[i];
+ if(q->op==EX127_PAGE_OP&&rc==PO64_OK){
+  if(!po64_snapshot_available(fs,q->scope.snapshot))rc=PO64_STALE;
+  else{
+   for(size_t i=0;i<n;++i)out[i]=0;
+   put(out,1,4);put(out+4,q->count,4);
+   put(out+8,q->scope.snapshot.mount,8);put(out+16,q->scope.snapshot.sequence,8);
+   put(out+24,q->scope.dirs[q->scope.depth-1],8);
+   for(size_t i=0;i<q->count;++i)encode_row(out+EX127_PAGE_HEADER+i*EX112_WIRE_BYTES,&q->rows[i]);
+  }
+ }else if(rc==PO64_OK&&expected)for(size_t i=0;i<expected;++i)out[i]=q->wire[i];
  clear(q);return rc;
 }
