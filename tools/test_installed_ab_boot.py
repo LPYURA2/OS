@@ -146,8 +146,19 @@ def run(efi, fixture, out):
                     "wrong in-kernel update view: "+repr(got))
         view("active",200,0,200)
         program=helper(out)
+        bad_preview=out/"bad-preview.supdate"
+        corrupt=bytearray(b.read_bytes());corrupt[104]^=1
+        bad_preview.write_bytes(corrupt)
         with disk.open("r+b") as source_disk:
             run_image(program,"put-update",source_disk,b)
+            run_image(program,"put-update-bad",source_disk,bad_preview)
+        before_preview=tuple(span_digest(disk,*part) for part in parts)
+        preview=boot(out/"preview",disk,parts,"update-preview",
+                     preview_build=201,preview_bytes=b.stat().st_size)
+        require(preview["receipt"]["active"]==200,"wrong active generation during preview")
+        require(before_preview==tuple(span_digest(disk,*part) for part in parts),
+                "guest preview changed protected or user partitions")
+        view("preview",200,0,200)
         data = span_digest(disk, *parts[4])
         esp = span_digest(disk, *parts[0])
         active = span_digest(disk, *parts[2])

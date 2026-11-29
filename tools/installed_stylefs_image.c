@@ -198,7 +198,8 @@ int main(int argc,char **argv){
     bool format=empty_format||(argc>=4&&argc<=5&&!strcmp(argv[1],"provision"));
     bool verify=empty_verify||(argc>=3&&argc<=5&&!strcmp(argv[1],"verify"));
     bool check=argc==6&&!strcmp(argv[1],"check"),absent=argc==5&&!strcmp(argv[1],"absent");
-    bool put_update=argc==4&&!strcmp(argv[1],"put-update");
+    bool bad_update=argc==4&&!strcmp(argv[1],"put-update-bad");
+    bool put_update=argc==4&&(!strcmp(argv[1],"put-update")||bad_update);
     if(!format&&!verify&&!check&&!absent&&!put_update)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
@@ -221,7 +222,7 @@ int main(int argc,char **argv){
         if(bs_attach(&block,&be,&generation)!=BS_OK)return 1;
         bool ok=pv64_mount(&v,&block,generation,1,&g,true,&work,nodes,256,runs,previous,256)==PO64_OK&&
                 check_entry(&v.objects,1,"Обновления",NULL,false,&parent)&&
-                import_file(&v.objects,parent,"Update.supdate",argv[3]);
+                import_file(&v.objects,parent,bad_update?"Bad.supdate":"Update.supdate",argv[3]);
         bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,generation)==BS_OK;
         return ok&&retired?0:1;
     }

@@ -928,6 +928,40 @@ bool s46_input(unsigned key,unsigned mods,uint32_t cp,uint64_t protected_id){
  return false;
 }
 #endif
+#ifdef STYLEOS_INSTALLED_STYLEFS
+/* Opening an exact package in the root Updates folder is a user-initiated
+ * read-only preview. No staging action is wired here. Revalidate the cached
+ * row against the live snapshot before translating its external selector. */
+static bool s130_open_preview(const struct po64_row *selected){
+ const struct sd64_key *k=&selected->entry.key;
+ static const char suffix[]=".supdate";
+ if(k->length<sizeof suffix||k->length>SD64_NAME)return false;
+ for(unsigned i=0;i<sizeof suffix-1;i++)
+  if(k->name[k->length-(sizeof suffix-1)+i]!=(uint8_t)suffix[i])return false;
+ struct po64_service *fs=&s34_work.volume.objects;
+ struct po64_snapshot snap;struct po64_row folder,exact;
+ if(po64_snapshot(fs,&snap)!=PO64_OK||
+    draft129_find(fs,snap,1,"Обновления",&folder)!=PO64_OK||
+    folder.entry.kind!=SD64_DIRECTORY||folder.entry.target!=k->parent||
+    s34_work.root_view.parent!=k->parent)return false;
+ char name[SD64_NAME+1];
+ for(unsigned i=0;i<k->length;i++)name[i]=(char)k->name[i];
+ name[k->length]=0;
+ struct uw_state state;uw_reset(&state);
+ struct sd64_key source=*k;source.parent=1;
+ bool ok=s865_executor_idle()&&
+    draft129_find(fs,snap,k->parent,name,&exact)==PO64_OK&&
+    exact.entry.kind==SD64_FILE&&exact.entry.target==selected->entry.target&&
+    exact.revision==selected->revision&&exact.bytes==selected->bytes&&
+    sd64_compare(&exact.entry.key,k)==0&&s130_private_verify(&state,&source);
+ s46.message=ok?"Пакет проверен; установка не начата":"Проверка пакета не пройдена";
+ if(ok){
+  arch_puts("STYLEOS AB PREVIEW VERIFIED");field("active",state.active_build);
+  field("candidate",state.selected.build);field("bytes",state.selected.bytes);arch_putc('\n');
+ }else arch_puts("STYLEOS AB PREVIEW REFUSED\n");
+ return true;
+}
+#endif
 bool s42_select(unsigned row,bool open){
  struct dp41_view *v=&s34_work.root_view;
  if(!s41_root_view()||row>=v->count)return false;
@@ -935,6 +969,9 @@ bool s42_select(unsigned row,bool open){
  v->selected=row;
  if(!open)return true;
  if(v->rows[row].entry.kind==SD64_FILE){
+#ifdef STYLEOS_INSTALLED_STYLEFS
+  if(s130_open_preview(&v->rows[row]))return true;
+#endif
   if(s43_text_supported(&v->rows[row]))(void)s43_open_editor(&v->rows[row]);
   else (void)s865_launch_native_file(&v->rows[row]);
   return true;

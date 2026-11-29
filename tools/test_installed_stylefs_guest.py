@@ -57,7 +57,7 @@ def keys(d, sequence):
 
 
 def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, post_ebs=False,
-         returned_candidate=False):
+         returned_candidate=False, preview_build=None, preview_bytes=None):
     out.mkdir()
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")
@@ -113,6 +113,26 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
             wait(d,b"STYLEOS FILE88 BOOT-STATE ready")
             wait(d,b"STYLEOS S863 READY ")
             baseline = stats(d)
+            if mode=="update-preview":
+                require(preview_build is not None and preview_bytes is not None,"missing preview expectation")
+                require(b"STYLEOS AB PREVIEW " not in uart.read_bytes(),"update ran without user input")
+                # Root contains Apps, Users, Обновления. In the latter Bad sorts before Update.
+                keys(d,["f2","down","down","ret"])
+                wait(d,b"SFS42 ENTER DIRECTORY")
+                d.key("ret")
+                wait(d,b"STYLEOS AB PREVIEW REFUSED",seconds=110)
+                after_bad=stats(d)
+                require(after_bad["wr_bytes"]==baseline["wr_bytes"],"bad package wrote disk")
+                d.key("down");d.key("ret")
+                row=wait(d,b"STYLEOS AB PREVIEW VERIFIED ",seconds=110)
+                got={k.decode():int(v,16) for k,v in re.findall(rb"([a-z]+)=0x([0-9a-fA-F]+)",row)}
+                require(got.get("candidate")==preview_build and got.get("bytes")==preview_bytes,
+                        "wrong verified package: "+repr(row))
+                d.screen(mode);d.call("stop");end=stats(d)
+                require(end["wr_bytes"]==baseline["wr_bytes"] and end["rd_bytes"]>baseline["rd_bytes"],
+                        "preview must read real disk without writing")
+                require(b"STYLEOS AB IMPORT STAGED" not in uart.read_bytes(),"preview staged an update")
+                return dict(mode=mode,receipt=got,rd_bytes=end["rd_bytes"]-baseline["rd_bytes"],wr_bytes=0)
             if mode in ("draft","draft-cold"):
                 if mode=="draft":
                     keys(d,["f3","ctrl-n","a","b","c","ctrl-s"])
