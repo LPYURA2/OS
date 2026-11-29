@@ -1,0 +1,155 @@
+#include "efi.h"
+#include <styleos/arch.h>
+#include <styleos/installed_generation.h>
+#include "installed_boot_key.h"
+
+/* Standalone UEFI boot manager. No fallback to unsigned ESP kernel.
+ * This candidate supports 512-byte whole-disk BlockIO only. */
+struct media {
+    uint32_t id;
+    uint8_t removable,present,partition,readonly,caching;
+    uint32_t block_size,align;
+    uint64_t last;
+};
+struct blockio {
+    uint64_t revision;struct media *media;void *reset;
+    EFI_STATUS (EFIAPI *read)(struct blockio *,uint32_t,uint64_t,UINTN,void *);
+    EFI_STATUS (EFIAPI *write)(struct blockio *,uint32_t,uint64_t,UINTN,void *);
+    EFI_STATUS (EFIAPI *flush)(struct blockio *);
+};
+_Static_assert(offsetof(struct media,last)==24&&offsetof(struct media,block_size)==12,"EFI media ABI");
+_Static_assert(offsetof(struct blockio,read)==24&&offsetof(struct blockio,flush)==40,"EFI BlockIO ABI");
+typedef EFI_STATUS (EFIAPI *locate_fn)(unsigned,struct efi_guid *,void *,UINTN *,EFI_HANDLE **);
+typedef EFI_STATUS (EFIAPI *load_fn)(uint8_t,EFI_HANDLE,void *,void *,UINTN,EFI_HANDLE *);
+typedef EFI_STATUS (EFIAPI *start_fn)(EFI_HANDLE,UINTN *,CHAR16 **);
+static struct efi_guid loaded_guid={0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}};
+static struct efi_guid path_guid={0x09576e91,0x6d3f,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
+static struct efi_guid block_guid={0x964e5b21,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
+static struct ig_workspace work;
+static _Alignas(4096) uint8_t transfer[512];
+struct device {struct blockio *bio;uint32_t id;uint64_t sectors;};
+struct esp {uint8_t id[16];uint64_t first,sectors;};
+static bool same(const uint8_t *a,const uint8_t *b,size_t n){
+    for(size_t i=0;i<n;i++)if(a[i]!=b[i])return false;
+    return true;
+}
+static uint64_t get64(const uint8_t *a){
+    uint64_t v=0;for(unsigned i=0;i<8;i++)v|=(uint64_t)a[i]<<(8*i);return v;
+}
+static bool current(struct device *d){
+    struct media *m=d->bio->media;
+    return m&&m->present&&!m->partition&&m->id==d->id&&m->block_size==512&&
+           m->last!=UINT64_MAX&&m->last+1==d->sectors&&
+           m->align<=4096&&(!m->align||!(m->align&(m->align-1)));
+}
+static bool read_disk(void *ctx,uint64_t at,uint8_t out[512]){
+    struct device *d=ctx;
+    if(!current(d)||at>=d->sectors||d->bio->read(d->bio,d->id,at,512,transfer)!=EFI_SUCCESS)return false;
+    for(unsigned i=0;i<512;i++)out[i]=transfer[i];
+    return true;
+}
+static bool write_disk(void *ctx,uint64_t at,const uint8_t in[512]){
+    struct device *d=ctx;
+    if(!current(d)||d->bio->media->readonly||at>=d->sectors||!d->bio->write)return false;
+    for(unsigned i=0;i<512;i++)transfer[i]=in[i];
+    return d->bio->write(d->bio,d->id,at,512,transfer)==EFI_SUCCESS;
+}
+static bool flush(void *ctx){
+    struct device *d=ctx;
+    return current(d)&&d->bio->flush&&d->bio->flush(d->bio)==EFI_SUCCESS;
+}
+static bool esp_id(struct efi_boot_services *bs,EFI_HANDLE image,struct esp *out){
+    void *p=0;
+    if(bs->handle_protocol(image,&loaded_guid,&p)!=EFI_SUCCESS||!p)return false;
+    struct efi_loaded_image *l=p;p=0;
+    if(!l->device_handle||bs->handle_protocol(l->device_handle,&path_guid,&p)!=EFI_SUCCESS||!p)return false;
+    const uint8_t *b=p;bool found=false;
+    for(unsigned at=0;at<=4092;){
+        const uint8_t *n=b+at;unsigned len=(unsigned)n[2]|(unsigned)n[3]<<8;
+        if(len<4||len>4096-at)return false;
+        if(n[0]==0x7f)return found&&n[1]==0xff&&len==4;
+        if(n[0]==4&&n[1]==1){
+            if(found||len!=42||n[40]!=2||n[41]!=2)return false;
+            for(unsigned i=0;i<16;i++)out->id[i]=n[24+i];
+            out->first=get64(n+8);out->sectors=get64(n+16);found=true;
+        }
+        at+=len;
+    }
+    return false;
+}
+static bool disk_find(struct efi_boot_services *bs,const struct esp *esp,struct device *out,
+                      struct installed_disk *layout){
+    /* LocateHandleBuffer follows ExitBootServices in the EFI boot table. */
+    if(bs->hdr.header_size<320)return false;
+    locate_fn locate=*(locate_fn *)((uint8_t *)bs+312);
+    UINTN count=0;EFI_HANDLE *handles=0;
+    if(!locate||locate(2,&block_guid,0,&count,&handles)!=EFI_SUCCESS||!handles)return false;
+    unsigned found=0;
+    for(UINTN i=0;i<count;i++){
+        void *p=0;
+        if(bs->handle_protocol(handles[i],&block_guid,&p)!=EFI_SUCCESS||!p)continue;
+        struct blockio *bio=p;struct media *m=bio->media;
+        if(!m||!bio->read||m->last==UINT64_MAX)continue;
+        struct device d={bio,m->id,m->last+1};struct installed_disk g;
+        if(!current(&d)||!installed_disk_open(read_disk,&d,d.sectors,&g))continue;
+        const struct installed_part *e=&g.part[INST_ESP];
+        if(e->first!=esp->first||e->sectors!=esp->sectors||!same(e->id,esp->id,16))continue;
+        *out=d;*layout=g;if(++found>1)break;
+    }
+    return bs->free_pool(handles)==EFI_SUCCESS&&found==1;
+}
+static void build_note(const char *prefix,uint64_t n){
+    char a[20];unsigned k=0;
+    do{a[k++]=(char)('0'+n%10);n/=10;}while(n);
+    arch_puts(prefix);while(k)arch_putc(a[--k]);arch_putc('\n');
+}
+static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t *package,
+                         const struct im_manifest *m){
+    load_fn load=(load_fn)bs->load_image;start_fn start=(start_fn)bs->start_image;
+    if(!load||!start)return EFI_UNSUPPORTED;
+    EFI_HANDLE child=0;
+    EFI_STATUS r=load(0,image,0,package+IM_HEADER,m->bytes,&child);
+    if(r!=EFI_SUCCESS||!child)return EFI_DEVICE_ERROR;
+    /* LoadImage has copied the EFI image. The package is no longer needed. */
+    return start(child,0,0);
+}
+EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
+    arch_console_init();arch_puts("STYLEOS AB LOADER\n");
+    if(!table||table->hdr.signature!=EFI_SYSTEM_TABLE_SIGNATURE||!table->boot_services)return EFI_INVALID_PARAMETER;
+    struct efi_boot_services *bs=table->boot_services;
+    if(bs->hdr.signature!=EFI_BOOT_SERVICES_SIGNATURE||!bs->handle_protocol||
+       !bs->allocate_pool||!bs->free_pool)return EFI_UNSUPPORTED;
+    struct esp esp;struct device d;struct installed_disk layout;
+    if(!esp_id(bs,image,&esp)||!disk_find(bs,&esp,&d,&layout)){
+        arch_puts("STYLEOS AB REFUSE DISK\n");return EFI_DEVICE_ERROR;
+    }
+    bool writable=!d.bio->media->readonly&&d.bio->write&&d.bio->flush;
+    struct iu_io io={&d,read_disk,writable?write_disk:0,writable?flush:0};
+    struct iu_journal j;
+    if(!iu_open(&j,&layout,&io)){arch_puts("STYLEOS AB REFUSE JOURNAL\n");return EFI_DEVICE_ERROR;}
+    uint64_t sectors=layout.part[INST_SYSTEM_A].sectors;
+    if(sectors>SIZE_MAX/512)return EFI_OUT_OF_RESOURCES;
+    size_t capacity=(size_t)sectors*512,length=0;
+    uint8_t *buffer=0;struct im_manifest m;
+    if(bs->allocate_pool(EFI_LOADER_DATA,capacity,(void **)&buffer)!=EFI_SUCCESS||!buffer)return EFI_OUT_OF_RESOURCES;
+    if(j.writable&&j.state.phase==IU_STAGED){
+        if(ig_read(&work,&io,d.sectors,IG_PENDING,installed_boot_key,buffer,capacity,&length,&m)){
+            if(!iu_change(&j,IU_BEGIN_TRIAL,0))goto refused;
+            build_note("STYLEOS AB TRIAL ",m.build);
+            (void)launch(bs,image,buffer,&m);
+            arch_puts("STYLEOS AB CANDIDATE RETURNED\n");
+        }
+        if(!iu_change(&j,IU_ABORT,0))goto refused;
+        arch_puts("STYLEOS AB ROLLBACK\n");
+    }else if(j.writable&&(j.state.phase==IU_TRIAL||j.state.phase==IU_PREPARING)){
+        if(!iu_change(&j,IU_ABORT,0))goto refused;
+        arch_puts("STYLEOS AB ROLLBACK\n");
+    }
+    if(!ig_read(&work,&io,d.sectors,IG_ACTIVE,installed_boot_key,buffer,capacity,&length,&m))goto refused;
+    build_note("STYLEOS AB ACTIVE ",m.build);
+    (void)launch(bs,image,buffer,&m);
+refused:
+    (void)bs->free_pool(buffer);
+    arch_puts("STYLEOS AB REFUSE BOOT\n");
+    return EFI_DEVICE_ERROR;
+}

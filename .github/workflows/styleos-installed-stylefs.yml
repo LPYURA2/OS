@@ -43,6 +43,7 @@ jobs:
           python3 tools/install_stylefs.py --efi "$efi" --output build/installed/system.raw
           python3 tools/test_installed_stylefs_guest.py --efi "$efi" --disk build/installed/system.raw --output build/installed/guest
           python3 tools/test_installed_generation.py --efi "$efi" --output build/installed/generation
+          python3 tools/test_installed_ab_boot.py --efi "$efi" --fixture build/installed/generation/generation-fixture --output build/installed/ab-boot
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -52,6 +53,10 @@ jobs:
             build/installed/guest/*/*.ppm
             build/installed/guest/*/command.json
             build/installed/guest/results.json
+            build/installed/ab-boot/*/*.log
+            build/installed/ab-boot/*/*.ppm
+            build/installed/ab-boot/*/command.json
+            build/installed/ab-boot/test-public.bin
             build/installed/kernel/x86_64/owned-shell-compiler.json
       - uses: actions/upload-artifact@v4
         with:
