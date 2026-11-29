@@ -72,16 +72,21 @@ def run(efi, fixture, out):
         evidence("draft-cold", "accepted-cold", b"STYLEOS AB ACTIVE 201")
         active_b = span_digest(disk, *parts[3])
         call("stage", c)
-        boot(out / "stuck",disk,parts,"ab-stall")
-        require(b"STYLEOS AB TRIAL 202" in (out / "stuck" / "serial.log").read_bytes(),
-                "failed generation was not actually launched")
-        evidence("draft-cold", "rollback", b"STYLEOS AB ROLLBACK")
+        boot(out / "watchdog",disk,parts,"draft-cold",automatic_watchdog=True)
+        log = (out / "watchdog" / "serial.log").read_bytes()
+        markers = [b"STYLEOS AB TRIAL 202", b"STYLEOS AB WATCHDOG ARMED",
+                   b"STYLEOS AB TEST STUCK", b"STYLEOS AB ROLLBACK", b"STYLEOS AB ACTIVE 201"]
+        pos = -1
+        for marker in markers:
+            pos = log.find(marker,pos+1)
+            require(pos>=0,f"missing ordered watchdog marker {marker!r}")
+        evidence("draft-cold", "rollback", b"STYLEOS AB ACTIVE 201")
         require(b"STYLEOS AB ACTIVE 201" in (out / "rollback" / "serial.log").read_bytes(),
                 "rollback did not launch prior active generation")
         require(data == span_digest(disk, *parts[4]) and esp == span_digest(disk, *parts[0]) and
                 active_b == span_digest(disk, *parts[3]), "protected bytes changed")
         call("active", b)
-        print("INSTALLED AB BOOT PASS: signed actual EFI, post-EBS accept, failed EFI cold rollback, unchanged active/ESP/data",
+        print("INSTALLED AB BOOT PASS: signed actual EFI, post-EBS accept, automatic pre-EBS watchdog reset and rollback, unchanged active/ESP/data",
               flush=True)
 
 

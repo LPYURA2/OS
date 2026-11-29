@@ -52,7 +52,7 @@ def keys(d, sequence):
         d.key(key)
 
 
-def boot(out, disk, parts, mode):
+def boot(out, disk, parts, mode, automatic_watchdog=False):
     out.mkdir()
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")
@@ -69,6 +69,8 @@ def boot(out, disk, parts, mode):
                "-blockdev", json.dumps({"driver":"file","filename":str(disk),"node-name":"install-file"}),
                "-blockdev", json.dumps({"driver":"raw","file":"install-file","node-name":"install-raw"}),
                "-device", "ide-hd,id=installed,bus=styleos-ide.1,unit=0,drive=install-raw,bootindex=1"]
+    if automatic_watchdog:
+        command.remove("-no-reboot")
     (out/"command.json").write_text(json.dumps(command, indent=2))
     with (out/"qemu.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=log) as proc:
@@ -77,7 +79,14 @@ def boot(out, disk, parts, mode):
             require("QMP" in d.receive(), "QMP handshake")
             d.call("qmp_capabilities")
             d.call("cont")
-            if mode=="ab-stall":
+            if automatic_watchdog:
+                require(mode=="draft-cold","automatic watchdog requires cold data check")
+                wait(d,b"STYLEOS AB WATCHDOG ARMED",seconds=110)
+                wait(d,b"STYLEOS AB TEST STUCK",seconds=110)
+                # Never issue QMP system_reset. Firmware must reset itself
+                # and the next loader must clear the unacknowledged trial.
+                wait(d,b"STYLEOS AB ROLLBACK",seconds=120)
+            elif mode=="ab-stall":
                 wait(d,b"STYLEOS AB TEST STUCK",seconds=110)
                 d.call("stop")
                 return dict(mode=mode)

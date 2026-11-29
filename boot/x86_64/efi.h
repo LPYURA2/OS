@@ -102,6 +102,11 @@ struct efi_boot_services {
     void *unload_image;
     efi_exit_boot_services exit_boot_services;
 };
+/* The watchdog is a boot service, disabled by successful ExitBootServices.
+ * Keep the historical boot-services prefix layout unchanged. */
+typedef EFI_STATUS (EFIAPI *efi_watchdog_fn)(UINTN,uint64_t,UINTN,CHAR16 *);
+enum { EFI_WATCHDOG_OFFSET=256, EFI_WATCHDOG_END=264 };
+
 
 struct efi_simple_text_output {
     void *reset;

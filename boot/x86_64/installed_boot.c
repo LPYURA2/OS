@@ -103,6 +103,11 @@ static void build_note(const char *prefix,uint64_t n){
     do{a[k++]=(char)('0'+n%10);n/=10;}while(n);
     arch_puts(prefix);while(k)arch_putc(a[--k]);arch_putc('\n');
 }
+static EFI_STATUS watchdog(struct efi_boot_services *bs,UINTN seconds){
+    if(bs->hdr.header_size<EFI_WATCHDOG_END)return EFI_UNSUPPORTED;
+    efi_watchdog_fn set=*(efi_watchdog_fn *)((uint8_t *)bs+EFI_WATCHDOG_OFFSET);
+    return set?set(seconds,0,0,0):EFI_UNSUPPORTED;
+}
 static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t *package,
                          const struct im_manifest *m,struct iu_boot_ticket *ticket){
     load_fn load=(load_fn)bs->load_image;start_fn start=(start_fn)bs->start_image;
@@ -121,8 +126,23 @@ static EFI_STATUS launch(struct efi_boot_services *bs,EFI_HANDLE image,uint8_t *
         struct efi_loaded_image *loaded=p;
         loaded->load_options_size=sizeof *ticket;loaded->load_options=ticket;
     }
-    /* The ticket lives until StartImage returns. Child copies it pre-EBS. */
-    return start(child,0,0);
+    /* The ticket lives until StartImage returns. Child copies it pre-EBS.
+     * Firmware watchdog covers a hang before ExitBootServices only. */
+    if(ticket&&watchdog(bs,30)!=EFI_SUCCESS){
+        typedef EFI_STATUS (EFIAPI *unload_fn)(EFI_HANDLE);
+        unload_fn unload=(unload_fn)bs->unload_image;
+        if(unload)(void)unload(child);
+        arch_puts("STYLEOS AB WATCHDOG REFUSED\n");
+        return EFI_DEVICE_ERROR;
+    }
+    if(ticket)arch_puts("STYLEOS AB WATCHDOG ARMED\n");
+    r=start(child,0,0);
+    if(ticket&&watchdog(bs,0)!=EFI_SUCCESS){
+        arch_puts("STYLEOS AB WATCHDOG DISARM REFUSED\n");
+        /* Do not launch anything else with an unknown watchdog state. */
+        arch_halt();
+    }
+    return r;
 }
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     arch_console_init();arch_puts("STYLEOS AB LOADER\n");
