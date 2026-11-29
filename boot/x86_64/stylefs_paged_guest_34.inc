@@ -1203,12 +1203,13 @@ bool s130_private_verify(struct uw_state *state,const struct sd64_key *name){
  struct ig_workspace *work=&s130_private.value.work;
  struct uw_scratch *s=&s130_private.value.lease;
  if(!s130_private_available||!state||state->screen!=UW_SOURCE||s->used||work->poisoned)return false;
- size_t n=0;uint64_t serial=0;
- if(!s130_wizard_size(work,name,s->capacity,&n)||!uw_scratch_take(s,n,&serial)){
-  state->failure=UW_VERIFY_FAILED;state->screen=UW_FAILED;return false;
- }
- bool ok=s130_wizard_verify(state,work,name,s->base,s->used);
- if(!uw_scratch_drop(s,serial))fail("130-scratch-release");
+ struct s34_guard *g=&s34_work.guard;struct iu_scope scope;
+ if(!s130_scope_begin(g,&scope,false))return false;
+ const struct iu_io io={g,s130_runtime_read,s130_runtime_write,s130_runtime_flush};
+ /* Keep the preparation budget for now, but preview needs no lease. */
+ bool ok=uw_verify_stream(state,work,&io,g->ata.sectors,name,
+                          installed_boot_context()->public_key,s->capacity);
+ g->update_scope=0;
  if(!ok&&state->screen==UW_SOURCE){state->failure=UW_VERIFY_FAILED;state->screen=UW_FAILED;}
  return ok;
 }

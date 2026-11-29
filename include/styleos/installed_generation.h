@@ -58,6 +58,12 @@ typedef void (*ig_observe)(void *,enum ig_progress);
  * Output remains untouched on refusal. */
 bool ig_import_size(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
                     const struct sd64_key *,size_t budget,size_t *);
+/* Read-only authentication using sequential StyleFS fragments, without
+ * allocating a complete package. Budget bounds admissible source length,
+ * not memory consumption. Output unchanged on all failures. */
+bool ig_preview_stream(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
+                       const struct sd64_key *,const uint8_t key[32],size_t budget,
+                       struct iu_import_request *);
 bool ig_preview(struct ig_workspace *,const struct iu_io *,uint64_t sectors,
                 const struct sd64_key *,const uint8_t key[32],uint8_t *,size_t,
                 struct iu_import_request *);

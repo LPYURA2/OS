@@ -142,6 +142,20 @@ def run(efi, out):
         call("checked-import",wrong_digest,False)
         require((digest(1),digest(2),digest(3))==protected,
                 "unapproved signed package changed journal or system slot")
+        # A signed PE with an authenticated overlay larger than the runtime
+        # scratch limit. Only preview, never execute this diagnostic package.
+        large_efi=out/"large-preview.efi"
+        large_efi.write_bytes(efi.read_bytes())
+        with large_efi.open("ab") as f:
+            f.truncate(max(large_efi.stat().st_size,2*1024*1024+4096))
+        large=out/"large-preview.supdate"
+        sign(large_efi,large,106,private)
+        with disk.open("r+b") as f:
+            run_image(program,"put-update-bad",f,large)
+        data=digest(4)
+        call("stream-large",large)
+        require((digest(1),digest(2),digest(3))==protected,
+                "streaming large preview wrote protected partitions")
         call("wizard", imported)
         require(digest(3)==active_b,"import changed active generation")
         call("pending", imported)

@@ -89,6 +89,38 @@ static void check_scratch(void){
     s.serial=UINT64_MAX;
     assert(!uw_scratch_take(&s,1,&first)&&first==1&&!s.used);
 }
+struct test_stream {const uint8_t *data;size_t size,chunk;unsigned mode;};
+static bool pump_test(void *ctx,im_sink sink,void *out){
+    struct test_stream *s=ctx;
+    size_t end=s->size-(s->mode==1);
+    for(size_t at=0;at<end;){
+        size_t n=end-at;if(n>s->chunk)n=s->chunk;
+        if(!sink(out,at+(s->mode==2&&at==0),s->data+at,n))return false;
+        at+=n;
+    }
+    return s->mode!=3;
+}
+static void check_stream(const uint8_t *package,size_t n,const uint8_t key[32]){
+    struct test_stream stream={package,n,1,0};
+    struct im_manifest expected={0};
+    assert(im_verify_stream(pump_test,&stream,n,n,key,&expected)==IM_OK);
+    const size_t chunks[]={7,63,511,512,1024,4096};
+    for(size_t i=0;i<sizeof chunks/sizeof chunks[0];i++){
+        struct im_manifest m={0};stream.chunk=chunks[i];
+        assert(im_verify_stream(pump_test,&stream,n,n,key,&m)==IM_OK);
+        assert(m.build==expected.build&&m.bytes==expected.bytes&&!memcmp(m.digest,expected.digest,64));
+    }
+    for(unsigned mode=1;mode<=3;mode++){
+        struct im_manifest m={.build=UINT64_MAX};stream.mode=mode;
+        assert(im_verify_stream(pump_test,&stream,n,n,key,&m)==IM_IO&&m.build==UINT64_MAX);
+    }
+    stream.mode=0;struct im_manifest m={.build=UINT64_MAX};
+    assert(im_verify_stream(pump_test,&stream,n,1,key,&m)==IM_CAPACITY&&m.build==UINT64_MAX);
+    uint8_t *bad=malloc(n);assert(bad);memcpy(bad,package,n);bad[n-1]^=1;
+    stream.data=bad;
+    assert(im_verify_stream(pump_test,&stream,n,n,key,&m)==IM_AUTH&&m.build==UINT64_MAX);
+    free(bad);
+}
 static void progress(void *context,enum ig_progress p){
     unsigned *count=context;
     assert((unsigned)p==*count+1);(*count)++;
@@ -118,7 +150,7 @@ int main(int argc,char **argv){
     else if(!strcmp(argv[1],"wizard")){
         struct sd64_key name={.parent=1,.length=14};
         memcpy(name.name,"Update.supdate",14);
-        check_scratch();
+        check_scratch();check_stream(package,n,key);
         struct uw_state state;uw_reset(&state);
         check_paint(&state,&name,UW_ACT_CHECK);
         check_paint(&state,NULL,UW_ACT_NONE);
@@ -150,6 +182,12 @@ int main(int argc,char **argv){
             assert(uw_scratch_drop(&scratch,lease));
             for(size_t i=0;i<hint;i++)assert(!buf[i]);
         }else assert(hint==SIZE_MAX);
+        struct uw_state streamed;uw_reset(&streamed);
+        bool stream_ok=uw_verify_stream(&streamed,&work,&restricted,disk.sectors,&name,key,n);
+        assert(stream_ok==ok);
+        if(ok)assert(streamed.selected.build==state.selected.build&&
+                     streamed.selected.bytes==state.selected.bytes&&
+                     !memcmp(streamed.selected.digest,state.selected.digest,64));
         assert(disk.writes==before);
         if(ok){
             assert(state.screen==UW_VERIFY&&state.selected.bytes==n);
@@ -183,6 +221,20 @@ int main(int argc,char **argv){
         assert(!scoped.denied);
         if(ok)puts("INSTALLED WIZARD SCOPED IO PASS: bounded read-only size hint and preview, five durable steps, no out-of-scope requests");
         free(buf);
+    }
+    else if(!strcmp(argv[1],"stream-large")){
+        struct sd64_key name={.parent=1,.length=11,.name="Bad.supdate"};
+        struct iu_import_request r={0};struct installed_disk layout;struct iu_journal journal;
+        struct iu_boot_context context;struct scoped_disk scoped={.disk=&disk};
+        const struct iu_io restricted={&scoped,scope_read,scope_write,scope_flush};
+        assert(n>UW_SCRATCH_LIMIT&&installed_disk_open(read_disk,&disk,disk.sectors,&layout));
+        assert(iu_open(&journal,&layout,&io)&&iu_context_make(&journal,false,1,key,&context));
+        assert(iu_scope_open(&journal,&context,disk.sectors,false,&scoped.scope));
+        assert(!ig_preview_stream(&work,&restricted,disk.sectors,&name,key,UW_SCRATCH_LIMIT,&r)&&!r.build);
+        ok=ig_preview_stream(&work,&restricted,disk.sectors,&name,key,n,&r)&&
+            r.bytes==n&&!memcmp(r.digest,package+40,64);
+        assert(!disk.writes&&!scoped.denied);
+        if(ok)puts("INSTALLED STREAM LARGE PASS: package larger than scratch, no writes");
     }
     else if(!strcmp(argv[1],"checked-import")){
         struct iu_import_request r={.name={.parent=1,.length=14},.bytes=n};

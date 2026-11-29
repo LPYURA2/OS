@@ -45,6 +45,17 @@ bool uw_verify(struct uw_state *s,struct ig_workspace *w,const struct iu_io *io,
         return failed(s,UW_VERIFY_FAILED);
     s->selected=r;s->screen=UW_VERIFY;return true;
 }
+bool uw_verify_stream(struct uw_state *s,struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+                      const struct sd64_key *name,const uint8_t key[32],size_t budget){
+    if(!s||s->screen!=UW_SOURCE)return false;
+    struct installed_disk d;struct iu_journal j;struct iu_import_request r,pending;
+    if(!io||!io->read||!installed_disk_open(io->read,io->context,sectors,&d)||
+       !iu_open(&j,&d,io)||!j.writable||j.state.phase!=IU_IDLE||
+       iu_request_peek(&j,&pending)!=IU_REQ_NONE)return failed(s,UW_VERIFY_FAILED);
+    s->active_build=j.state.active_build;
+    if(!ig_preview_stream(w,io,sectors,name,key,budget,&r))return failed(s,UW_VERIFY_FAILED);
+    s->selected=r;s->screen=UW_VERIFY;return true;
+}
 bool uw_next(struct uw_state *s){
     if(!s||s->screen!=UW_VERIFY)return false;
     s->screen=UW_CHANGES;return true;

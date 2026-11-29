@@ -31,6 +31,8 @@ bool uw_scratch_drop(struct uw_scratch *,uint64_t);
 void uw_reset(struct uw_state *);
 bool uw_verify(struct uw_state *,struct ig_workspace *,const struct iu_io *,uint64_t,
                const struct sd64_key *,const uint8_t[32],uint8_t *,size_t);
+bool uw_verify_stream(struct uw_state *,struct ig_workspace *,const struct iu_io *,uint64_t,
+                      const struct sd64_key *,const uint8_t[32],size_t budget);
 bool uw_next(struct uw_state *);
 bool uw_back(struct uw_state *);
 bool uw_prepare(struct uw_state *,struct ig_workspace *,const struct iu_io *,uint64_t,

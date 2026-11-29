@@ -270,6 +270,34 @@ bool ig_import_size(struct ig_workspace *w,const struct iu_io *io,uint64_t secto
     if(!unmount(w)||!ok)return false;
     *out=(size_t)row.bytes;return true;
 }
+struct import_stream {struct po64_service *fs;const struct po64_row *row;};
+static bool import_pump(void *ctx,im_sink sink,void *target){
+    struct import_stream *p=ctx;
+    return read_file(p->fs,p->row,sink,target);
+}
+bool ig_preview_stream(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
+                       const struct sd64_key *name,const uint8_t public_key[32],size_t budget,
+                       struct iu_import_request *out){
+    struct installed_disk d;struct iu_journal j;struct iu_import_request pending;
+    if(!w||w->poisoned||!io||!io->read||!budget||
+       !separate(w,sizeof *w,name,sizeof *name)||!separate(w,sizeof *w,public_key,32)||
+       !separate(w,sizeof *w,out,sizeof *out)||!separate(name,sizeof *name,out,sizeof *out)||
+       !separate(public_key,32,out,sizeof *out)||!separate(public_key,32,name,sizeof *name)||
+       !sd64_key_valid(name)||name->parent!=1||
+       !installed_disk_open(io->read,io->context,sectors,&d)||!iu_open(&j,&d,io)||
+       !j.writable||j.state.phase!=IU_IDLE||iu_request_peek(&j,&pending)!=IU_REQ_NONE||
+       !mount(w,io,&d,2,false))return false;
+    struct po64_row row;struct im_manifest m;
+    const struct installed_part *slot=&d.part[INST_SYSTEM_A+(j.state.active^1)];
+    struct import_stream stream={&w->volume.objects,&row};
+    bool ok=import_row(stream.fs,name,slot,budget,&row)&&
+        im_verify_stream(import_pump,&stream,row.bytes,slot->sectors*512,public_key,&m)==IM_OK&&
+        m.build>j.state.high_build;
+    if(!unmount(w)||!ok)return false;
+    struct iu_import_request r={.name=*name,.build=m.build,.bytes=row.bytes};
+    for(unsigned i=0;i<64;i++)r.digest[i]=m.digest[i];
+    *out=r;return true;
+}
 static bool read_import(struct ig_workspace *w,const struct iu_io *io,uint64_t sectors,
                const struct sd64_key *name,const uint8_t public_key[32],
                uint8_t *buffer,size_t capacity,struct iu_import_request *out){

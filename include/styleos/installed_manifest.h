@@ -15,4 +15,11 @@ typedef bool (*im_read)(void *,uint64_t,uint8_t *,size_t);
 enum im_result { IM_OK, IM_INVALID, IM_AUTH, IM_CAPACITY, IM_IO };
 enum im_result im_verify(im_read,void *,uint64_t total,uint64_t capacity,
                          const uint8_t key[32],struct im_manifest *);
+/* Sequential producer supplies exact contiguous offsets and returns true
+ * only after its own integrity checks (including the filesystem CRC).
+ * Sink is provisional; never retain it after the producer returns. */
+typedef bool (*im_sink)(void *,uint64_t,const uint8_t *,size_t);
+typedef bool (*im_pump)(void *,im_sink,void *);
+enum im_result im_verify_stream(im_pump,void *,uint64_t total,uint64_t capacity,
+                                const uint8_t key[32],struct im_manifest *);
 #endif
