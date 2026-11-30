@@ -56,4 +56,12 @@ bool pg130_context_make(const struct pc130_control *,uint64_t disk_sectors,uint6
  * loader context, not from disk or an application. No mount escapes. */
 bool pg130_context_match(struct pg130_workspace *,struct pc130_control *,uint64_t disk_sectors,
                          const struct pg130_boot_context *);
+/* Startup admission only: freshly opened control, copied trusted context,
+ * exclusive device, zero-initialized caller-owned volume. No simultaneous
+ * unrestricted mount. The control and workspace remain live and immutable
+ * for the mount lifetime. Caller retires with pv64_close + bs_detach using
+ * the saved attachment generation. After any uncertain failure cold recovery
+ * is mandatory. Do not reuse the boot receipt after filesystem mutation. */
+bool pg130_mount_data(struct pg130_workspace *,struct pc130_control *,uint64_t disk_sectors,
+                      const struct pg130_boot_context *,uint64_t owner,struct pv64_volume *);
 #endif

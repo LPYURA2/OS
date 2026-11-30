@@ -350,6 +350,75 @@ static bool pool_signed(struct image disk,const char *pub,const char *package,bo
                  (unsigned long long)control.hold.geometry.start);
     return close(fd)==0&&ok;
 }
+/* Host acceptance only. Produce a receipt by the same loader routine,
+ * then cold-open CONTROL and exercise exact identity + scoped admission. */
+static bool pool_alloc(void *unused,size_t bytes,uint8_t **out){
+    (void)unused;*out=malloc(bytes);return *out!=NULL;
+}
+static void pool_free(void *unused,uint8_t *p){(void)unused;free(p);}
+static bool pool_context_test(struct image disk,const char *pub,unsigned mode){
+    uint8_t public_key[32],extra;int fd=open(pub,O_RDONLY|O_CLOEXEC);
+    if(fd<0)return false;
+    bool ok=read(fd,public_key,sizeof public_key)==(ssize_t)sizeof public_key&&read(fd,&extra,1)==0;
+    if(close(fd))ok=false;
+    const struct iu_io io={&disk,read_sector,write_sector,flush};
+    struct pc130_control control;
+    struct pg130_selection selected;struct im_manifest manifest;
+    uint8_t *bytes=NULL;size_t length=0;
+    struct pg130_boot_context receipt;
+    if(!ok||!pc130_open(&control,&io,disk.sectors,false)||
+       !pg130_load(&pool_workspace,&control,public_key,64u*1024u*1024u,pool_alloc,pool_free,NULL,
+                    &bytes,&length,&manifest,&selected))return false;
+    free(bytes);
+    if(!pg130_context_make(&control,disk.sectors,1,public_key,&manifest,&selected,&receipt)||
+       !pc130_open(&control,&io,disk.sectors,false)||
+       !pg130_context_match(&pool_workspace,&control,disk.sectors,&receipt))return false;
+    /* Mutate each independently verified field. Parent is checked by
+     * pre-EBS capture; no firmware parent exists on a host fixture. */
+    const size_t offsets[]={
+        offsetof(struct pg130_boot_context,magic),offsetof(struct pg130_boot_context,version),
+        offsetof(struct pg130_boot_context,size),offsetof(struct pg130_boot_context,journal_sequence),
+        offsetof(struct pg130_boot_context,transaction),offsetof(struct pg130_boot_context,fs_sequence),
+        offsetof(struct pg130_boot_context,object),offsetof(struct pg130_boot_context,revision),
+        offsetof(struct pg130_boot_context,build),offsetof(struct pg130_boot_context,bytes),
+        offsetof(struct pg130_boot_context,disk_sectors),offsetof(struct pg130_boot_context,pool_first),
+        offsetof(struct pg130_boot_context,pool_sectors),offsetof(struct pg130_boot_context,disk_id),
+        offsetof(struct pg130_boot_context,control_id),offsetof(struct pg130_boot_context,pool_id),
+        offsetof(struct pg130_boot_context,public_key),offsetof(struct pg130_boot_context,digest)
+    };
+    for(size_t i=0;i<sizeof offsets/sizeof offsets[0];i++){
+        struct pg130_boot_context bad=receipt;
+        ((uint8_t *)&bad)[offsets[i]]^=1;
+        if(pg130_context_match(&pool_workspace,&control,disk.sectors,&bad))return false;
+    }
+    struct pv64_volume v={0};
+    struct pg130_boot_context stale=receipt;stale.fs_sequence^=1;
+    if(pg130_mount_data(&pool_workspace,&control,disk.sectors,&stale,7,&v)||v.attached||
+       !pg130_mount_data(&pool_workspace,&control,disk.sectors,&receipt,7,&v))return false;
+    uint64_t gen=v.generation;struct po64_service *fs=&v.objects;
+    struct po64_snapshot snap;struct po64_row row,rows[2];
+    struct sd64_key system=key(2,"Generation.supdate"),denied=key(2,"forbidden");
+    struct sd64_key file=key(3,"scope-130.txt");size_t count=0;uint64_t token=0,seen=0;
+    ok=po64_snapshot(fs,&snap)==PO64_OK&&fs->namespace_root==3&&
+       po64_children(fs,snap,1,0,rows,2,&count)==PO64_DENIED&&
+       po64_children(fs,snap,2,0,rows,2,&count)==PO64_DENIED&&
+       po64_grant(fs,7,&system,receipt.object,receipt.revision,&token)==PO64_DENIED&&
+       po64_grant_access(fs,7,&system,receipt.object,receipt.revision,PO64_WRITE,&token)==PO64_DENIED&&
+       po64_create_empty(fs,snap,&denied,0)==PO64_DENIED&&
+       po64_children(fs,snap,3,0,rows,2,&count)==PO64_OK&&count;
+    if(ok&&mode==1)ok=po64_create_file(fs,snap,&file,513,sentinel_source,NULL,&row)==PO64_OK&&
+                      po64_snapshot(fs,&snap)==PO64_OK;
+    if(ok&&mode)ok=child(fs,snap,3,"scope-130.txt",&row)==PO64_OK&&row.bytes==513&&row.revision==1&&
+                   po64_grant(fs,7,&file,row.entry.target,row.revision,&token)==PO64_OK&&
+                   po64_read(fs,7,token,sentinel_sink,&seen)==PO64_OK&&seen==513&&
+                   po64_revoke(fs,7,token)==PO64_OK;
+    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&pool_workspace.block,gen)==BS_OK;
+    if(!ok||!retired)return false;
+    if(mode==1&&pg130_context_match(&pool_workspace,&control,disk.sectors,&receipt))return false;
+    printf("POOL CONTEXT PASS mode=%u build=%llu denied=18 fields + system namespace\n",
+           mode,(unsigned long long)receipt.build);
+    return true;
+}
 int main(int argc,char **argv){
     bool empty_format=argc>=3&&argc<=4&&!strcmp(argv[1],"provision-empty");
     bool empty_verify=argc>=3&&argc<=4&&!strcmp(argv[1],"verify-empty");
@@ -367,12 +436,14 @@ int main(int argc,char **argv){
     bool pool_interrupt=argc==6&&!strcmp(argv[1],"interrupt-pool-signed");
     bool pool_update=(argc==5&&!strcmp(argv[1],"update-pool-signed"))||pool_interrupt;
     bool pool_recovery=argc==4&&!strcmp(argv[1],"recover-pool-signed");
+    bool pool_context=argc==4&&(!strcmp(argv[1],"check-pool-context")||
+        !strcmp(argv[1],"write-pool-context")||!strcmp(argv[1],"verify-pool-context-file"));
     if(pool_interrupt){
         const char *cuts[]={"held","data","staged","committed","accepted","checkpoint","released"};
         bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
         if(!known)return 2;
     }
-    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery)return 2;
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -380,6 +451,8 @@ int main(int argc,char **argv){
     if(errno||*end||fd<0||fd>INT32_MAX||fstat((int)fd,&st)||!S_ISREG(st.st_mode)||
        st.st_size<=0||st.st_size%512)return 2;
     struct image disk={(int)fd,0,(uint64_t)st.st_size/512};
+    if(pool_context)return pool_context_test(disk,argv[3],
+        !strcmp(argv[1],"write-pool-context")?1u:!strcmp(argv[1],"verify-pool-context-file")?2u:0u)?0:1;
     if(pool_seed||pool_signed_verify||pool_update||pool_recovery)
         return pool_signed(disk,argv[3],pool_recovery?NULL:argv[4],pool_seed,pool_update,pool_interrupt?argv[5]:NULL)?0:1;
     if(pool_format||pool_verify){

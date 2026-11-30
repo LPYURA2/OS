@@ -157,6 +157,23 @@ def main(efi, out):
     call("update-pool-signed",bad_new,False)
     call("update-pool-signed",package,False)
     require(digest()==after,"bad or stale update changed disk")
+    # Separate actual disk clone for startup receipt and Data scope tests.
+    context_disk=out/"context.raw"
+    subprocess.run(["cp","--sparse=always","--reflink=auto",disk,context_disk],check=True)
+    before_context=disk_digest(context_disk)
+    invoke(program,context_disk,public,"check-pool-context")
+    require(disk_digest(context_disk)==before_context,"context/scope refusal wrote disk")
+    invoke(program,context_disk,public,"write-pool-context")
+    require(disk_digest(context_disk)!=before_context,"scoped write not durable")
+    invoke(program,context_disk,public,"verify-pool-signed",package)
+    invoke(program,context_disk,public,"update-pool-signed",update)
+    invoke(program,context_disk,public,"verify-pool-signed",update)
+    after_context=disk_digest(context_disk)
+    invoke(program,context_disk,public,"verify-pool-context-file")
+    require(disk_digest(context_disk)==after_context,"context file verification wrote disk")
+    with context_disk.open("rb") as f: run_image(program,"verify-pool-fixture",f)
+    context_disk.unlink()
+    print("SINGLE POOL CONTEXT DATA PASS: 18 mismatches refused, System denied, scoped write, stale receipt denied, user file after update",flush=True)
     # Each child process stops after a completed durable boundary on
     # a separate sparse clone. Recovery runs in a fresh process without
     # the source package; before commit keep 301, after commit keep 302.

@@ -372,3 +372,19 @@ bool pg130_context_match(struct pg130_workspace *w,struct pc130_control *c,uint6
     bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     return ok&&retired;
 }
+
+bool pg130_mount_data(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,
+                      const struct pg130_boot_context *ctx,uint64_t owner,struct pv64_volume *v){
+    if(!w||!c||!v||!owner||v->attached||v->objects.active||v->objects.busy||
+       !pg130_context_match(w,c,sectors,ctx))return false;
+    /* Authenticated FREE is the only permitted empty-fence state.
+     * Exclusive supervisor ownership spans both the admission and mount. */
+    const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,true,false,pool_rd,pool_wr,pool_fl};
+    uint64_t gen=0;
+    if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
+    if(pv130_mount_subtree(v,&w->block,gen,owner,&c->geometry,&w->work,w->nodes,PG130_NODES,
+                           w->runs,w->previous,PG130_RUNS,(struct sfs64_inventory){0},3)==PO64_OK&&
+       v->objects.pair.sequence==ctx->fs_sequence)return true;
+    if(pv64_close(v)==PO64_OK)(void)bs_detach(&w->block,gen);
+    return false;
+}
