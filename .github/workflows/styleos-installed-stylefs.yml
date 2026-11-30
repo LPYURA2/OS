@@ -50,6 +50,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/build.py --arch x86_64 --desktop-owned-shell-865 --installed-stylefs --output build/installed/kernel
+      - name: Single pool signed seed and CONTROL
+        if: ${{ !cancelled() && steps.installed-build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 tools/test_installed_pool_130.py --efi build/installed/kernel/x86_64/BOOTX64.EFI --output build/installed/pool-host 2>&1 | tee build/installed/pool-host.log
       - name: Host generation and capacity acceptance
         id: generation-host
         run: |
@@ -77,6 +82,8 @@ jobs:
             build/installed/guest/*/command.json
             build/installed/guest/results.json
             build/installed/generation-host.log
+            build/installed/pool-host.log
+            build/installed/pool-host/test-public.bin
             build/installed/ab-boot/*/*.log
             build/installed/ab-boot/*/*.ppm
             build/installed/ab-boot/*/command.json

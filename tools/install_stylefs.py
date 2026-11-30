@@ -31,8 +31,12 @@ def helper(directory):
     program = directory / "installed-stylefs"
     subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                     "-DSTYLEFS_HOST_FORMAT", "-I", ROOT / "include",
+                    "-I", ROOT / "third_party/monocypher",
                     ROOT / "tools/installed_stylefs_image.c",
-                    *(ROOT / "kernel" / f"{name}.c" for name in SOURCES),
+                    *(ROOT / "kernel" / f"{name}.c" for name in
+                      (*SOURCES, "pool_control_130", "update_reserve_130", "installed_manifest")),
+                    *(ROOT / "third_party/monocypher" / f"{name}.c" for name in
+                      ("monocypher", "monocypher-ed25519")),
                     "-o", program], check=True)
     return program
 
