@@ -33,15 +33,17 @@ enum po64_status pv64_close(struct pv64_volume *v){
  }
  return release(v);
 }
-enum po64_status pv64_mount(struct pv64_volume *v,struct bs_service *b,uint64_t generation,uint64_t owner,
+static enum po64_status mount_volume(struct pv64_volume *v,struct bs_service *b,uint64_t generation,uint64_t owner,
  const struct pv64_geometry *g,bool write,struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,
- struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap){
+ struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,struct sfs64_inventory fence){
  if(!v||!generation||!owner||!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs)return PO64_INVALID;
  if(v->objects.busy)return PO64_BUSY;
  if(v->attached||v->objects.active)return PO64_BUSY;
  const void *p[]={v,b,g,w,a,runs,previous};
  size_t n[]={sizeof *v,sizeof *b,sizeof *g,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,rcap*sizeof *previous};
  for(unsigned i=0;i<(write?7u:6u);i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PO64_INVALID;
+ if(fence.count>PO130_HOLD_RUNS||(fence.count&&(!write||!fence.runs)))return PO64_INVALID;
+ if(fence.count)for(unsigned i=0;i<7;i++)if(!sep(p[i],n[i],fence.runs,fence.count*sizeof *fence.runs))return PO64_INVALID;
  if(b->busy)return PO64_BUSY;
  if(g->start>UINT64_MAX-g->sectors||g->sectors<2||g->dir_sectors<18||(g->dir_sectors-2)%16||
     g->inode_sectors<18||(g->inode_sectors-2)%16||g->dir_sectors>g->sectors-2||
@@ -63,8 +65,19 @@ enum po64_status pv64_mount(struct pv64_volume *v,struct bs_service *b,uint64_t 
   enum bs_status br=bs_grant_range(b,generation,owner,pos[i],len[i],write?BS_READ|BS_WRITE:BS_READ,tokens[i]);
   if(br!=BS_OK){enum po64_status rr=release(v);return rr==PO64_OK?result(br):rr;}
  }
- enum po64_status rc=write?po64_mount_rw(&v->objects,b,&v->layout,w,a,cap,runs,previous,rcap):
+ enum po64_status rc=write?po130_mount_rw_fenced(&v->objects,b,&v->layout,w,a,cap,runs,previous,rcap,fence):
   po64_mount(&v->objects,b,&v->layout,w,a,cap,runs,rcap);
  if(rc!=PO64_OK){enum po64_status rr=release(v);return rr==PO64_OK?rc:rr;}
  return PO64_OK;
+}
+
+enum po64_status pv64_mount(struct pv64_volume *v,struct bs_service *b,uint64_t generation,uint64_t owner,
+ const struct pv64_geometry *g,bool write,struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,
+ struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap){
+ return mount_volume(v,b,generation,owner,g,write,w,a,cap,runs,previous,rcap,(struct sfs64_inventory){0});
+}
+enum po64_status pv130_mount_fenced(struct pv64_volume *v,struct bs_service *b,uint64_t generation,uint64_t owner,
+ const struct pv64_geometry *g,struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,
+ struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,struct sfs64_inventory fence){
+ return mount_volume(v,b,generation,owner,g,true,w,a,cap,runs,previous,rcap,fence);
 }

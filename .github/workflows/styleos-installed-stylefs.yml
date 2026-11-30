@@ -33,6 +33,8 @@ jobs:
             "build/installed/paged-hold-$cc"
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -DSTYLEOS_UPDATE_HOLD_TEST -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_stylefs_paged_stream64.c kernel/{stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c -o "build/installed/fenced-writers-$cc"
             "build/installed/fenced-writers-$cc"
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -DSTYLEOS_UPDATE_HOLD_TEST -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_stylefs_paged_object64.c kernel/{stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c -o "build/installed/fenced-broker-$cc"
+            "build/installed/fenced-broker-$cc"
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_installed_update.c kernel/installed_update.c -o "build/installed/journal-$cc"
             "build/installed/journal-$cc"
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude -Ithird_party/monocypher tests/test_installed_manifest.c kernel/installed_manifest.c third_party/monocypher/{monocypher,monocypher-ed25519}.c -o "build/installed/manifest-$cc"

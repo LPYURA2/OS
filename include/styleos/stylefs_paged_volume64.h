@@ -20,6 +20,11 @@ struct pv64_volume {
 enum po64_status pv64_mount(struct pv64_volume *,struct bs_service *,uint64_t generation,uint64_t owner,
  const struct pv64_geometry *,bool writable,struct pp64_stream_workspace *,struct dc64_node *,size_t,
  struct sfs64_run *,struct sfs64_run *,size_t);
+/* Shared-pool supervisor entry, same exclusive mount contract.
+ * Fence must originate in the admitted durable hold journal. */
+enum po64_status pv130_mount_fenced(struct pv64_volume *,struct bs_service *,uint64_t,uint64_t,
+ const struct pv64_geometry *,struct pp64_stream_workspace *,struct dc64_node *,size_t,
+ struct sfs64_run *,struct sfs64_run *,size_t,struct sfs64_inventory);
 /* Revoke exactly the owned grants, not all grants of the principal.
  * Idempotent after media removal. Refuse while callback is in flight.
  * No implicit retry after uncertain write; supervisor must recover device. */

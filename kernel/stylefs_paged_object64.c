@@ -17,7 +17,13 @@ static enum po64_status status(enum pp64_status rc){
 static void forget(struct po64_service *s){
  for(unsigned i=0;i<PO64_HANDLES;i++)s->handles[i]=(struct po64_handle){0};
 }
-static void clear(struct po64_service *s){forget(s);s->reader=0;s->writer=0;s->active=false;}
+static void clear(struct po64_service *s){
+ forget(s);s->reader=0;s->writer=0;s->active=false;s->hold_count=0;
+ for(unsigned i=0;i<PO130_HOLD_RUNS;i++)s->held[i]=(struct sfs64_run){0};
+}
+static struct sfs64_inventory hold(const struct po64_service *s){
+ return (struct sfs64_inventory){s->held,s->hold_count};
+}
 static bool mode(struct bs_service *b,const struct pp64_layout *l,bool write){
  const uint64_t tokens[]={l->receipt,l->dir,l->inode,l->data};
  for(unsigned i=0;i<4;i++){
@@ -39,27 +45,44 @@ static bool span(struct po64_service *s,const void *p,size_t n){
  (!s->writable||sep(p,n,s->previous,s->run_cap*sizeof *s->previous));
 }
 static enum po64_status mount(struct po64_service *s,struct bs_service *b,const struct pp64_layout *l,
- struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,bool write){
+ struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,bool write,struct sfs64_inventory fence){
  if(!s)return PO64_INVALID;
  if(s->busy)return PO64_BUSY;
  if(s->active||!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs)return PO64_INVALID;
  const void *p[]={s,b,l,w,a,runs,previous};size_t n[]={sizeof *s,sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,rcap*sizeof *previous};
  for(unsigned i=0;i<(write?7u:6u);i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PO64_INVALID;
+ if(fence.count>PO130_HOLD_RUNS||(fence.count&&(!write||!fence.runs)))return PO64_INVALID;
+ if(fence.count){
+  for(unsigned i=0;i<7;i++)if(!sep(p[i],n[i],fence.runs,fence.count*sizeof *fence.runs))return PO64_INVALID;
+  uint64_t end=l->data_start;
+  for(size_t i=0;i<fence.count;i++){
+   struct sfs64_run r=fence.runs[i];
+   if(!r.sectors||r.first<end||r.first>=l->data_sectors||r.sectors>l->data_sectors-r.first)return PO64_INVALID;
+   end=r.first+r.sectors;
+  }
+ }
  if(!mode(b,l,write))return PO64_DENIED;
  if(s->serial==UINT64_MAX)return PO64_FULL;
  struct pp64_pair pair;
  enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,runs,rcap,&pair);
  if(rc!=PP64_OK)return status(rc);
  clear(s);s->block=b;s->layout=*l;s->pair=pair;s->work=w;s->nodes=a;s->node_cap=cap;s->runs=runs;s->run_cap=rcap;
- s->mount_id=++s->serial;s->writable=write;s->previous=previous;s->active=true;return PO64_OK;
+ s->mount_id=++s->serial;s->writable=write;s->previous=previous;
+ s->hold_count=fence.count;for(size_t i=0;i<fence.count;i++)s->held[i]=fence.runs[i];
+ s->active=true;return PO64_OK;
 }
 enum po64_status po64_mount(struct po64_service *s,struct bs_service *b,const struct pp64_layout *l,
  struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,size_t rcap){
- return mount(s,b,l,w,a,cap,runs,0,rcap,false);
+ return mount(s,b,l,w,a,cap,runs,0,rcap,false,(struct sfs64_inventory){0});
 }
 enum po64_status po64_mount_rw(struct po64_service *s,struct bs_service *b,const struct pp64_layout *l,
  struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap){
- return mount(s,b,l,w,a,cap,runs,previous,rcap,true);
+ return mount(s,b,l,w,a,cap,runs,previous,rcap,true,(struct sfs64_inventory){0});
+}
+enum po64_status po130_mount_rw_fenced(struct po64_service *s,struct bs_service *b,const struct pp64_layout *l,
+ struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,
+ struct sfs64_inventory fence){
+ return mount(s,b,l,w,a,cap,runs,previous,rcap,true,fence);
 }
 enum po64_status po64_unmount(struct po64_service *s){
  if(!s)return PO64_INVALID;
@@ -187,8 +210,8 @@ enum po64_status po98_begin(struct po64_service *s,uint64_t principal,uint64_t t
  if(!s->writable||!h||!(h->rights&PO64_WRITE))return PO64_DENIED;
  enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
  struct po64_handle copy=*h;
- rc=status(pp98_begin(r,s->block,&s->layout,s->work,s->nodes,s->node_cap,s->runs,s->previous,
-   s->run_cap,s->pair.sequence,&copy.key,copy.id,copy.revision,bytes));
+ rc=status(pp130_begin_fenced(r,s->block,&s->layout,s->work,s->nodes,s->node_cap,s->runs,s->previous,
+   s->run_cap,s->pair.sequence,hold(s),&copy.key,copy.id,copy.revision,bytes));
  if(rc!=PO64_OK){clear(s);return rc;}
  s->writer=r;s->busy=true;return PO64_OK;
 }
@@ -236,8 +259,8 @@ enum po64_status po64_write(struct po64_service *s,uint64_t principal,uint64_t t
  enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
  struct po64_handle copy=*h;struct pp64_pair next;
  s->busy=true;
- enum pp64_status pr=pp64_put(s->block,&s->layout,s->work,s->nodes,s->node_cap,s->runs,s->previous,s->run_cap,
-  s->pair.sequence,&copy.key,copy.id,copy.revision,bytes,source,ctx,&next);
+ enum pp64_status pr=pp130_put_fenced(s->block,&s->layout,s->work,s->nodes,s->node_cap,s->runs,s->previous,s->run_cap,
+  s->pair.sequence,hold(s),&copy.key,copy.id,copy.revision,bytes,source,ctx,&next);
  s->busy=false;
  if(pr==PP64_OK){
   s->pair=next;forget(s);return PO64_OK;
@@ -391,8 +414,8 @@ enum po64_status po64_create_empty(struct po64_service *s,struct po64_snapshot s
  if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
  struct sd64_key copy=*key;struct pp64_pair next;
  s->busy=true;
- enum pp64_status pr=pp64_put(s->block,&s->layout,s->work,s->nodes,s->node_cap,
-  s->runs,s->previous,s->run_cap,snap.sequence,&copy,id,0,0,0,0,&next);
+ enum pp64_status pr=pp130_put_fenced(s->block,&s->layout,s->work,s->nodes,s->node_cap,
+  s->runs,s->previous,s->run_cap,snap.sequence,hold(s),&copy,id,0,0,0,0,&next);
  return edit_finish(s,pr,&next);
 }
 enum po64_status po64_create_file(struct po64_service *s,struct po64_snapshot snap,
@@ -412,8 +435,8 @@ enum po64_status po64_create_file(struct po64_service *s,struct po64_snapshot sn
  if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
  struct sd64_key copy=*key;struct pp64_pair next;
  s->busy=true;
- enum pp64_status pr=pp64_put(s->block,&s->layout,s->work,s->nodes,s->node_cap,
-  s->runs,s->previous,s->run_cap,snap.sequence,&copy,id,0,bytes,source,ctx,&next);
+ enum pp64_status pr=pp130_put_fenced(s->block,&s->layout,s->work,s->nodes,s->node_cap,
+  s->runs,s->previous,s->run_cap,snap.sequence,hold(s),&copy,id,0,bytes,source,ctx,&next);
  rc=edit_finish(s,pr,&next);
  if(rc==PO64_OK)*out=(struct po64_row){.entry={copy,id,SD64_FILE},.bytes=bytes,.revision=1};
  return rc;
@@ -537,8 +560,8 @@ enum po64_status po64_copy_file(struct po64_service *s,struct po64_snapshot snap
  if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
  struct sd64_key src=old->entry.key,dst=*dest;struct pp64_pair next;
  s->busy=true;
- enum pp64_status pr=pp64_copy(s->block,&s->layout,s->work,s->nodes,s->node_cap,
-  s->runs,s->previous,s->run_cap,snap.sequence,&src,old->entry.target,old->revision,old->bytes,&dst,new_id,&next);
+ enum pp64_status pr=pp130_copy_fenced(s->block,&s->layout,s->work,s->nodes,s->node_cap,
+  s->runs,s->previous,s->run_cap,snap.sequence,hold(s),&src,old->entry.target,old->revision,old->bytes,&dst,new_id,&next);
  return edit_finish(s,pr,&next);
 }
 
@@ -558,8 +581,8 @@ enum po64_status po116_space(struct po64_service *s,struct po64_snapshot snap,
  }
  enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
  struct sfs64_space value;
- enum pp64_status p=pp116_space(s->block,&s->layout,&s->work->pair,s->nodes,s->node_cap,
-  s->runs,prior,s->run_cap,snap.sequence,&value);
+ enum pp64_status p=pp130_space_fenced(s->block,&s->layout,&s->work->pair,s->nodes,s->node_cap,
+  s->runs,prior,s->run_cap,snap.sequence,hold(s),&value);
  if(p!=PP64_OK){
   /* Do not hide a transport/corruption failure or continue on a failed mount. */
   if(p==PP64_IO||p==PP64_CORRUPT||p==PP64_UNCERTAIN)clear(s);

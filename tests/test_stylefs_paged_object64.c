@@ -831,10 +831,63 @@ static void stream_test102(void){
 #endif
 #endif
 #endif
+#ifdef STYLEOS_UPDATE_HOLD_TEST
+static void fenced_broker(void){
+ struct sfs64_run held[]={{1,24},{100,8}};
+ struct sfs64_inventory fence={held,2};
+ struct pattern p={77,UINT64_MAX,0};
+ struct sd64_key a=key('x'),c=key('y'),e=key('z');
+ struct po64_snapshot snap;
+ struct po64_row row;
+ struct sfs64_space space;
+ for(unsigned i=0;i<2;i++)for(uint64_t j=0;j<held[i].sectors;j++)
+  memset(disk[2+D+I+held[i].first+j],0x5a,512);
+ assert(fl(0));reopen();
+ assert(po130_mount_rw_fenced(&service,&b,&l,&w,nodes,128,current,previous,128,
+  (struct sfs64_inventory){current,1})==PO64_INVALID);
+ assert(po130_mount_rw_fenced(&service,&b,&l,&w,nodes,128,current,previous,128,fence)==PO64_OK);
+ /* The caller buffer is not retained; supervisor still freezes the durable hold. */
+ held[0].first=50;held[0].sectors=1;
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(po116_space(&service,snap,0,&space)==PO64_OK&&space.free_sectors==267);
+ assert(po64_create_file(&service,snap,&a,513,source,&p,&row)==PO64_OK&&row.entry.target==2);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(po64_copy_file(&service,snap,&row,&c,0)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(po64_create_empty(&service,snap,&e,0)==PO64_OK);
+ assert(po64_grant_access(&service,10,&a,2,1,PO64_WRITE,&token)==PO64_OK);
+ p.seed=88;assert(po64_write(&service,10,token,4097,source,&p)==PO64_OK);
+ assert(po64_grant_access(&service,10,&a,2,2,PO64_WRITE,&token)==PO64_OK);
+ struct pp98_writer cursor={0};bool done=false;
+ assert(po98_begin(&service,10,token,8193,&cursor)==PO64_OK);
+ assert(po98_step(&service,&cursor,source,&p,&done)==PO64_OK&&!done);
+ assert(po64_unmount(&service)==PO64_BUSY);
+ assert(po98_cancel(&service,&cursor)==PO64_CANCELLED);
+ p.seed=99;
+ assert(po98_begin(&service,10,token,8193,&cursor)==PO64_OK);
+ do{assert(po98_step(&service,&cursor,source,&p,&done)==PO64_OK);}while(!done);
+ assert(po98_commit(&service,&cursor)==PO64_OK);
+ assert(po64_unmount(&service)==PO64_OK&&!service.hold_count);
+ reopen();check('x',2,3,8193,99);check('y',3,1,513,77);check('z',4,1,0,0);
+ for(unsigned i=1;i<=24;i++)for(unsigned k=0;k<512;k++)assert(disk[2+D+I+i][k]==0x5a);
+ for(unsigned i=100;i<108;i++)for(unsigned k=0;k<512;k++)assert(disk[2+D+I+i][k]==0x5a);
+ puts("STYLEFS FENCED BROKER PASS: immutable mount fence, space, create/copy/replace, resumable cancel/commit, sentinel integrity");
+ memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
+ writes=fail=0;attach();
+ assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
+ assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
+ assert(pp64_provision(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();
+}
+#endif
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
+#ifdef STYLEOS_UPDATE_HOLD_TEST
+ assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();
+ fenced_broker();
+#else
  assert(pp64_provision(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();
+#endif
  struct pattern p={31,UINT64_MAX,0};
  assert(put('a',2,0,513,&p)==PP64_OK);reopen();check('a',2,1,513,31);
  p.seed=44;assert(put('b',3,0,513,&p)==PP64_OK);reopen();check('b',3,1,513,44);

@@ -7,7 +7,7 @@
  * Zero-init once; never copy/reset service or reuse its serial. Mount
  * borrows grants/scratch; supervisor retains ownership until unmount.
  * No concurrent calls except callback reentry (explicitly refused). */
-enum { PO64_HANDLES=16 };
+enum { PO64_HANDLES=16, PO130_HOLD_RUNS=24 };
 enum po64_status { PO64_OK,PO64_INVALID,PO64_DENIED,PO64_STALE,PO64_BUSY,PO64_FULL,PO64_IO,PO64_CORRUPT,PO64_CANCELLED,PO64_UNCERTAIN,PO64_END };
 enum { PO64_READ=1u, PO64_WRITE=2u };
 struct po64_handle {uint64_t token,principal,id,revision;struct sd64_key key;unsigned rights;};
@@ -20,6 +20,9 @@ struct po64_service {
  struct po64_handle handles[PO64_HANDLES];
  struct pp96_reader *reader;
  struct pp98_writer *writer;
+ /* Private immutable copy for this mount. No mutation while mounted. */
+ size_t hold_count;
+ struct sfs64_run held[PO130_HOLD_RUNS];
 };
 enum po64_status po64_mount(struct po64_service *,struct bs_service *,const struct pp64_layout *,
  struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,size_t);
@@ -27,6 +30,14 @@ enum po64_status po64_mount(struct po64_service *,struct bs_service *,const stru
  * extent scratch. Existing read-only mount remains unchanged. */
 enum po64_status po64_mount_rw(struct po64_service *,struct bs_service *,const struct pp64_layout *,
  struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t);
+/* Trusted supervisor supplies a fence from a valid durable journal
+ * and keeps that journal and exclusive pool ownership unchanged for
+ * this entire mount. Close all mounts/cursors before changing holds.
+ * This API copies the extent list; no caller pointer is retained.
+ * Empty fence requires authenticated FREE, not a degraded journal. */
+enum po64_status po130_mount_rw_fenced(struct po64_service *,struct bs_service *,const struct pp64_layout *,
+ struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ struct sfs64_inventory);
 enum po64_status po64_unmount(struct po64_service *);
 /* Only supervisor can grant; key and ID/revision verified at grant.
  * A token authorizes exactly one immutable file revision, never parent
