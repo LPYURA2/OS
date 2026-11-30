@@ -4,13 +4,13 @@
 #include "../apps/explorer/explorer.c"
 static unsigned op,ordinal,dir,phase;
 static uint64_t serial;
-static bool fail_row,allow_edit,bad_receipt,common_names;
+static bool fail_row,allow_edit,bad_receipt,common_names,reverse_names,changed_receipt;
 static unsigned edits,edit_submissions;
 static uint64_t edit_response;
 static uint8_t last_edit[STY_EX_EDIT_BYTES];
 static void put_row(uint8_t *p,unsigned i){
  memset(p,0,STY_EXPLORER_ROW_BYTES);
- p[0]=1;p[4]=i?1:2;p[8]=1;p[16]=(uint8_t)(i+2);p[40]=common_names?'x':(uint8_t)('a'+i);
+ p[0]=1;p[4]=i?1:2;p[8]=1;p[16]=(uint8_t)(i+2);p[40]=common_names?'x':(uint8_t)(reverse_names?'k'-i:'a'+i);
  if(common_names){p[8]=2;p[41]=(uint8_t)('a'+i);}
  if(i){p[32]=1;sty_ex_put64(p+24,UINT64_C(1099511627776));}
 }
@@ -44,7 +44,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
    if(fail_row&&ordinal==0)return (struct sty_reply){STY_F_STALE,0};
    unsigned available=dir||ordinal>=11?0:11-ordinal;
    unsigned count=available>STY_EX_PAGE_ROWS?STY_EX_PAGE_ROWS:available;
-   memset(p,0,length);p[0]=1;p[4]=(uint8_t)count;p[8]=p[16]=1;p[24]=dir?2:1;
+   memset(p,0,length);p[0]=1;p[4]=(uint8_t)count;p[8]=1;p[16]=changed_receipt?2:1;p[24]=dir?2:1;
    for(unsigned i=0;i<count;++i)put_row(p+32+i*STY_EXPLORER_ROW_BYTES,ordinal+i);
    return (struct sty_reply){0,0};
   }
@@ -131,5 +131,31 @@ int main(void){
  assert(key(0x151,0)&&search_step()&&search.complete&&!search.more&&search.count==1&&search.rows[0].id==12);
  assert(key(0x01,0)&&!search.active);
  common_names=false;
+ assert(key(0x21,STY_MOD_CTRL)&&search_text((const uint8_t *)"k",1)&&key(0x1c,0));
+ while(search.running)assert(search_step());
+ assert(key(0x1c,0)&&!search.active&&v.first==6&&v.selected==4&&v.rows[v.selected].id==12);
+ v.first=0;load();
+ assert(key(0x21,STY_MOD_CTRL)&&search_text((const uint8_t *)"k",1)&&key(0x1c,0));
+ while(search.running)assert(search_step());
+ changed_receipt=true;
+ assert(key(0x1c,0)&&!search.active&&v.status==STY_F_STALE&&!v.count);
+ changed_receipt=false;v.first=0;load();
+ reverse_names=true;
+ assert(pointer(510,80)&&search.sort==1);
+ while(search.running)assert(search_step());
+ assert(search.complete&&search.more&&search.count==5&&search.rows[0].id==2&&search.rows[1].id==12&&render());
+ assert(search.rows[4].id==9&&search.checked==11);
+ assert(key(0x151,0));
+ while(search.running)assert(search_step());
+ assert(search.more&&search.rows[0].id==8&&search.rows[4].id==4);
+ assert(key(0x151,0));
+ while(search.running)assert(search_step());
+ assert(!search.more&&search.count==1&&search.rows[0].id==3);
+ assert(key(0x13,0));while(search.running)assert(search_step());
+ assert(search.rows[0].id==2&&search.rows[1].id==3);
+ assert(key(0x1f,0));while(search.running)assert(search_step());
+ assert(search.sort==2&&search.count==5&&render());
+ assert(pointer(210,205)&&!search.active&&v.rows[v.selected].id==3);
+ reverse_names=false;
  return 0;
 }

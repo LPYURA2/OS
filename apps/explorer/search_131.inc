@@ -5,9 +5,10 @@ enum { SEARCH_MAX=255,SEARCH_ROWS=5 };
 static struct search_view {
  struct sty_ex_receipt at;
  struct sty_explorer_row rows[SEARCH_ROWS];
- uint64_t cursor,checked,status;
- unsigned len,count;
- bool active,running,complete,more;
+ uint64_t cursor,checked,status,ordinals[SEARCH_ROWS],bound_ordinal;
+ struct sty_explorer_row bound;
+ unsigned len,count,selected,sort;
+ bool active,running,complete,more,bounded,reverse;
  uint8_t query[SEARCH_MAX];
 } search;
 static struct sty_explorer_row search_page[STY_EX_PAGE_ROWS];
@@ -44,7 +45,7 @@ static bool search_open(void){
  search=(struct search_view){.at=v.location,.active=true};return true;
 }
 static bool search_text(const uint8_t *p,size_t n){
- if(!search.active||search.running||!n||n>sizeof search.query-search.len)return false;
+ if(!search.active||search.sort||search.running||!n||n>sizeof search.query-search.len)return false;
  for(size_t i=0;i<n;){
   uint32_t cp;size_t k;
   if(!sty_utf8_next(p+i,n-i,&cp,&k)||cp<32||(cp>=127&&cp<=159))return false;
@@ -58,10 +59,41 @@ static bool search_backspace(void){
  do{--search.len;}while(search.len&&(search.query[search.len]&0xc0)==0x80);
  search.count=0;search.complete=search.more=false;search.status=STY_F_OK;return true;
 }
+/* Total ordering uses names, byte length, ID and original ordinal as
+ * deterministic tie breakers. Folders before files for either sort direction. */
+static int search_compare(const struct sty_explorer_row *a,uint64_t ao,const struct sty_explorer_row *b,uint64_t bo){
+ if(a->kind!=b->kind)return a->kind==2?-1:1;
+ int c=0;
+ if(search.sort==2&&a->bytes!=b->bytes)c=a->bytes<b->bytes?-1:1;
+ for(unsigned i=0,j=0;!c&&(i<a->name_bytes||j<b->name_bytes);){
+  if(i==a->name_bytes||j==b->name_bytes){c=i==a->name_bytes?-1:1;break;}
+  uint32_t x,y;size_t nx,ny;
+  if(!sty_utf8_next(a->name+i,a->name_bytes-i,&x,&nx)||!sty_utf8_next(b->name+j,b->name_bytes-j,&y,&ny))break;
+  x=search_fold(x);y=search_fold(y);
+  if(x!=y)c=x<y?-1:1;
+  i+=(unsigned)nx;j+=(unsigned)ny;
+ }
+ if(!c&&a->id!=b->id)c=a->id<b->id?-1:1;
+ if(!c&&ao!=bo)c=ao<bo?-1:1;
+ return search.reverse?-c:c;
+}
+static void search_insert(const struct sty_explorer_row *a,uint64_t ordinal){
+ if(search.bounded&&search_compare(a,ordinal,&search.bound,search.bound_ordinal)<=0)return;
+ unsigned i=0;
+ while(i<search.count&&search_compare(a,ordinal,&search.rows[i],search.ordinals[i])>0)++i;
+ if(search.count==SEARCH_ROWS){search.more=true;if(i==SEARCH_ROWS)return;}
+ else ++search.count;
+ for(unsigned j=search.count-1;j>i;--j){search.rows[j]=search.rows[j-1];search.ordinals[j]=search.ordinals[j-1];}
+ search.rows[i]=*a;search.ordinals[i]=ordinal;
+}
 static bool search_start(bool next){
- if(!search.active||search.running||!search.len||(next&&!search.more))return false;
- if(!next){search.cursor=0;search.checked=0;}
- search.count=0;search.complete=search.more=false;search.status=STY_F_OK;search.running=true;
+ if(!search.active||search.running||(!search.sort&&!search.len)||(next&&!search.more))return false;
+ if(search.sort){
+  search.bounded=next;
+  if(next){search.bound=search.rows[search.count-1];search.bound_ordinal=search.ordinals[search.count-1];}
+  search.cursor=search.checked=0;
+ }else if(!next){search.cursor=0;search.checked=0;}
+ search.count=search.selected=0;search.complete=search.more=false;search.status=STY_F_OK;search.running=true;
  return true;
 }
 static void search_error(uint64_t status){
@@ -79,19 +111,56 @@ static bool search_step(void){
  for(unsigned i=0;i<count;++i){
   /* Stop before consuming the next matching row when this page is full.
    * Nonmatching rows may be consumed while seeking that exact lookahead. */
+  if(search.sort){
+   if(search.cursor==UINT64_MAX||search.checked==UINT64_MAX){search_error(STY_F_FULL);return true;}
+   search_insert(&search_page[i],search.cursor++);++search.checked;continue;
+  }
   bool match=search_match(search_page[i].name,search_page[i].name_bytes,search.query,search.len);
   if(match&&search.count==SEARCH_ROWS){search.more=true;search.running=false;return true;}
   if(search.cursor==UINT64_MAX||search.checked==UINT64_MAX){search_error(STY_F_FULL);return true;}
   ++search.cursor;++search.checked;
-  if(match)search.rows[search.count++]=search_page[i];
+  if(match){search.ordinals[search.count]=search.cursor-1;search.rows[search.count++]=search_page[i];}
  }
  if(count<STY_EX_PAGE_ROWS){search.running=false;search.complete=true;}
  return true;
 }
+static bool sort_open(void){
+ if(!search_open())return false;
+ search.sort=1;return search_start(false);
+}
+/* Resolve a result against the real current listing again. No result ordinal
+ * or cached metadata is used for mutation or directory entry. */
+static bool search_locate(unsigned i){
+ if(search.running||(!search.complete&&!search.more)||i>=search.count)return false;
+ const struct sty_explorer_row *a=&search.rows[i];
+ uint64_t ordinal=search.ordinals[i],first=ordinal/ROWS*ROWS;
+ v.first=first;v.properties=false;load();
+ unsigned pos=(unsigned)(ordinal-first);
+ if(v.status!=STY_F_OK||!search_same(v.location,search.at)||pos>=v.count||
+    v.rows[pos].id!=a->id||v.rows[pos].revision!=a->revision||v.rows[pos].kind!=a->kind||
+    v.rows[pos].name_bytes!=a->name_bytes){
+  v.count=0;if(v.status==STY_F_OK)v.status=STY_F_STALE;
+ }else{
+  for(unsigned j=0;j<a->name_bytes;++j)if(a->name[j]!=v.rows[pos].name[j]){
+   v.count=0;v.status=STY_F_STALE;break;
+  }
+  if(v.status==STY_F_OK)v.selected=pos;
+ }
+ search_close();return true;
+}
 static bool search_key(uint32_t code,uint32_t modifiers){
  if(modifiers)return false;
  if(code==0x01){search_close();return true;}
- if(code==0x0e)return search_backspace();
+ if(search.sort&&!search.running&&(code==0x31||code==0x1f||code==0x13)){
+  if(code==0x13)search.reverse=!search.reverse;else search.sort=code==0x31?1:2;
+  return search_start(false);
+ }
+ if(code==0x0e)return !search.sort&&search_backspace();
+ if(!search.running&&(search.complete||search.more)){
+  if(code==0x150&&search.selected+1<search.count){++search.selected;return true;}
+  if(code==0x148&&search.selected){--search.selected;return true;}
+  if(code==0x1c&&search.count)return search_locate(search.selected);
+ }
  if(code==0x1c)return search_start(false);
  if(code==0x151)return search_start(true);
  return false;
