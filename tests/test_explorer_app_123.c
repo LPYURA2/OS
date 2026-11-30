@@ -4,13 +4,14 @@
 #include "../apps/explorer/explorer.c"
 static unsigned op,ordinal,dir,phase;
 static uint64_t serial;
-static bool fail_row,allow_edit,bad_receipt;
+static bool fail_row,allow_edit,bad_receipt,common_names;
 static unsigned edits,edit_submissions;
 static uint64_t edit_response;
 static uint8_t last_edit[STY_EX_EDIT_BYTES];
 static void put_row(uint8_t *p,unsigned i){
  memset(p,0,STY_EXPLORER_ROW_BYTES);
- p[0]=1;p[4]=i?1:2;p[8]=1;p[16]=(uint8_t)(i+2);p[40]=(uint8_t)('a'+i);
+ p[0]=1;p[4]=i?1:2;p[8]=1;p[16]=(uint8_t)(i+2);p[40]=common_names?'x':(uint8_t)('a'+i);
+ if(common_names){p[8]=2;p[41]=(uint8_t)('a'+i);}
  if(i){p[32]=1;sty_ex_put64(p+24,UINT64_C(1099511627776));}
 }
 struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint64_t length){
@@ -107,5 +108,28 @@ int main(void){
  edit_response=0;bad_receipt=true;
  assert(key(0x31,STY_MOD_CTRL)&&edit_text((const uint8_t *)"file",4)&&key(0x1c,0));
  assert(!edit.op&&edit.result==STY_F_UNCERTAIN&&edits==5&&render());
+ /* Search all pages of the actual transport fixture, not only visible rows. */
+ assert(search_match((const uint8_t *)"Документ",16,(const uint8_t *)"КУМ",6));
+ assert(!search_match((const uint8_t *)"Документ",16,(const uint8_t *)"файл",8));
+ assert(search_match((const uint8_t *)"README",6,(const uint8_t *)"read",4));
+ assert(key(0x21,STY_MOD_CTRL)&&search.active&&render());
+ assert(search_text((const uint8_t *)"k",1)&&key(0x1c,0)&&search.running);
+ assert(search_step()&&search.running&&search.checked==7&&!search.count);
+ assert(search_step()&&!search.running&&search.complete&&search.count==1&&search.rows[0].id==12&&render());
+ assert(v.depth==0&&v.count==ROWS);
+ assert(key(0x0e,0)&&search_text((const uint8_t *)"Z",1)&&key(0x1c,0));
+ while(search.running)assert(search_step());
+ assert(search.complete&&!search.count&&render());
+ assert(key(0x0e,0)&&search_text((const uint8_t *)"a",1)&&key(0x1c,0));
+ fail_row=true;assert(search_step()&&!search.running&&search.status==STY_F_STALE&&!search.count&&render());
+ fail_row=false;assert(key(0x01,0)&&!search.active);
+ /* More than one result page: construct a deterministic common prefix. */
+ common_names=true;
+ assert(key(0x21,STY_MOD_CTRL)&&search_text((const uint8_t *)"X",1)&&key(0x1c,0));
+ assert(search_step()&&search.more&&!search.running&&search.count==5&&search.cursor==5);
+ assert(key(0x151,0)&&search_step()&&search.more&&search.count==5&&search.cursor==10);
+ assert(key(0x151,0)&&search_step()&&search.complete&&!search.more&&search.count==1&&search.rows[0].id==12);
+ assert(key(0x01,0)&&!search.active);
+ common_names=false;
  return 0;
 }

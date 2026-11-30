@@ -131,6 +131,7 @@ static void refresh(void)
  }
 }
 #include "edit_dialog_131.inc"
+#include "search_131.inc"
 static unsigned utf(struct sty_text_run *r,unsigned at,const uint8_t *p,size_t n,unsigned limit){
  while(n&&at<limit&&at<STY_TEXT_GLYPHS){
   uint32_t cp;size_t k;
@@ -183,6 +184,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
  return at;
 }
 static const char *status(void){
+ if(search.active)return "Поиск: только текущая папка";
  if(edit.notice)return edit_status();
  switch(v.status){
  case STY_F_OK:return v.properties?"Свойства выбранного объекта":v.computer?"Сведения о томе":v.count?"Enter: открыть  /  Backspace: вверх":"Пустая папка";
@@ -212,10 +214,29 @@ static bool render(void){
  address->count=breadcrumb(address);
  label(12,76,142,t->fg,t->bar,"Обновить");
  label(166,76,142,t->fg,t->bar,v.properties?"Закрыть":"Свойства");
- label(320,76,142,t->fg,t->bar,"Тема");
+ label(320,76,142,t->fg,t->bar,"Тема / Поиск");
  label(12,116,150,t->fg,v.computer?t->panel:t->selection,"Каталог");
  label(12,152,150,t->fg,v.computer?t->selection:t->panel,"Мой компьютер");
- if(edit.op){
+ if(search.active){
+  rect(184,110,446,248,t->panel);
+  label(196,116,420,t->fg,t->panel,"Поиск в текущей папке");
+  rect(196,140,420,28,t->body);
+  struct sty_text_run *q=line(204,146,402,t->fg,t->body);
+  q->count=search.len?clipped(q,0,search.query,search.len):literal(q,0,"Введите имя");
+  for(unsigned i=0;i<search.count;++i){
+   const struct sty_explorer_row *a=&search.rows[i];
+   struct sty_text_run *r=line(198,180+i*24,314,t->fg,t->panel);
+   r->count=clipped(r,0,a->name,a->name_bytes);
+   label(516,180+i*24,106,t->fg,t->panel,a->kind==2?"Папка":"Файл");
+  }
+  label(196,304,420,t->fg,t->panel,search.more?"PgDn: далее / Esc: закрыть":"Enter: искать / Esc: закрыть");
+  struct sty_text_run *r=line(196,330,420,t->accent,t->panel);
+  if(search.status!=STY_F_OK)r->count=literal(r,0,search.status==STY_F_STALE?"Данные изменились — Esc, F5":"Поиск прерван: ошибка чтения");
+  else if(search.running)r->count=literal(r,0,"Поиск...");
+  else if(search.complete&&!search.count)r->count=literal(r,0,"Ничего не найдено");
+  else if(search.complete||search.more){r->count=decimal(r,literal(r,0,"Проверено объектов: "),search.checked);}
+  else r->count=literal(r,0,"Поиск по имени");
+ }else if(edit.op){
   rect(184,110,446,248,t->panel);
   label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":"Удалить объект?");
   rect(196,157,420,32,t->body);
@@ -282,6 +303,8 @@ static bool render(void){
 }
 static bool key(uint32_t code, uint32_t modifiers)
 {
+    if(search.active)return search_key(code,modifiers);
+    if(code==0x21&&modifiers==STY_MOD_CTRL)return search_open();
     if(edit.op){
         if(modifiers)return false;
         if(code==0x01){edit_cancel();return true;}
@@ -347,6 +370,7 @@ static bool key(uint32_t code, uint32_t modifiers)
 }
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
+ if(search.active)return false;
  if(edit.op){
   if(y>=250&&y<282){
    if(x>=196&&x<372)return edit_confirm();
@@ -361,7 +385,7 @@ static bool pointer(int32_t x,int32_t y){
   return true;
  }
  if(y>=68&&y<104){
-  if(x<154)refresh();else if(x<308)properties();else if(x<462)v.warm=!v.warm;else return false;
+  if(x<154)refresh();else if(x<308)properties();else if(x<400)v.warm=!v.warm;else if(x<462)return search_open();else return false;
   return true;
  }
  if(x<174&&y>=112&&y<176){if(y<144)root();else computer();return true;}
@@ -377,15 +401,15 @@ void explorer_main(void){
   if(!render())return;
   for(;;){
    uint64_t s=sty_window_input(0,input,sizeof input);
-   if(s==STY_EMPTY){(void)sty_yield();continue;}
+   if(s==STY_EMPTY){if(search_step())break;(void)sty_yield();continue;}
    if(s!=STY_OK)return;
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
    if(ev.kind==STY_KEY&&ev.down){
-    if((ev.code==0x01&&!ev.modifiers&&!edit.op)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
+    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
     if(key(ev.code,ev.modifiers))break;
    }
-   if(ev.kind==STY_TEXT&&!(ev.modifiers&(STY_MOD_CTRL|STY_MOD_ALT))&&edit_text(ev.bytes,ev.size))break;
+   if(ev.kind==STY_TEXT&&!(ev.modifiers&(STY_MOD_CTRL|STY_MOD_ALT))&&(search.active?search_text(ev.bytes,ev.size):edit_text(ev.bytes,ev.size)))break;
    if(ev.kind==STY_POINTER&&ev.down){
     int32_t x=(int32_t)sty_le32(ev.bytes),y=(int32_t)sty_le32(ev.bytes+4);
     if(pointer(x,y))break;
