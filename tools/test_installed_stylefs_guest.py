@@ -148,6 +148,14 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 wait(d,b"STYLEOS POOL FILE SERVICES READY")
             ready=wait(d,b"STYLEOS S863 READY ")
             baseline = stats(d)
+            if mode=="pool-fresh":
+                require(single_pool and len(parts)==3,"fresh single-pool geometry")
+                keys(d,["f2","ret"])
+                wait(d,b"SFS42 ENTER DIRECTORY")
+                d.screen("fresh-desktop")
+                d.call("stop")
+                require(stats(d)["wr_bytes"]==baseline["wr_bytes"]==0,"fresh boot wrote disk")
+                return dict(mode=mode,receipt=fields)
             if mode=="pool-reboot":
                 require(single_pool,"pool reboot requires signed single-pool kernel")
                 pointer={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",ready)}

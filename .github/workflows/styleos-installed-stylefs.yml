@@ -112,3 +112,9 @@ jobs:
           name: signed-installed-stylefs-test-disk
           path: build/installed/ab-boot/signed-installed-test.tar.gz
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-single-pool-test-disk
+          path: build/installed/pool-efi/signed-single-pool-test.tar.gz
+          if-no-files-found: error

@@ -155,23 +155,56 @@ def install_signed(package, public, output, disk_bytes, growth_bytes, app=None):
         return _install(loader, output, disk_bytes, growth_bytes, app, package, trusted)
 
 
-def _install(efi, output, disk_bytes, growth_bytes, app=None, package=None, public=None):
+def install_signed_pool(package, public, output, disk_bytes):
+    """Fresh signed ESP + CONTROL + one StyleFS pool; no A/B slots.
+
+    The output path appears only after verification of the private image.
+    The public key is supplied by the installer operator, not the package.
+    This does not install to a raw device or provide Secure Boot.
+    """
+    from build_installed_boot import build
+    import stat
+    output, package, public = map(Path, (output, package, public))
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    if not stat.S_ISREG(package.stat().st_mode) or package.stat().st_size < 640:
+        raise ValueError("expected a regular signed generation package")
+    # Freeze package and trust anchor for this one installation. Copy in
+    # bounded chunks to the private directory rather than into RAM.
+    with tempfile.TemporaryDirectory(prefix=".styleos-pool-", dir=output.parent) as d:
+        directory = Path(d)
+        trusted = directory / "public.bin"
+        trusted.write_bytes(public.read_bytes())
+        snapshot = directory / "generation.supdate"
+        with package.open("rb") as src, snapshot.open("xb") as dst:
+            import shutil
+            shutil.copyfileobj(src, dst, 1024*1024)
+        loader = build(trusted, directory / "loader", single_pool=True)
+        return _install(loader, output, disk_bytes, 0, package=snapshot,
+                        public=trusted, single_pool=True)
+
+
+def _install(efi, output, disk_bytes, growth_bytes, app=None, package=None, public=None,
+             *, single_pool=False):
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     signed = package is not None
     if signed != (public is not None):
         raise ValueError("package and public key must be paired")
-    parts = sizes(disk_bytes, (package if signed else efi).stat().st_size, growth_bytes)
+    if single_pool and (not signed or app is not None or growth_bytes):
+        raise ValueError("single-pool requires a signed generation without slot budget")
+    parts = pool_sizes(disk_bytes) if single_pool else sizes(
+        disk_bytes, (package if signed else efi).stat().st_size, growth_bytes)
     ids = [uuid.uuid4() for _ in parts]
     with tempfile.TemporaryDirectory(prefix=".styleos-install-", dir=output.parent) as d:
         directory = Path(d)
         program = helper(directory)
-        generation = generation_helper(directory) if signed else None
+        generation = generation_helper(directory) if signed and not single_pool else None
         boot = make_disk.create_disk(efi, directory/"firmware.img")
         image = directory/"installed.img"
         with image.open("x+b") as f, boot.open("rb") as source:
             f.truncate(disk_bytes)
-            partition_table(f, disk_bytes//SECTOR, uuid.uuid4(), parts, ids)
+            partition_table(f, disk_bytes//SECTOR, uuid.uuid4(), parts, ids, pool=single_pool)
             start, length = parts[0]
             f.seek(start*SECTOR)
             source.seek(start*SECTOR)
@@ -185,20 +218,27 @@ def _install(efi, output, disk_bytes, growth_bytes, app=None, package=None, publ
                 else:
                     f.write(chunk)
                 left -= len(chunk)
-            for i in (2, 3, 4):
+            for i in ((2,) if single_pool else (2, 3, 4)):
                 first, count = parts[i]
                 f.seek(first*SECTOR)
                 f.write(geometry_sector(count, ids[i])*2)
             f.flush()
             os.fsync(f.fileno())
-            if signed:
+            if single_pool:
+                run_image(program, "provision-pool-empty-user", f)
+                run_image(program, "verify-pool-empty-user", f)
+                run_image(program, "seed-pool-signed", f, public, package)
+            elif signed:
                 run_image(program, "provision-empty", f, *([app] if app else []))
                 run_image(program, "verify-empty", f, *([app] if app else []))
                 run_image(generation, "seed", f, public, package)
             else:
                 run_image(program, "provision", f, efi, *([app] if app else []))
         with image.open("rb") as f:
-            if signed:
+            if single_pool:
+                run_image(program, "verify-pool-signed", f, public, package)
+                run_image(program, "verify-pool-empty-user", f)
+            elif signed:
                 run_image(generation, "verify", f, public, package)
             else:
                 run_image(program, "verify", f, efi, *([app] if app else []))
@@ -218,6 +258,7 @@ if __name__ == "__main__":
     mode.add_argument("--efi", type=Path, help="direct EFI diagnostic only")
     mode.add_argument("--generation", type=Path, help="signed STYUPD02 generation")
     parser.add_argument("--public", type=Path, help="trusted raw Ed25519 public key for signed install")
+    parser.add_argument("--single-pool", action="store_true", help="signed ESP + CONTROL + one StyleFS pool")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--disk-bytes", type=int, default=20_000_000_000)
     parser.add_argument("--growth-bytes", type=int,
@@ -227,9 +268,13 @@ if __name__ == "__main__":
     if (args.generation is None) != (args.public is None):
         parser.error("--generation and --public must be supplied together")
     budget = args.growth_bytes if args.growth_bytes is not None else (args.generation or args.efi).stat().st_size
-    if args.generation:
+    if args.single_pool:
+        if not args.generation or args.growth_bytes is not None or args.explorer:
+            parser.error("--single-pool needs --generation and --public; no A/B growth budget or app staging")
+        parts = install_signed_pool(args.generation, args.public, args.output, args.disk_bytes)
+    elif args.generation:
         parts = install_signed(args.generation, args.public, args.output, args.disk_bytes, budget, args.explorer)
     else:
         parts = install(args.efi, args.output, args.disk_bytes, budget, args.explorer)
-    for label, (first, sectors) in zip(LABELS, parts):
+    for label, (first, sectors) in zip(POOL_LABELS if args.single_pool else LABELS, parts):
         print(f"{label}: first={first}, sectors={sectors}")

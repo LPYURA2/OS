@@ -10,7 +10,7 @@ import tempfile
 
 import make_disk
 from build_installed_boot import build
-from install_stylefs import ROOT, helper, run_image
+from install_stylefs import ROOT, helper, run_image, install_signed_pool
 from sign_installed_generation import sign
 from system_update import raw_public
 from test import firmware_path
@@ -183,9 +183,24 @@ def main(out, kernel):
     # Real installed kernel, not the small diagnostic EFI child. Empty
     # profile uses the normal documented Users/1/Документы navigation.
     actual=out/"desktop.raw"
-    parts,_=provision_pool(program,actual,256*1024*1024,empty_user=True)
-    esp_install(actual)
-    invoke(program,actual,public,"seed-pool-signed",installed_a)
+    # Use the actual installer, not only the manually assembled fixture.
+    # Refusal with a foreign key must never publish an output file.
+    bad_install=out/"rejected-install.raw"
+    try:
+        install_signed_pool(installed_a,other,bad_install,256*1024*1024)
+    except subprocess.CalledProcessError:
+        require(not bad_install.exists(),"invalid install published image")
+    else:
+        raise RuntimeError("foreign-key install succeeded")
+    parts=install_signed_pool(installed_a,public,actual,256*1024*1024)
+    initial_digest=disk_digest(actual)
+    try:
+        install_signed_pool(installed_b,public,actual,256*1024*1024)
+    except FileExistsError:
+        require(disk_digest(actual)==initial_digest,"existing image changed")
+    else:
+        raise RuntimeError("installer overwrote existing image")
+    print("SINGLE POOL INSTALLER PASS: private signed seed, cold verify, wrong key and existing file refusal",flush=True)
     def protected():
         return tuple(span_digest(actual,*part) for part in parts[:2])
     original=protected()
@@ -222,6 +237,19 @@ def main(out, kernel):
     print("SINGLE POOL GUI UPDATE PASS: bad package no writes, consent, actual installation, reset, user sources preserved",flush=True)
     actual.unlink()
     print("SINGLE POOL DESKTOP PASS: real kernel, scoped Data, document and note persistence across signed update",flush=True)
+    # Generate a separate fresh 20 GB signed image, using the very same
+    # installer. Publish only after a real no-write desktop boot.
+    release=out/"styleos-pool-test-20gb.raw"
+    release_parts=install_signed_pool(installed_c,public,release,20_000_000_000)
+    require(release.stat().st_size==20_000_000_000 and len(release_parts)==3,
+            "wrong installed release geometry")
+    desktop_boot(out/"desktop-fresh-20gb",release,release_parts,"pool-fresh",single_pool=True)
+    invoke(program,release,public,"verify-pool-signed",installed_c)
+    with release.open("rb") as f: run_image(program,"verify-pool-empty-user",f)
+    subprocess.run(["tar","--sparse","-czf",str(out/"signed-single-pool-test.tar.gz"),
+                    "-C",str(out),release.name,public.name],check=True)
+    release.unlink()
+    print("SINGLE POOL 20GB IMAGE PASS: fresh signed install, real cold desktop, zero guest writes",flush=True)
 
 
 if __name__=="__main__":
