@@ -220,6 +220,17 @@ void desk_text_scaled(int x,int y,int w,const char *s,uint32_t rgb,unsigned size
     if(!s||w<=0||size<10||size>28||!desk_clip_visible((struct desk_box){x,y,w,(int)size}))return;
     size_t len=0;while(s[len])++len;
     int edge=x+w;
+    /* Fit within the already allocated text rectangle; avoid clipping
+     * longer translated labels when the modal requests larger type. */
+    while(size>10){
+        int total=0;
+        for(size_t off=0;off<len&&total<=w;){
+            size_t n;uint32_t cp=desk_utf8(s+off,len-off,&n);
+            total+=scaled_step(cp,size);off+=n;
+        }
+        if(total<=w)break;
+        --size;
+    }
     if(right){
         int total=0;
         for(size_t off=0;off<len&&total<w;){

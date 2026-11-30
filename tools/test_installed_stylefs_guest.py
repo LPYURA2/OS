@@ -72,6 +72,52 @@ def wait(d, marker, seconds=50, occurrence=1):
     raise RuntimeError(f"missing {marker!r} in {d.uart}")
 
 
+def wait_mailbox_stage(d):
+    # A slow legacy firmware transfer may exceed the old total 110 s.
+    # Preserve a 110 s no-progress limit; extend only for new successful
+    # I/O receipts or completed durable phases, with a hard 300 s cap.
+    start=time.monotonic()
+    last=start
+    count=phase=0
+    while d.proc.poll() is None and time.monotonic()-start<300 and time.monotonic()-last<110:
+        lines=complete_serial_lines(d.uart.read_bytes()) if d.uart.exists() else []
+        if any(b" FAIL " in line or line.startswith(b"STYLEOS AB IMPORT REFUSED") for line in lines):
+            raise RuntimeError("legacy mailbox reported a failure")
+        if b"STYLEOS AB IMPORT STAGED" in lines:
+            phases=[int(m[1]) for line in lines
+                    if (m:=re.fullmatch(rb"STYLEOS AB IMPORT PHASE ([1-5])",line))]
+            require(phases==[1,2,3,4,5],"wrong ordered legacy import phases")
+            return
+        reads=[int(m[1]) for line in lines
+               if (m:=re.fullmatch(rb"STYLEOS AB IMPORT IO ([0-9]+)",line))]
+        phases=[int(m[1]) for line in lines
+                if (m:=re.fullmatch(rb"STYLEOS AB IMPORT PHASE ([1-5])",line))]
+        n=max(reads,default=0)
+        p=max(phases,default=0)
+        if n>count or p>phase:
+            last=time.monotonic()
+            count,phase=n,p
+        time.sleep(.1)
+    if d.uart.exists():
+        print(d.uart.read_bytes()[-12000:].decode(errors="replace"),flush=True)
+    raise RuntimeError(f"legacy mailbox stage incomplete: last I/O={count}, phase={phase}, elapsed={time.monotonic()-start:.1f}s")
+
+
+def capture_pool_progress(d,ox,oy):
+    # Actual VGA frame from the running installer, not a reconstructed
+    # mockup. Require a partial gold bar with a remaining unfilled tail.
+    end=time.monotonic()+45
+    while time.monotonic()<end and d.proc.poll() is None:
+        frame=d.screen("progress")
+        if (frame.contains_color(ox+128,oy+214,1,1,bytes.fromhex("d2a162")) and
+            frame.contains_color(ox+778,oy+214,1,1,bytes.fromhex("1f1e1e"))):
+            return
+        if d.uart.exists() and b"STYLEOS POOL WIZARD PUBLISHED" in d.uart.read_bytes():
+            break
+        time.sleep(.1)
+    raise RuntimeError("actual partial update progress frame not captured")
+
+
 def stats(d):
     matches = [b["stats"] for b in d.call("query-blockstats") if b.get("qdev") in
                ("installed", "/machine/peripheral/installed")]
@@ -141,7 +187,7 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 # Never issue QMP system_reset. The watchdog itself must reset.
                 wait(d,b"STYLEOS AB ROLLBACK",seconds=150)
             elif mailbox_restart:
-                wait(d,b"STYLEOS AB IMPORT STAGED",seconds=110)
+                wait_mailbox_stage(d)
                 wait(d,b"STYLEOS AB IMPORT RESTART",seconds=110)
                 wait(d,b"STYLEOS AB COLD RESTART",seconds=110)
                 wait(d,b"STYLEOS AB LOADER",seconds=110,occurrence=2)
@@ -241,6 +287,7 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 if prepares:
                     d.click(ox+800,oy+480)
                     if mode=="pool-update-reboot":
+                        capture_pool_progress(d,ox,oy)
                         wait(d,b"STYLEOS POOL WIZARD PUBLISHED",seconds=180)
                         require(durable_phases(uart.read_bytes())==[2,3,4,5],
                                 "missing, repeated or out-of-order durable phase")

@@ -35,6 +35,19 @@ static struct pc130_control pool_control;
 #else
 static struct ig_workspace work;
 static struct ig_transfer import_transfer;
+/* Legacy diagnostic only: a heartbeat is evidence of successful I/O,
+ * never permission to proceed without authenticated staging. */
+static bool mailbox_active;
+static uint64_t mailbox_operations;
+static void build_note(const char *,uint64_t);
+static void mailbox_io(void){
+    if(mailbox_active&&++mailbox_operations%1024==0)
+        build_note("STYLEOS AB IMPORT IO ",mailbox_operations);
+}
+static void mailbox_observe(void *unused,enum ig_progress phase){
+    (void)unused;
+    build_note("STYLEOS AB IMPORT PHASE ",phase);
+}
 #endif
 static _Alignas(4096) uint8_t transfer[512];
 struct device {struct blockio *bio;uint32_t id;uint64_t sectors;};
@@ -56,13 +69,20 @@ static bool read_disk(void *ctx,uint64_t at,uint8_t out[512]){
     struct device *d=ctx;
     if(!current(d)||at>=d->sectors||d->bio->read(d->bio,d->id,at,512,transfer)!=EFI_SUCCESS)return false;
     for(unsigned i=0;i<512;i++)out[i]=transfer[i];
+#ifndef STYLEOS_SINGLE_POOL_BOOT_130
+    mailbox_io();
+#endif
     return true;
 }
 static bool write_disk(void *ctx,uint64_t at,const uint8_t in[512]){
     struct device *d=ctx;
     if(!current(d)||d->bio->media->readonly||at>=d->sectors||!d->bio->write)return false;
     for(unsigned i=0;i<512;i++)transfer[i]=in[i];
-    return d->bio->write(d->bio,d->id,at,512,transfer)==EFI_SUCCESS;
+    bool ok=d->bio->write(d->bio,d->id,at,512,transfer)==EFI_SUCCESS;
+#ifndef STYLEOS_SINGLE_POOL_BOOT_130
+    if(ok)mailbox_io();
+#endif
+    return ok;
 }
 static bool flush(void *ctx){
     struct device *d=ctx;
@@ -340,8 +360,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
         enum iu_request_result result=iu_request_take(&j,&request);
         if(result==IU_REQ_READY){
             arch_puts("STYLEOS AB IMPORT STREAM BEGIN\n");
+            mailbox_operations=0;mailbox_active=true;
             bool ok=ig_stage_stream(&work,&import_transfer,&io,d.sectors,&request,
-                                    installed_boot_key,0,0);
+                                    installed_boot_key,mailbox_observe,0);
+            mailbox_active=false;
+            build_note("STYLEOS AB IMPORT IO TOTAL ",mailbox_operations);
             arch_puts(ok?"STYLEOS AB IMPORT STAGED\n":"STYLEOS AB IMPORT REFUSED\n");
             if(ok){
                 /* Mailbox was durably consumed before staging. Separate the

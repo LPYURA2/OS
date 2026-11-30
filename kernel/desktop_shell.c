@@ -794,7 +794,11 @@ static void update_fill(void *ctx,int x,int y,int w,int h,uint32_t rgb){
     const struct desk_box *b=ctx;desk_fill(b->x+x,b->y+y,w,h,rgb);
 }
 static void update_text(void *ctx,int x,int y,int w,const char *s,uint32_t rgb,unsigned size,bool bold,bool right){
-    const struct desk_box *b=ctx;desk_text_scaled(b->x+x,b->y+y,w,s,rgb,size,bold,right);
+    const struct desk_box *b=ctx;
+    /* The bitmap font's 20-pixel cell includes leading/descent; match the
+     * approved visible glyph size without changing the window geometry. */
+    unsigned readable=size<16?size+3:size+2;
+    desk_text_scaled(b->x+x,b->y+y,w,s,rgb,readable,bold,right);
 }
 static void update_draw(void){
     struct desk_box b=update_box();
