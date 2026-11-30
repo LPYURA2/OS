@@ -18,7 +18,7 @@ static void forget(struct po64_service *s){
  for(unsigned i=0;i<PO64_HANDLES;i++)s->handles[i]=(struct po64_handle){0};
 }
 static void clear(struct po64_service *s){
- forget(s);s->reader=0;s->writer=0;s->active=false;s->hold_count=0;
+ forget(s);s->reader=0;s->writer=0;s->active=false;s->hold_count=0;s->namespace_root=0;
  for(unsigned i=0;i<PO130_HOLD_RUNS;i++)s->held[i]=(struct sfs64_run){0};
 }
 static struct sfs64_inventory hold(const struct po64_service *s){
@@ -44,8 +44,31 @@ static bool span(struct po64_service *s,const void *p,size_t n){
  sep(p,n,s->runs,s->run_cap*sizeof *s->runs)&&
  (!s->writable||sep(p,n,s->previous,s->run_cap*sizeof *s->previous));
 }
+/* Nodes originate only from the completely validated selected hierarchy,
+ * sorted by stable ID. A broken or missing parent fails closed. */
+static const struct dc64_node *node(const struct dc64_node *a,size_t count,uint64_t id){
+ size_t lo=0,hi=count;
+ while(lo<hi){size_t m=lo+(hi-lo)/2;if(a[m].id<id)lo=m+1;else hi=m;}
+ return lo<count&&a[lo].id==id?&a[lo]:0;
+}
+static bool scope_root(const struct dc64_node *a,size_t count,uint64_t root){
+ const struct dc64_node *n=node(a,count,root);
+ return n&&n->kind==SD64_DIRECTORY&&n->parent==1;
+}
+static bool scope_parent(const struct po64_service *s,uint64_t parent){
+ if(!s->namespace_root)return true;
+ const size_t count=(size_t)s->work->pair.dir.count;
+ for(unsigned depth=0;depth<=DC64_PATH_MAX;depth++){
+  if(parent==s->namespace_root)return true;
+  if(parent<=1)return false;
+  const struct dc64_node *n=node(s->nodes,count,parent);
+  if(!n||n->kind!=SD64_DIRECTORY)return false;
+  parent=n->parent;
+ }
+ return false;
+}
 static enum po64_status mount(struct po64_service *s,struct bs_service *b,const struct pp64_layout *l,
- struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,bool write,struct sfs64_inventory fence){
+ struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,bool write,struct sfs64_inventory fence,uint64_t root){
  if(!s)return PO64_INVALID;
  if(s->busy)return PO64_BUSY;
  if(s->active||!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs)return PO64_INVALID;
@@ -66,23 +89,30 @@ static enum po64_status mount(struct po64_service *s,struct bs_service *b,const 
  struct pp64_pair pair;
  enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,runs,rcap,&pair);
  if(rc!=PP64_OK)return status(rc);
- clear(s);s->block=b;s->layout=*l;s->pair=pair;s->work=w;s->nodes=a;s->node_cap=cap;s->runs=runs;s->run_cap=rcap;
+ if(root&&(!write||!pair.id_floor||!scope_root(a,(size_t)w->pair.dir.count,root)))return PO64_DENIED;
+ clear(s);s->namespace_root=root;s->block=b;s->layout=*l;s->pair=pair;s->work=w;s->nodes=a;s->node_cap=cap;s->runs=runs;s->run_cap=rcap;
  s->mount_id=++s->serial;s->writable=write;s->previous=previous;
  s->hold_count=fence.count;for(size_t i=0;i<fence.count;i++)s->held[i]=fence.runs[i];
  s->active=true;return PO64_OK;
 }
 enum po64_status po64_mount(struct po64_service *s,struct bs_service *b,const struct pp64_layout *l,
  struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,size_t rcap){
- return mount(s,b,l,w,a,cap,runs,0,rcap,false,(struct sfs64_inventory){0});
+ return mount(s,b,l,w,a,cap,runs,0,rcap,false,(struct sfs64_inventory){0},0);
 }
 enum po64_status po64_mount_rw(struct po64_service *s,struct bs_service *b,const struct pp64_layout *l,
  struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap){
- return mount(s,b,l,w,a,cap,runs,previous,rcap,true,(struct sfs64_inventory){0});
+ return mount(s,b,l,w,a,cap,runs,previous,rcap,true,(struct sfs64_inventory){0},0);
 }
 enum po64_status po130_mount_rw_fenced(struct po64_service *s,struct bs_service *b,const struct pp64_layout *l,
  struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,
  struct sfs64_inventory fence){
- return mount(s,b,l,w,a,cap,runs,previous,rcap,true,fence);
+ return mount(s,b,l,w,a,cap,runs,previous,rcap,true,fence,0);
+}
+enum po64_status po130_mount_subtree(struct po64_service *s,struct bs_service *b,const struct pp64_layout *l,
+ struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,
+ struct sfs64_inventory fence,uint64_t root){
+ if(root<=1)return PO64_INVALID;
+ return mount(s,b,l,w,a,cap,runs,previous,rcap,true,fence,root);
 }
 enum po64_status po64_unmount(struct po64_service *s){
  if(!s)return PO64_INVALID;
@@ -96,7 +126,8 @@ static enum po64_status live(struct po64_service *s){
  struct pp64_pair p;
  enum pp64_status rc=pp64_mount(s->block,&s->layout,&s->work->pair,s->nodes,s->node_cap,s->runs,s->run_cap,&p);
  if(rc!=PP64_OK){clear(s);return status(rc);}
- if(p.sequence!=s->pair.sequence||p.dir_epoch!=s->pair.dir_epoch||p.inode_epoch!=s->pair.inode_epoch||p.slot!=s->pair.slot||p.id_floor!=s->pair.id_floor){
+ if(p.sequence!=s->pair.sequence||p.dir_epoch!=s->pair.dir_epoch||p.inode_epoch!=s->pair.inode_epoch||p.slot!=s->pair.slot||p.id_floor!=s->pair.id_floor||
+    (s->namespace_root&&(!p.id_floor||!scope_root(s->nodes,(size_t)s->work->pair.dir.count,s->namespace_root)))){
   clear(s);return PO64_STALE;
  }
  return PO64_OK;
@@ -108,6 +139,7 @@ enum po64_status po64_grant_access(struct po64_service *s,uint64_t principal,con
  if((rights&PO64_WRITE)&&!s->writable)return PO64_DENIED;
  if(!span(s,key,sizeof *key)||!span(s,token,sizeof *token)||!sep(key,sizeof *key,token,sizeof *token)||!sd64_key_valid(key))return PO64_INVALID;
  enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+ if(!scope_parent(s,key->parent))return PO64_DENIED;
  struct dc64_state *d=&s->work->pair.dir;uint64_t found=0;uint8_t kind=0;
  enum sd64_status dr=d->count?sd64_lookup(s->block,s->layout.owner,s->layout.dir,&d->root,key,s->work->pair.dw.page,&found,&kind):SD64_MISSING;
  if(dr==SD64_IO){clear(s);return PO64_IO;}
@@ -315,6 +347,7 @@ enum po64_status po64_children(struct po64_service *s,struct po64_snapshot snap,
  if(!span(s,rows,bytes)||!span(s,returned,sizeof *returned)||!sep(rows,bytes,returned,sizeof *returned))return PO64_INVALID;
  if(snap.mount!=s->mount_id||snap.sequence!=s->pair.sequence)return PO64_STALE;
  enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+ if(!scope_parent(s,parent))return PO64_DENIED;
  uint64_t count=s->work->pair.dir.count;
  /* Mount verified sorted unique object inventory and every parent edge. */
  if(parent!=1){
@@ -377,6 +410,7 @@ static enum po64_status edit_id(struct po64_service *s,uint64_t *id){
  return *id>1?PO64_OK:PO64_INVALID;
 }
 static bool edit_parent(struct po64_service *s,uint64_t parent){
+ if(!scope_parent(s,parent))return false;
  if(parent==1)return true;
  for(size_t i=0;i<(size_t)s->work->pair.dir.count;i++)
   if(s->nodes[i].id==parent)return s->nodes[i].kind==SD64_DIRECTORY;
@@ -448,6 +482,7 @@ enum po64_status po64_change_file(struct po64_service *s,struct po64_snapshot sn
  if(!span(s,old,sizeof *old)||old->entry.kind!=SD64_FILE||old->entry.target<=1||
     !old->revision||!sd64_key_valid(&old->entry.key)||
     (dest&&(!span(s,dest,sizeof *dest)||!sd64_key_valid(dest))))return PO64_INVALID;
+ if(!scope_parent(s,old->entry.key.parent))return PO64_DENIED;
  uint64_t id=0;uint8_t kind=0;
  rc=edit_lookup(s,&old->entry.key,&id,&kind);
  if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
@@ -514,6 +549,7 @@ enum po64_status po64_change_directory(struct po64_service *s,struct po64_snapsh
  if(!span(s,old,sizeof *old)||old->entry.kind!=SD64_DIRECTORY||
     old->entry.target<=1||old->revision||old->bytes||!sd64_key_valid(&old->entry.key)||
     (dest&&(!span(s,dest,sizeof *dest)||!sd64_key_valid(dest))))return PO64_INVALID;
+ if(!scope_parent(s,old->entry.key.parent))return PO64_DENIED;
  uint64_t id=0;uint8_t kind=0;
  rc=edit_lookup(s,&old->entry.key,&id,&kind);
  if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
@@ -547,6 +583,7 @@ enum po64_status po64_copy_file(struct po64_service *s,struct po64_snapshot snap
  if(s->work->pair.dir.count>=s->node_cap)return PO64_FULL;
  for(size_t i=0;i<(size_t)s->work->pair.dir.count;i++)
   if(s->nodes[i].id==new_id)return PO64_DENIED;
+ if(!scope_parent(s,old->entry.key.parent))return PO64_DENIED;
  uint64_t id=0;uint8_t kind=0;
  rc=edit_lookup(s,&old->entry.key,&id,&kind);
  if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;

@@ -832,6 +832,65 @@ static void stream_test102(void){
 #endif
 #endif
 #ifdef STYLEOS_UPDATE_HOLD_TEST
+static void scoped_broker(void){
+ struct sfs64_inventory empty={0};
+ struct po64_snapshot snap;
+ struct po64_row system_file,user_file,user_dir,dir,child;
+ struct sd64_key system=key('s'),user=key('u'),secret=key('k'),doc=key('d'),nested=key('n');
+ struct pattern p={42,UINT64_MAX,0};
+ assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(po64_mkdir(&service,snap,&system,0)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(po64_mkdir(&service,snap,&user,0)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(po64_child_at(&service,snap,1,1,&user_dir)==PO64_OK&&user_dir.entry.target==3);
+ secret.parent=2;doc.parent=3;nested.parent=3;
+ assert(po64_create_file(&service,snap,&secret,513,source,&p,&system_file)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(po64_create_file(&service,snap,&doc,513,source,&p,&user_file)==PO64_OK);
+ assert(po64_unmount(&service)==PO64_OK);reopen();
+ assert(po130_mount_subtree(&service,&b,&l,&w,nodes,128,current,previous,128,empty,1)==PO64_INVALID);
+ assert(po130_mount_subtree(&service,&b,&l,&w,nodes,128,current,previous,128,empty,4)==PO64_DENIED);
+ assert(po130_mount_subtree(&service,&b,&l,&w,nodes,128,current,previous,128,empty,3)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ unsigned before=writes;uint64_t denied_token=0;size_t returned=99;
+ assert(po64_children(&service,snap,1,0,&dir,1,&returned)==PO64_DENIED&&returned==99);
+ assert(po64_children(&service,snap,2,0,&dir,1,&returned)==PO64_DENIED&&returned==99);
+ assert(po64_grant_access(&service,10,&secret,system_file.entry.target,1,PO64_READ|PO64_WRITE,&denied_token)==PO64_DENIED&&!denied_token);
+ assert(po64_create_file(&service,snap,&secret,513,source,&p,&child)==PO64_DENIED);
+ assert(po64_change_file(&service,snap,&system_file,0)==PO64_DENIED);
+ assert(po64_change_file(&service,snap,&user_file,&secret)==PO64_DENIED);
+ assert(po64_copy_file(&service,snap,&system_file,&nested,0)==PO64_DENIED);
+ assert(po64_copy_file(&service,snap,&user_file,&secret,0)==PO64_DENIED);
+ assert(po64_change_directory(&service,snap,&user_dir,0)==PO64_DENIED);
+ assert(po64_create_empty(&service,snap,&system,0)==PO64_DENIED&&writes==before);
+ assert(po64_child_at(&service,snap,3,0,&child)==PO64_OK&&child.entry.target==user_file.entry.target);
+ assert(po64_mkdir(&service,snap,&nested,0)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(po64_child_at(&service,snap,3,1,&dir)==PO64_OK&&dir.entry.kind==SD64_DIRECTORY);
+ struct sd64_key inside=key('i');inside.parent=dir.entry.target;
+ assert(po64_change_file(&service,snap,&user_file,&inside)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(po64_child_at(&service,snap,dir.entry.target,0,&child)==PO64_OK&&child.entry.target==user_file.entry.target);
+ assert(po64_grant_access(&service,10,&inside,child.entry.target,1,PO64_WRITE,&token)==PO64_OK);
+ p.seed=83;assert(po64_write(&service,10,token,513,source,&p)==PO64_OK);
+ assert(po64_unmount(&service)==PO64_OK&&!service.namespace_root);
+ reopen();assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(po64_grant(&service,10,&secret,system_file.entry.target,1,&token)==PO64_OK);
+ p=(struct pattern){42,UINT64_MAX,0};
+ assert(po64_read(&service,10,token,sink,&p)==PO64_OK&&p.seen==513);
+ assert(po64_grant(&service,10,&inside,child.entry.target,2,&token)==PO64_OK);
+ p=(struct pattern){83,UINT64_MAX,0};
+ assert(po64_read(&service,10,token,sink,&p)==PO64_OK&&p.seen==513);
+ assert(po64_unmount(&service)==PO64_OK);
+ puts("STYLEFS SUBTREE BROKER PASS: stable root, cross-tree grant/enumeration/create/move/copy/delete refused, nested user write and cold readback");
+ memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
+ writes=fail=0;attach();
+ assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
+ assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
+ assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();
+}
 static void fenced_broker(void){
  struct sfs64_run held[]={{1,24},{100,8}};
  struct sfs64_inventory fence={held,2};
@@ -884,6 +943,7 @@ int main(void){
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
 #ifdef STYLEOS_UPDATE_HOLD_TEST
  assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();
+ scoped_broker();
  fenced_broker();
 #else
  assert(pp64_provision(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();

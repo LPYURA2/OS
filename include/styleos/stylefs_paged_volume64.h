@@ -25,7 +25,12 @@ enum po64_status pv64_mount(struct pv64_volume *,struct bs_service *,uint64_t ge
 enum po64_status pv130_mount_fenced(struct pv64_volume *,struct bs_service *,uint64_t,uint64_t,
  const struct pv64_geometry *,struct pp64_stream_workspace *,struct dc64_node *,size_t,
  struct sfs64_run *,struct sfs64_run *,size_t,struct sfs64_inventory);
-/* Revoke exactly the owned grants, not all grants of the principal.
+/* Protected shared-pool mount scoped to an authenticated stable user
+ * directory ID. Does not grant applications raw block access. */
+enum po64_status pv130_mount_subtree(struct pv64_volume *,struct bs_service *,uint64_t,uint64_t,
+ const struct pv64_geometry *,struct pp64_stream_workspace *,struct dc64_node *,size_t,
+ struct sfs64_run *,struct sfs64_run *,size_t,struct sfs64_inventory,uint64_t);
+ /* Revoke exactly the owned grants, not all grants of the principal.
  * Idempotent after media removal. Refuse while callback is in flight.
  * No implicit retry after uncertain write; supervisor must recover device. */
 enum po64_status pv64_close(struct pv64_volume *);

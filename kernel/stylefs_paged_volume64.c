@@ -35,7 +35,7 @@ enum po64_status pv64_close(struct pv64_volume *v){
 }
 static enum po64_status mount_volume(struct pv64_volume *v,struct bs_service *b,uint64_t generation,uint64_t owner,
  const struct pv64_geometry *g,bool write,struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,
- struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,struct sfs64_inventory fence){
+ struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,struct sfs64_inventory fence,uint64_t root){
  if(!v||!generation||!owner||!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs)return PO64_INVALID;
  if(v->objects.busy)return PO64_BUSY;
  if(v->attached||v->objects.active)return PO64_BUSY;
@@ -65,7 +65,8 @@ static enum po64_status mount_volume(struct pv64_volume *v,struct bs_service *b,
   enum bs_status br=bs_grant_range(b,generation,owner,pos[i],len[i],write?BS_READ|BS_WRITE:BS_READ,tokens[i]);
   if(br!=BS_OK){enum po64_status rr=release(v);return rr==PO64_OK?result(br):rr;}
  }
- enum po64_status rc=write?po130_mount_rw_fenced(&v->objects,b,&v->layout,w,a,cap,runs,previous,rcap,fence):
+ enum po64_status rc=root?po130_mount_subtree(&v->objects,b,&v->layout,w,a,cap,runs,previous,rcap,fence,root):
+  write?po130_mount_rw_fenced(&v->objects,b,&v->layout,w,a,cap,runs,previous,rcap,fence):
   po64_mount(&v->objects,b,&v->layout,w,a,cap,runs,rcap);
  if(rc!=PO64_OK){enum po64_status rr=release(v);return rr==PO64_OK?rc:rr;}
  return PO64_OK;
@@ -74,10 +75,17 @@ static enum po64_status mount_volume(struct pv64_volume *v,struct bs_service *b,
 enum po64_status pv64_mount(struct pv64_volume *v,struct bs_service *b,uint64_t generation,uint64_t owner,
  const struct pv64_geometry *g,bool write,struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,
  struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap){
- return mount_volume(v,b,generation,owner,g,write,w,a,cap,runs,previous,rcap,(struct sfs64_inventory){0});
+ return mount_volume(v,b,generation,owner,g,write,w,a,cap,runs,previous,rcap,(struct sfs64_inventory){0},0);
 }
 enum po64_status pv130_mount_fenced(struct pv64_volume *v,struct bs_service *b,uint64_t generation,uint64_t owner,
  const struct pv64_geometry *g,struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,
  struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,struct sfs64_inventory fence){
- return mount_volume(v,b,generation,owner,g,true,w,a,cap,runs,previous,rcap,fence);
+ return mount_volume(v,b,generation,owner,g,true,w,a,cap,runs,previous,rcap,fence,0);
+}
+
+enum po64_status pv130_mount_subtree(struct pv64_volume *v,struct bs_service *b,uint64_t generation,uint64_t owner,
+ const struct pv64_geometry *g,struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,
+ struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,struct sfs64_inventory fence,uint64_t root){
+ if(root<=1)return PO64_INVALID;
+ return mount_volume(v,b,generation,owner,g,true,w,a,cap,runs,previous,rcap,fence,root);
 }

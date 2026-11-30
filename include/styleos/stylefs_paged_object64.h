@@ -21,6 +21,7 @@ struct po64_service {
  struct pp96_reader *reader;
  struct pp98_writer *writer;
  /* Private immutable copy for this mount. No mutation while mounted. */
+ uint64_t namespace_root; /* 0 = trusted unrestricted fixed-layout mount */
  size_t hold_count;
  struct sfs64_run held[PO130_HOLD_RUNS];
 };
@@ -38,6 +39,15 @@ enum po64_status po64_mount_rw(struct po64_service *,struct bs_service *,const s
 enum po64_status po130_mount_rw_fenced(struct po64_service *,struct bs_service *,const struct pp64_layout *,
  struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
  struct sfs64_inventory);
+/* Restricted shared-pool mount. The supervisor authenticates the
+ * pool and the managed stable ID of a direct child directory of root 1.
+ * All path/namespace/handle admission is limited to this subtree; root 1
+ * is not a virtual alias. Callers must use the admitted directory ID.
+ * No raw grants or unrestricted mount entrypoint may reach applications.
+ * Same exclusive immutable reservation contract as fenced mount. */
+enum po64_status po130_mount_subtree(struct po64_service *,struct bs_service *,const struct pp64_layout *,
+ struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ struct sfs64_inventory,uint64_t namespace_root);
 enum po64_status po64_unmount(struct po64_service *);
 /* Only supervisor can grant; key and ID/revision verified at grant.
  * A token authorizes exactly one immutable file revision, never parent
