@@ -30,6 +30,7 @@ jobs:
           name: explorer-edit-131
           path: |
             build/explorer-edit-131/edit/
+            build/explorer-edit-131/cold/
             build/explorer-edit-131/results.json
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4

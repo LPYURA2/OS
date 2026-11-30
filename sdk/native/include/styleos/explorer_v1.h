@@ -58,14 +58,14 @@ static inline struct sty_reply sty_explorer_take(uint64_t id,uint8_t *packet,siz
  return sty_call(0x143u,id,(uintptr_t)packet,size);
 }
 enum { STY_EX_EDIT_BYTES=320, STY_EX_RECEIPT_BYTES=24 };
-enum sty_ex_edit_op { STY_EX_NEW_FILE=1, STY_EX_NEW_DIR, STY_EX_RENAME, STY_EX_DELETE, STY_EX_MOVE_UP };
+enum sty_ex_edit_op { STY_EX_NEW_FILE=1, STY_EX_NEW_DIR, STY_EX_RENAME, STY_EX_DELETE, STY_EX_MOVE_UP, STY_EX_COPY_FILE };
 struct sty_ex_receipt {uint64_t mount,sequence,directory;};
 static inline void sty_ex_put64(uint8_t *p,uint64_t v){
  sty_put32(p,(uint32_t)v);sty_put32(p+4,(uint32_t)(v>>32));
 }
 static inline bool sty_ex_edit_encode(uint8_t *p,size_t n,unsigned op,unsigned ancestor,
  struct sty_ex_receipt at,uint64_t ordinal,uint64_t object,uint64_t revision,const uint8_t *name,unsigned len){
- if(!p||n!=STY_EX_EDIT_BYTES||!at.mount||!at.sequence||!at.directory||op<1||op>5||
+ if(!p||n!=STY_EX_EDIT_BYTES||!at.mount||!at.sequence||!at.directory||op<1||op>STY_EX_COPY_FILE||
     (op<=2?(ordinal||object||revision):object<2)||(op!=5&&ancestor)||
     (op==4?(name||len):(!name||!sty_ex_name(name,len))))return false;
  /* Copy name before clearing packet to support a source inside output. */

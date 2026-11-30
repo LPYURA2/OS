@@ -10,10 +10,11 @@ static struct edit_dialog {
 static uint8_t edit_wire[STY_EX_EDIT_BYTES];
 static bool begin_edit(unsigned op){
  if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||
-    op<STY_EX_NEW_FILE||op>STY_EX_MOVE_UP||(op==STY_EX_MOVE_UP&&!v.depth)||
+    op<STY_EX_NEW_FILE||op>STY_EX_COPY_FILE||(op==STY_EX_MOVE_UP&&!v.depth)||
     !v.location.mount||!v.location.sequence||!v.location.directory)return false;
  bool create=op<=STY_EX_NEW_DIR;
  if(!create&&(v.selected>=v.count||v.first>UINT64_MAX-v.selected))return false;
+ if(op==STY_EX_COPY_FILE&&v.rows[v.selected].kind!=1)return false;
  edit=(struct edit_dialog){.at=v.location,.op=op};
  if(!create){
   const struct sty_explorer_row *r=&v.rows[v.selected];
@@ -42,6 +43,27 @@ static bool edit_backspace(void){
  do{--edit.len;}while(edit.len&&(edit.name[edit.len]&0xc0)==0x80);
  edit.notice=false;return true;
 }
+/* A denied request is a name conflict only if exact snapshot and actual
+ * destination name are independently observed. No inferred permission. */
+static struct sty_explorer_row conflict_rows[STY_EX_PAGE_ROWS];
+static bool edit_conflict(void){
+ if(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)return false;
+ uint64_t cursor=0;
+ for(;;){
+  struct sty_ex_receipt at;unsigned count;
+  if(request(STY_EX_PAGE,cursor,STY_EX_PAGE_BYTES)!=STY_F_OK||
+     !sty_ex_page_decode(wire,sizeof wire,&at,conflict_rows,STY_EX_PAGE_ROWS,&count)||
+     at.mount!=edit.at.mount||at.sequence!=edit.at.sequence||at.directory!=edit.at.directory)return false;
+  for(unsigned i=0;i<count;++i){
+   const struct sty_explorer_row *r=&conflict_rows[i];
+   if(r->name_bytes!=edit.len)continue;
+   unsigned j=0;while(j<edit.len&&r->name[j]==edit.name[j])++j;
+   if(j==edit.len)return true;
+  }
+  if(count<STY_EX_PAGE_ROWS||cursor>UINT64_MAX-count)return false;
+  cursor+=count;(void)sty_yield();
+ }
+}
 static void edit_cancel(void){edit=(struct edit_dialog){0};}
 static bool edit_confirm(void){
  if(!edit.op)return false;
@@ -51,6 +73,7 @@ static bool edit_confirm(void){
   edit.result=STY_F_INVALID;edit.notice=true;return true;
  }
  struct sty_reply q=sty_ex_edit_submit(edit_wire,sizeof edit_wire);
+ bool admitted=q.status==STY_F_OK&&q.value;
  uint64_t result=q.status;
  if(result==STY_F_OK){
   if(!q.value)result=STY_F_UNCERTAIN;
@@ -70,6 +93,9 @@ static bool edit_confirm(void){
  }
  /* No automatic retry. A transaction receipt is not a fresh listing. */
  for(unsigned i=0;i<sizeof edit_wire;++i)edit_wire[i]=0;
+ if(admitted&&result==STY_F_DENIED&&edit_conflict()){
+  edit.result=result;edit.notice=true;return true;
+ }
  edit=(struct edit_dialog){.result=result,.notice=true};
  if(result==STY_F_OK)v.first=0;
  load();return true;

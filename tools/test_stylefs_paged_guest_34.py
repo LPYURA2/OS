@@ -78,7 +78,7 @@ def build(folder, n):
             "-DSTYLEOS_PAGED_GUEST_34=1" in manifest["flags"] and
             "kernel/ata_runtime_48.c" in manifest["sources"],"profile proof")
     return folder/"x86_64/StyleOS-owned-shell-865.iso"
-def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, save44=False, cold44=False, namespace46=None, tea69=None, tea_stop_only=False, native_file88=False, file_probe92=False, file_probe94=False, file_probe103=False, cold103=False, install107=False, installed107=False, explorer_probe121=False, explorer_app125_pages=0, explorer_edit131=False):
+def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, save44=False, cold44=False, namespace46=None, tea69=None, tea_stop_only=False, native_file88=False, file_probe92=False, file_probe94=False, file_probe103=False, cold103=False, install107=False, installed107=False, explorer_probe121=False, explorer_app125_pages=0, explorer_edit131=False, explorer_cold131=False):
     folder.mkdir()
     uart = folder/"debug.log"; nvram = folder/"OVMF_VARS.fd"
     shutil.copyfile(fw[1], nvram)
@@ -382,6 +382,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             time.sleep(.05)
                         else:raise RuntimeError("stop-test app never parked")
                         if explorer_app125_pages:
+                            child_runs=23 if explorer_cold131 else 17
                             # One bounded read of the actual three-row root, verified in the composed image below.
                             calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
                             wanted=[(0x147,0),(0x143,0)]
@@ -455,16 +456,19 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             deadline=time.monotonic()+40
                             while time.monotonic()<deadline:
                                 rows=records(complete_lines(uart.read_bytes()),b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))
-                                if rows and rows[-1][1]["pid"]==pid_num and rows[-1][1]["bytes"]==12+17*280 and rows[-1][1]["status"]==0:break
+                                if rows and rows[-1][1]["pid"]==pid_num and rows[-1][1]["bytes"]==12+child_runs*280 and rows[-1][1]["status"]==0:break
                                 time.sleep(.05)
                             else:raise RuntimeError("Explorer child view")
-                            d.screen("explorer-126-child")
+                            shot=d.screen("explorer-126-child")
+                            if explorer_cold131:
+                                for y in (229,261,293):
+                                    require(shot.contains_color(268,y,234,20,bytes.fromhex("f3f0e9")),"cold boot visible file row")
                             click_explorer(92,125,23,"explorer-126-back")
-                            click_explorer(138,125,17,"explorer-126-forward")
+                            click_explorer(138,125,child_runs,"explorer-126-forward")
                             click_explorer(260,160,18,"explorer-126-properties")
                             saved=d.screen("explorer-127-before-restart")
                             d.key("f10");wait_prefix(b"STYLEOS DESKTOP SHELL RESTART")
-                            click_explorer(260,160,17,"explorer-127-after-restart-close")
+                            click_explorer(260,160,child_runs,"explorer-127-after-restart-close")
                             click_explorer(260,160,18,"explorer-127-after-restart-properties")
                             deadline=time.monotonic()+10
                             while time.monotonic()<deadline:
@@ -472,7 +476,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 if all(frame.pixels[(y*frame.w+267)*3:(y*frame.w+660)*3]==saved.pixels[(y*saved.w+267)*3:(y*saved.w+660)*3] for y in range(219,370)):break
                                 time.sleep(.05)
                             else:raise RuntimeError("file properties changed across F10")
-                            click_explorer(260,160,17,"explorer-126-properties-close")
+                            click_explorer(260,160,child_runs,"explorer-126-properties-close")
                             click_explorer(95,235,14,"explorer-126-volume")
                             click_explorer(95,205,23,"explorer-126-root")
                             lines=complete_lines(uart.read_bytes())
@@ -517,6 +521,21 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 edit_key("ctrl-n","explorer-131-recreate-dialog")
                                 edit_key("z","explorer-131-recreate-name")
                                 commit("explorer-131-recreated")
+                                # Real collision: a duplicate z must not alter media.
+                                edit_key("ctrl-n","explorer-131-conflict-dialog")
+                                edit_key("z","explorer-131-conflict-name")
+                                before_conflict=refresh_stats()
+                                calls=edit_key("ret","explorer-131-conflict")
+                                actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
+                                require(actual==[(0x145,0),(0x143,2),(0x147,0),(0x143,0)],"exact collision refusal and lookup")
+                                require(refresh_stats()["wr_bytes"]==before_conflict["wr_bytes"],"collision wrote data")
+                                require(not edit_key("esc","explorer-131-conflict-skip"),"skip caused I/O")
+                                # The selected x.txt is the original nonempty source.
+                                edit_key("ctrl-c","explorer-131-copy-dialog")
+                                for j in range(5):edit_key("backspace","explorer-131-copy-clear-"+str(j))
+                                edit_key("z","explorer-131-copy-name-1")
+                                edit_key("z","explorer-131-copy-name-2")
+                                commit("explorer-131-copied")
                                 lines=complete_lines(uart.read_bytes())
                                 print("EXPLORER131 actual UI create rename cancel delete recreate PASS",flush=True)
                         if file_probe92:

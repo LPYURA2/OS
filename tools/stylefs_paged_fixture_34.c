@@ -16,6 +16,11 @@ static bool source43(void *ctx,uint64_t at,uint8_t *p,size_t n){
  (void)ctx;if(at>sizeof text43-1||n>sizeof text43-1-at)return false;
  memcpy(p,text43+at,n);return true;
 }
+static bool sink131(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ uint64_t *seen=ctx;
+ if(at!=*seen||at>sizeof text43-1||n>sizeof text43-1-at||memcmp(p,text43+at,n))return false;
+ *seen+=n;return true;
+}
 static bool source103(void *ctx,uint64_t at,uint8_t *p,size_t n){
  (void)ctx;(void)at;memset(p,'A',n);return true;
 }
@@ -39,7 +44,8 @@ int main(int argc,char **argv){
  bool install=!strcmp(argv[1],"newtea107");
  bool explorer125=!strcmp(argv[1],"newtea125");
  bool explorer=explorer125||!strcmp(argv[1],"newtea121");
- bool check_explorer=!strcmp(argv[1],"check121");
+ bool check_copy=!strcmp(argv[1],"check131");
+ bool check_explorer=check_copy||!strcmp(argv[1],"check121");
  bool ids=install||explorer||!strcmp(argv[1],"new50")||!strcmp(argv[1],"check50");
  bool stream=!strcmp(argv[1],"newtea103");
  bool check_stream=!strcmp(argv[1],"check103");
@@ -99,7 +105,7 @@ int main(int argc,char **argv){
   struct sd64_key k={.parent=3,.length=1,.name={'z'}};
   uint64_t id=0;uint8_t kind=0;struct sfs64_file file;
   ok=!strcmp(argv[3],"verified")&&pp64_mount(&b,&l,&w.pair,nodes,32,runs,32,&pair)==PP64_OK&&
-   pair.sequence==10&&pair.id_floor==8&&
+   pair.sequence==(check_copy?11u:10u)&&pair.id_floor==(check_copy?9u:8u)&&
    sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==8&&kind==SD64_FILE&&
    ip64_stat(&b,1,l.inode,&w.pair.inode.root,id,&w.pair.iw,&file)==IP64_OK&&file.bytes==0&&file.revision==1;
   k.name[0]='y';
@@ -107,6 +113,14 @@ int main(int argc,char **argv){
   k=(struct sd64_key){.parent=3,.length=5,.name="x.txt"};
   if(ok)ok=sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==4&&kind==SD64_FILE&&
    ip64_stat(&b,1,l.inode,&w.pair.inode.root,id,&w.pair.iw,&file)==IP64_OK&&file.bytes==sizeof text43-1&&file.revision==1;
+  if(ok&&check_copy){
+   uint64_t seen=0;
+   ok=pp64_get(&b,&l,&w,nodes,32,runs,32,pair.sequence,&k,4,1,sink131,&seen)==PP64_OK&&seen==sizeof text43-1;
+   k=(struct sd64_key){.parent=3,.length=2,.name="zz"};seen=0;
+   if(ok)ok=sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==9&&kind==SD64_FILE&&
+    ip64_stat(&b,1,l.inode,&w.pair.inode.root,id,&w.pair.iw,&file)==IP64_OK&&file.bytes==sizeof text43-1&&file.revision==1&&
+    pp64_get(&b,&l,&w,nodes,32,runs,32,pair.sequence,&k,9,1,sink131,&seen)==PP64_OK&&seen==sizeof text43-1;
+  }
  }else if(ok&&check_stream){
   uint64_t seen=0;struct sd64_key k={.parent=3,.length=5,.name="z.bin"};
   ok=pp64_mount(&b,&l,&w.pair,nodes,32,runs,32,&pair)==PP64_OK&&

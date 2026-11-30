@@ -22,8 +22,9 @@ bool ex111_authorized(const struct ex111_scope *,uint32_t,uint64_t,uint64_t);
 /* Supervisor-only explicit namespace permission on ID-managed RW volume.
  * Edit takes exact observed object identity, current ordinal and name.
  * Move destination is an already admitted ancestor index, not a raw ID.
- * No overwrite, recursive deletion, copy, raw block or file-data grant. */
-enum ex119_op { EX119_FILE=1, EX119_DIRECTORY, EX119_RENAME, EX119_DELETE, EX119_MOVE_UP };
+ * Copy is limited to a regular file in the same admitted directory.
+ * No overwrite, recursive deletion, raw block or file-data grant. */
+enum ex119_op { EX119_FILE=1, EX119_DIRECTORY, EX119_RENAME, EX119_DELETE, EX119_MOVE_UP, EX131_COPY_FILE };
 enum po64_status ex119_allow_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t);
 enum po64_status ex119_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,

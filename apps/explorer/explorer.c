@@ -205,7 +205,7 @@ static bool actions_open(void){
  actions=true;return true;
 }
 static bool action(unsigned i){
- if(!actions||i>7)return false;
+ if(!actions||i>8)return false;
  actions=false;
  switch(i){
  case 0:(void)begin_edit(STY_EX_NEW_FILE);break;
@@ -216,6 +216,7 @@ static bool action(unsigned i){
  case 5:if(v.selected<v.count&&v.rows[v.selected].kind==2)change_directory(false);break;
  case 6:(void)begin_move(false);break;
  case 7:(void)begin_move(true);break;
+ case 8:(void)begin_edit(STY_EX_COPY_FILE);break;
  }
  return true;
 }
@@ -277,7 +278,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
  return at;
 }
 static const char *status(void){
- if(actions)return "1–8: действие / Esc: закрыть";
+ if(actions)return "1–9: действие / Esc: закрыть";
  if(quick)return "Закрепления до закрытия приложения";
  if(search.active)return search.sort?"Сортировка текущей папки":"Поиск: только текущая папка";
  if(edit.notice)return edit_status();
@@ -327,9 +328,9 @@ static bool render(void){
  }else if(actions){
   rect(184,110,446,248,t->panel);
   label(196,116,420,t->fg,t->panel,"Действия с файлами");
-  static const char *names[]={"1. Создать файл","2. Создать папку","3. Переименовать","4. Удалить","5. Свойства","6. Открыть папку","7. Переместить вверх","8. Переместить в корень"};
-  for(unsigned i=0;i<8;++i){
-   bool enabled=i<2||(v.selected<v.count&&(i!=5||v.rows[v.selected].kind==2)&&(i<6||v.depth));
+  static const char *names[]={"1. Создать файл","2. Создать папку","3. Переименовать","4. Удалить","5. Свойства","6. Открыть папку","7. Переместить вверх","8. Переместить в корень","9. Копировать файл"};
+  for(unsigned i=0;i<9;++i){
+   bool enabled=i<2||(v.selected<v.count&&(i!=5||v.rows[v.selected].kind==2)&&((i!=6&&i!=7)||v.depth)&&(i!=8||v.rows[v.selected].kind==1));
    label(196,146+24*i,420,enabled?t->fg:t->accent,t->panel,names[i]);
   }
  }else if(search.active){
@@ -355,11 +356,12 @@ static bool render(void){
   else r->count=literal(r,0,"Поиск по имени");
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
-  label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":"Удалить объект?");
+  label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":"Удалить объект?");
   rect(196,157,420,32,t->body);
   struct sty_text_run *r=line(204,165,402,t->fg,t->body);
   r->count=edit.len?clipped(r,0,edit.name,edit.len):literal(r,0,"Введите имя");
-  if(edit.op==STY_EX_MOVE_UP){
+  if(edit.notice&&edit.result==STY_F_DENIED)label(196,205,420,t->accent,t->panel,"Имя занято — другое имя / Esc");
+  else if(edit.op==STY_EX_MOVE_UP){
    struct sty_text_run *dest=line(196,205,420,t->fg,t->panel);
    dest->count=literal(dest,0,"В: ");
    if(edit.ancestor){const struct path_entry *p=&v.path[edit.ancestor-1];dest->count=clipped(dest,dest->count,p->name,p->len);}
@@ -427,7 +429,7 @@ static bool key(uint32_t code, uint32_t modifiers)
 {
     if(actions){
         if(!modifiers&&code==0x01){actions=false;return true;}
-        if(!modifiers&&code>=0x02&&code<=0x09)return action(code-0x02);
+        if(!modifiers&&code>=0x02&&code<=0x0a)return action(code-0x02);
         return false;
     }
     if(code==0x32&&modifiers==STY_MOD_CTRL)return actions_open();
@@ -449,6 +451,7 @@ static bool key(uint32_t code, uint32_t modifiers)
         if(code==0x0e)return edit_backspace();
         return false;
     }
+    if(code==0x2e&&modifiers==STY_MOD_CTRL)return begin_edit(STY_EX_COPY_FILE);
     if(code==0x2d&&modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT))return begin_move(false);
     if(code==0x31&&(modifiers==STY_MOD_CTRL||modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT)))
         return begin_edit(modifiers==STY_MOD_CTRL?STY_EX_NEW_FILE:STY_EX_NEW_DIR);
@@ -518,7 +521,7 @@ static bool text_event(const struct sty_event *ev){
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
  if(actions){
-  if(x>=184&&x<630&&y>=140&&y<332)return action((unsigned)(y-140)/24);
+  if(x>=184&&x<630&&y>=140&&y<356)return action((unsigned)(y-140)/24);
   actions=false;return true;
  }
  if(quick){

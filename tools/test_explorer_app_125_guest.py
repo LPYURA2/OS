@@ -43,8 +43,13 @@ def main():
     recovered.write_bytes(b"".join(read_sector(raw,x) for x in range(START,N)))
     if args.edit_131:
         require(before!=hashlib.sha256(recovered.read_bytes()).digest(),"write fixture unchanged")
-        run(tool,"check121",recovered,"verified")
+        run(tool,"check131",recovered,"verified")
         result["cold_host_mount_verified"]=True
+        cold=boot(out/"cold",iso,raw,N,SERIAL,"SFS39 MOUNT PASS",0,fw,live=True,tea69=True,tea_stop_only=True,native_file88=True,explorer_app125_pages=pages,explorer_cold131=True)
+        require(cold["written_bytes"]==0,"cold boot wrote data")
+        after=hashlib.sha256(b"".join(read_sector(raw,x) for x in range(START,N))).digest()
+        require(after==hashlib.sha256(recovered.read_bytes()).digest(),"cold boot altered volume")
+        result["cold_guest"]=cold
     else:require(before==hashlib.sha256(recovered.read_bytes()).digest(),"read-only Explorer changed volume")
     require(read_sector(raw,0)==TAG and read_sector(raw,BOUNDARY-1)==SENTINEL,"protected sectors changed")
     (out/"results.json").write_text(json.dumps(result,indent=2)+"\n")
