@@ -823,7 +823,8 @@ static void update_observe(void *ctx,enum ig_progress phase){
 bool desk_update_open(const struct sd64_key *name,uint64_t current_build){
     if(update_visible||width<UW_WIDTH||work_area().h<UW_HEIGHT||
        !name||name->parent!=1||!sd64_key_valid(name))return false;
-    uw_reset(&update_state);update_source=*name;update_current=current_build;
+    uw_reset(&update_state);update_state.single_pool=s130_wizard_pool_mode();
+    update_source=*name;update_current=current_build;
     update_visible=update_dirty=true;update_drawn=false;
     menu=false;drag=-1;transfer.id=-1;transfer.lifted=false;native_drag_cancel();
     arch_puts("STYLEOS AB WIZARD SOURCE\n");
@@ -868,7 +869,10 @@ static void update_action(enum uw_action action){
         break;
     case UW_ACT_REBOOT:{
         struct iu_view v;
-        if(update_state.screen!=UW_READY||!s130_read_update_view(&v)||!v.writable||
+        if(update_state.screen!=UW_READY)break;
+        if(update_state.single_pool){
+            if(!s130_wizard_pool_ready(update_state.selected.build))break;
+        }else if(!s130_read_update_view(&v)||!v.writable||
            v.state.phase!=IU_STAGED||v.state.active_build!=update_state.active_build||
            v.state.candidate_build!=update_state.selected.build)break;
         /* Do not force native clients or unsaved documents to exit. The

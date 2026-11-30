@@ -63,7 +63,7 @@ bool uw_next(struct uw_state *s){
 bool uw_back(struct uw_state *s){
     if(!s)return false;
     if(s->screen==UW_CHANGES){s->screen=UW_VERIFY;return true;}
-    if(s->screen==UW_VERIFY||s->screen==UW_FAILED){uw_reset(s);return true;}
+    if(s->screen==UW_VERIFY||s->screen==UW_FAILED){bool pool=s->single_pool;uw_reset(s);s->single_pool=pool;return true;}
     return false;
 }
 struct progress {struct uw_state *state;ig_observe observe;void *context;};
@@ -230,7 +230,7 @@ bool uw_paint(const struct uw_state *s,uint64_t current_build,
         row(p,206,"Новая сборка",candidate,UW_TEXT,true);
         row(p,241,"Подпись","Проверена",0xd5c3aa,true);
         row(p,276,"Совместимость","Подтверждена",0xd5c3aa,true);
-        row(p,311,"Предыдущая версия","Сохраняется для отката",UW_TEXT,false);break;
+        row(p,311,"Предыдущая версия",s->single_pool?"Без хранения для отката":"Сохраняется для отката",UW_TEXT,false);break;
     case UW_CHANGES:
         text(p,27,129,190,"StyleOS · исходная сборка",UW_MUTED,14,false,false);
         text(p,220,129,170,active,UW_TEXT,14,true,false);
@@ -243,7 +243,7 @@ bool uw_paint(const struct uw_state *s,uint64_t current_build,
         fill(p,27,365,818,39,UW_NOTICE);fill(p,27,365,3,39,UW_GOLD);
         text(p,44,378,784,"Для применения обновления потребуется перезагрузка. Перед началом сохраните открытые документы.",UW_MUTED,13,false,false);break;
     case UW_PROGRESS:{
-        text(p,27,129,818,"Новая сборка подготавливается отдельно от текущей версии. Данные пользователя не изменяются.",UW_MUTED,14,false,false);
+        text(p,27,129,818,s->single_pool?"Установка с временным резервом. Данные пользователя не изменяются.":"Новая сборка подготавливается отдельно от текущей версии. Данные пользователя не изменяются.",UW_MUTED,14,false,false);
         char done[21];number((uint64_t)s->completed,done);
         text(p,27,171,550,"Выполнено этапов (из 5)",UW_TEXT,14,false,false);
         text(p,650,171,195,done,UW_TEXT,14,true,true);
@@ -251,20 +251,22 @@ bool uw_paint(const struct uw_state *s,uint64_t current_build,
         frame(p,27,210,818,9,0x1f1e1e,0x59534d);
         if(s->completed)fill(p,28,211,816*(int)s->completed/5,7,UW_GOLD);
         frame(p,27,228,818,125,0x232222,0x4b4742);
-        const char *steps[]={"Проверка подписи","Резервирование","Запись новой сборки","Контрольное чтение","Публикация поколения"};
+        const char *steps[]={"Проверка подписи","Резервирование","Запись новой сборки","Контрольное чтение",s->single_pool?"Завершение и освобождение резерва":"Публикация поколения"};
         for(unsigned i=0;i<5;i++){
             text(p,41,239+(int)i*21,520,steps[i],UW_MUTED,12,false,false);
             text(p,570,239+(int)i*21,258,(unsigned)s->completed>i?"Завершено":"Ожидает",
                 (unsigned)s->completed>i?UW_GOLD:UW_MUTED,12,false,true);
         }break;}
     case UW_READY:
-        text(p,27,143,818,"Новая сборка подготовлена",UW_TEXT,19,true,false);
+        text(p,27,143,818,s->single_pool?"Новая сборка установлена":"Новая сборка подготовлена",UW_TEXT,19,true,false);
         text(p,27,176,818,"Обновление будет применено при следующей перезагрузке.",UW_MUTED,14,false,false);
         row(p,218,"Текущая система",active,UW_TEXT,true);
         row(p,253,"Новая система",candidate,UW_TEXT,true);
-        row(p,288,"Возврат к прошлой версии","Предусмотрен",UW_TEXT,false);break;
+        row(p,288,s->single_pool?"Временный резерв":"Возврат к прошлой версии",s->single_pool?"Освобождён":"Предусмотрен",UW_TEXT,false);break;
     case UW_FAILED:
-        text(p,27,129,818,"Обновление не принято. StyleOS продолжает работать на текущей сборке.",UW_MUTED,14,false,false);
+        text(p,27,129,818,s->single_pool&&s->failure==UW_PREPARE_FAILED?
+            "Установка не подтверждена. Может потребоваться восстановление при загрузке.":
+            "Обновление не принято. StyleOS продолжает работать на текущей сборке.",UW_MUTED,14,false,false);
         fill(p,27,162,818,39,UW_NOTICE);fill(p,27,162,3,39,UW_GOLD);
         text(p,44,175,784,s->failure==UW_PREPARE_FAILED?
             "Подготовка не подтверждена. Требуется проверка состояния системного журнала.":

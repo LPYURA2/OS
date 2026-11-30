@@ -60,7 +60,7 @@ struct s34_guard {
 #ifdef STYLEOS_INSTALLED_STYLEFS
  struct installed_part data,control;
  struct installed_disk admitted;
- bool writable,journal_only,request_only,update_trusted,pool_mode,pool_probe;
+ bool writable,journal_only,request_only,update_trusted,pool_mode,pool_probe,pool_worker,pool_stage;
  const struct iu_scope *update_scope;
 #endif
 };
@@ -78,7 +78,7 @@ static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
  if((a==S34_WRITE||a==S34_FLUSH)&&!g->tagged)return s34_deny(g);
 #ifdef STYLEOS_INSTALLED_STYLEFS
  if(a==S34_WRITE||a==S34_FLUSH){
-  if(!g->writable||g->pool_probe)return s34_deny(g);
+  if(!g->writable||g->pool_probe||(g->pool_worker&&!g->pool_stage))return s34_deny(g);
  }
  if(a==S34_READ||a==S34_WRITE){
   if(!g->ata.bound||lba>=g->ata.sectors)return s34_deny(g);
@@ -89,6 +89,12 @@ static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
    bool gpt=lba<34||g->ata.sectors-lba<=33;
    bool journal=lba>=g->control.first&&lba-g->control.first<2;
    if(a!=S34_READ||(!gpt&&!journal&&!in_data))return s34_deny(g);
+  }else if(g->pool_worker){
+   bool gpt=lba<34||g->ata.sectors-lba<=33;
+   bool journal=lba>=g->control.first&&lba-g->control.first<2;
+   if(!g->pool_mode||!g->tagged||!g->writable||
+      (a==S34_READ?(!gpt&&!journal&&!in_data):
+       (!g->pool_stage||(!journal&&(!in_data||lba-g->data.first<2)))))return s34_deny(g);
   }else if(g->pool_mode&&(g->update_scope||g->journal_only))return s34_deny(g);
   else if(g->update_scope){
    if(!g->tagged||!g->writable||!iu_scope_allow(g->update_scope,lba,a==S34_WRITE))return s34_deny(g);
@@ -216,7 +222,11 @@ _Static_assert(sizeof s34_storage%4096==0,"whole pages");
 /* Separate image-owned pages, never borrow the process arena. The mapping
  * is attested with the existing inherited and owned-root proof before use. */
 struct s130_legacy_workspace {struct ig_workspace work;struct ig_transfer transfer;};
-struct s130_pool_workspace {struct pg130_workspace work;struct pc130_control control;};
+struct s130_pool_workspace {
+ struct pg130_workspace work;struct pc130_control control;
+ struct pg130_approval approval;struct po64_row selected;
+ uint64_t published_build;bool selected_valid,approved,uncertain;
+};
 static _Alignas(4096) union {
  struct s130_legacy_workspace value;
  struct s130_pool_workspace pool;
@@ -964,11 +974,16 @@ static bool s130_open_preview(const struct po64_row *selected){
     draft129_find(fs,snap,s130_data_root(),"Обновления",&folder)!=PO64_OK||
     folder.entry.kind!=SD64_DIRECTORY||folder.entry.target!=k->parent||
     s34_work.root_view.parent!=k->parent)return false;
- /* Single-pool update worker not yet wired: never invoke the old
-  * A/B updater on this volume, even through the shell wizard. */
  if(s34_work.guard.pool_mode){
-  s46.message="Мастер обновлений недоступен";
-  arch_puts("STYLEOS POOL WIZARD UNAVAILABLE\n");return true;
+  struct s130_pool_workspace *p=&s130_private.pool;
+  const struct pg130_boot_context *ctx=installed_pool_boot_context();
+  struct sd64_key display=*k;display.parent=1;
+  bool ok=ctx&&!p->uncertain&&!p->published_build&&s865_executor_idle()&&
+          desk_update_open(&display,ctx->build);
+  if(ok){p->selected=*selected;p->selected_valid=true;p->approved=false;}
+  s46.message=ok?"Открыт мастер обновлений":"Мастер обновлений недоступен";
+  if(!ok)arch_puts("STYLEOS POOL WIZARD OPEN REFUSED\n");
+  return true;
  }
  char name[SD64_NAME+1];
  for(unsigned i=0;i<k->length;i++)name[i]=(char)k->name[i];
@@ -1045,7 +1060,7 @@ bool s130_reboot_installed(void){
   * A live application or uncommitted I/O must never be interrupted. */
  if(!shell_fixture863()||!same_cache(&shell_cache863)||!s865_executor_idle()||
     nwc_port_count(nwc_global())||desk_sessions_has_unsaved(desk_sessions_global())||
-    !g->tagged||!g->writable||g->denied||g->pool_probe||g->journal_only||g->update_scope||
+    !g->tagged||!g->writable||g->denied||g->pool_probe||g->pool_worker||g->journal_only||g->update_scope||
     !g->ata.bound||g->ata.busy||g->ata.pending_flush||g->ata.quarantined||
     !fs->active||!fs->writable||fs->busy||fs->reader||fs->writer||
     disk863.s.block.busy||s34_work.native_files.busy||q->busy||
@@ -1314,8 +1329,179 @@ static bool s130_private_start(void){
  return true;
 }
 static bool s130_private_available;
+bool s130_wizard_pool_mode(void){return s34_work.guard.pool_mode;}
+static bool s130_pool_equal(const uint8_t *a,const uint8_t *b,size_t n){
+ for(size_t i=0;i<n;i++)if(a[i]!=b[i])return false;
+ return true;
+}
+static bool s130_pool_same_row(const struct po64_row *a,const struct po64_row *b){
+ return a->entry.kind==SD64_FILE&&b->entry.kind==SD64_FILE&&
+    a->entry.target==b->entry.target&&a->revision==b->revision&&a->bytes==b->bytes&&
+    sd64_compare(&a->entry.key,&b->entry.key)==0;
+}
+static bool s130_pool_read(void *ctx,uint64_t lba,uint8_t out[512]){
+ struct s34_guard *g=ctx;
+ return g&&g->pool_worker&&s34_physical_read(g,lba,out);
+}
+static bool s130_pool_write(void *ctx,uint64_t lba,const uint8_t in[512]){
+ struct s34_guard *g=ctx;
+ return g&&g->pool_worker&&g->pool_stage&&s34_begin(g,S34_WRITE,lba)&&ata48_write(&g->ata,lba,in);
+}
+static bool s130_pool_flush(void *ctx){
+ struct s34_guard *g=ctx;
+ return g&&g->pool_worker&&g->pool_stage&&s34_flush(g);
+}
+/* Retire the only Data mount before opening PG130. Never reset broker
+ * serials, do not stop applications on the owner's behalf. */
+static bool s130_pool_suspend(uint64_t *sequence){
+ struct s34_guard *g=&s34_work.guard;
+ struct s130_pool_workspace *p=&s130_private.pool;
+ struct pv64_volume *v=&s34_work.volume;
+ struct nf89_queue *q=&s34_work.native_queue;
+ if(!sequence||!s130_private_admitted||!g->pool_mode||p->uncertain||p->published_build||
+    !s865_executor_idle()||nwc_port_count(nwc_global())||
+    desk_sessions_has_unsaved(desk_sessions_global())||
+    !g->tagged||!g->writable||g->denied||g->pool_probe||g->pool_worker||
+    g->journal_only||g->update_scope||g->ata.busy||g->ata.pending_flush||g->ata.quarantined||
+    !v->attached||!v->objects.active||!v->objects.writable||v->objects.namespace_root!=3||
+    v->objects.busy||v->objects.reader||v->objects.writer||disk863.s.block.busy||
+    s34_work.native_files.busy||q->busy||q->read97_id||q->write99_id||
+    s34_work.native_streams.write.state!=NF100_IDLE||
+    s34_work.native_streams.read.state!=NF101_IDLE||s34_work.explorer.scope.active||
+    s34_work.explorer.state==1)return false;
+ for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state!=NF89_FREE)return false;
+ (void)nf85_reconcile(&s34_work.native_files);
+ for(unsigned i=0;i<NF85_HANDLES;i++)if(s34_work.native_files.grants[i].token)return false;
+ *sequence=v->objects.pair.sequence;
+ uint64_t generation=v->generation;
+ s34_work.root_view.valid=false;
+ if(pv64_close(v)!=PO64_OK||bs_detach(&disk863.s.block,generation)!=BS_OK){
+  p->uncertain=true;return false;
+ }
+ g->pool_worker=true;return true;
+}
+static bool s130_pool_control_open(void){
+ struct s34_guard *g=&s34_work.guard;
+ struct pc130_control *c=&s130_private.pool.control;
+ const struct pg130_boot_context *ctx=installed_pool_boot_context();
+ const struct iu_io io={g,s130_pool_read,s130_pool_write,s130_pool_flush};
+ if(!ctx||!g->pool_worker||!pc130_open(c,&io,g->ata.sectors,false)||
+    !c->writable||!c->hold.writable||c->hold.state.phase!=UR130_FREE)return false;
+ const struct installed_part *data=&c->layout.part[IP130_POOL],*control=&c->layout.part[IP130_CONTROL];
+ return g->ata.sectors==ctx->disk_sectors&&data->first==g->data.first&&data->sectors==g->data.sectors&&
+     control->first==g->control.first&&control->sectors==g->control.sectors&&
+     s130_pool_equal(c->layout.id,ctx->disk_id,16)&&s130_pool_equal(data->id,ctx->pool_id,16)&&
+     s130_pool_equal(control->id,ctx->control_id,16);
+}
+/* Only a proved FREE journal, exact sequence and retired private mount
+ * may hand ordinary Data access back to the shell. */
+static bool s130_pool_resume(uint64_t sequence){
+ struct s34_guard *g=&s34_work.guard;
+ struct s130_pool_workspace *p=&s130_private.pool;
+ struct pc130_control *c=&p->control;
+ struct pv64_volume *v=&s34_work.volume;
+ g->pool_worker=g->pool_stage=false;
+ if(!sequence||g->denied||g->ata.busy||g->ata.pending_flush||g->ata.quarantined||
+    !c->writable||!c->hold.writable||c->hold.state.phase!=UR130_FREE||
+    p->work.volume.attached||p->work.volume.objects.active||p->work.writer.active||
+    p->work.block.busy){p->uncertain=true;return false;}
+ uint64_t identity=UINT64_C(14695981039346656037),gen=0;
+ for(unsigned i=0;i<16;++i){identity^=g->data.id[i];identity*=UINT64_C(1099511628211);}
+ const struct bs_backend backend={g,identity?identity:1,g->data.sectors,true,false,s34_read,s34_write,s34_flush};
+ if(bs_attach(&disk863.s.block,&backend,&gen)!=BS_OK){p->uncertain=true;return false;}
+ bool ok=pv130_mount_subtree(v,&disk863.s.block,gen,BLOCK_SHELL_OWNER,&c->geometry,
+      &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,
+      S34_OBJECTS,(struct sfs64_inventory){0},3)==PO64_OK&&v->objects.pair.sequence==sequence;
+ if(ok){
+  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
+  installed_refresh(parent,first);ok=s34_work.root_view.valid;
+ }
+ if(!ok){
+  (void)pv64_close(v);(void)bs_detach(&disk863.s.block,gen);p->uncertain=true;
+ }
+ return ok;
+}
+static bool s130_pool_verify(struct uw_state *state,const struct sd64_key *display){
+ struct s130_pool_workspace *p=&s130_private.pool;
+ const struct pg130_boot_context *ctx=installed_pool_boot_context();
+ if(!state||!display||!ctx||!p->selected_valid||state->screen!=UW_SOURCE||
+    !state->single_pool||display->parent!=1||
+    display->length!=p->selected.entry.key.length||
+    !s130_pool_equal(display->name,p->selected.entry.key.name,display->length))return false;
+ p->approved=false;
+ uint64_t sequence=0;
+ if(!s130_pool_suspend(&sequence))return false;
+ bool opened=s130_pool_control_open();
+ bool ok=opened&&p->control.hold.state.sequence==ctx->journal_sequence&&
+     p->control.hold.state.transaction==ctx->transaction&&
+     pg130_preview_data(&p->work,&p->control,ctx->public_key,&p->selected.entry.key,&p->approval)&&
+     p->approval.sequence==sequence&&p->approval.active.build==ctx->build&&
+     s130_pool_equal(p->approval.active.digest,ctx->digest,64)&&
+     s130_pool_same_row(&p->approval.source,&p->selected);
+ /* Preview has no write authority. A bad package alone must not disable
+  * healthy Data. A failed control open is not authority to remount. */
+ if(!opened||!s130_pool_resume(sequence)){
+  s34_work.guard.pool_worker=s34_work.guard.pool_stage=false;
+  p->uncertain=true;return false;
+ }
+ if(!ok)return false;
+ state->active_build=p->approval.active.build;
+ state->selected=(struct iu_import_request){.name=*display,.build=p->approval.candidate.build,
+                                            .bytes=p->approval.source.bytes};
+ for(unsigned i=0;i<64;i++)state->selected.digest[i]=p->approval.candidate.digest[i];
+ state->screen=UW_VERIFY;p->approved=true;return true;
+}
+struct s130_pool_observation {struct uw_state *state;ig_observe observer;void *context;};
+static void s130_pool_observe(void *opaque,enum pg130_boundary boundary,const struct pg130_report *report){
+ (void)report;struct s130_pool_observation *o=opaque;enum ig_progress phase;
+ switch(boundary){
+ case PG130_HELD:phase=IG_RESERVED;break;
+ case PG130_STAGED:phase=IG_WRITTEN;break;
+ case PG130_ACCEPTED:phase=IG_READBACK;break;
+ case PG130_RELEASED:phase=IG_PUBLISHED;break;
+ default:return;
+ }
+ o->state->completed=phase;
+ if(o->observer)o->observer(o->context,phase);
+}
+static bool s130_pool_prepare(struct uw_state *state,ig_observe observer,void *context){
+ struct s130_pool_workspace *p=&s130_private.pool;
+ struct s34_guard *g=&s34_work.guard;
+ const struct pg130_boot_context *ctx=installed_pool_boot_context();
+ if(!ctx||!state||!state->single_pool||state->screen!=UW_CHANGES||!p->approved||
+    state->active_build!=p->approval.active.build||state->selected.build!=p->approval.candidate.build||
+    state->selected.bytes!=p->approval.source.bytes||
+    !s130_pool_equal(state->selected.digest,p->approval.candidate.digest,64)||
+    s34_work.volume.objects.pair.sequence!=p->approval.sequence)return false;
+ uint64_t sequence=0;
+ if(!s130_pool_suspend(&sequence))return false;
+ p->approved=false;
+ if(sequence!=p->approval.sequence||!s130_pool_control_open()){
+  g->pool_worker=g->pool_stage=false;p->uncertain=true;return false;
+ }
+ state->screen=UW_PROGRESS;state->completed=IG_VERIFIED;
+ if(observer)observer(context,IG_VERIFIED);
+ g->pool_stage=true;
+ struct pg130_report report;struct s130_pool_observation o={state,observer,context};
+ bool ok=pg130_install_data(&p->work,&p->control,ctx->public_key,&p->approval,&report,s130_pool_observe,&o)&&
+     report.new_build==state->selected.build&&report.phase==UR130_FREE&&
+     state->completed==IG_PUBLISHED&&sequence<=UINT64_MAX-2;
+ g->pool_stage=false;
+ if(!ok||!s130_pool_control_open()||!s130_pool_resume(sequence+2)){
+  g->pool_worker=g->pool_stage=false;p->uncertain=true;
+  arch_puts("STYLEOS POOL UPDATE RECOVERY REQUIRED\n");return false;
+ }
+ p->published_build=report.new_build;state->screen=UW_READY;
+ arch_puts("STYLEOS POOL WIZARD PUBLISHED\n");return true;
+}
+bool s130_wizard_pool_ready(uint64_t build){
+ struct s130_pool_workspace *p=&s130_private.pool;
+ return s34_work.guard.pool_mode&&!p->uncertain&&build&&p->published_build==build&&
+        s34_work.volume.objects.active&&p->control.hold.state.phase==UR130_FREE;
+}
 bool s130_private_verify(struct uw_state *state,const struct sd64_key *name){
  s863_shell_guard();
+ if(s34_work.guard.pool_mode)return s130_pool_verify(state,name);
  struct ig_workspace *work=&s130_private.value.work;
  struct ig_transfer *t=&s130_private.value.transfer;
  if(!s130_private_available||!state||state->screen!=UW_SOURCE||work->poisoned||t->input.poisoned)return false;
@@ -1332,6 +1518,7 @@ bool s130_private_verify(struct uw_state *state,const struct sd64_key *name){
 }
 bool s130_private_prepare(struct uw_state *state,ig_observe observer,void *context){
  s863_shell_guard();
+ if(s34_work.guard.pool_mode)return s130_pool_prepare(state,observer,context);
  struct ig_workspace *work=&s130_private.value.work;
  struct ig_transfer *t=&s130_private.value.transfer;
  if(!s130_private_available||!state||state->screen!=UW_CHANGES||
