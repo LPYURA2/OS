@@ -172,5 +172,17 @@ int main(void){
  assert(key(0x20,STY_MOD_CTRL)&&pins[0].depth);
  assert(key(0x10,STY_MOD_CTRL)&&quick&&pointer(540,155)&&!pins[0].depth);
  assert(key(0x01,0)&&!quick);
+ assert(key(0x32,STY_MOD_CTRL)&&actions&&render());
+ unsigned before=edit_submissions;
+ assert(key(0x02,0)&&!actions&&edit.op==STY_EX_NEW_FILE);
+ assert(key(0x01,0)&&!edit.op&&edit_submissions==before);
+ assert(pointer(410,12)&&actions&&pointer(220,178)&&edit.op==STY_EX_NEW_DIR);
+ assert(key(0x01,0)&&!edit.op);
+ assert(key(0x32,STY_MOD_CTRL)&&key(0x05,0)&&!actions&&!edit.op); /* empty directory */
+ assert(key(0x32,STY_MOD_CTRL)&&key(0x01,0)&&!actions);
+ assert(key(0x0e,0)&&!v.depth);
+ assert(key(0x32,STY_MOD_CTRL)&&key(0x07,0)&&v.depth==1);
+ nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
+ nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;
 }

@@ -10,7 +10,7 @@ def build(out):
     out.mkdir(parents=True,exist_ok=False)
     app=ROOT/"apps/explorer"
     sdk=ROOT/"sdk/native"
-    flags=["gcc","-std=c11","-Os","-Wall","-Wextra","-Werror","-ffreestanding",
+    flags=["gcc","-std=c11","-Oz","-Wall","-Wextra","-Werror","-ffreestanding",
            "-fno-builtin","-fno-pie","-fno-pic","-fno-stack-protector","-fno-asynchronous-unwind-tables",
            "-ffunction-sections","-fdata-sections","-mno-red-zone","-mgeneral-regs-only","-I"+str(sdk/"include")]
     objects=[]

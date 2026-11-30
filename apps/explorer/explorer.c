@@ -139,7 +139,7 @@ static void refresh(void)
  * If a directory changed position, refuse instead of opening a substitute. */
 enum { PIN_MAX=3 };
 static struct pin {uint64_t mount,root;unsigned depth;struct path_entry path[DEPTH];} pins[PIN_MAX];
-static bool quick;
+static bool quick,actions;
 static bool pin_toggle(void){
  if(v.computer||v.properties||v.status!=STY_F_OK||!v.depth||!v.root_id)return false;
  unsigned slot=PIN_MAX;
@@ -173,6 +173,24 @@ static bool pin_open(unsigned i){
  return true;
 }
 
+/* Action palette shares the real controller, not a second file API. */
+static bool actions_open(void){
+ if(v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick)return false;
+ actions=true;return true;
+}
+static bool action(unsigned i){
+ if(!actions||i>5)return false;
+ actions=false;
+ switch(i){
+ case 0:(void)begin_edit(STY_EX_NEW_FILE);break;
+ case 1:(void)begin_edit(STY_EX_NEW_DIR);break;
+ case 2:(void)begin_edit(STY_EX_RENAME);break;
+ case 3:(void)begin_edit(STY_EX_DELETE);break;
+ case 4:properties();break;
+ case 5:if(v.selected<v.count&&v.rows[v.selected].kind==2)change_directory(false);break;
+ }
+ return true;
+}
 static unsigned utf(struct sty_text_run *r,unsigned at,const uint8_t *p,size_t n,unsigned limit){
  while(n&&at<limit&&at<STY_TEXT_GLYPHS){
   uint32_t cp;size_t k;
@@ -191,11 +209,16 @@ static unsigned decimal(struct sty_text_run *r,unsigned at,uint64_t x){
  return at;
 }
 static unsigned nr,nt;
+static bool overflow;
+static struct sty_text_run discard;
 static void rect(unsigned x,unsigned y,unsigned w,unsigned h,uint32_t rgb){
+ if(nr>=sizeof frame/sizeof frame[0]){overflow=true;return;}
  frame[nr++]=(struct sty_rect){x,y,w,h,rgb};
 }
 static struct sty_text_run *line(unsigned x,unsigned y,unsigned width,uint32_t fg,uint32_t bg){
- struct sty_text_run *r=&runs[nt++];*r=(struct sty_text_run){.x=x,.y=y,.width=width,.foreground=fg,.background=bg};return r;
+ struct sty_text_run *r=&discard;
+ if(nt<STY_TEXT_RUNS)r=&runs[nt++];else overflow=true;
+ *r=(struct sty_text_run){.x=x,.y=y,.width=width,.foreground=fg,.background=bg};return r;
 }
 static void label(unsigned x,unsigned y,unsigned width,uint32_t fg,uint32_t bg,const char *s){
  struct sty_text_run *r=line(x,y,width,fg,bg);r->count=literal(r,0,s);
@@ -226,6 +249,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
  return at;
 }
 static const char *status(void){
+ if(actions)return "1–6: действие / Esc: закрыть";
  if(quick)return "Закрепления до закрытия приложения";
  if(search.active)return search.sort?"Сортировка текущей папки":"Поиск: только текущая папка";
  if(edit.notice)return edit_status();
@@ -241,7 +265,7 @@ static const char *status(void){
 }
 static bool render(void){
  const struct theme *t=&palettes[v.warm?1:0];
- nr=nt=0;
+ nr=nt=0;overflow=false;
  rect(0,0,WIDTH,HEIGHT,t->body);
  rect(0,0,WIDTH,32,t->bar);rect(0,32,WIDTH,36,t->panel);
  rect(0,68,WIDTH,36,t->bar);rect(0,104,174,266,t->panel);
@@ -249,7 +273,7 @@ static bool render(void){
  rect(4,quick?184:v.computer?148:112,166,28,t->selection);
  if(!quick&&!v.computer&&!v.properties&&v.status==STY_F_OK&&v.count)
   rect(184,144+v.selected*32,446,30,t->selection);
- label(12,6,600,t->fg,t->bar,"Проводник     Быстрый доступ (Ctrl+Q)");
+ label(12,6,600,t->fg,t->bar,"Проводник     Быстрый доступ       Действия");
  label(12,40,40,v.depth&&!v.computer?t->fg:t->accent,t->panel,"<");
  label(54,40,40,v.depth<v.trail&&!v.computer?t->fg:t->accent,t->panel,">");
  label(96,40,48,v.depth&&!v.computer?t->fg:t->accent,t->panel,"Вверх");
@@ -272,6 +296,14 @@ static bool render(void){
    if(p->depth)label(526,150+i*48,104,t->accent,t->body,"Убрать");
   }
   label(188,310,434,t->fg,t->body,"Ctrl+D: закрепить текущую папку");
+ }else if(actions){
+  rect(184,110,446,248,t->panel);
+  label(196,116,420,t->fg,t->panel,"Действия с файлами");
+  static const char *names[]={"1. Создать файл","2. Создать папку","3. Переименовать","4. Удалить","5. Свойства","6. Открыть папку"};
+  for(unsigned i=0;i<6;++i){
+   bool enabled=i<2||(v.selected<v.count&&(i!=5||v.rows[v.selected].kind==2));
+   label(196,146+32*i,420,enabled?t->fg:t->accent,t->panel,names[i]);
+  }
  }else if(search.active){
   rect(184,110,446,248,t->panel);
   label(196,116,420,t->fg,t->panel,search.sort?"Сортировка текущей папки":"Поиск в текущей папке");
@@ -352,7 +384,7 @@ static bool render(void){
   }
  }
  label(12,375,616,t->fg,t->bar,status());
- if(sty_window_frame(0,frame,nr)!=STY_OK)return false;
+ if(overflow||sty_window_frame(0,frame,nr)!=STY_OK)return false;
  struct sty_reply g=sty_window_generation(0);
  if(g.status!=STY_OK||!g.value||g.value>UINT32_MAX)return false;
  size_t n=sty_text_wire_size(nt);
@@ -360,6 +392,12 @@ static bool render(void){
 }
 static bool key(uint32_t code, uint32_t modifiers)
 {
+    if(actions){
+        if(!modifiers&&code==0x01){actions=false;return true;}
+        if(!modifiers&&code>=0x02&&code<=0x07)return action(code-0x02);
+        return false;
+    }
+    if(code==0x32&&modifiers==STY_MOD_CTRL)return actions_open();
     if(search.active)return search_key(code,modifiers);
     if(quick){
         if(!modifiers&&code==0x01){quick=false;return true;}
@@ -436,6 +474,10 @@ static bool key(uint32_t code, uint32_t modifiers)
 }
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
+ if(actions){
+  if(x>=184&&x<630&&y>=140&&y<332)return action((unsigned)(y-140)/32);
+  actions=false;return true;
+ }
  if(quick){
   if(x<174&&y>=112&&y<176){quick=false;if(y<144)root();else computer();return true;}
   if(x>=188&&x<630&&y>=144&&y<144+PIN_MAX*48){unsigned i=(unsigned)(y-144)/48;return x>=526?pin_remove(i):pin_open(i);}
@@ -463,6 +505,7 @@ static bool pointer(int32_t x,int32_t y){
   if(x<154)refresh();else if(x<308)properties();else if(x<400)v.warm=!v.warm;else if(x<462)return search_open();else return sort_open();
   return true;
  }
+ if(y<32&&x>=340)return actions_open();
  if(y<32&&x>=120){quick=true;return true;}
  if(x<174&&y>=112&&y<176){if(y<144)root();else computer();return true;}
  if(!v.computer&&!v.properties&&v.status==STY_F_OK&&x>=184&&x<630&&y>=144&&y<144+ROWS*32){
@@ -482,7 +525,7 @@ void explorer_main(void){
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
    if(ev.kind==STY_KEY&&ev.down){
-    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
+    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
     if(key(ev.code,ev.modifiers))break;
    }
    if(ev.kind==STY_TEXT&&!(ev.modifiers&(STY_MOD_CTRL|STY_MOD_ALT))&&(search.active?search_text(ev.bytes,ev.size):edit_text(ev.bytes,ev.size)))break;
