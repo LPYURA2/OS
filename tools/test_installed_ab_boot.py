@@ -189,6 +189,31 @@ def run(efi, fixture, out):
         require(b"STYLEOS AB STREAM STAGED" in (out/"gui-stage"/"serial.log").read_bytes(),
                 "GUI did not exercise the streaming backend")
         gui_disk.unlink()
+        # Explicit reboot button acceptance on another pristine clone,
+        # independent of the existing Later and mailbox regressions.
+        reboot_disk=out/"gui-reboot.raw"
+        subprocess.run(["cp","--sparse=always","--reflink=auto",disk,reboot_disk],check=True)
+        reboot_before=tuple(span_digest(reboot_disk,*part) for part in parts)
+        boot(out/"gui-reboot",reboot_disk,parts,"update-reboot",pci_watchdog=True,
+             preview_build=201,preview_bytes=b.stat().st_size)
+        log=(out/"gui-reboot"/"serial.log").read_bytes()
+        pos=-1
+        for marker in (b"STYLEOS AB LOADER",b"STYLEOS AB STREAM STAGED",b"STYLEOS AB WIZARD STAGED",
+                       b"STYLEOS AB WIZARD FRAME screen-dec=4",b"STYLEOS DESKTOP REBOOT",
+                       b"STYLEOS AB LOADER",b"STYLEOS AB TRIAL 201",b"STYLEOS AB ACCEPTED",
+                       b"STYLEOS AB PCI WATCHDOG DISARMED"):
+            pos=log.find(marker,pos+1)
+            require(pos>=0,f"missing ordered GUI reboot receipt {marker!r}")
+        require(log.count(b"STYLEOS AB LOADER")==2 and
+                b"STYLEOS AB IMPORT STAGED" not in log and
+                b"STYLEOS AB ROLLBACK" not in log and b"STYLEOS AB REBOOT DEFERRED" not in log,
+                "unexpected mailbox, rollback or deferred restart")
+        with reboot_disk.open("rb") as f:
+            subprocess.run([fixture,"active",str(f.fileno()),public,b],pass_fds=(f.fileno(),),check=True)
+            subprocess.run([fixture,"previous",str(f.fileno()),public,a],pass_fds=(f.fileno(),),check=True)
+        require(all(reboot_before[i]==span_digest(reboot_disk,*parts[i]) for i in (0,2,4)),
+                "GUI reboot changed ESP, previous generation or DATA")
+        reboot_disk.unlink()
         # Separate spacious signed installation. Use the same genuine GUI
         # consent path, with a signed diagnostic overlay beyond 2 MiB.
         # Authenticate and inspect pending, never execute the overlay.

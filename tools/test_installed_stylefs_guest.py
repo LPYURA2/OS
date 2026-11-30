@@ -98,7 +98,9 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
         command += ["-device","i6300esb,bus=pcie.0,addr=0x6","-watchdog-action","reset"]
     require(not mailbox_restart or (mode=="draft-cold" and pci_watchdog and not automatic_watchdog),
             "mailbox restart requires isolated healthy trial")
-    if automatic_watchdog or mailbox_restart:
+    require(mode!="update-reboot" or (pci_watchdog and not automatic_watchdog and not mailbox_restart),
+            "wizard reboot requires an isolated healthy trial with watchdog")
+    if automatic_watchdog or mailbox_restart or mode=="update-reboot":
         command.remove("-no-reboot")
     (out/"command.json").write_text(json.dumps(command, indent=2))
     with (out/"qemu.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE,
@@ -141,14 +143,15 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
             wait(d,b"STYLEOS FILE88 BOOT-STATE ready")
             ready=wait(d,b"STYLEOS S863 READY ")
             baseline = stats(d)
-            if mode in ("update-preview","update-prepare"):
+            if mode in ("update-preview","update-prepare","update-reboot"):
+                prepares=mode!="update-preview"
                 require(preview_build is not None and preview_bytes is not None,"missing preview expectation")
                 pointer={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",ready)}
                 d.x,d.y=pointer["x"],pointer["y"]
                 # Native admitted mode is 1280x800; panel 54 px, modal 872x510.
                 ox,oy=(1280-872)//2,(800-54-510)//2
                 def primary():
-                    if mode=="update-prepare":
+                    if prepares:
                         d.click(ox+800,oy+480)
                     else:
                         d.key("ret")
@@ -184,18 +187,44 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 require(stats(d)["wr_bytes"]==baseline["wr_bytes"] and
                         b"STYLEOS AB WIZARD STAGED" not in uart.read_bytes(),
                         "implicit preparation without explicit action")
-                if mode=="update-prepare":
+                if prepares:
                     d.click(ox+800,oy+480)
                     wait(d,b"STYLEOS AB WIZARD STAGED",seconds=180)
                     wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=4")
                     d.screen("ready")
+                    if mode=="update-reboot":
+                        # Check the durable stage before the explicit reboot.
+                        # No QMP reset, no host staging, no mailbox request.
+                        require(stats(d)["wr_bytes"]>baseline["wr_bytes"],"stage did not write disk")
+                        d.click(ox+800,oy+480)
+                        wait(d,b"STYLEOS DESKTOP REBOOT",seconds=50)
+                        wait(d,b"STYLEOS AB LOADER",seconds=110,occurrence=2)
+                        wait(d,b"STYLEOS AB TRIAL "+str(preview_build).encode(),seconds=110)
+                        wait(d,b"STYLEOS AB ACCEPTED",seconds=110)
+                        wait(d,b"STYLEOS AB PCI WATCHDOG DISARMED",seconds=110)
+                        second=wait(d,b"STYLEFS INSTALLED DATA ",seconds=110,occurrence=2)
+                        actual={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",second)}
+                        require(actual.get("first")==first and actual.get("sectors")==count and
+                                actual.get("disk-sectors")==disk.stat().st_size//512 and
+                                actual.get("writable")==1,"wrong post-reboot DATA geometry")
+                        wait(d,b"STYLEOS FILE88 BOOT-STATE ready",seconds=110,occurrence=2)
+                        wait(d,b"STYLEOS S863 READY ",seconds=110,occurrence=2)
+                        # Verify both actual documents from the original generation.
+                        keys(d,["f2","down","ret"])
+                        wait(d,b"SFS42 ENTER DIRECTORY",occurrence=2)
+                        d.key("ret");wait(d,b"SFS42 ENTER DIRECTORY",occurrence=3)
+                        keys(d,["down","ret"]);wait(d,b"SFS42 ENTER DIRECTORY",occurrence=4)
+                        d.key("ret");wait(d,b"SFS43 TEXT OPEN "+fnv(b"abcg"))
+                        keys(d,["f2","down","ret"]);wait(d,b"SFS43 TEXT OPEN "+fnv(b"def"))
+                        d.screen("after-reboot");d.call("stop")
+                        return dict(mode=mode,receipt=got,reset=True)
                     d.click(ox+650,oy+480)
                     wait(d,b"STYLEOS AB WIZARD LATER")
                 else:
                     require(b"STYLEOS AB WIZARD STAGED" not in uart.read_bytes(),"preview staged an update")
                 d.call("stop");end=stats(d)
                 require(end["rd_bytes"]>baseline["rd_bytes"],"preview must read real disk")
-                require((end["wr_bytes"]>baseline["wr_bytes"])==(mode=="update-prepare"),"wrong write accounting")
+                require((end["wr_bytes"]>baseline["wr_bytes"])==prepares,"wrong write accounting")
                 return dict(mode=mode,receipt=got,rd_bytes=end["rd_bytes"]-baseline["rd_bytes"],
                             wr_bytes=end["wr_bytes"]-baseline["wr_bytes"])
             if mode in ("draft","draft-cold"):
