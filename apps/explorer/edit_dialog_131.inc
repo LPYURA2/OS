@@ -1,0 +1,86 @@
+/* User-side namespace controller. No authority is created here.
+ * Confirmations bind the exact listing receipt, ordinal, ID and revision. */
+static struct edit_dialog {
+ struct sty_ex_receipt at;
+ uint64_t ordinal,id,revision,result;
+ unsigned op,len;
+ bool notice;
+ uint8_t name[255];
+} edit;
+static uint8_t edit_wire[STY_EX_EDIT_BYTES];
+static bool begin_edit(unsigned op){
+ if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||
+    op<STY_EX_NEW_FILE||op>STY_EX_DELETE||
+    !v.location.mount||!v.location.sequence||!v.location.directory)return false;
+ bool create=op<=STY_EX_NEW_DIR;
+ if(!create&&(v.selected>=v.count||v.first>UINT64_MAX-v.selected))return false;
+ edit=(struct edit_dialog){.at=v.location,.op=op};
+ if(!create){
+  const struct sty_explorer_row *r=&v.rows[v.selected];
+  edit.ordinal=v.first+v.selected;edit.id=r->id;edit.revision=r->revision;
+  edit.len=r->name_bytes;
+  for(unsigned i=0;i<edit.len;++i)edit.name[i]=r->name[i];
+ }
+ return true;
+}
+static bool edit_text(const uint8_t *p,size_t n){
+ if(!edit.op||edit.op==STY_EX_DELETE||!n||n>sizeof edit.name-edit.len)return false;
+ for(size_t i=0;i<n;){
+  uint32_t cp;size_t k;
+  if(!sty_utf8_next(p+i,n-i,&cp,&k)||cp<32||(cp>=127&&cp<=159)||cp=='/'||cp==92)return false;
+  i+=k;
+ }
+ for(size_t i=0;i<n;++i)edit.name[edit.len++]=p[i];
+ edit.notice=false;return true;
+}
+static bool edit_backspace(void){
+ if(!edit.op||edit.op==STY_EX_DELETE||!edit.len)return false;
+ do{--edit.len;}while(edit.len&&(edit.name[edit.len]&0xc0)==0x80);
+ edit.notice=false;return true;
+}
+static void edit_cancel(void){edit=(struct edit_dialog){0};}
+static bool edit_confirm(void){
+ if(!edit.op)return false;
+ const bool remove=edit.op==STY_EX_DELETE;
+ if(!sty_ex_edit_encode(edit_wire,sizeof edit_wire,edit.op,0,edit.at,
+    edit.ordinal,edit.id,edit.revision,remove?0:edit.name,remove?0:edit.len)){
+  edit.result=STY_F_INVALID;edit.notice=true;return true;
+ }
+ struct sty_reply q=sty_ex_edit_submit(edit_wire,sizeof edit_wire);
+ uint64_t result=q.status;
+ if(result==STY_F_OK){
+  if(!q.value)result=STY_F_UNCERTAIN;
+  else{
+   do{
+    result=sty_explorer_take(q.value,wire,STY_EX_RECEIPT_BYTES).status;
+    if(result==STY_F_BUSY)(void)sty_yield();
+   }while(result==STY_F_BUSY);
+   if(result==STY_F_OK){
+    struct sty_ex_receipt receipt;
+    if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)||
+       receipt.mount!=edit.at.mount||receipt.directory!=edit.at.directory||
+       receipt.sequence<edit.at.sequence)result=STY_F_UNCERTAIN;
+    else v.location=receipt;
+   }
+  }
+ }
+ /* No automatic retry. A transaction receipt is not a fresh listing. */
+ for(unsigned i=0;i<sizeof edit_wire;++i)edit_wire[i]=0;
+ edit=(struct edit_dialog){.result=result,.notice=true};
+ if(result==STY_F_OK)v.first=0;
+ load();return true;
+}
+static const char *edit_status(void){
+ switch(edit.result){
+ case STY_F_OK:return "Операция завершена";
+ case STY_F_INVALID:return "Недопустимое имя или операция";
+ case STY_F_DENIED:return "Нет разрешения на изменение";
+ case STY_F_STALE:return "Данные изменились — F5";
+ case STY_F_FULL:return "Недостаточно места или ресурсов";
+ case STY_F_UNCERTAIN:return "Результат не подтверждён — F5";
+ case STY_F_BUSY:return "Служба занята";
+ case STY_F_IO:return "Ошибка дисковой операции";
+ case STY_F_CANCELLED:return "Операция отменена";
+ default:return "Операция не выполнена";
+ }
+}

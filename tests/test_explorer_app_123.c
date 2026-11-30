@@ -4,7 +4,10 @@
 #include "../apps/explorer/explorer.c"
 static unsigned op,ordinal,dir,phase;
 static uint64_t serial;
-static bool fail_row;
+static bool fail_row,allow_edit,bad_receipt;
+static unsigned edits,edit_submissions;
+static uint64_t edit_response;
+static uint8_t last_edit[STY_EX_EDIT_BYTES];
 static void put_row(uint8_t *p,unsigned i){
  memset(p,0,STY_EXPLORER_ROW_BYTES);
  p[0]=1;p[4]=i?1:2;p[8]=1;p[16]=(uint8_t)(i+2);p[40]=(uint8_t)('a'+i);
@@ -12,12 +15,24 @@ static void put_row(uint8_t *p,unsigned i){
 }
 struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint64_t length){
  uint8_t *p=(uint8_t *)(uintptr_t)address;
+ if(operation==0x145){
+  ++edit_submissions;assert(length==STY_EX_EDIT_BYTES&&arg==0);
+  memcpy(last_edit,p,sizeof last_edit);
+  if(!allow_edit)return (struct sty_reply){STY_F_DENIED,0};
+  op=0x145;phase=0;return (struct sty_reply){0,++serial};
+ }
  if(operation==0x140||operation==0x141||operation==0x142||operation==0x144||operation==0x146||operation==0x147){
   op=(unsigned)operation;ordinal=(unsigned)arg;phase=0;return (struct sty_reply){0,++serial};
  }
  if(operation==0x143){
   assert(arg==serial);
   if(!phase++)return (struct sty_reply){STY_F_BUSY,0};
+  if(op==0x145){
+   assert(length==STY_EX_RECEIPT_BYTES);++edits;
+   if(edit_response)return (struct sty_reply){edit_response,0};
+   memset(p,0,length);p[0]=bad_receipt?2:1;p[8]=2;p[16]=dir?2:1;
+   return (struct sty_reply){STY_F_OK,0};
+  }
   if(op==0x141){dir=1;return (struct sty_reply){0,0};}
   if(op==0x142){dir=0;return (struct sty_reply){0,0};}
   if(op==0x146){dir=0;assert(length==24);memset(p,0,24);p[0]=p[8]=p[16]=1;return (struct sty_reply){0,0};}
@@ -63,5 +78,34 @@ int main(void){
  assert(!key(0x40,0)&&!v.warm);assert(pointer(326,80)&&v.warm&&render());key(0x0f,0);assert(!v.computer);
  fail_row=true;load();assert(v.status==STY_F_STALE&&!v.count&&render());
  fail_row=false;key(0x3f,0);assert(v.status==0&&v.count==ROWS&&render());
+ /* User-side controller only: no kernel grants simulated as product proof. */
+ assert(key(0x31,STY_MOD_CTRL)&&edit.op==STY_EX_NEW_FILE&&render());
+ assert(!edit_text((const uint8_t *)"/",1));
+ assert(key(0x1c,0)&&edit.op&&edit.result==STY_F_INVALID&&edit_submissions==0);
+ assert(edit_text((const uint8_t *)"новый",10)&&edit.len==10);
+ assert(key(0x0e,0)&&edit.len==8);
+ assert(key(0x01,0)&&!edit.op&&edit_submissions==0);
+ assert(key(0x31,STY_MOD_CTRL|STY_MOD_SHIFT)&&edit.op==STY_EX_NEW_DIR);
+ assert(edit_text((const uint8_t *)"folder",6)&&key(0x1c,0));
+ assert(!edit.op&&edit.result==STY_F_DENIED&&edit_submissions==1&&!edits&&render());
+ assert(sty_le32(last_edit+4)==STY_EX_NEW_DIR&&sty_ex_le64(last_edit+32)==1);
+ allow_edit=true;
+ assert(key(0x31,STY_MOD_CTRL)&&edit_text((const uint8_t *)"file",4)&&key(0x1c,0));
+ assert(!edit.op&&edit.result==STY_F_OK&&edits==1&&edit_submissions==2);
+ assert(sty_le32(last_edit+4)==STY_EX_NEW_FILE&&sty_ex_le64(last_edit+48)==0);
+ v.selected=1;
+ assert(key(0x3c,0)&&edit.op==STY_EX_RENAME&&edit.id==3&&edit.revision==1);
+ assert(key(0x0e,0)&&edit_text((const uint8_t *)"renamed",7));
+ assert(pointer(200,260)&&!edit.op&&edit.result==STY_F_OK&&edits==2);
+ assert(sty_le32(last_edit+4)==STY_EX_RENAME&&sty_ex_le64(last_edit+40)==1&&sty_ex_le64(last_edit+48)==3&&sty_ex_le64(last_edit+56)==1);
+ v.selected=1;assert(key(0x153,0)&&render()&&pointer(400,260)&&!edit.op&&edits==2);
+ assert(key(0x153,0)&&key(0x1c,0)&&edits==3&&edit.result==STY_F_OK);
+ assert(sty_le32(last_edit+4)==STY_EX_DELETE&&sty_le32(last_edit+12)==0);
+ edit_response=STY_F_STALE;
+ assert(key(0x31,STY_MOD_CTRL)&&edit_text((const uint8_t *)"file",4)&&key(0x1c,0));
+ assert(!edit.op&&edit.result==STY_F_STALE&&edits==4);
+ edit_response=0;bad_receipt=true;
+ assert(key(0x31,STY_MOD_CTRL)&&edit_text((const uint8_t *)"file",4)&&key(0x1c,0));
+ assert(!edit.op&&edit.result==STY_F_UNCERTAIN&&edits==5&&render());
  return 0;
 }

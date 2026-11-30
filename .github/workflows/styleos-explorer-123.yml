@@ -1,7 +1,7 @@
 name: StyleOS independent Explorer package 123
 on:
   push:
-    branches: [feature/styleos-explorer-123, feature/styleos-explorer-124, feature/styleos-explorer-125, feature/styleos-explorer-126, feature/styleos-explorer-127, feature/styleos-unified-stylefs-128, feature/styleos-unified-stylefs-129, feature/styleos-unified-stylefs-130]
+    branches: [feature/styleos-explorer-123, feature/styleos-explorer-124, feature/styleos-explorer-125, feature/styleos-explorer-126, feature/styleos-explorer-127, feature/styleos-unified-stylefs-128, feature/styleos-unified-stylefs-129, feature/styleos-unified-stylefs-130, feature/styleos-explorer-131]
   workflow_dispatch:
 permissions:
   contents: read

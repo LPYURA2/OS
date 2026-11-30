@@ -1,4 +1,5 @@
-/* Independent native read-only Explorer, no kernel headers or fake rows.
+/* Independent native Explorer, no kernel headers or fake rows.
+ * Namespace mutations require an explicit broker grant; no app self-grant.
  * Expanded text SDK: independent name/type/size columns.
  * Trusted launcher must authorize a real root and supply 640x400 client bounds. */
 #include <styleos/explorer_v1.h>
@@ -129,6 +130,7 @@ static void refresh(void)
   v.selected=i;v.properties=show_properties;break;
  }
 }
+#include "edit_dialog_131.inc"
 static unsigned utf(struct sty_text_run *r,unsigned at,const uint8_t *p,size_t n,unsigned limit){
  while(n&&at<limit&&at<STY_TEXT_GLYPHS){
   uint32_t cp;size_t k;
@@ -181,6 +183,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
  return at;
 }
 static const char *status(void){
+ if(edit.notice)return edit_status();
  switch(v.status){
  case STY_F_OK:return v.properties?"Свойства выбранного объекта":v.computer?"Сведения о томе":v.count?"Enter: открыть  /  Backspace: вверх":"Пустая папка";
  case STY_F_DENIED:return "Нет разрешения";
@@ -212,7 +215,17 @@ static bool render(void){
  label(320,76,142,t->fg,t->bar,"Тема");
  label(12,116,150,t->fg,v.computer?t->panel:t->selection,"Каталог");
  label(12,152,150,t->fg,v.computer?t->selection:t->panel,"Мой компьютер");
- if(v.properties&&v.status==STY_F_OK&&v.count){
+ if(edit.op){
+  rect(184,110,446,248,t->panel);
+  label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":"Удалить объект?");
+  rect(196,157,420,32,t->body);
+  struct sty_text_run *r=line(204,165,402,t->fg,t->body);
+  r->count=edit.len?clipped(r,0,edit.name,edit.len):literal(r,0,"Введите имя");
+  label(196,205,420,t->fg,t->panel,edit.op==STY_EX_DELETE?"Удаление требует подтверждения":"Enter: подтвердить / Esc: отменить");
+  rect(196,250,176,32,t->selection);rect(380,250,176,32,t->body);
+  label(204,258,160,t->fg,t->selection,"Подтвердить");
+  label(388,258,160,t->fg,t->body,"Отмена");
+ }else if(v.properties&&v.status==STY_F_OK&&v.count){
   const struct sty_explorer_row *a=&v.rows[v.selected];
   label(188,112,434,t->fg,t->body,"Свойства");
   struct sty_text_run *r=line(188,144,434,t->fg,t->body);
@@ -269,6 +282,18 @@ static bool render(void){
 }
 static bool key(uint32_t code, uint32_t modifiers)
 {
+    if(edit.op){
+        if(modifiers)return false;
+        if(code==0x01){edit_cancel();return true;}
+        if(code==0x1c)return edit_confirm();
+        if(code==0x0e)return edit_backspace();
+        return false;
+    }
+    if(code==0x31&&(modifiers==STY_MOD_CTRL||modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT)))
+        return begin_edit(modifiers==STY_MOD_CTRL?STY_EX_NEW_FILE:STY_EX_NEW_DIR);
+    if(!modifiers&&(code==0x3c||code==0x153))
+        return begin_edit(code==0x3c?STY_EX_RENAME:STY_EX_DELETE);
+    edit.notice=false;
     if (modifiers == STY_MOD_ALT) {
         if (code == 0x1c && !v.computer && v.count && v.status == STY_F_OK) {
             properties();
@@ -322,6 +347,14 @@ static bool key(uint32_t code, uint32_t modifiers)
 }
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
+ if(edit.op){
+  if(y>=250&&y<282){
+   if(x>=196&&x<372)return edit_confirm();
+   if(x>=380&&x<556){edit_cancel();return true;}
+  }
+  return false;
+ }
+ edit.notice=false;
  if(y>=32&&y<68&&x<144){
   if(x<96){if(x<52)change_directory(true);else forward();}
   else change_directory(true);
@@ -349,9 +382,10 @@ void explorer_main(void){
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
    if(ev.kind==STY_KEY&&ev.down){
-    if((ev.code==0x01&&!ev.modifiers)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
+    if((ev.code==0x01&&!ev.modifiers&&!edit.op)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
     if(key(ev.code,ev.modifiers))break;
    }
+   if(ev.kind==STY_TEXT&&!(ev.modifiers&(STY_MOD_CTRL|STY_MOD_ALT))&&edit_text(ev.bytes,ev.size))break;
    if(ev.kind==STY_POINTER&&ev.down){
     int32_t x=(int32_t)sty_le32(ev.bytes),y=(int32_t)sty_le32(ev.bytes+4);
     if(pointer(x,y))break;
