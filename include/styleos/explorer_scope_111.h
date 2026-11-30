@@ -13,6 +13,11 @@ struct ex111_scope {
  uint64_t dirs[EX111_DEPTH];
  unsigned depth;
  bool active,edit_allowed;
+ /* Private source ticket; no raw path or capability from the client. */
+ struct po64_row clip;
+ struct po64_snapshot clip_at;
+ uint64_t clip_ordinal;
+ unsigned clip_op;
 };
 enum po64_status ex111_open(struct ex111_scope *,struct po64_service *,const struct usr_runtime *,uint32_t,uint64_t,uint64_t,uint64_t);
 enum po64_status ex111_row(struct ex111_scope *,uint32_t,uint64_t,uint64_t,uint64_t,struct po64_row *);
@@ -22,9 +27,10 @@ bool ex111_authorized(const struct ex111_scope *,uint32_t,uint64_t,uint64_t);
 /* Supervisor-only explicit namespace permission on ID-managed RW volume.
  * Edit takes exact observed object identity, current ordinal and name.
  * Move destination is an already admitted ancestor index, not a raw ID.
- * Copy is limited to a regular file in the same admitted directory.
+ * Copy/move tickets bind a regular file to this exact scope/snapshot; paste
+ * targets only the current admitted directory. Single-use, no overwrite.
  * No overwrite, recursive deletion, raw block or file-data grant. */
-enum ex119_op { EX119_FILE=1, EX119_DIRECTORY, EX119_RENAME, EX119_DELETE, EX119_MOVE_UP, EX131_COPY_FILE };
+enum ex119_op { EX119_FILE=1, EX119_DIRECTORY, EX119_RENAME, EX119_DELETE, EX119_MOVE_UP, EX131_COPY_FILE, EX131_MARK_COPY, EX131_MARK_MOVE, EX131_PASTE };
 enum po64_status ex119_allow_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t);
 enum po64_status ex119_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,

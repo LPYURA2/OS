@@ -6,15 +6,15 @@ static struct edit_dialog {
  unsigned op,len,ancestor;
  bool notice;
  uint8_t name[255];
-} edit;
+} edit,clipboard;
 static uint8_t edit_wire[STY_EX_EDIT_BYTES];
 static bool begin_edit(unsigned op){
  if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||
-    op<STY_EX_NEW_FILE||op>STY_EX_COPY_FILE||(op==STY_EX_MOVE_UP&&!v.depth)||
+    op<STY_EX_NEW_FILE||op>STY_EX_MARK_MOVE||(op==STY_EX_MOVE_UP&&!v.depth)||
     !v.location.mount||!v.location.sequence||!v.location.directory)return false;
  bool create=op<=STY_EX_NEW_DIR;
  if(!create&&(v.selected>=v.count||v.first>UINT64_MAX-v.selected))return false;
- if(op==STY_EX_COPY_FILE&&v.rows[v.selected].kind!=1)return false;
+ if(op>=STY_EX_COPY_FILE&&v.rows[v.selected].kind!=1)return false;
  edit=(struct edit_dialog){.at=v.location,.op=op};
  if(!create){
   const struct sty_explorer_row *r=&v.rows[v.selected];
@@ -27,6 +27,11 @@ static bool begin_edit(unsigned op){
 static bool begin_move(bool to_root){
  if(!begin_edit(STY_EX_MOVE_UP))return false;
  edit.ancestor=to_root?0:v.depth-1;return true;
+}
+static bool begin_paste(void){
+ if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||!clipboard.op)return false;
+ if(clipboard.at.mount!=v.location.mount||clipboard.at.sequence!=v.location.sequence){clipboard=(struct edit_dialog){0};edit.result=STY_F_STALE;edit.notice=true;return true;}
+ edit=clipboard;edit.at=v.location;edit.op=STY_EX_PASTE;edit.notice=false;return true;
 }
 static bool edit_text(const uint8_t *p,size_t n){
  if(!edit.op||(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)||!n||n>sizeof edit.name-edit.len)return false;
@@ -47,7 +52,7 @@ static bool edit_backspace(void){
  * destination name are independently observed. No inferred permission. */
 static struct sty_explorer_row conflict_rows[STY_EX_PAGE_ROWS];
 static bool edit_conflict(void){
- if(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)return false;
+ if(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP||edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)return false;
  uint64_t cursor=0;
  for(;;){
   struct sty_ex_receipt at;unsigned count;
@@ -96,9 +101,17 @@ static bool edit_confirm(void){
  if(admitted&&result==STY_F_DENIED&&edit_conflict()){
   edit.result=result;edit.notice=true;return true;
  }
+ if(result==STY_F_OK){
+  if(edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)clipboard=edit;
+  else clipboard=(struct edit_dialog){0};
+ }else if(result==STY_F_STALE||result==STY_F_UNCERTAIN)clipboard=(struct edit_dialog){0};
  edit=(struct edit_dialog){.result=result,.notice=true};
  if(result==STY_F_OK)v.first=0;
  load();return true;
+}
+static bool mark_file(bool move){
+ if(!begin_edit(move?STY_EX_MARK_MOVE:STY_EX_MARK_COPY))return false;
+ clipboard=(struct edit_dialog){0};return edit_confirm();
 }
 static const char *edit_status(void){
  switch(edit.result){

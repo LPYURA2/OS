@@ -382,7 +382,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             time.sleep(.05)
                         else:raise RuntimeError("stop-test app never parked")
                         if explorer_app125_pages:
-                            child_runs=23 if explorer_cold131 else 17
+                            child_runs=26 if explorer_cold131 else 17
                             # One bounded read of the actual three-row root, verified in the composed image below.
                             calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
                             wanted=[(0x147,0),(0x143,0)]
@@ -461,7 +461,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             else:raise RuntimeError("Explorer child view")
                             shot=d.screen("explorer-126-child")
                             if explorer_cold131:
-                                for y in (229,261,293):
+                                for y in (229,261,293,325):
                                     require(shot.contains_color(268,y,234,20,bytes.fromhex("f3f0e9")),"cold boot visible file row")
                             click_explorer(92,125,23,"explorer-126-back")
                             click_explorer(138,125,child_runs,"explorer-126-forward")
@@ -531,11 +531,30 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 require(refresh_stats()["wr_bytes"]==before_conflict["wr_bytes"],"collision wrote data")
                                 require(not edit_key("esc","explorer-131-conflict-skip"),"skip caused I/O")
                                 # The selected x.txt is the original nonempty source.
-                                edit_key("ctrl-c","explorer-131-copy-dialog")
+                                edit_key("ctrl-shift-c","explorer-131-copy-dialog")
                                 for j in range(5):edit_key("backspace","explorer-131-copy-clear-"+str(j))
                                 edit_key("z","explorer-131-copy-name-1")
                                 edit_key("z","explorer-131-copy-name-2")
                                 commit("explorer-131-copied")
+                                # Clipboard source captured from actual listing, then navigate.
+                                def mark(key,label):
+                                    before=refresh_stats()
+                                    calls=edit_key(key,label)
+                                    require([(v["op"],v["status"]) for v in calls if v["status"]!=4]==[(0x145,0),(0x143,0),(0x147,0),(0x143,0)],"source capture receipt")
+                                    require(refresh_stats()["wr_bytes"]==before["wr_bytes"],"capture changed disk")
+                                mark("ctrl-c","explorer-13112-copy-source")
+                                edit_key("backspace","explorer-13112-root")
+                                edit_key("ctrl-v","explorer-13112-paste-root")
+                                commit("explorer-13112-copied-root")
+                                for j in range(3):edit_key("down","explorer-13112-root-select-"+str(j))
+                                mark("ctrl-x","explorer-13112-cut-source")
+                                edit_key("down","explorer-13112-select-d")
+                                edit_key("ret","explorer-13112-enter-d")
+                                edit_key("ctrl-v","explorer-13112-paste-child")
+                                for j in range(5):edit_key("backspace","explorer-13112-move-clear-"+str(j))
+                                edit_key("z","explorer-13112-move-name-1")
+                                edit_key("x","explorer-13112-move-name-2")
+                                commit("explorer-13112-moved-child")
                                 lines=complete_lines(uart.read_bytes())
                                 print("EXPLORER131 actual UI create rename cancel delete recreate PASS",flush=True)
                         if file_probe92:

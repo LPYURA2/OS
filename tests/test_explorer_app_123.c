@@ -216,7 +216,7 @@ int main(void){
  /* Copy requires a real regular-file selection and new name.
   * A confirmed collision retains dialog; stale evidence cannot be called a collision. */
  assert(!begin_edit(STY_EX_COPY_FILE));
- v.selected=1;assert(key(0x2e,STY_MOD_CTRL)&&edit.op==STY_EX_COPY_FILE&&edit.id==3&&render());
+ v.selected=1;assert(key(0x2e,STY_MOD_CTRL|STY_MOD_SHIFT)&&edit.op==STY_EX_COPY_FILE&&edit.id==3&&render());
  edit_response=STY_F_DENIED;unsigned copy_calls=edit_submissions;
  assert(key(0x1c,0)&&edit.op==STY_EX_COPY_FILE&&edit.notice&&render());
  assert(edit_submissions==copy_calls+1&&sty_le32(last_edit+4)==STY_EX_COPY_FILE);
@@ -224,6 +224,14 @@ int main(void){
  edit_response=0;
  assert(key(0x1c,0)&&!edit.op&&edit.result==STY_F_OK&&edit_submissions==copy_calls+2);
  assert(sty_ex_le64(last_edit+48)==3&&sty_le32(last_edit+12)==3);
+ /* Clipboard UI uses source ticket, not destination row. */
+ v.selected=1;
+ assert(key(0x2e,STY_MOD_CTRL)&&clipboard.op==STY_EX_MARK_COPY&&clipboard.id==3);
+ assert(sty_le32(last_edit+4)==STY_EX_MARK_COPY);
+ assert(key(0x2f,STY_MOD_CTRL)&&edit.op==STY_EX_PASTE&&edit.id==3&&render());
+ assert(key(0x01,0)&&clipboard.op==STY_EX_MARK_COPY);
+ assert(key(0x2f,STY_MOD_CTRL)&&key(0x1c,0)&&!clipboard.op&&edit.result==STY_F_OK);
+ assert(sty_le32(last_edit+4)==STY_EX_PASTE&&sty_ex_le64(last_edit+48)==3);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

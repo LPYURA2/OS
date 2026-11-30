@@ -90,14 +90,14 @@ enum po64_status ex119_refresh(struct ex111_scope *s,uint32_t pid,uint64_t handl
  struct po64_row row;
  rc=po64_child_at(s->fs,now,s->dirs[0],0,&row);
  if(rc!=PO64_OK&&rc!=PO64_END)return rc;
- s->snapshot=now;
+ s->snapshot=now;s->clip_op=0;s->clip=(struct po64_row){0};
  for(unsigned i=1;i<EX111_DEPTH;++i)s->dirs[i]=0;
  s->depth=1;return PO64_OK;
 }
 enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
  unsigned ancestor,const uint8_t *name,size_t name_bytes){
- if(op<EX119_FILE||op>EX131_COPY_FILE)return PO64_INVALID;
+ if(op<EX119_FILE||op>EX131_PASTE)return PO64_INVALID;
  enum po64_status rc=check(s,pid,handle,root);
  if(rc!=PO64_OK)return rc;
  if(!s->edit_allowed||!s->fs->writable||!s->fs->pair.id_floor)return PO64_DENIED;
@@ -113,7 +113,30 @@ enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,u
   for(size_t i=0;i<name_bytes;++i)dest.name[i]=name[i];
   if(!sd64_key_valid(&dest))return PO64_INVALID;
  }
- if(create){
+ if(op==EX131_MARK_COPY||op==EX131_MARK_MOVE){
+  struct po64_row row;
+  s->clip_op=0;s->clip=(struct po64_row){0};
+  rc=ex111_row(s,pid,handle,root,ordinal,&row);
+  if(rc!=PO64_OK)return rc;
+  if(row.entry.target!=expected_id||row.revision!=expected_revision)return PO64_STALE;
+  if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
+  if(row.entry.key.length!=name_bytes)return PO64_STALE;
+  for(size_t i=0;i<name_bytes;++i)if(row.entry.key.name[i]!=name[i])return PO64_STALE;
+  s->clip=row;s->clip_at=s->snapshot;s->clip_ordinal=ordinal;s->clip_op=op;
+  return PO64_OK;
+ }
+ if(op==EX131_PASTE){
+  if(!s->clip_op||s->clip_at.mount!=s->snapshot.mount||s->clip_at.sequence!=s->snapshot.sequence||
+     s->clip_ordinal!=ordinal||s->clip.entry.target!=expected_id||s->clip.revision!=expected_revision)return PO64_STALE;
+  struct po64_row row;
+  rc=po64_child_at(s->fs,s->snapshot,s->clip.entry.key.parent,ordinal,&row);
+  if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+  if(row.entry.target!=expected_id||row.revision!=expected_revision||row.entry.kind!=SD64_FILE||
+     row.bytes!=s->clip.bytes||row.entry.key.length!=s->clip.entry.key.length)return PO64_STALE;
+  for(unsigned i=0;i<row.entry.key.length;++i)if(row.entry.key.name[i]!=s->clip.entry.key.name[i])return PO64_STALE;
+  rc=s->clip_op==EX131_MARK_COPY?po64_copy_file(s->fs,s->snapshot,&row,&dest,0):
+     po64_change_file(s->fs,s->snapshot,&row,&dest);
+ }else if(create){
   rc=op==EX119_FILE?po64_create_empty(s->fs,s->snapshot,&dest,0):
      po64_mkdir(s->fs,s->snapshot,&dest,0);
  }else{
@@ -131,6 +154,6 @@ enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,u
  /* A successful broker commit already published the validated new pair.
   * Current directory and ancestors are not editable from this operation.
   * No extra I/O that could turn a durable success into an apparent failure. */
- if(rc==PO64_OK)s->snapshot.sequence=s->fs->pair.sequence;
+ if(rc==PO64_OK){s->snapshot.sequence=s->fs->pair.sequence;s->clip_op=0;s->clip=(struct po64_row){0};}
  return rc;
 }

@@ -45,7 +45,7 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  if(q->state)return PO64_BUSY;
  unsigned op=(unsigned)get(packet+4,4),ancestor=(unsigned)get(packet+8,4),len=(unsigned)get(packet+12,4);
  uint64_t ordinal=get(packet+40,8),object=get(packet+48,8),revision=get(packet+56,8);
- if(get(packet,4)!=1||op<1||op>EX131_COPY_FILE||len>SD64_NAME)return PO64_INVALID;
+ if(get(packet,4)!=1||op<1||op>EX131_PASTE||len>SD64_NAME)return PO64_INVALID;
  if(get(packet+16,8)!=q->scope.snapshot.mount||get(packet+24,8)!=q->scope.snapshot.sequence||
     get(packet+32,8)!=q->scope.dirs[q->scope.depth-1])return PO64_STALE;
  if(op<=2?(ordinal||object||revision):object<2)return PO64_INVALID;

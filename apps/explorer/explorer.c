@@ -281,6 +281,8 @@ static const char *status(void){
  if(actions)return "1–9: действие / Esc: закрыть";
  if(quick)return "Закрепления до закрытия приложения";
  if(search.active)return search.sort?"Сортировка текущей папки":"Поиск: только текущая папка";
+ if(edit.notice&&edit.result!=STY_F_OK)return edit_status();
+ if(clipboard.op)return clipboard.op==STY_EX_MARK_MOVE?"Выбран для переноса: Ctrl+V":"Выбран для копирования: Ctrl+V";
  if(edit.notice)return edit_status();
  switch(v.status){
  case STY_F_OK:return v.properties?"Свойства выбранного объекта":v.computer?"Сведения о томе":v.count?"Enter: открыть  /  Backspace: вверх":"Пустая папка";
@@ -356,7 +358,7 @@ static bool render(void){
   else r->count=literal(r,0,"Поиск по имени");
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
-  label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":"Удалить объект?");
+  label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_PASTE?"Вставить файл в текущую папку":"Удалить объект?");
   rect(196,157,420,32,t->body);
   struct sty_text_run *r=line(204,165,402,t->fg,t->body);
   r->count=edit.len?clipped(r,0,edit.name,edit.len):literal(r,0,"Введите имя");
@@ -451,7 +453,10 @@ static bool key(uint32_t code, uint32_t modifiers)
         if(code==0x0e)return edit_backspace();
         return false;
     }
-    if(code==0x2e&&modifiers==STY_MOD_CTRL)return begin_edit(STY_EX_COPY_FILE);
+    if(code==0x2e&&modifiers==STY_MOD_CTRL)return mark_file(false);
+    if(code==0x2d&&modifiers==STY_MOD_CTRL)return mark_file(true);
+    if(code==0x2f&&modifiers==STY_MOD_CTRL)return begin_paste();
+    if(code==0x2e&&modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT))return begin_edit(STY_EX_COPY_FILE);
     if(code==0x2d&&modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT))return begin_move(false);
     if(code==0x31&&(modifiers==STY_MOD_CTRL||modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT)))
         return begin_edit(modifiers==STY_MOD_CTRL?STY_EX_NEW_FILE:STY_EX_NEW_DIR);

@@ -1368,6 +1368,16 @@ int main(void){
   assert(ex120_submit_edit(&q,peer,32,131072,request,sizeof request,&id)==PO64_OK&&id>prior_id);
   assert(ex112_pump(&q)&&ex112_take(&q,peer,32,131072,id,receipt,sizeof receipt)==PO64_OK);
   assert(ex111_row(&q.scope,peer,32,131072,3,&item)==PO64_END);
+  assert(ex111_row(&q.scope,peer,32,131072,0,&item)==PO64_OK&&item.entry.kind==SD64_FILE);
+  old_writes=writes;
+  assert(ex119_edit(&q.scope,peer,33,131072,EX131_MARK_COPY,0,item.entry.target,item.revision,0,item.entry.key.name,item.entry.key.length)==PO64_DENIED);
+  assert(ex119_edit(&q.scope,peer,32,131072,EX131_PASTE,0,item.entry.target,item.revision,0,(const uint8_t *)"zz",2)==PO64_STALE);
+  assert(ex119_edit(&q.scope,peer,32,131072,EX131_MARK_COPY,0,item.entry.target,item.revision,0,item.entry.key.name,item.entry.key.length)==PO64_OK);
+  assert(ex119_edit(&q.scope,peer,32,131072,EX131_PASTE,0,item.entry.target+1,item.revision,0,(const uint8_t *)"zz",2)==PO64_STALE);
+  assert(ex119_edit(&q.scope,peer,32,131072,EX131_PASTE,0,item.entry.target,item.revision,0,item.entry.key.name,item.entry.key.length)==PO64_DENIED);
+  assert(ex119_refresh(&q.scope,peer,32,131072)==PO64_OK);
+  assert(ex119_edit(&q.scope,peer,32,131072,EX131_PASTE,0,item.entry.target,item.revision,0,(const uint8_t *)"zz",2)==PO64_STALE);
+  assert(writes==old_writes);
   ex112_discard(&q);
   assert(po64_unmount(&service)==PO64_OK);reopen();assert(pair.id_floor==9);
   puts("EXPLORER120 deferred namespace wire, immutable input, stale refusal and durable receipt PASS");
