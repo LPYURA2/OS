@@ -694,6 +694,7 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
         flags += ['-I',str(ROOT / 'third_party/monocypher')]
         paged_sources += ['kernel/installed_disk.c','kernel/installed_update.c','boot/x86_64/trial_watchdog.c',
                           'kernel/installed_generation.c','kernel/installed_manifest.c','kernel/update_wizard_130.c',
+                          'boot/x86_64/pool_context_capture_130.c',
                           'third_party/monocypher/monocypher.c','third_party/monocypher/monocypher-ed25519.c']
     if live_volume_39:
         flags.append('-DSTYLEOS_LIVE_VOLUME_39=1')

@@ -3,6 +3,7 @@
 #include <styleos/boot_memory.h>
 #ifdef STYLEOS_INSTALLED_STYLEFS
 #include <styleos/installed_update.h>
+#include "pool_context_capture_130.h"
 static struct iu_boot_ticket boot_trial;
 static struct iu_boot_context boot_context;
 const struct iu_boot_context *installed_boot_context(void){
@@ -203,6 +204,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
            !boot_trial.sequence||!boot_trial.build)boot_trial=(struct iu_boot_ticket){0};
     }
     copy_update_context(table,loaded);
+    if(pg130_capture(table,loaded))arch_puts("STYLEOS POOL CONTEXT COPIED\n");
 #endif
     if (!loaded->image_base ||
         bm_extent((uintptr_t)loaded->image_base, loaded->image_size,

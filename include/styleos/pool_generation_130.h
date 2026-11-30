@@ -2,6 +2,7 @@
 #define STYLEOS_POOL_GENERATION_130_H
 #include <styleos/pool_control_130.h>
 #include <styleos/installed_manifest.h>
+#include <styleos/pool_boot_context_130.h>
 
 /* Trusted exclusive single-pool supervisor, independent of host files,
  * firmware and UI. The caller owns a zero-initialized workspace and a
@@ -43,7 +44,16 @@ bool pg130_recover(struct pg130_workspace *,struct pc130_control *,const uint8_t
  * On failure outputs are unchanged and any provisional buffer is released. */
 typedef bool (*pg130_allocate)(void *,size_t,uint8_t **);
 typedef void (*pg130_free)(void *,uint8_t *);
+struct pg130_selection {uint64_t sequence,object,revision;};
 bool pg130_load(struct pg130_workspace *,struct pc130_control *,const uint8_t [32],
                 size_t max_bytes,pg130_allocate,pg130_free,void *,
-                uint8_t **,size_t *,struct im_manifest *);
+                uint8_t **,size_t *,struct im_manifest *,struct pg130_selection *);
+bool pg130_context_make(const struct pc130_control *,uint64_t disk_sectors,uint64_t parent,
+                        const uint8_t [32],const struct im_manifest *,const struct pg130_selection *,
+                        struct pg130_boot_context *);
+/* Cold, read-only re-admission against a freshly opened, exclusive
+ * device. The public key is trusted only if obtained from the copied
+ * loader context, not from disk or an application. No mount escapes. */
+bool pg130_context_match(struct pg130_workspace *,struct pc130_control *,uint64_t disk_sectors,
+                         const struct pg130_boot_context *);
 #endif

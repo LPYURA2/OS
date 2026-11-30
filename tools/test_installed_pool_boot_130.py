@@ -22,14 +22,21 @@ from test_installed_generation import span_digest
 
 def child(out, build_number):
     source = out / f"child-{build_number}.c"
-    source.write_text('#include "exit_boot.h"\n#include <styleos/arch.h>\n'
+    source.write_text('#include "exit_boot.h"\n#include "pool_context_capture_130.h"\n#include <styleos/arch.h>\n'
                       'EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){'
                       'struct boot_info info={0};arch_console_init();'
+                      'struct efi_guid g={0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}};'
+                      'void *p=0;'
+                      'if(table->boot_services->handle_protocol(image,&g,&p)!=EFI_SUCCESS||'
+                      '!pg130_capture(table,p))return EFI_DEVICE_ERROR;'
                       'EFI_STATUS r=styleos_exit_boot_services(table->boot_services,image,&info);'
                       'if(r!=EFI_SUCCESS)return r;'
+                      'const struct pg130_boot_context *c=installed_pool_boot_context();'
+                      f'if(!c||c->build!={build_number})arch_halt();'
+                      f'arch_puts("STYLEOS POOL CONTEXT EBS {build_number}\\n");'
                       f'arch_puts("STYLEOS POOL CHILD EBS {build_number}\\n");arch_halt();}}\n')
     objects = []
-    for src in (source, ROOT/"arch/x86_64/serial.c", ROOT/"boot/x86_64/exit_boot.c", ROOT/"kernel/runtime.c"):
+    for src in (source, ROOT/"arch/x86_64/serial.c", ROOT/"boot/x86_64/exit_boot.c", ROOT/"boot/x86_64/pool_context_capture_130.c", ROOT/"kernel/runtime.c"):
         obj = out/f"{build_number}-{src.stem}.obj"
         subprocess.run(["clang","--target=x86_64-pc-win32-coff","-ffreestanding","-fno-builtin",
                         "-fno-stack-protector","-mno-red-zone","-mno-sse","-Wall","-Wextra","-Werror",
@@ -76,7 +83,7 @@ def boot(out, disk, marker, *, expected=None, recovered=False):
                 else: require(not any(l.startswith(b"STYLEOS POOL RECOVERED ") for l in lines),
                               "unexpected recovery write path")
                 receipts.extend([b"STYLEOS POOL VERIFIED "+number,b"STYLEOS POOL START "+number,
-                                 b"STYLEOS POOL CHILD EBS "+number])
+                                 b"STYLEOS POOL CONTEXT EBS "+number,b"STYLEOS POOL CHILD EBS "+number])
                 pos=-1
                 for receipt in receipts:
                     pos=lines.index(receipt,pos+1)

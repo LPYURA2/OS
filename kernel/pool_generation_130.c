@@ -297,8 +297,8 @@ static bool buffer_read(void *ctx,uint64_t at,uint8_t *data,size_t n){
 }
 bool pg130_load(struct pg130_workspace *w,struct pc130_control *c,const uint8_t key[32],
                 size_t max_bytes,pg130_allocate allocate,pg130_free release,void *context,
-                uint8_t **out,size_t *length,struct im_manifest *manifest){
-    if(!w||!c||!key||!allocate||!release||!out||!length||!manifest||
+                uint8_t **out,size_t *length,struct im_manifest *manifest,struct pg130_selection *selected){
+    if(!w||!c||!key||!allocate||!release||!out||!length||!manifest||!selected||
        max_bytes<IM_HEADER||!c->hold.valid||!c->hold.writable||
        c->hold.state.phase!=UR130_FREE)return false;
     const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,false,false,pool_rd,0,0};
@@ -324,5 +324,51 @@ bool pg130_load(struct pg130_workspace *w,struct pc130_control *c,const uint8_t 
                         same_manifest(&actual,&expected);
     else ok=false;
     if(!ok){if(b.p)release(context,b.p);return false;}
-    *out=b.p;*length=b.length;*manifest=actual;return true;
+    *out=b.p;*length=b.length;*manifest=actual;
+    *selected=(struct pg130_selection){snap.sequence,row.entry.target,row.revision};
+    return true;
+}
+
+bool pg130_context_make(const struct pc130_control *c,uint64_t sectors,uint64_t parent,
+                        const uint8_t key[32],const struct im_manifest *m,const struct pg130_selection *s,
+                        struct pg130_boot_context *out){
+    if(!c||!key||!m||!s||!out||!c->layout.redundant||!c->hold.valid||
+       !c->hold.writable||c->hold.state.phase!=UR130_FREE)return false;
+    const struct installed_part *p=&c->layout.part[IP130_POOL];
+    struct pg130_boot_context ctx={.magic=PG130_BOOT_MAGIC,.version=PG130_BOOT_VERSION,
+        .size=sizeof ctx,.parent=parent,.journal_sequence=c->hold.state.sequence,
+        .transaction=c->hold.state.transaction,.fs_sequence=s->sequence,.object=s->object,
+        .revision=s->revision,.build=m->build,.bytes=m->bytes,.disk_sectors=sectors,
+        .pool_first=p->first,.pool_sectors=p->sectors};
+    for(size_t i=0;i<16;i++){
+        ctx.disk_id[i]=c->layout.id[i];
+        ctx.control_id[i]=c->layout.part[IP130_CONTROL].id[i];ctx.pool_id[i]=p->id[i];
+    }
+    for(size_t i=0;i<32;i++)ctx.public_key[i]=key[i];
+    for(size_t i=0;i<64;i++)ctx.digest[i]=m->digest[i];
+    if(!pg130_context_shape(&ctx))return false;
+    *out=ctx;return true;
+}
+bool pg130_context_match(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,
+                         const struct pg130_boot_context *ctx){
+    if(!w||!c||!pg130_context_shape(ctx)||!c->hold.valid||!c->hold.writable||
+       c->hold.state.phase!=UR130_FREE||ctx->disk_sectors!=sectors||
+       ctx->journal_sequence!=c->hold.state.sequence||ctx->transaction!=c->hold.state.transaction||
+       ctx->pool_first!=c->layout.part[IP130_POOL].first||
+       ctx->pool_sectors!=c->layout.part[IP130_POOL].sectors||
+       !equal_bytes(ctx->disk_id,c->layout.id,16)||
+       !equal_bytes(ctx->control_id,c->layout.part[IP130_CONTROL].id,16)||
+       !equal_bytes(ctx->pool_id,c->layout.part[IP130_POOL].id,16))return false;
+    const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,false,false,pool_rd,0,0};
+    uint64_t gen=0;struct pv64_volume v={0};
+    if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
+    bool ok=pv64_mount(&v,&w->block,gen,1,&c->geometry,false,&w->work,w->nodes,PG130_NODES,
+                      w->runs,0,PG130_RUNS)==PO64_OK;
+    struct po64_row row;struct im_manifest m;struct po64_snapshot snap;
+    if(ok)ok=pg130_selected(&v.objects,ctx->public_key,&row,&m,&snap)&&
+             snap.sequence==ctx->fs_sequence&&row.entry.target==ctx->object&&
+             row.revision==ctx->revision&&m.build==ctx->build&&m.bytes==ctx->bytes&&
+             equal_bytes(m.digest,ctx->digest,64);
+    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    return ok&&retired;
 }
