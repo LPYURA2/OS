@@ -27,6 +27,7 @@ static struct efi_guid loaded_guid={0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0,0xa0,0
 static struct efi_guid path_guid={0x09576e91,0x6d3f,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
 static struct efi_guid block_guid={0x964e5b21,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
 static struct ig_workspace work;
+static struct ig_transfer import_transfer;
 static _Alignas(4096) uint8_t transfer[512];
 struct device {struct blockio *bio;uint32_t id;uint64_t sectors;};
 struct esp {uint8_t id[16];uint64_t first,sectors;};
@@ -141,7 +142,9 @@ static EFI_STATUS launch(struct efi_system_table *table,EFI_HANDLE image,uint8_t
     load_fn load=(load_fn)bs->load_image;start_fn start=(start_fn)bs->start_image;
     if(!load||!start)return EFI_UNSUPPORTED;
     EFI_HANDLE child=0;
+    arch_puts("STYLEOS AB LOAD IMAGE BEGIN\n");
     EFI_STATUS r=load(0,image,0,*package+IM_HEADER,m->bytes,&child);
+    arch_puts(r==EFI_SUCCESS&&child?"STYLEOS AB LOAD IMAGE READY\n":"STYLEOS AB LOAD IMAGE REFUSED\n");
     /* LoadImage copies the source image before returning. Release its
      * temporary allocation before transferring control to the kernel. */
     if(bs->free_pool(*package)!=EFI_SUCCESS)return EFI_DEVICE_ERROR;
@@ -208,8 +211,12 @@ static bool read_generation(struct efi_boot_services *bs,const struct iu_io *io,
        bs->allocate_pool(EFI_LOADER_DATA,capacity,(void **)buffer)!=EFI_SUCCESS||!*buffer)
         return false;
     build_note("STYLEOS AB BUFFER ",capacity);
-    if(ig_read(&work,io,sectors,which,installed_boot_key,*buffer,capacity,&length,m)&&length==capacity)
+    arch_puts("STYLEOS AB GENERATION READ BEGIN\n");
+    if(ig_read(&work,io,sectors,which,installed_boot_key,*buffer,capacity,&length,m)&&length==capacity){
+        build_note("STYLEOS AB GENERATION VERIFIED ",m->build);
         return true;
+    }
+    arch_puts("STYLEOS AB GENERATION READ REFUSED\n");
     if(bs->free_pool(*buffer)==EFI_SUCCESS)*buffer=0;
     return false;
 }
@@ -232,20 +239,32 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
         struct iu_import_request request;
         enum iu_request_result result=iu_request_take(&j,&request);
         if(result==IU_REQ_READY){
-            if(request.bytes<=SIZE_MAX&&
-               bs->allocate_pool(EFI_LOADER_DATA,(size_t)request.bytes,(void **)&buffer)==EFI_SUCCESS&&buffer){
-                bool ok=ig_import_checked(&work,&io,d.sectors,&request,installed_boot_key,buffer,(size_t)request.bytes);
-                if(bs->free_pool(buffer)!=EFI_SUCCESS)goto refused;
-                buffer=0;
-                arch_puts(ok?"STYLEOS AB IMPORT STAGED\n":"STYLEOS AB IMPORT REFUSED\n");
-            }else arch_puts("STYLEOS AB IMPORT MEMORY REFUSED\n");
+            arch_puts("STYLEOS AB IMPORT STREAM BEGIN\n");
+            bool ok=ig_stage_stream(&work,&import_transfer,&io,d.sectors,&request,
+                                    installed_boot_key,0,0);
+            arch_puts(ok?"STYLEOS AB IMPORT STAGED\n":"STYLEOS AB IMPORT REFUSED\n");
+            if(ok){
+                /* Mailbox was durably consumed before staging. Separate the
+                 * modifying firmware session from LoadImage/StartImage.
+                 * Do not reset unless the exact published state is readable;
+                 * never continue booting a candidate if ResetSystem returns. */
+                struct iu_import_request pending;
+                if(!iu_open(&j,&layout,&io)||!j.writable||j.state.phase!=IU_STAGED||
+                   j.state.candidate_build!=request.build||
+                   iu_request_peek(&j,&pending)!=IU_REQ_NONE)goto refused;
+                arch_puts("STYLEOS AB IMPORT RESTART\n");
+                cold_restart(table);
+                goto refused;
+            }
         }else if(result!=IU_REQ_NONE)arch_puts("STYLEOS AB REQUEST REFUSED\n");
         /* Re-read durable state after consumption/staging or any uncertainty. */
         if(!iu_open(&j,&layout,&io))goto refused;
     }
     if(j.writable&&j.state.phase==IU_STAGED){
         if(read_generation(bs,&io,d.sectors,IG_PENDING,&buffer,&m)){
+            arch_puts("STYLEOS AB TRIAL JOURNAL BEGIN\n");
             if(!iu_change(&j,IU_BEGIN_TRIAL,0))goto refused;
+            arch_puts("STYLEOS AB TRIAL JOURNAL DURABLE\n");
             struct iu_boot_ticket ticket;struct iu_boot_context context;
             if(!iu_make_ticket(&j,&ticket)||
                !iu_context_make(&j,true,(uintptr_t)image,installed_boot_key,&context))goto refused;

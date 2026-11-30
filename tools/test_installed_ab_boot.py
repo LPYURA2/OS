@@ -116,8 +116,9 @@ def run(efi, fixture, out):
                 subprocess.run([fixture, action, str(f.fileno()), public, pkg],
                                pass_fds=(f.fileno(),), check=True)
 
-        def evidence(mode, name, marker, pci_watchdog=False):
-            result = boot(out / name, disk, parts, mode,pci_watchdog=pci_watchdog)
+        def evidence(mode, name, marker, pci_watchdog=False,mailbox_restart=False):
+            result = boot(out / name, disk, parts, mode,pci_watchdog=pci_watchdog,
+                          mailbox_restart=mailbox_restart)
             log = (out / name / "serial.log").read_bytes()
             require(marker in log, f"missing signed loader marker: {marker!r}")
             require(b"STYLEOS x86_64 ExitBootServices OK" in log, "no actual kernel handoff")
@@ -217,8 +218,23 @@ def run(efi, fixture, out):
         esp = span_digest(disk, *parts[0])
         active = span_digest(disk, *parts[2])
         call("request", b)
-        evidence("draft-cold", "trial", b"STYLEOS AB TRIAL 201",pci_watchdog=True)
+        evidence("draft-cold", "trial", b"STYLEOS AB TRIAL 201",pci_watchdog=True,mailbox_restart=True)
         healthy=(out/"trial"/"serial.log").read_bytes()
+        # A mailbox update must be durably staged, then actually reset
+        # and start a fresh firmware loader before trial. No QMP reset.
+        pos=-1
+        for marker in (b"STYLEOS AB LOADER",b"STYLEOS AB IMPORT STREAM BEGIN",
+                       b"STYLEOS AB IMPORT STAGED",b"STYLEOS AB IMPORT RESTART",
+                       b"STYLEOS AB COLD RESTART",b"STYLEOS AB LOADER",
+                       b"STYLEOS AB GENERATION VERIFIED 201",b"STYLEOS AB TRIAL JOURNAL DURABLE",
+                       b"STYLEOS AB TRIAL 201",b"STYLEOS AB PCI WATCHDOG ARMED",
+                       b"STYLEOS AB ACCEPTED"):
+            pos=healthy.find(marker,pos+1)
+            require(pos>=0,f"missing ordered mailbox restart marker {marker!r}")
+        require(healthy.count(b"STYLEOS AB LOADER")==2 and
+                healthy.count(b"STYLEOS AB IMPORT STAGED")==1 and
+                b"STYLEOS AB ROLLBACK" not in healthy,
+                "unexpected extra reset, repeated import or rollback during healthy mailbox trial")
         require(b"STYLEOS AB IMPORT STAGED" in healthy and b"STYLEOS AB PCI WATCHDOG ARMED" in healthy and
                 b"STYLEOS AB PCI WATCHDOG DISARMED" in healthy and b"STYLEOS AB ACCEPTED" in healthy,
                 "actual desktop did not acknowledge and disarm independent watchdog")

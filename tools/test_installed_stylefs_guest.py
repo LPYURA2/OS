@@ -77,7 +77,7 @@ def keys(d, sequence):
 
 
 def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, post_ebs=False,
-         returned_candidate=False, preview_build=None, preview_bytes=None):
+         returned_candidate=False, preview_build=None, preview_bytes=None, mailbox_restart=False):
     out.mkdir()
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")
@@ -96,7 +96,9 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                "-device", "ide-hd,id=installed,bus=styleos-ide.1,unit=0,drive=install-raw,bootindex=1"]
     if pci_watchdog:
         command += ["-device","i6300esb,bus=pcie.0,addr=0x6","-watchdog-action","reset"]
-    if automatic_watchdog:
+    require(not mailbox_restart or (mode=="draft-cold" and pci_watchdog and not automatic_watchdog),
+            "mailbox restart requires isolated healthy trial")
+    if automatic_watchdog or mailbox_restart:
         command.remove("-no-reboot")
     (out/"command.json").write_text(json.dumps(command, indent=2))
     with (out/"qemu.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE,
@@ -120,6 +122,12 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                     wait(d,b"STYLEOS AB TEST STUCK",seconds=110)
                 # Never issue QMP system_reset. The watchdog itself must reset.
                 wait(d,b"STYLEOS AB ROLLBACK",seconds=150)
+            elif mailbox_restart:
+                wait(d,b"STYLEOS AB IMPORT STAGED",seconds=110)
+                wait(d,b"STYLEOS AB IMPORT RESTART",seconds=110)
+                wait(d,b"STYLEOS AB COLD RESTART",seconds=110)
+                wait(d,b"STYLEOS AB LOADER",seconds=110,occurrence=2)
+                wait(d,b"STYLEOS AB PCI WATCHDOG ARMED",seconds=110)
             elif mode=="ab-stall":
                 wait(d,b"STYLEOS AB TEST STUCK",seconds=110)
                 d.call("stop")
