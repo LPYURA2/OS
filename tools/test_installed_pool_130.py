@@ -180,8 +180,20 @@ def main(efi, out):
         local=out/("user-package-good.raw" if valid else "user-package-bad.raw")
         subprocess.run(["cp","--sparse=always","--reflink=auto",disk,local],check=True)
         invoke(program,local,public,"put-pool-user-package",source)
+        if valid:
+            invoke(program,local,public,"rewrite-pool-user-package",source)
         original=disk_digest(local)
-        invoke(program,local,public,"install-pool-user-package",expected=0 if valid else 1)
+        result=invoke(program,local,public,"install-pool-user-package",expected=0 if valid else 1,capture=valid)
+        if valid:
+            import re
+            receipt=re.search(rb"POOL USER SOURCE PASS previous-only=(\d+) before-free=(\d+) after-free=(\d+) retired=(\d+)",result)
+            require(receipt is not None,"missing measured retained inventory receipt")
+            obsolete,before_free,after_free,retired=map(int,receipt.groups())
+            require(obsolete==(source.stat().st_size+511)//512 and obsolete>0,
+                    "did not measure obsolete user revision")
+            require(after_free==before_free+obsolete+retired-(source.stat().st_size+511)//512,
+                    "exact retained-space accounting mismatch")
+            print(result.decode(),end="",flush=True)
         if not valid:
             require(disk_digest(local)==original,"corrupt user source changed disk")
         invoke(program,local,public,"verify-pool-signed",update if valid else package)

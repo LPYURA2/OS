@@ -338,10 +338,10 @@ static bool pool_signed(struct image disk,const char *pub,const char *package,bo
         struct pg130_source input={file_source,&src,src.size};struct pg130_report report;
         ok=pc130_open(&control,&io,disk.sectors,false)&&
            pg130_replace(&pool_workspace,&control,key_bytes,&input,&report,pool_event,&cut);
-        if(ok)printf("POOL UPDATE PASS old=%llu new=%llu before-free=%llu after-free=%llu retired=%llu\n",
+        if(ok)printf("POOL UPDATE PASS old=%llu new=%llu before-free=%llu after-free=%llu retired=%llu previous-only=%llu\n",
            (unsigned long long)report.old_build,(unsigned long long)report.new_build,
            (unsigned long long)report.free_before,(unsigned long long)report.free_after,
-           (unsigned long long)report.retired_sectors);
+           (unsigned long long)report.retired_sectors,(unsigned long long)report.retired_previous_only);
     }else if(ok)ok=pc130_open(&control,&io,disk.sectors,false)&&
                    control.hold.state.phase==UR130_FREE&&
                    pool_signed_file(disk,&p,key_bytes,&src,&manifest,false);
@@ -432,16 +432,31 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
        control.hold.state.phase!=UR130_FREE)return false;
     const struct installed_part *part=&control.layout.part[IP130_POOL];
     struct image image={disk.fd,part->first,part->sectors};
-    const struct bs_backend be={&image,1,image.sectors,mode==0,false,read_sector,
-                                 mode==0?write_sector:NULL,mode==0?flush:NULL};
+    bool write=mode==0||mode==3;
+    const struct bs_backend be={&image,1,image.sectors,write,false,read_sector,
+                                 write?write_sector:NULL,write?flush:NULL};
     uint64_t gen=0;struct pv64_volume v={0};
     if(bs_attach(&block,&be,&gen)!=BS_OK)return false;
-    ok=pv64_mount(&v,&block,gen,1,&control.geometry,mode==0,&work,nodes,256,runs,
-                  mode==0?previous:NULL,256)==PO64_OK;
+    ok=pv64_mount(&v,&block,gen,1,&control.geometry,write,&work,nodes,256,runs,
+                  write?previous:NULL,256)==PO64_OK;
     uint64_t folder=0;
     if(ok)ok=check_entry(&v.objects,3,"Обновления",NULL,false,&folder);
     if(ok&&mode==0)ok=import_file(&v.objects,folder,filename,package);
-    if(ok&&mode==2)ok=check_entry(&v.objects,folder,filename,package,false,NULL);
+    if(ok&&mode==3){
+        struct po64_snapshot snap;struct po64_row row;uint64_t token=0;
+        int source_fd=open(package,O_RDONLY|O_CLOEXEC);
+        struct stat sb;
+        ok=source_fd>=0&&!fstat(source_fd,&sb)&&S_ISREG(sb.st_mode)&&sb.st_size>0&&
+           po64_snapshot(&v.objects,&snap)==PO64_OK&&child(&v.objects,snap,folder,filename,&row)==PO64_OK&&
+           row.entry.kind==SD64_FILE&&row.bytes==(uint64_t)sb.st_size;
+        if(ok){
+            struct source src={source_fd,(uint64_t)sb.st_size};
+            ok=po64_grant_access(&v.objects,1,&row.entry.key,row.entry.target,row.revision,PO64_WRITE,&token)==PO64_OK&&
+               po64_write(&v.objects,1,token,src.size,file_source,&src)==PO64_OK;
+        }
+        if(source_fd>=0&&close(source_fd))ok=false;
+    }
+    if(ok&&(mode==2||mode==3))ok=check_entry(&v.objects,folder,filename,package,false,NULL);
     bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,gen)==BS_OK;
     if(!ok||!retired)return false;
     if(mode!=1)return true;
@@ -463,7 +478,9 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
     if(!pg130_install_data(&pool_workspace,&control,public_key,&approved,&report,NULL,NULL)||
        report.new_build!=approved.candidate.build)return false;
     if(pg130_install_data(&pool_workspace,&control,public_key,&approved,&report,NULL,NULL))return false;
-    puts("POOL USER SOURCE PASS");
+    printf("POOL USER SOURCE PASS previous-only=%llu before-free=%llu after-free=%llu retired=%llu\n",
+           (unsigned long long)report.retired_previous_only,(unsigned long long)report.free_before,
+           (unsigned long long)report.free_after,(unsigned long long)report.retired_sectors);
     return true;
 }
 int main(int argc,char **argv){
@@ -487,7 +504,8 @@ int main(int argc,char **argv){
         !strcmp(argv[1],"write-pool-context")||!strcmp(argv[1],"verify-pool-context-file"));
     bool pool_bad=argc==5&&(!strcmp(argv[1],"put-pool-bad-package")||!strcmp(argv[1],"verify-pool-bad-package"));
     bool pool_user=pool_bad||(argc==5&&(!strcmp(argv[1],"put-pool-user-package")||
-        !strcmp(argv[1],"verify-pool-user-package")))||(argc==4&&!strcmp(argv[1],"install-pool-user-package"));
+        !strcmp(argv[1],"verify-pool-user-package")||!strcmp(argv[1],"rewrite-pool-user-package")))||
+        (argc==4&&!strcmp(argv[1],"install-pool-user-package"));
     if(pool_interrupt){
         const char *cuts[]={"held","data","staged","committed","accepted","checkpoint","released"};
         bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
@@ -503,7 +521,8 @@ int main(int argc,char **argv){
     struct image disk={(int)fd,0,(uint64_t)st.st_size/512};
     if(pool_user)return pool_user_package(disk,argv[3],argc==5?argv[4]:NULL,
         (!strcmp(argv[1],"put-pool-user-package")||!strcmp(argv[1],"put-pool-bad-package"))?0u:
-        !strcmp(argv[1],"install-pool-user-package")?1u:2u,pool_bad?"Bad.supdate":"User.supdate")?0:1;
+        !strcmp(argv[1],"install-pool-user-package")?1u:!strcmp(argv[1],"rewrite-pool-user-package")?3u:2u,
+        pool_bad?"Bad.supdate":"User.supdate")?0:1;
     if(pool_context)return pool_context_test(disk,argv[3],
         !strcmp(argv[1],"write-pool-context")?1u:!strcmp(argv[1],"verify-pool-context-file")?2u:0u)?0:1;
     if(pool_seed||pool_signed_verify||pool_update||pool_recovery)

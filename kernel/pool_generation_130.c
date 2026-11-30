@@ -99,6 +99,7 @@ static void observe(pg130_observer observer,void *context,enum pg130_boundary po
                     const struct pg130_report *r){
     if(observer)observer(context,point,r);
 }
+static bool identical_inventories(struct pg130_workspace *,struct pv64_volume *,uint64_t);
 bool pg130_replace(struct pg130_workspace *w,struct pc130_control *c,const uint8_t public_key[32],
                    const struct pg130_source *src,struct pg130_report *out,
                    pg130_observer observer,void *context){
@@ -122,6 +123,17 @@ bool pg130_replace(struct pg130_workspace *w,struct pc130_control *c,const uint8
     size_t nc=0,np=0;
     if(ok)ok=pp130_inventory(&w->block,&v->layout,&w->work.pair,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS,
                              snap.sequence,&nc,&np)==PP64_OK;
+    /* Ordinary COW can retain obsolete user revisions. Measure the
+     * selected-only space and complete retained union BEFORE reservation. */
+    struct sfs64_space selected_space={0},retained_space={0};
+    struct sfs64_inventory current={w->runs,nc},previous={w->previous,np};
+    if(ok)ok=sfs64_space_query(v->layout.data_sectors,v->layout.data_start,current,
+                  (struct sfs64_inventory){0},&selected_space)==SFS64_ALLOC_OK&&
+             sfs64_space_query(v->layout.data_sectors,v->layout.data_start,current,
+                  previous,&retained_space)==SFS64_ALLOC_OK&&
+             retained_space.free_sectors==before.free_sectors&&
+             selected_space.free_sectors>=retained_space.free_sectors;
+    if(ok)report.retired_previous_only=selected_space.free_sectors-retained_space.free_sectors;
     uint64_t txn=c->hold.state.transaction+1;
     if(ok)ok=ur130_hold(&c->hold,txn,snap.sequence,old.build,wanted->build,
                         (struct sfs64_inventory){w->runs,nc},(struct sfs64_inventory){w->previous,np},
@@ -174,12 +186,12 @@ bool pg130_replace(struct pg130_workspace *w,struct pc130_control *c,const uint8
     if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
     ok=pv64_mount(v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK&&
        po64_snapshot(&v->objects,&snap)==PO64_OK&&snap.sequence==checkpoint.sequence&&
-       po116_space(&v->objects,snap,NULL,&after)==PO64_OK;
+       po116_space(&v->objects,snap,NULL,&after)==PO64_OK&&identical_inventories(w,v,snap.sequence);
     retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     uint64_t old_sectors=sfs64_sectors(row.bytes),new_sectors=sfs64_sectors(src->size);
-    if(!ok||!retired||old_sectors>UINT64_MAX-before.free_sectors||
-       new_sectors>before.free_sectors+old_sectors||
-       after.free_sectors!=before.free_sectors+old_sectors-new_sectors)return false;
+    if(!ok||!retired||old_sectors>UINT64_MAX-selected_space.free_sectors||
+       new_sectors>selected_space.free_sectors+old_sectors||
+       after.free_sectors!=selected_space.free_sectors+old_sectors-new_sectors)return false;
     if(!ur130_release(&c->hold,txn,checkpoint.sequence,wanted->build))return false;
     report.free_after=after.free_sectors;report.retired_sectors=old_sectors;
     report.phase=UR130_FREE;

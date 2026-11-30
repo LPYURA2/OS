@@ -200,8 +200,8 @@ def run(efi, fixture, out):
         pos=-1
         for marker in (b"STYLEOS AB LOADER",b"STYLEOS AB STREAM STAGED",b"STYLEOS AB WIZARD STAGED",
                        b"STYLEOS AB WIZARD FRAME screen-dec=4",b"STYLEOS DESKTOP REBOOT",
-                       b"STYLEOS AB LOADER",b"STYLEOS AB TRIAL 201",b"STYLEOS AB ACCEPTED",
-                       b"STYLEOS AB PCI WATCHDOG DISARMED"):
+                       b"STYLEOS AB LOADER",b"STYLEOS AB TRIAL 201",b"STYLEOS AB PCI WATCHDOG DISARMED",
+                       b"STYLEOS AB ACCEPTED"):
             pos=log.find(marker,pos+1)
             require(pos>=0,f"missing ordered GUI reboot receipt {marker!r}")
         require(log.count(b"STYLEOS AB LOADER")==2 and

@@ -245,7 +245,11 @@ bool uw_paint(const struct uw_state *s,uint64_t current_build,
     case UW_PROGRESS:{
         text(p,27,129,818,s->single_pool?"Установка с временным резервом. Данные пользователя не изменяются.":"Новая сборка подготавливается отдельно от текущей версии. Данные пользователя не изменяются.",UW_MUTED,14,false,false);
         char done[21];number((uint64_t)s->completed,done);
-        text(p,27,171,550,"Выполнено этапов (из 5)",UW_TEXT,14,false,false);
+        if(s->single_pool){
+            number((uint64_t)s->completed*20,done);
+            size_t n=0;while(done[n])++n;done[n]='%';done[n+1]=0;
+        }
+        text(p,27,171,550,s->single_pool?"Выполнено этапов":"Выполнено этапов (из 5)",UW_TEXT,14,false,false);
         text(p,650,171,195,done,UW_TEXT,14,true,true);
         fill(p,27,196,818,1,UW_LINE);
         frame(p,27,210,818,9,0x1f1e1e,0x59534d);

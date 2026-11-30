@@ -28,6 +28,7 @@ enum pg130_boundary { PG130_HELD, PG130_DATA, PG130_STAGED,
     PG130_COMMITTED, PG130_ACCEPTED, PG130_CHECKPOINT, PG130_RELEASED };
 struct pg130_report {
     uint64_t transaction,old_build,new_build,free_before,free_after,retired_sectors;
+    uint64_t retired_previous_only; /* obsolete extents already outside selected root */
     unsigned run_count,phase;
 };
 /* Optional synchronous observation of already-completed durable
