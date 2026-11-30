@@ -1051,6 +1051,31 @@ static bool s130_probe_no_write(void *ctx,uint64_t lba,const uint8_t p[512]){
  (void)ctx;(void)lba;(void)p;return false;
 }
 static bool s130_probe_no_flush(void *ctx){(void)ctx;return false;}
+/* A recovery reset is NOT a remount or an I/O retry. Only a completely
+ * retired supervisor with a still-clean ATA transport may use it. If an
+ * operation is in doubt or the controller is quarantined, refuse rather
+ * than issue a new command. Cold external restart remains necessary then. */
+static bool s130_block_retired(const struct bs_service *b){
+ if(b->busy)return false;
+ for(unsigned i=0;i<BS_DEVICES;i++)if(b->devices[i].generation)return false;
+ for(unsigned i=0;i<BS_GRANTS;i++)if(b->grants[i].token)return false;
+ return true;
+}
+bool s130_wizard_pool_recovery(void){
+ const struct s34_guard *g=&s34_work.guard;
+ const struct s130_pool_workspace *p=&s130_private.pool;
+ return g->pool_mode&&p->uncertain;
+}
+static bool s130_pool_recovery_retired(void){
+ const struct s130_pool_workspace *p=&s130_private.pool;
+ const struct pv64_volume *v=&s34_work.volume;
+ const struct pv64_volume *w=&p->work.volume;
+ return s130_wizard_pool_recovery()&&!v->attached&&!v->objects.active&&
+    !v->objects.busy&&!v->objects.reader&&!v->objects.writer&&
+    !w->attached&&!w->objects.active&&!w->objects.busy&&!w->objects.reader&&!w->objects.writer&&
+    !p->work.writer.active&&s130_block_retired(&disk863.s.block)&&
+    s130_block_retired(&p->work.block);
+}
 bool s130_reboot_installed(void){
  s863_shell_guard();
  struct s34_guard *g=&s34_work.guard;
@@ -1062,10 +1087,17 @@ bool s130_reboot_installed(void){
     nwc_port_count(nwc_global())||desk_sessions_has_unsaved(desk_sessions_global())||
     !g->tagged||!g->writable||g->denied||g->pool_probe||g->pool_worker||g->journal_only||g->update_scope||
     !g->ata.bound||g->ata.busy||g->ata.pending_flush||g->ata.quarantined||
-    !fs->active||!fs->writable||fs->busy||fs->reader||fs->writer||
+    fs->busy||fs->reader||fs->writer||
     disk863.s.block.busy||s34_work.native_files.busy||q->busy||
-    q->read97_id||q->write99_id||s34_work.explorer.state==1)return false;
+    q->read97_id||q->write99_id||s34_work.explorer.state==1||
+    s34_work.native_streams.write.state!=NF100_IDLE||
+    s34_work.native_streams.read.state!=NF101_IDLE||s34_work.explorer.scope.active)return false;
+ bool recovery=s130_wizard_pool_recovery();
+ if(recovery?!s130_pool_recovery_retired():(!fs->active||!fs->writable))return false;
  for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state==NF89_PENDING)return false;
+ if(recovery){
+  for(unsigned i=0;i<NF85_HANDLES;i++)if(s34_work.native_files.grants[i].token)return false;
+ }
  g->live->ops=0;
  if(!s34_live(g)||!s34_begin(g,S34_FLUSH,0)||!ata48_sync_clean(&g->ata)||
     g->ata.pending_flush||g->ata.quarantined||
@@ -1073,6 +1105,7 @@ bool s130_reboot_installed(void){
  /* ICH9 RST_CNT in the QEMU Q35 model, not an arbitrary physical
   * hardware port or firmware callback. Guest initiates the actual reset.
   * No further disk I/O if the reset request does not complete. */
+ if(recovery)arch_puts("STYLEOS POOL RECOVERY RESTART\n");
  arch_puts("STYLEOS S863 RESET REQUEST Q35\n");
  __asm__ volatile("outb %0,%1"::"a"((uint8_t)0x06),"Nd"((uint16_t)0xcf9):"memory");
  arch_halt();

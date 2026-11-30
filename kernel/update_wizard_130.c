@@ -61,7 +61,7 @@ bool uw_next(struct uw_state *s){
     s->screen=UW_CHANGES;return true;
 }
 bool uw_back(struct uw_state *s){
-    if(!s)return false;
+    if(!s||s->recovery_required)return false;
     if(s->screen==UW_CHANGES){s->screen=UW_VERIFY;return true;}
     if(s->screen==UW_VERIFY||s->screen==UW_FAILED){bool pool=s->single_pool;uw_reset(s);s->single_pool=pool;return true;}
     return false;
@@ -123,6 +123,7 @@ static bool source_valid(const struct sd64_key *k){
 }
 static bool paintable(const struct uw_state *s){
     if(!s||s->screen<UW_SOURCE||s->screen>UW_FAILED)return false;
+    if(s->recovery_required&&(!s->single_pool||s->screen!=UW_FAILED))return false;
     if(s->screen==UW_FAILED)return s->failure==UW_VERIFY_FAILED||s->failure==UW_PREPARE_FAILED;
     if(s->failure!=UW_NO_FAILURE)return false;
     if(s->screen==UW_SOURCE)return s->completed==0;
@@ -148,7 +149,8 @@ static unsigned buttons(const struct uw_state *s,const struct sd64_key *source,s
         b[1]=(struct uw_button){711,140,UW_ACT_REBOOT,"Перезагрузить"};return 2;
     case UW_FAILED:
         b[0]=(struct uw_button){618,95,UW_ACT_CLOSE,"Закрыть"};
-        b[1]=(struct uw_button){722,129,UW_ACT_OTHER,"Другой пакет"};return 2;
+        b[1]=(struct uw_button){722,129,s->recovery_required?UW_ACT_REBOOT:UW_ACT_OTHER,
+            s->recovery_required?"Перезагрузить":"Другой пакет"};return 2;
     default:return 0;
     }
 }
@@ -268,12 +270,13 @@ bool uw_paint(const struct uw_state *s,uint64_t current_build,
         row(p,253,"Новая система",candidate,UW_TEXT,true);
         row(p,288,s->single_pool?"Временный резерв":"Возврат к прошлой версии",s->single_pool?"Освобождён":"Предусмотрен",UW_TEXT,false);break;
     case UW_FAILED:
-        text(p,27,129,818,s->single_pool&&s->failure==UW_PREPARE_FAILED?
-            "Установка не подтверждена. Может потребоваться восстановление при загрузке.":
+        text(p,27,129,818,s->recovery_required?
+            "Требуется восстановление при загрузке. Доступ к файловой системе приостановлен.":
             "Обновление не принято. StyleOS продолжает работать на текущей сборке.",UW_MUTED,14,false,false);
         fill(p,27,162,818,39,UW_NOTICE);fill(p,27,162,3,39,UW_GOLD);
-        text(p,44,175,784,s->failure==UW_PREPARE_FAILED?
-            "Подготовка не подтверждена. Требуется проверка состояния системного журнала.":
+        text(p,44,175,784,s->recovery_required?
+            "Перезагрузите систему. Если перезапуск недоступен, требуется холодный запуск.":
+            s->failure==UW_PREPARE_FAILED?"Установка отклонена. Проверьте пакет и свободное место.":
             "Проверка пакета не завершилась успешно. Выберите другой подписанный пакет.",UW_MUTED,13,false,false);
         row(p,210,"Текущая сборка",s->active_build||current_build?active:"Недоступна",UW_TEXT,true);
         row(p,245,"Пакет",name[0]?name:"Не выбран",UW_TEXT,false);break;

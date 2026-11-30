@@ -847,6 +847,7 @@ static void update_action(enum uw_action action){
             process_field(" bytes-dec=",update_state.selected.bytes);arch_putc('\n');
         }else{
             update_state.failure=UW_VERIFY_FAILED;update_state.screen=UW_FAILED;
+            update_state.recovery_required=update_state.single_pool&&s130_wizard_pool_recovery();
             arch_puts("STYLEOS AB PREVIEW REFUSED\n");
         }
         break;
@@ -864,11 +865,19 @@ static void update_action(enum uw_action action){
             arch_puts("STYLEOS AB WIZARD STAGED\n");
         else{
             update_state.failure=UW_PREPARE_FAILED;update_state.screen=UW_FAILED;
+            update_state.recovery_required=update_state.single_pool&&s130_wizard_pool_recovery();
             arch_puts("STYLEOS AB WIZARD PREPARE REFUSED\n");
         }
         break;
     case UW_ACT_REBOOT:{
         struct iu_view v;
+        if(update_state.screen==UW_FAILED&&update_state.single_pool&&update_state.recovery_required){
+            if(s130_wizard_pool_recovery()){
+                /* Leave failure UI visible if the guarded reset refuses. */
+                shell_reboot_request();
+            }
+            break;
+        }
         if(update_state.screen!=UW_READY)break;
         if(update_state.single_pool){
             if(!s130_wizard_pool_ready(update_state.selected.build))break;

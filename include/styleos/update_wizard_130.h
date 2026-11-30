@@ -14,6 +14,7 @@ struct uw_state {
     uint64_t active_build;
     struct iu_import_request selected;
     bool single_pool; /* trusted shell selects policy, not source */
+    bool recovery_required; /* uncertain update, not a clean package refusal */
 };
 /* Bounded private scratch lease, serialized trusted caller only. The
  * backing must already be mapped, disjoint from metadata and exclusively
@@ -59,6 +60,7 @@ bool s130_private_prepare(struct uw_state *,ig_observe,void *);
 bool desk_update_open(const struct sd64_key *,uint64_t current_build);
 bool s130_wizard_pool_mode(void);
 bool s130_wizard_pool_ready(uint64_t build);
+bool s130_wizard_pool_recovery(void);
 /* Pure window renderer and button hit-testing in the owner's 872x510
  * reference window (not the whole desktop). The compositor owns scaling,
  * clipping, typography and copied, serialized state. No disk calls here.
