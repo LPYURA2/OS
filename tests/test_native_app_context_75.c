@@ -28,15 +28,15 @@ int main(void){
  C(rt862_bank_open(&bank,&d,0x1000,0x5b,0x63));
  /* Synthetic admission metadata only: actual PTE/lease/FP proof is a
   * separate architecture gate, not claimed by this model. */
- struct s844_lease lease={.pa=0x800000,.generation=101,.owner=S846_OWNER_A,.pages=7};
+ struct s844_lease lease={.pa=0x800000,.generation=101,.owner=S846_OWNER_A,.pages=14};
  struct s846_root child={.ready=true,.lease=lease,.built={.root=0x2000,.used=5,.error=PG_OK},
  .plan={.arch=PG_X86,.tables_pa=0x2000,.capacity=PG_TABLE_PAGES,.count=3,
- .maps={{S846_CODE,0x800000,2*P,PG_EXEC},{S846_DATA,0x802000,3*P,PG_WRITE},{S846_STACK,0x805000,2*P,PG_WRITE}}}};
- struct nai75_layout image={.entry=S846_CODE+P+32,.code_pages=2,.data_pages=3,.stack_pages=2,
- .total_pages=7,.code_file=5000,.code_mem=6000,.data_file=4000,.data_mem=9000};
+ .maps={{S846_CODE,0x800000,9*P,PG_EXEC},{S846_DATA,0x809000,3*P,PG_WRITE},{S846_STACK,0x80c000,2*P,PG_WRITE}}}};
+ struct nai75_layout image={.entry=S846_CODE+8*P+32,.code_pages=9,.data_pages=3,.stack_pages=2,
+ .total_pages=14,.code_file=33000,.code_mem=34000,.data_file=4000,.data_mem=9000};
  struct up_context initial={.pc=image.entry,.sp=S846_STACK+2*P,.status=2,.cs=0x5b,.ss=0x63};
  uint32_t pid=99,peer=0;
- struct up_context forged=initial;forged.pc=S846_CODE+2*P;
+ struct up_context forged=initial;forged.pc=S846_CODE+9*P;
  REFUSE(rt875_bank_admit_image(&bank,&d,0x1000,0,&child,&lease,&image,"Expanded",&forged,&pid));
  C(pid==99);
  forged=initial;forged.sp++;
@@ -52,7 +52,7 @@ int main(void){
  struct rt860_tick r=receipt(a,c,0x50),bad=r;
  C(s875_classify_native_frame(&r.frame,va,0,0x2000,0x1000,0x5b,0x63,true,rt862_extent(&bank,0))==RT865_TICK);
  C(rt865_classify_native_frame(&r.frame,va,0,0x2000,0x1000,0x5b,0x63,true)==RT865_INVALID);
- bad.frame.rip=S846_CODE+2*P;REFUSE(rt862_bank_tick(&bank,&d,&a,0x1000,&bad));
+ bad.frame.rip=S846_CODE+9*P;REFUSE(rt862_bank_tick(&bank,&d,&a,0x1000,&bad));
  bad=r;bad.frame.rsp=S846_STACK+2*P+1;REFUSE(rt862_bank_tick(&bank,&d,&a,0x1000,&bad));
  r.frame.rip+=8;r.frame.rsp-=16;r.frame.gpr[0]=123;
  C(rt863_bank_event(&bank,&d,&a,0x1000,&r,0)==PS_OK);

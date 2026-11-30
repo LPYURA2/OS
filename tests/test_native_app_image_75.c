@@ -48,6 +48,12 @@ int main(void){
  for(size_t i=5000;i<2*NTE_PAGE;++i)CHECK(out[i]==0);
  for(size_t i=2*NTE_PAGE+4100;i<7*NTE_PAGE;++i)CHECK(out[i]==0);
  for(size_t i=0;i<3*NTE_PAGE;++i)CHECK(((uint8_t *)(uintptr_t)peer.pa)[i]==0xa5);
+ /* New boundary: largest allowed RX memory. Actual PTEs and execution
+  * are separately exercised by root/context/guest tests. */
+ fixture();wr(elf+64+40,12*NTE_PAGE,8);nte_sha256(elf,sizeof elf,hash);
+ CHECK(nai75_inspect(elf,sizeof elf,hash,2,&plan)==NTE_OK&&plan.code_pages==12);
+ wr(elf+64+40,12*NTE_PAGE+1,8);nte_sha256(elf,sizeof elf,hash);
+ refuse(NTE_RIGHTS,lease,2);
  fixture();elf[0]=0;refuse(NTE_FORMAT,lease,2);
  fixture();wr(elf+56,3,2);refuse(NTE_FORMAT,lease,2);
  fixture();wr(elf+32,UINT64_MAX,8);refuse(NTE_BOUNDS,lease,2);

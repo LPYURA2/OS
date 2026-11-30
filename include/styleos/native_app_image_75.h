@@ -4,9 +4,10 @@
 #include <styleos/physical_arena_844.h>
 /* Detached preparation only. These are bounded initial-policy limits, not
  * a hardware address-space grant. Existing one-page ABI is unchanged. */
-#define NAI75_CODE_PAGES 8u
-#define NAI75_DATA_PAGES 16u
-#define NAI75_STACK_PAGES 4u
+#include <styleos/native_extent_policy.h>
+#define NAI75_CODE_PAGES STYLEOS_NATIVE_CODE_PAGES
+#define NAI75_DATA_PAGES STYLEOS_NATIVE_DATA_PAGES
+#define NAI75_STACK_PAGES STYLEOS_NATIVE_STACK_PAGES
 #define NAI75_MAX_ELF (128u*1024u)
 #define NAI75_DATA_VA UINT64_C(0x12000000)
 #define NAI75_STACK_VA UINT64_C(0x11000000)

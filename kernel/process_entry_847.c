@@ -16,7 +16,7 @@ bool s847_gdt_append(uint8_t *g,size_t len,uint16_t limit,uint16_t tr,uint16_t c
  put64(g+end+8,UINT64_C(0x00cff2000000ffff)|UINT64_C(0x0000010000000000));
  *out=(struct s847_selectors){(uint16_t)(end|3),(uint16_t)((end+8)|3),(uint16_t)(end+15)};return true;
 }
-static bool extent_ok(struct s846_extent e){return e.code&&e.code<=8&&e.data&&e.data<=16&&e.stack&&e.stack<=4;}
+static bool extent_ok(struct s846_extent e){return e.code&&e.code<=STYLEOS_NATIVE_CODE_PAGES&&e.data&&e.data<=STYLEOS_NATIVE_DATA_PAGES&&e.stack&&e.stack<=STYLEOS_NATIVE_STACK_PAGES;}
 bool s875_decode(const struct s847_raw *f,uint64_t va,uint64_t cr2,uint64_t root,uint16_t cs,uint16_t ss,struct s846_extent extent,struct up_context *out,struct up_event *ev){
  if(!region(f,sizeof *f,_Alignof(struct s847_raw))||!region(out,sizeof *out,_Alignof(struct up_context))||!region(ev,sizeof *ev,_Alignof(struct up_event))||!separate(f,sizeof *f,out,sizeof *out)||!separate(f,sizeof *f,ev,sizeof *ev)||!separate(out,sizeof *out,ev,sizeof *ev)||!root||root>=LOW||(root&(P-1))||(cs&7)!=3||(ss&7)!=3||cs<11||ss<11||cs==ss||f->cs!=cs||f->ss!=ss||!(f->rflags&2)||(f->rflags&~UINT64_C(0x8d7))||!extent_ok(extent)||f->rip<S846_CODE||f->rip>=S846_CODE+extent.code*P||f->rsp<S846_STACK||f->rsp>S846_STACK+extent.stack*P)return false;
  uint64_t ist;

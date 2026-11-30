@@ -2,6 +2,7 @@
 #define STYLEOS_USER_ROOT_846_H
 #include <styleos/apic_root_842.h>
 #include <styleos/physical_arena_844.h>
+#include <styleos/native_extent_policy.h>
 #define S846_IST UINT64_C(0x400000003000)
 struct s846_guard { uint64_t pa[3]; };
 #define S846_CODE UINT64_C(0x10000000)

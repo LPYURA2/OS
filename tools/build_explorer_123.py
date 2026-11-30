@@ -22,7 +22,7 @@ def build(out):
     for section in ("text","data"):
         run("objcopy","-O","binary","--only-section=."+section,linked,out/(section+".bin"))
     code=(out/"text.bin").read_bytes();data=(out/"data.bin").read_bytes()
-    assert 0<len(code)<=32768 and 0<len(data)<=65536
+    assert 0<len(code)<=49152 and 0<len(data)<=65536
     align=lambda n:(n+4095)&~4095
     data_off=align(4096+len(code))
     blob=bytearray(data_off+len(data));blob[:7]=b"\x7fELF\x02\x01\x01"

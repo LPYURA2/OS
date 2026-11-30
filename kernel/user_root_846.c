@@ -15,7 +15,7 @@ static struct s846_extent extent(const struct s846_extent *e,unsigned i){
  return e?e[i]:(struct s846_extent){1,1,1};
 }
 static bool extent_ok(struct s846_extent e){
- return e.code&&e.code<=8&&e.data&&e.data<=16&&e.stack&&e.stack<=4;
+ return e.code&&e.code<=STYLEOS_NATIVE_CODE_PAGES&&e.data&&e.data<=STYLEOS_NATIVE_DATA_PAGES&&e.stack&&e.stack<=STYLEOS_NATIVE_STACK_PAGES;
 }
 static bool owner_ok(const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,bool sparse,const struct s846_extent *extents){
  unsigned count,total=0;
