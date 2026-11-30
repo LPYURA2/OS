@@ -11,7 +11,8 @@ TAG=b"STYLEOS-SFS50-PRIVATE-V2".ljust(512,b"\0")
 SERIAL="STYLEOS-SFS50-DATA"
 def main():
     p=argparse.ArgumentParser();p.add_argument("--output",type=Path,required=True)
-    out=p.parse_args().output.resolve();out.mkdir(parents=True,exist_ok=False)
+    p.add_argument("--edit-131",action="store_true");args=p.parse_args()
+    out=args.output.resolve();out.mkdir(parents=True,exist_ok=False)
     require(subprocess.check_output(["qemu-system-x86_64","--version"],text=True).startswith("QEMU emulator version 8.2.2 "), "unvalidated QEMU")
     fw=(firmware_path("OVMF_CODE","OVMF_CODE"),firmware_path("OVMF_VARS","OVMF_VARS"))
     require(all(fw),"OVMF missing")
@@ -20,9 +21,10 @@ def main():
         ROOT/"tools/stylefs_paged_fixture_34.c",
         *[ROOT/("kernel/"+s+".c") for s in ("stylefs_paged_stream64","stylefs_paged_pair64","stylefs_inode_root64","stylefs_inode_pages64","stylefs_namespace64","stylefs_dircommit64","stylefs_directory64","stylefs_alloc64","stylefs_map64","stylefs_extent64","block_service")],"-o",tool)
     folder=out/"build"
-    run("python3",ROOT/"tools/build.py","--arch","x86_64","--desktop-owned-shell-865","--live-volume-50","--explorer-app-125","--output",folder)
+    run("python3",ROOT/"tools/build.py","--arch","x86_64","--desktop-owned-shell-865","--live-volume-50","--explorer-app-125",*(["--explorer-edit-131"] if args.edit_131 else []),"--output",folder)
     manifest=json.loads((folder/"x86_64/owned-shell-compiler.json").read_text())
     require(manifest["profile"]=="live-volume-50" and "-DSTYLEOS_EXPLORER_APP_125=1" in manifest["flags"],"isolated profile")
+    require(("-DSTYLEOS_EXPLORER_EDIT_131=1" in manifest["flags"])==args.edit_131,"write profile isolation")
     iso=folder/"x86_64/StyleOS-owned-shell-865.iso"
     package=folder/"x86_64/explorer-app-125/Explorer.tea"
     info=json.loads((package.parent/"manifest.json").read_text())
@@ -32,16 +34,20 @@ def main():
     raw=out/"edited.raw";fixture(raw,N,volume,TAG)
     before=hashlib.sha256(volume.read_bytes()).digest()
     try:
-        result=boot(out/"edit",iso,raw,N,SERIAL,"SFS39 MOUNT PASS",0,fw,live=True,tea69=True,tea_stop_only=True,native_file88=True,explorer_app125_pages=pages)
+        result=boot(out/"edit",iso,raw,N,SERIAL,"SFS39 MOUNT PASS",0,fw,live=True,tea69=True,tea_stop_only=True,native_file88=True,explorer_app125_pages=pages,explorer_edit131=args.edit_131)
     except Exception:
         log=out/"edit/debug.log"
         if log.exists():print(log.read_bytes()[-16384:].decode("ascii",errors="replace"),flush=True)
         raise
     recovered=out/"recovered.raw"
     recovered.write_bytes(b"".join(read_sector(raw,x) for x in range(START,N)))
-    require(before==hashlib.sha256(recovered.read_bytes()).digest(),"read-only Explorer changed volume")
+    if args.edit_131:
+        require(before!=hashlib.sha256(recovered.read_bytes()).digest(),"write fixture unchanged")
+        run(tool,"check121",recovered,"verified")
+        result["cold_host_mount_verified"]=True
+    else:require(before==hashlib.sha256(recovered.read_bytes()).digest(),"read-only Explorer changed volume")
     require(read_sector(raw,0)==TAG and read_sector(raw,BOUNDARY-1)==SENTINEL,"protected sectors changed")
     (out/"results.json").write_text(json.dumps(result,indent=2)+"\n")
     raw.unlink();volume.unlink();recovered.unlink()
-    print("EXPLORER125 GUEST PASS: actual Explorer.tea, real rows, composed window, zero writes, retirement")
+    print("EXPLORER131 GUEST PASS: actual UI mutations, independent cold host mount, retirement" if args.edit_131 else "EXPLORER125 GUEST PASS: actual Explorer.tea, real rows, composed window, zero writes, retirement")
 if __name__=="__main__":main()

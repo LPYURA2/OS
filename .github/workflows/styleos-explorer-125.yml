@@ -21,6 +21,17 @@ jobs:
           sudo apt-get "${opts[@]}" install -y clang lld qemu-system-x86 qemu-utils ovmf dosfstools mtools xorriso
       - name: Actual independent Explorer window and retirement
         run: python3 tools/test_explorer_app_125_guest.py --output build/explorer-125
+      - name: Actual Explorer UI mutations in disposable write profile
+        if: github.ref_name == 'feature/styleos-explorer-131'
+        run: python3 tools/test_explorer_app_125_guest.py --edit-131 --output build/explorer-edit-131
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'feature/styleos-explorer-131'
+        with:
+          name: explorer-edit-131
+          path: |
+            build/explorer-edit-131/edit/
+            build/explorer-edit-131/results.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:

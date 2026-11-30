@@ -827,12 +827,19 @@ if(index==1){
  if(!p)fail("explorer125-owner");
  /* No namespace write authority; trusted scope only after exact package
   * match and before the first user dispatch. On failure retire normally. */
- if(s113_explorer_offer(p->pid,p->scheduler_handle,p->page_root,1)!=PO64_OK){
+ if(s113_explorer_offer(p->pid,p->scheduler_handle,p->page_root,1)!=PO64_OK
+#ifdef STYLEOS_EXPLORER_EDIT_131
+    ||s120_explorer_allow_edit(p->pid,p->scheduler_handle,p->page_root)!=PO64_OK
+#endif
+    ){
   if(s865_native_stop(p->pid,p->scheduler_handle,true)!=PS_OK||!native_audit(0))
    fail("explorer125-grant-rollback");
   return false;
  }
  arch_puts("STYLEOS EXPLORER125 GRANT");field("pid",p->pid);arch_putc('\n');
+#ifdef STYLEOS_EXPLORER_EDIT_131
+ arch_puts("STYLEOS EXPLORER131 EDIT GRANT");field("pid",p->pid);arch_putc('\n');
+#endif
 #elif defined(STYLEOS_EXPLORER_PROBE_121)
  const struct pr_entry *p=pr_find(pr_global(),c.out.pid);
  if(!p||s113_explorer_offer(p->pid,p->scheduler_handle,p->page_root,3)!=PO64_OK||

@@ -78,7 +78,7 @@ def build(folder, n):
             "-DSTYLEOS_PAGED_GUEST_34=1" in manifest["flags"] and
             "kernel/ata_runtime_48.c" in manifest["sources"],"profile proof")
     return folder/"x86_64/StyleOS-owned-shell-865.iso"
-def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, save44=False, cold44=False, namespace46=None, tea69=None, tea_stop_only=False, native_file88=False, file_probe92=False, file_probe94=False, file_probe103=False, cold103=False, install107=False, installed107=False, explorer_probe121=False, explorer_app125_pages=0):
+def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, save44=False, cold44=False, namespace46=None, tea69=None, tea_stop_only=False, native_file88=False, file_probe92=False, file_probe94=False, file_probe103=False, cold103=False, install107=False, installed107=False, explorer_probe121=False, explorer_app125_pages=0, explorer_edit131=False):
     folder.mkdir()
     uart = folder/"debug.log"; nvram = folder/"OVMF_VARS.fd"
     shutil.copyfile(fw[1], nvram)
@@ -480,6 +480,45 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             require(sum(v["op"]==0x141 and v["status"]==0 for v in calls)==2 and sum(v["op"]==0x142 and v["status"]==0 for v in calls)==2 and any(v["op"]==0x144 and v["status"]==0 for v in calls),"real scoped navigation and volume requests")
                             (folder/"explorer-125.json").write_text(json.dumps({"pid":pid_num,"calls":calls,"text":[v for _,v in records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))]},indent=2)+"\n")
                             print("EXPLORER125 independent application root rows and composed window PASS",flush=True)
+                            if explorer_edit131:
+                                require([v for _,v in records(lines,b"STYLEOS EXPLORER131 EDIT GRANT",("pid",))]==[{"pid":pid_num}],"exact explicit mutation grant")
+                                click_explorer(290,265,23,"explorer-131-select-d")
+                                checked_key("ret",True)
+                                def edit_key(key,label):
+                                    old=complete_lines(uart.read_bytes())
+                                    old_frames=len(records(old,text_marker,text_keys))
+                                    d.key(key)
+                                    deadline=time.monotonic()+40
+                                    while time.monotonic()<deadline and proc.poll() is None:
+                                        log=complete_lines(uart.read_bytes())
+                                        frames=records(log,text_marker,text_keys)[old_frames:]
+                                        if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0:
+                                            d.screen(label)
+                                            return [v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                        time.sleep(.05)
+                                    raise RuntimeError("no mutation frame: "+label)
+                                def commit(label):
+                                    calls=edit_key("ret",label)
+                                    actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
+                                    require(actual==[(0x145,0),(0x143,0),(0x147,0),(0x143,0)],"exact durable edit and reload: "+repr(actual))
+                                edit_key("ctrl-n","explorer-131-create-dialog")
+                                edit_key("z","explorer-131-create-name")
+                                commit("explorer-131-created")
+                                edit_key("down","explorer-131-select-z")
+                                edit_key("f2","explorer-131-rename-dialog")
+                                edit_key("backspace","explorer-131-clear-name")
+                                edit_key("y","explorer-131-rename-name")
+                                commit("explorer-131-renamed")
+                                edit_key("down","explorer-131-select-y")
+                                edit_key("delete","explorer-131-delete-dialog")
+                                require(not edit_key("esc","explorer-131-cancel-delete"),"cancel caused I/O")
+                                edit_key("delete","explorer-131-delete-confirm")
+                                commit("explorer-131-deleted")
+                                edit_key("ctrl-n","explorer-131-recreate-dialog")
+                                edit_key("z","explorer-131-recreate-name")
+                                commit("explorer-131-recreated")
+                                lines=complete_lines(uart.read_bytes())
+                                print("EXPLORER131 actual UI create rename cancel delete recreate PASS",flush=True)
                         if file_probe92:
                             calls=records(lines,b"STYLEOS FILE92 CALL",("pid","op","status","value"))
                             calls=[v for _,v in calls if v["pid"]==pid_num]
@@ -618,9 +657,9 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
             require(b"STYLEOS S863S DMA-AFTER " in uart.read_bytes() and b"STYLEOS S863S BAR4 " in uart.read_bytes(), "missing owned-root DMA admission receipts")
             require(not any(b" FAIL " in x for x in uart.read_bytes().splitlines()),"kernel failure receipt")
             written=final["wr_bytes"]-disk_stats_before["wr_bytes"]
-            require(written>0 if save44 or file_probe94 or file_probe103 or explorer_probe121 or install107 or namespace46 in ("create","delete") else written==expected_writes, "write byte count")
+            require(written>0 if explorer_edit131 or save44 or file_probe94 or file_probe103 or explorer_probe121 or install107 or namespace46 in ("create","delete") else written==expected_writes, "write byte count")
             require(final["unmap_bytes"]==disk_stats_before["unmap_bytes"], "unexpected unmap")
-            if expected_writes or save44 or file_probe94 or file_probe103 or explorer_probe121 or install107 or namespace46 in ('create','delete'):
+            if expected_writes or explorer_edit131 or save44 or file_probe94 or file_probe103 or explorer_probe121 or install107 or namespace46 in ('create','delete'):
                 require(final["flush_operations"]-disk_stats_before["flush_operations"]>=2, "flush evidence")
             for k in ("failed_wr_operations","invalid_wr_operations","failed_flush_operations","invalid_flush_operations"):
                 require(final.get(k,0)==disk_stats_before.get(k,0), k)
