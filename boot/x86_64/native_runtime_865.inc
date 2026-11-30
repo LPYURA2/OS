@@ -454,6 +454,9 @@ bool s865_shell_submit_command(unsigned key){
 #ifdef STYLEOS_NATIVE_PINNED_CATALOG
  (void)key;return false;
 #else
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(key==0x30c)return false;
+#endif
  if(key!=0x3e&&key!=0x42&&!(key>=0x101&&key<=0x17e)&&key!=0x200&&key!=0x201&&!(key>=0x301&&key<=0x30c))return false;
  return shell_submit_key(key);
 #endif
@@ -579,6 +582,7 @@ void s865_native_request_shell_gap(void){
 #endif
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
 #include "shell_controller_66.h"
+#ifndef STYLEOS_CLEAN_INSTALLED_130
 #include "native_sample_69.h"
 /* Immutable, individually approved preinstalled packages. No shared user
  * address spaces, mutable package bytes or retained stack reader state. */
@@ -602,6 +606,7 @@ static const struct sample69_entry sample69_catalog[]={
 };
 #undef SAMPLE69
 #define SAMPLE69_COUNT (sizeof sample69_catalog/sizeof sample69_catalog[0])
+#endif
 #ifdef STYLEOS_LIVE_VOLUME_39
 #include <styleos/native_tea_registry_104.h>
 static struct ntr104_registry approved104;
@@ -749,6 +754,9 @@ static bool sample69_publish(unsigned index,struct s865_window_launch out){
  sample70_resources(1,out.pid);return true;
 }
 bool s865_launch_native_sample(void){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ return false;
+#else
  if(!native_ready||!s865_executor_idle()||!native_audit(0))return false;
  unsigned index=0;
  while(index<SAMPLE69_COUNT&&sample69_live[index].pid)++index;
@@ -764,6 +772,7 @@ bool s865_launch_native_sample(void){
 #endif
  if(status!=PS_OK)return false;
  return sample69_publish(index,out);
+#endif
 }
 #ifdef STYLEOS_LIVE_VOLUME_39
 struct sample69_file_launch {unsigned index;struct s865_window_launch out;};
@@ -885,10 +894,16 @@ _Noreturn void s865_native_supervise(void (*shell_step)(void *),void *state){
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
  if(!shell66_register())fail("shell-provider-register");
 #ifdef STYLEOS_LIVE_VOLUME_39
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ /* Empty trusted registry until actual system apps are approved in 131.
+  * The loader, file broker, sandbox and shell provider stay active. */
+ arch_puts("STYLEOS SYSTEM APP REGISTRY EMPTY\n");
+#else
  unsigned slot=0;
  if(s104_register_native_package(&sample69_catalog[1].pin,sample69_catalog[1].name,true,&slot)!=NTR104_OK||slot)
   fail("tea104-registry");
  arch_puts("STYLEOS TEA104 REGISTRY READY\n");
+#endif
 #endif
 #endif
  for(;;){

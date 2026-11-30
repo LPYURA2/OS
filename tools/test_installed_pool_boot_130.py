@@ -244,15 +244,21 @@ def main(out, kernel):
     print("SINGLE POOL DESKTOP PASS: real kernel, scoped Data, document and note persistence across signed update",flush=True)
     # Generate a separate fresh 20 GB signed image, using the very same
     # installer. Publish only after a real no-write desktop boot.
-    release=out/"styleos-pool-test-20gb.raw"
+    release=out/"StyleOS-20GB.raw"
     release_parts=install_signed_pool(installed_c,public,release,20_000_000_000)
     require(release.stat().st_size==20_000_000_000 and len(release_parts)==3,
             "wrong installed release geometry")
     desktop_boot(out/"desktop-fresh-20gb",release,release_parts,"pool-fresh",single_pool=True)
     invoke(program,release,public,"verify-pool-signed",installed_c)
     with release.open("rb") as f: run_image(program,"verify-pool-empty-user",f)
-    subprocess.run(["tar","--sparse","-czf",str(out/"signed-single-pool-test.tar.gz"),
-                    "-C",str(out),release.name,public.name],check=True)
+    (out/"BUILD-NOTES.txt").write_text(
+        "StyleOS clean installed development image, 20 GB logical disk.\n"
+        "No embedded sample packages, no fixture user files.\n"
+        "QEMU Q35/OVMF, development CI signing key; not production Secure Boot.\n"
+        "Extract with GNU tar --sparse -xzf styleos-clean-installed-20gb.tar.gz.\n"
+        "Independent system applications are subsequent blocks, not included.\n")
+    subprocess.run(["tar","--sparse","-czf",str(out/"styleos-clean-installed-20gb.tar.gz"),
+                    "-C",str(out),release.name,public.name,"BUILD-NOTES.txt"],check=True)
     release.unlink()
     print("SINGLE POOL 20GB IMAGE PASS: fresh signed install, real cold desktop, zero guest writes",flush=True)
 

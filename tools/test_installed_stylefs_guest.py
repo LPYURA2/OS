@@ -211,8 +211,10 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
             baseline = stats(d)
             if mode=="pool-fresh":
                 require(single_pool and len(parts)==3,"fresh single-pool geometry")
-                keys(d,["f2","ret"])
+                wait(d,b"STYLEOS SYSTEM APP REGISTRY EMPTY")
+                keys(d,["f7","f2","ret"])
                 wait(d,b"SFS42 ENTER DIRECTORY")
+                require(b"STYLEOS TEA69 LAUNCHED" not in uart.read_bytes(),"demo shortcut launched an app")
                 d.screen("fresh-desktop")
                 d.call("stop")
                 require(stats(d)["wr_bytes"]==baseline["wr_bytes"]==0,"fresh boot wrote disk")

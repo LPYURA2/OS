@@ -1165,6 +1165,10 @@ static void s39_admit(void){
   }
   return; /* No fallback to a legacy or unrestricted mount. */
  }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ arch_puts("STYLEOS POOL DATA REFUSED missing signed pool context\n");
+ return;
+#endif
  if(!installed_disk_open(s34_physical_read,g,g->ata.sectors,&installed)){
   arch_puts("STYLEFS INSTALL REFUSE partition table\n");return;
  }

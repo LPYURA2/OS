@@ -53,7 +53,32 @@ jobs:
         id: installed-build
         run: |
           set -euo pipefail
-          python3 tools/build.py --arch x86_64 --desktop-owned-shell-865 --installed-stylefs --output build/installed/kernel
+          clean=()
+          if [[ "${{ matrix.suite }}" == pool ]]; then clean+=(--clean-installed-stylefs); fi
+          python3 tools/build.py --arch x86_64 --desktop-owned-shell-865 --installed-stylefs "${clean[@]}" --output build/installed/kernel
+      - name: Verify clean installed binary and compiler closure
+        if: ${{ matrix.suite == 'pool' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          folder=Path("build/installed/kernel/x86_64")
+          receipt=json.loads((folder/"owned-shell-compiler.json").read_text())
+          assert receipt["profile"]=="clean-installed-stylefs"
+          assert receipt["test_sources"]==[]
+          assert not any(s.startswith("tests/") for s in receipt["sources"])
+          assert not any(f.startswith("-DSTYLEOS_TEST_") or "FILE_PROBE" in f or "EXPLORER_PROBE" in f or "NATIVE_PINNED_CATALOG" in f for f in receipt["flags"])
+          assert "-DSTYLEOS_CLEAN_INSTALLED_130=1" in receipt["flags"]
+          assert all(hashlib.sha256(Path(s).read_bytes()).hexdigest()==receipt["source_sha256"][s] for s in receipt["sources"])
+          binary=(folder/"BOOTX64.EFI").read_bytes()
+          for marker in (b"Native-sample",b"Native-peer",b"styleos.native_sample_",b"Drop-source",b"Drop-target",b"STYLEOS AB TEST STUCK"):
+              assert marker not in binary, marker
+          for name in ("native_sample_69.h","Native-sample.tea","Native-peer.tea","deep_drop_pins.h","Drop-source.tea","Drop-target.tea"):
+              assert not (folder/name).exists(), name
+          assert b"STYLEOS SYSTEM APP REGISTRY EMPTY" in binary
+          print("CLEAN INSTALLED BUILD PASS: actual flags, source hashes and binary; no demonstration packages")
+          PY
       - name: Single pool signed seed and CONTROL
         if: ${{ !cancelled() && matrix.suite == 'pool' && steps.installed-build.outcome == 'success' }}
         run: |
@@ -122,6 +147,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success() && matrix.suite == 'pool'
         with:
-          name: signed-single-pool-test-disk
-          path: build/installed/pool-efi/signed-single-pool-test.tar.gz
+          name: styleos-clean-installed-20gb
+          path: build/installed/pool-efi/styleos-clean-installed-20gb.tar.gz
           if-no-files-found: error
