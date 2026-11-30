@@ -6,15 +6,16 @@
 #include <styleos/graphics_v1.h>
 #include <styleos/theme_v1.h>
 enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=15 };
+struct path_entry {uint64_t ordinal,id;uint32_t len;uint8_t name[256];};
 struct view {
  struct sty_explorer_row rows[STY_EX_PAGE_ROWS];
  struct sty_ex_receipt location;
  struct sty_explorer_volume volume;
- uint64_t first,status;
+ uint64_t first,status,root_id;
  unsigned count,selected,depth;
  bool more,computer,warm,properties;
  unsigned trail;
- struct {uint64_t ordinal,id;uint32_t len;uint8_t name[256];} path[DEPTH];
+ struct path_entry path[DEPTH];
 };
 static struct view v;
 static uint8_t wire[STY_EX_PAGE_BYTES],input[STY_INPUT_BYTES],text[STY_TEXT_WIRE_MAX];
@@ -48,6 +49,7 @@ static void load(void){
  if(!sty_ex_page_decode(wire,sizeof wire,&v.location,v.rows,STY_EX_PAGE_ROWS,&count)){
   v.status=STY_F_CORRUPT;return;
  }
+ if(!v.depth)v.root_id=v.location.directory;
  v.count=count>ROWS?ROWS:count;
  v.more=count>ROWS;
 }
@@ -132,6 +134,45 @@ static void refresh(void)
 }
 #include "edit_dialog_131.inc"
 #include "search_131.inc"
+/* Session quick access. A shortcut is metadata, never a capability.
+ * Reopen through admitted root and exact ID/name checks at every level.
+ * If a directory changed position, refuse instead of opening a substitute. */
+enum { PIN_MAX=3 };
+static struct pin {uint64_t mount,root;unsigned depth;struct path_entry path[DEPTH];} pins[PIN_MAX];
+static bool quick;
+static bool pin_toggle(void){
+ if(v.computer||v.properties||v.status!=STY_F_OK||!v.depth||!v.root_id)return false;
+ unsigned slot=PIN_MAX;
+ for(unsigned i=0;i<PIN_MAX;++i){
+  if(!pins[i].depth){if(slot==PIN_MAX)slot=i;continue;}
+  if(pins[i].mount==v.location.mount&&pins[i].root==v.root_id&&
+     pins[i].path[pins[i].depth-1].id==v.location.directory){
+   pins[i].depth=0;return true;
+  }
+ }
+ if(slot==PIN_MAX)return false;
+ struct pin *p=&pins[slot];p->mount=v.location.mount;p->root=v.root_id;p->depth=v.depth;
+ for(unsigned j=0;j<v.depth;++j)p->path[j]=v.path[j];
+ return true;
+}
+static bool pin_remove(unsigned i){
+ if(i>=PIN_MAX||!pins[i].depth)return false;
+ pins[i].depth=0;return true;
+}
+static bool pin_open(unsigned i){
+ if(i>=PIN_MAX||!pins[i].depth||v.status!=STY_F_OK)return false;
+ const struct pin *p=&pins[i];
+ root();quick=false;
+ if(v.status!=STY_F_OK)return true;
+ if(v.depth||v.location.mount!=p->mount||v.location.directory!=p->root){
+  v.status=STY_F_STALE;v.count=0;return true;
+ }
+ for(unsigned j=0;j<p->depth;++j)v.path[j]=p->path[j];
+ v.trail=p->depth;
+ while(v.depth<v.trail&&v.status==STY_F_OK)forward();
+ return true;
+}
+
 static unsigned utf(struct sty_text_run *r,unsigned at,const uint8_t *p,size_t n,unsigned limit){
  while(n&&at<limit&&at<STY_TEXT_GLYPHS){
   uint32_t cp;size_t k;
@@ -177,6 +218,7 @@ static unsigned clipped(struct sty_text_run *r,unsigned at,const uint8_t *p,size
 }
 static unsigned breadcrumb(struct sty_text_run *r){
  unsigned at=literal(r,0,"StyleFS");
+ if(quick)return literal(r,0,"Быстрый доступ");
  if(v.computer)return literal(r,0,"Мой компьютер");
  /* Keep current component visible, indicate omitted ancestors. */
  if(v.depth){at=literal(r,at,v.depth>1?" / ... / ":" / ");
@@ -184,6 +226,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
  return at;
 }
 static const char *status(void){
+ if(quick)return "Закрепления до закрытия приложения";
  if(search.active)return search.sort?"Сортировка текущей папки":"Поиск: только текущая папка";
  if(edit.notice)return edit_status();
  switch(v.status){
@@ -203,10 +246,10 @@ static bool render(void){
  rect(0,0,WIDTH,32,t->bar);rect(0,32,WIDTH,36,t->panel);
  rect(0,68,WIDTH,36,t->bar);rect(0,104,174,266,t->panel);
  rect(0,370,WIDTH,30,t->bar);
- rect(4,v.computer?148:112,166,28,t->selection);
- if(!v.computer&&!v.properties&&v.status==STY_F_OK&&v.count)
+ rect(4,quick?184:v.computer?148:112,166,28,t->selection);
+ if(!quick&&!v.computer&&!v.properties&&v.status==STY_F_OK&&v.count)
   rect(184,144+v.selected*32,446,30,t->selection);
- label(12,6,600,t->fg,t->bar,"Проводник");
+ label(12,6,600,t->fg,t->bar,"Проводник     Быстрый доступ (Ctrl+Q)");
  label(12,40,40,v.depth&&!v.computer?t->fg:t->accent,t->panel,"<");
  label(54,40,40,v.depth<v.trail&&!v.computer?t->fg:t->accent,t->panel,">");
  label(96,40,48,v.depth&&!v.computer?t->fg:t->accent,t->panel,"Вверх");
@@ -217,7 +260,19 @@ static bool render(void){
  label(320,76,306,t->fg,t->bar,"Тема    Поиск    Сортировка");
  label(12,116,150,t->fg,v.computer?t->panel:t->selection,"Каталог");
  label(12,152,150,t->fg,v.computer?t->selection:t->panel,"Мой компьютер");
- if(search.active){
+ if(quick){
+  label(12,188,150,t->fg,t->selection,"Быстрый доступ");
+  label(188,114,434,t->fg,t->body,"Закреплённые папки");
+  for(unsigned i=0;i<PIN_MAX;++i){
+   const struct pin *p=&pins[i];
+   struct sty_text_run *r=line(188,150+i*48,330,t->fg,t->body);
+   r->count=decimal(r,0,i+1);r->count=literal(r,r->count,". ");
+   if(p->depth){const struct path_entry *a=&p->path[p->depth-1];r->count=clipped(r,r->count,a->name,a->len);}
+   else r->count=literal(r,r->count,"Свободно");
+   if(p->depth)label(526,150+i*48,104,t->accent,t->body,"Убрать");
+  }
+  label(188,310,434,t->fg,t->body,"Ctrl+D: закрепить текущую папку");
+ }else if(search.active){
   rect(184,110,446,248,t->panel);
   label(196,116,420,t->fg,t->panel,search.sort?"Сортировка текущей папки":"Поиск в текущей папке");
   rect(196,140,420,28,t->body);
@@ -306,6 +361,14 @@ static bool render(void){
 static bool key(uint32_t code, uint32_t modifiers)
 {
     if(search.active)return search_key(code,modifiers);
+    if(quick){
+        if(!modifiers&&code==0x01){quick=false;return true;}
+        if(!modifiers&&code>=0x02&&code<0x02+PIN_MAX)return pin_open(code-0x02);
+        return false;
+    }
+    if(!edit.op&&code==0x20&&modifiers==STY_MOD_CTRL)return pin_toggle();
+    if(!edit.op&&code==0x10&&modifiers==STY_MOD_CTRL){quick=true;return true;}
+    if(!edit.op&&modifiers==STY_MOD_ALT&&code>=0x02&&code<0x02+PIN_MAX)return pin_open(code-0x02);
     if(code==0x1f&&modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT))return sort_open();
     if(code==0x21&&modifiers==STY_MOD_CTRL)return search_open();
     if(edit.op){
@@ -373,6 +436,11 @@ static bool key(uint32_t code, uint32_t modifiers)
 }
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
+ if(quick){
+  if(x<174&&y>=112&&y<176){quick=false;if(y<144)root();else computer();return true;}
+  if(x>=188&&x<630&&y>=144&&y<144+PIN_MAX*48){unsigned i=(unsigned)(y-144)/48;return x>=526?pin_remove(i):pin_open(i);}
+  return false;
+ }
  if(search.active){
   if(x>=196&&x<616&&y>=178&&y<178+SEARCH_ROWS*24)return search_locate((unsigned)(y-178)/24);
   if(x>=196&&x<616&&y>=300&&y<326)return search_start(true);
@@ -395,6 +463,7 @@ static bool pointer(int32_t x,int32_t y){
   if(x<154)refresh();else if(x<308)properties();else if(x<400)v.warm=!v.warm;else if(x<462)return search_open();else return sort_open();
   return true;
  }
+ if(y<32&&x>=120){quick=true;return true;}
  if(x<174&&y>=112&&y<176){if(y<144)root();else computer();return true;}
  if(!v.computer&&!v.properties&&v.status==STY_F_OK&&x>=184&&x<630&&y>=144&&y<144+ROWS*32){
   unsigned i=(unsigned)(y-144)/32;
@@ -413,7 +482,7 @@ void explorer_main(void){
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
    if(ev.kind==STY_KEY&&ev.down){
-    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
+    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
     if(key(ev.code,ev.modifiers))break;
    }
    if(ev.kind==STY_TEXT&&!(ev.modifiers&(STY_MOD_CTRL|STY_MOD_ALT))&&(search.active?search_text(ev.bytes,ev.size):edit_text(ev.bytes,ev.size)))break;

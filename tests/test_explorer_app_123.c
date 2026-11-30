@@ -157,5 +157,20 @@ int main(void){
  assert(search.sort==2&&search.count==5&&render());
  assert(pointer(210,205)&&!search.active&&v.rows[v.selected].id==3);
  reverse_names=false;
+ v.first=0;load();assert(key(0x1c,0)&&v.depth==1);
+ assert(key(0x20,STY_MOD_CTRL)&&pins[0].depth==1&&pins[0].path[0].id==2);
+ assert(key(0x0e,0)&&!v.depth);
+ assert(key(0x10,STY_MOD_CTRL)&&quick&&render());
+ assert(pointer(200,155)&&!quick&&v.depth==1&&v.location.directory==2);
+ assert(key(0x0e,0)&&!v.depth);
+ reverse_names=true;
+ assert(key(0x02,STY_MOD_ALT)&&v.status==STY_F_STALE&&!v.depth&&!v.count);
+ reverse_names=false;refresh();
+ assert(v.status==STY_F_OK&&!v.depth);
+ assert(key(0x02,STY_MOD_ALT)&&v.depth==1);
+ assert(key(0x20,STY_MOD_CTRL)&&!pins[0].depth);
+ assert(key(0x20,STY_MOD_CTRL)&&pins[0].depth);
+ assert(key(0x10,STY_MOD_CTRL)&&quick&&pointer(540,155)&&!pins[0].depth);
+ assert(key(0x01,0)&&!quick);
  return 0;
 }
