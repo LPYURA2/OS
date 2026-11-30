@@ -36,7 +36,10 @@ bool ur130_hold(struct ur130_journal *,uint64_t transaction,uint64_t epoch,
                 struct sfs64_inventory,struct sfs64_update_budget);
 /* Only after independently authenticated durable boot/root decision.
  * These inputs describe that decision; this module cannot authenticate it.
- * No release on HELD, stale transaction/epoch, or wrong active root. */
+ * ACCEPTED requires a newer epoch. ABORTED may use the same epoch only
+ * after exclusive supervisor recovery proves no published candidate and
+ * no retained metadata references held extents. No release on HELD,
+ * stale transaction/epoch, or wrong active root. */
 bool ur130_resolve(struct ur130_journal *,uint64_t transaction,uint64_t epoch,
                    uint64_t active_root,bool accepted);
 bool ur130_release(struct ur130_journal *,uint64_t transaction,uint64_t epoch,uint64_t active_root);

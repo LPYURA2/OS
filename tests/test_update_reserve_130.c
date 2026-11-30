@@ -40,8 +40,9 @@ int main(void){
     assert(sfs64_space_fenced(100,4,(struct sfs64_inventory){candidate,2},a,hold,&s)==SFS64_ALLOC_OK&&s.free_sectors==76);
     assert(!ur130_hold(&j,7,12,12,13,a,b,budget));
     assert(ur130_hold(&j,8,12,12,13,a,b,budget));
-    assert(ur130_resolve(&j,8,13,12,false)&&ur130_open(&j,&g,&io)&&ur130_fence(&j,&hold)&&hold.count);
-    assert(ur130_release(&j,8,13,12)&&ur130_open(&j,&g,&io)&&ur130_fence(&j,&hold)&&!hold.count);
+    assert(!ur130_resolve(&j,8,11,12,false));
+    assert(ur130_resolve(&j,8,12,12,false)&&ur130_open(&j,&g,&io)&&ur130_fence(&j,&hold)&&hold.count);
+    assert(ur130_release(&j,8,12,12)&&ur130_open(&j,&g,&io)&&ur130_fence(&j,&hold)&&!hold.count);
     /* Failed/torn publication never grants allocation rights. */
     assert(ur130_hold(&j,9,14,12,14,a,b,budget));
     d.fail=1;assert(!ur130_resolve(&j,9,15,14,true)&&!ur130_fence(&j,&hold));

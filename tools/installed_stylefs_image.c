@@ -138,6 +138,30 @@ static const char *const folders[]={"Загрузки","Документы","П�
 enum { POOL_FIXTURE_ROLE=INST_ROLES };
 /* Offline test provisioning only. The physical root contains disjoint
  * System and Data directories. No executable or boot selector is installed. */
+/* Offline fixture only: a nonempty user document survives every cut. */
+static bool sentinel_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
+    (void)ctx;
+    for(size_t i=0;i<n;i++)p[i]=(uint8_t)((at+i)*37u+19u);
+    return true;
+}
+static bool sentinel_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+    uint64_t *seen=ctx;
+    if(at!=*seen||at>513||n>513-at)return false;
+    for(size_t i=0;i<n;i++)if(p[i]!=(uint8_t)((at+i)*37u+19u))return false;
+    *seen+=n;return true;
+}
+static bool pool_sentinel(struct po64_service *fs,uint64_t profile,bool format){
+    struct po64_snapshot snap;struct po64_row row;
+    struct sd64_key k=key(profile,"fixture.txt");
+    if(po64_snapshot(fs,&snap)!=PO64_OK)return false;
+    if(format)return po64_create_file(fs,snap,&k,513,sentinel_source,NULL,&row)==PO64_OK;
+    uint64_t token=0,seen=0;
+    if(child(fs,snap,profile,"fixture.txt",&row)!=PO64_OK||row.entry.kind!=SD64_FILE||
+       row.bytes!=513||row.revision!=1||
+       po64_grant(fs,1,&k,row.entry.target,row.revision,&token)!=PO64_OK)return false;
+    bool ok=po64_read(fs,1,token,sentinel_sink,&seen)==PO64_OK&&seen==513;
+    return po64_revoke(fs,1,token)==PO64_OK&&ok;
+}
 static bool pool_tree(struct po64_service *fs,bool format){
     uint64_t system=0,data=0,users=0,profile=0,ignored=0;
     if(format){
@@ -156,7 +180,7 @@ static bool pool_tree(struct po64_service *fs,bool format){
         for(size_t i=0;i<sizeof folders/sizeof folders[0];i++)
             if(!check_entry(fs,profile,folders[i],NULL,false,NULL))return false;
     }
-    if(system!=2||data!=3||profile<=data)return false;
+    if(system!=2||data!=3||profile<=data||!pool_sentinel(fs,profile,format))return false;
     printf("POOL ROOTS system=%llu data=%llu profile=%llu\n",
            (unsigned long long)system,(unsigned long long)data,(unsigned long long)profile);
     return true;
@@ -279,8 +303,15 @@ static bool staged_pump(void *ctx,im_sink sink,void *arg){
 static bool same_manifest(const struct im_manifest *a,const struct im_manifest *b){
     return a->build==b->build&&a->bytes==b->bytes&&!memcmp(a->digest,b->digest,sizeof a->digest);
 }
+/* Fault injection in this host helper only: stop the process after a
+ * completed durable boundary. Not a simulated torn sector or power cut. */
+static void pool_cut(const char *requested,const char *boundary){
+    if(requested&&!strcmp(requested,boundary)){
+        printf("POOL INTERRUPTED %s\n",boundary);fflush(stdout);_exit(77);
+    }
+}
 static bool pool_replace(struct image disk,struct pc130_control *c,const uint8_t public_key[32],
-                         struct source *src,const struct im_manifest *wanted){
+                         struct source *src,const struct im_manifest *wanted,const char *cut){
     if(!c->writable||!c->hold.writable||c->hold.state.phase!=UR130_FREE)return false;
     const struct installed_part *part=&c->layout.part[IP130_POOL];
     struct image image={disk.fd,part->first,part->sectors};
@@ -310,7 +341,10 @@ static bool pool_replace(struct image disk,struct pc130_control *c,const uint8_t
     if(ok)ok=ur130_hold(&c->hold,txn,snap.sequence,old.build,wanted->build,
                         (struct sfs64_inventory){runs,nc},(struct sfs64_inventory){previous,np},
                         (struct sfs64_update_budget){.generation_bytes=src->size});
-    if(ok)printf("POOL HELD txn=%llu runs=%u\n",(unsigned long long)txn,c->hold.state.count);
+    if(ok){
+        printf("POOL HELD txn=%llu runs=%u\n",(unsigned long long)txn,c->hold.state.count);
+        pool_cut(cut,"held");
+    }
     struct pp98_writer writer={0};struct pp64_pair committed;
     /* Reuse the deterministic allocator under exclusive ownership. A
      * reserved writer must match EVERY run before the first data write.
@@ -322,17 +356,22 @@ static bool pool_replace(struct image disk,struct pc130_control *c,const uint8_t
     for(size_t i=0;ok&&i<writer.run_count;i++)
         ok=work.plan[i].first==c->hold.state.runs[i].first&&work.plan[i].sectors==c->hold.state.runs[i].sectors;
     bool done=false;
-    while(ok&&!done)ok=pp98_step(&writer,file_source,src,&done)==PP64_OK;
+    while(ok&&!done){
+        ok=pp98_step(&writer,file_source,src,&done)==PP64_OK;
+        if(ok)pool_cut(cut,"data");
+    }
     struct im_manifest staged;
     if(ok)ok=im_verify_stream(staged_pump,&writer,src->size,src->size,public_key,&staged)==IM_OK&&
              same_manifest(&staged,wanted);
-    if(ok)puts("POOL STAGED AUTHENTICATED");
+    if(ok){puts("POOL STAGED AUTHENTICATED");pool_cut(cut,"staged");}
     if(ok)ok=pp98_commit(&writer,&committed)==PP64_OK&&committed.sequence==snap.sequence+1;
+    if(ok)pool_cut(cut,"committed");
     if(writer.active)(void)pp98_cancel(&writer);
     bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,gen)==BS_OK;
     if(!ok||!retired)return false;
     if(!pool_signed_file(disk,&c->layout,public_key,src,wanted,false))return false;
     if(!ur130_resolve(&c->hold,txn,committed.sequence,wanted->build,true))return false;
+    pool_cut(cut,"accepted");
     /* Cold re-admit the committed revision and republish the identical
      * inode maps. The retained inventory now references the new file,
      * not the obsolete one. No payload writes or previous-version API. */
@@ -345,6 +384,7 @@ static bool pool_replace(struct image disk,struct pc130_control *c,const uint8_t
               checkpoint.sequence==committed.sequence+1;
     retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,gen)==BS_OK;
     if(!ok||!retired||!pool_signed_file(disk,&c->layout,public_key,src,wanted,false))return false;
+    pool_cut(cut,"checkpoint");
     if(bs_attach(&block,&be,&gen)!=BS_OK)return false;
     ok=pv64_mount(&v,&block,gen,1,&c->geometry,true,&work,nodes,256,runs,previous,256)==PO64_OK&&
        po64_snapshot(&v.objects,&snap)==PO64_OK&&snap.sequence==checkpoint.sequence&&
@@ -355,13 +395,114 @@ static bool pool_replace(struct image disk,struct pc130_control *c,const uint8_t
        new_sectors>before.free_sectors+old_sectors||
        after.free_sectors!=before.free_sectors+old_sectors-new_sectors)return false;
     if(!ur130_release(&c->hold,txn,checkpoint.sequence,wanted->build))return false;
+    pool_cut(cut,"released");
     printf("POOL UPDATE PASS old=%llu new=%llu before-free=%llu after-free=%llu retired=%llu\n",
            (unsigned long long)old.build,(unsigned long long)wanted->build,
            (unsigned long long)before.free_sectors,(unsigned long long)after.free_sectors,
            (unsigned long long)old_sectors);
     return true;
 }
-static bool pool_signed(struct image disk,const char *pub,const char *package,bool seed,bool update){
+/* The selected canonical file is the only publication authority here.
+ * No external package is needed. Refuse ambiguous sequence, build,
+ * map or journal; do not infer success from a damaged receipt. */
+static bool recovery_active(struct pv64_volume *v,const uint8_t pub[32],
+                            struct po64_row *row,struct im_manifest *manifest,uint64_t *seq){
+    struct po64_service *fs=&v->objects;
+    struct po64_snapshot snap;uint64_t token=0;
+    if(!pool_tree(fs,false)||po64_snapshot(fs,&snap)!=PO64_OK||
+       child(fs,snap,2,"Generation.supdate",row)!=PO64_OK||row->entry.kind!=SD64_FILE||
+       po64_grant(fs,1,&row->entry.key,row->entry.target,row->revision,&token)!=PO64_OK)return false;
+    struct pool_pump p={fs,token};
+    bool ok=im_verify_stream(pump,&p,row->bytes,row->bytes,pub,manifest)==IM_OK;
+    if(po64_revoke(fs,1,token)!=PO64_OK)ok=false;
+    *seq=snap.sequence;return ok;
+}
+static bool held_map(struct pv64_volume *v,const struct po64_row *row,const struct ur130_state *s){
+    size_t n=0;struct sfs64_map map;
+    if(ip64_export(&block,v->layout.owner,v->layout.inode,&work.pair.inode.root,
+                   row->entry.target,&work.source,&n)!=IP64_OK||
+       !sfs64_map_decode(work.source.map,n,v->layout.data_sectors,v->layout.data_start,&map)||
+       map.file.id!=row->entry.target||map.file.revision!=row->revision||
+       map.file.bytes!=row->bytes||map.count!=s->count)return false;
+    uint64_t at=0;
+    for(unsigned i=0;i<s->count;i++){
+        struct sfs_extent64 e;uint64_t local;size_t take;
+        if(!sfs64_map_chunk(&map,at,1,&e,&local,&take)||local||take!=1||
+           e.first!=s->runs[i].first||sfs64_sectors(e.bytes)!=s->runs[i].sectors||
+           e.bytes>row->bytes-at)return false;
+        at+=e.bytes;
+    }
+    return at==row->bytes;
+}
+static bool unused_hold(struct pv64_volume *v,uint64_t seq,const struct ur130_state *s){
+    size_t nc=0,np=0;struct sfs64_space a,b;uint64_t total=0;
+    if(pp130_inventory(&block,&v->layout,&work.pair,nodes,256,runs,previous,256,seq,&nc,&np)!=PP64_OK)return false;
+    struct sfs64_inventory x={runs,nc},y={previous,np},h={s->runs,s->count};
+    for(unsigned i=0;i<s->count;i++){
+        if(s->runs[i].sectors>UINT64_MAX-total)return false;
+        total+=s->runs[i].sectors;
+    }
+    return sfs64_space_query(v->layout.data_sectors,v->layout.data_start,x,y,&a)==SFS64_ALLOC_OK&&
+           sfs64_space_fenced(v->layout.data_sectors,v->layout.data_start,x,y,h,&b)==SFS64_ALLOC_OK&&
+           a.free_sectors>=b.free_sectors&&a.free_sectors-b.free_sectors==total;
+}
+static bool identical_inventories(struct pv64_volume *v,uint64_t seq){
+    size_t nc=0,np=0;
+    if(pp130_inventory(&block,&v->layout,&work.pair,nodes,256,runs,previous,256,seq,&nc,&np)!=PP64_OK||nc!=np)return false;
+    for(size_t i=0;i<nc;i++)
+        if(runs[i].first!=previous[i].first||runs[i].sectors!=previous[i].sectors)return false;
+    return true;
+}
+static bool pool_recover(struct image disk,struct pc130_control *c,const uint8_t pub[32]){
+    if(!c->writable||!c->hold.writable)return false;
+    const struct installed_part *part=&c->layout.part[IP130_POOL];
+    struct image image={disk.fd,part->first,part->sectors};
+    const struct bs_backend be={&image,1,image.sectors,true,false,read_sector,write_sector,flush};
+    uint64_t gen=0;struct pv64_volume v={0};
+    if(bs_attach(&block,&be,&gen)!=BS_OK)return false;
+    bool ok=pv64_mount(&v,&block,gen,1,&c->geometry,true,&work,nodes,256,runs,previous,256)==PO64_OK;
+    struct po64_row row;struct im_manifest m;uint64_t seq=0;
+    if(ok)ok=recovery_active(&v,pub,&row,&m,&seq);
+    struct ur130_state s=c->hold.state;
+    struct pp64_pair pair;
+    if(ok&&s.phase==UR130_HELD){
+        if(m.build==s.old_root&&seq==s.epoch){
+            /* Clear unpublished roots before proving the hold unused.
+             * The selected revision and ID watermark remain unchanged. */
+            ok=pp64_prepare(&block,&v.layout,&work.pair,nodes,256,runs,256,&pair)==PP64_OK&&
+               pair.sequence==seq&&unused_hold(&v,seq,&s)&&
+               ur130_resolve(&c->hold,s.transaction,seq,m.build,false);
+        }else if(m.build==s.new_root&&s.epoch!=UINT64_MAX&&seq==s.epoch+1){
+            ok=held_map(&v,&row,&s)&&ur130_resolve(&c->hold,s.transaction,seq,m.build,true);
+        }else ok=false;
+        if(ok)s=c->hold.state;
+    }
+    if(ok&&s.phase==UR130_ACCEPTED){
+        ok=m.build==s.new_root&&s.epoch!=UINT64_MAX&&
+           (seq==s.epoch||seq==s.epoch+1)&&held_map(&v,&row,&s);
+        if(ok&&seq==s.epoch){
+            ok=pp130_checkpoint_inode(&block,&v.layout,&work,nodes,256,runs,256,seq,&pair)==PP64_OK&&pair.sequence==seq+1;
+            if(ok)seq=pair.sequence;
+        }
+    }else if(ok&&s.phase==UR130_ABORTED){
+        ok=m.build==s.old_root&&seq==s.epoch&&unused_hold(&v,seq,&s);
+    }else if(ok&&s.phase!=UR130_FREE)ok=false;
+    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,gen)==BS_OK;
+    if(!ok||!retired)return false;
+    if(s.phase==UR130_FREE)return true;
+    if(bs_attach(&block,&be,&gen)!=BS_OK)return false;
+    struct po64_row check;struct im_manifest actual;uint64_t verified=0;
+    ok=pv64_mount(&v,&block,gen,1,&c->geometry,true,&work,nodes,256,runs,previous,256)==PO64_OK&&
+       recovery_active(&v,pub,&check,&actual,&verified)&&verified==seq&&
+       check.entry.target==row.entry.target&&check.revision==row.revision&&same_manifest(&m,&actual);
+    if(ok)ok=s.phase==UR130_ACCEPTED?held_map(&v,&check,&s)&&identical_inventories(&v,seq):
+                                    unused_hold(&v,seq,&s);
+    retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,gen)==BS_OK;
+    if(!ok||!retired||!ur130_release(&c->hold,s.transaction,seq,m.build))return false;
+    printf("POOL RECOVERED build=%llu phase=%u\n",(unsigned long long)m.build,s.phase);
+    return true;
+}
+static bool pool_signed(struct image disk,const char *pub,const char *package,bool seed,bool update,const char *cut){
     struct installed_pool_disk p;
     if(!installed_pool_open(read_sector,&disk,disk.sectors,&p)||!p.redundant)return false;
     uint8_t key_bytes[32],extra;int keyfd=open(pub,O_RDONLY|O_CLOEXEC);
@@ -369,6 +510,11 @@ static bool pool_signed(struct image disk,const char *pub,const char *package,bo
     bool ok=read(keyfd,key_bytes,sizeof key_bytes)==(ssize_t)sizeof key_bytes&&read(keyfd,&extra,1)==0;
     if(close(keyfd))ok=false;
     if(!ok)return false;
+    if(!package){
+        const struct iu_io recovery_io={&disk,read_sector,write_sector,flush};
+        struct pc130_control control;
+        return pc130_open(&control,&recovery_io,disk.sectors,false)&&pool_recover(disk,&control,key_bytes);
+    }
     int fd=open(package,O_RDONLY|O_CLOEXEC);if(fd<0)return false;
     struct stat st;ok=!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size>=IM_HEADER;
     struct source src={fd,ok?(uint64_t)st.st_size:0};struct im_manifest manifest;
@@ -383,7 +529,7 @@ static bool pool_signed(struct image disk,const char *pub,const char *package,bo
                  pool_signed_file(disk,&p,key_bytes,&src,&manifest,false)&&
                  pc130_open(&control,&io,disk.sectors,true);
     }else if(ok&&update)ok=pc130_open(&control,&io,disk.sectors,false)&&
-                           pool_replace(disk,&control,key_bytes,&src,&manifest);
+                           pool_replace(disk,&control,key_bytes,&src,&manifest,cut);
     else if(ok)ok=pc130_open(&control,&io,disk.sectors,false)&&
                    control.hold.state.phase==UR130_FREE&&
                    pool_signed_file(disk,&p,key_bytes,&src,&manifest,false);
@@ -405,8 +551,15 @@ int main(int argc,char **argv){
     bool pool_verify=argc==3&&!strcmp(argv[1],"verify-pool-fixture");
     bool pool_seed=argc==5&&!strcmp(argv[1],"seed-pool-signed");
     bool pool_signed_verify=argc==5&&!strcmp(argv[1],"verify-pool-signed");
-    bool pool_update=argc==5&&!strcmp(argv[1],"update-pool-signed");
-    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update)return 2;
+    bool pool_interrupt=argc==6&&!strcmp(argv[1],"interrupt-pool-signed");
+    bool pool_update=(argc==5&&!strcmp(argv[1],"update-pool-signed"))||pool_interrupt;
+    bool pool_recovery=argc==4&&!strcmp(argv[1],"recover-pool-signed");
+    if(pool_interrupt){
+        const char *cuts[]={"held","data","staged","committed","accepted","checkpoint","released"};
+        bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
+        if(!known)return 2;
+    }
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -414,7 +567,8 @@ int main(int argc,char **argv){
     if(errno||*end||fd<0||fd>INT32_MAX||fstat((int)fd,&st)||!S_ISREG(st.st_mode)||
        st.st_size<=0||st.st_size%512)return 2;
     struct image disk={(int)fd,0,(uint64_t)st.st_size/512};
-    if(pool_seed||pool_signed_verify||pool_update)return pool_signed(disk,argv[3],argv[4],pool_seed,pool_update)?0:1;
+    if(pool_seed||pool_signed_verify||pool_update||pool_recovery)
+        return pool_signed(disk,argv[3],pool_recovery?NULL:argv[4],pool_seed,pool_update,pool_interrupt?argv[5]:NULL)?0:1;
     if(pool_format||pool_verify){
         struct installed_pool_disk p;
         if(!installed_pool_open(read_sector,&disk,disk.sectors,&p)||(pool_format&&!p.redundant))return 1;

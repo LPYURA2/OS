@@ -71,7 +71,7 @@ static bool adjacent(const struct ur130_state *a,const struct ur130_state *b){
     if(a->sequence==UINT64_MAX||b->sequence!=a->sequence+1)return false;
     if(a->phase==UR130_FREE)return b->phase==UR130_HELD&&b->transaction>a->transaction;
     if(a->phase==UR130_HELD)return (b->phase==UR130_ACCEPTED||b->phase==UR130_ABORTED)&&
-        b->epoch>a->epoch&&same_hold(a,b);
+        (b->phase==UR130_ACCEPTED?b->epoch>a->epoch:b->epoch>=a->epoch)&&same_hold(a,b);
     return b->phase==UR130_FREE&&b->transaction==a->transaction;
 }
 static bool ready(struct ur130_journal *j,const struct ur130_geometry *g,const struct ur130_io *io){
@@ -127,7 +127,7 @@ bool ur130_hold(struct ur130_journal *j,uint64_t txn,uint64_t epoch,uint64_t old
 }
 bool ur130_resolve(struct ur130_journal *j,uint64_t txn,uint64_t epoch,uint64_t root,bool accepted){
     if(!j||!j->valid||!j->writable||j->state.phase!=UR130_HELD||
-       txn!=j->state.transaction||epoch<=j->state.epoch||
+       txn!=j->state.transaction||(accepted?epoch<=j->state.epoch:epoch<j->state.epoch)||
        root!=(accepted?j->state.new_root:j->state.old_root))return false;
     struct ur130_state s=j->state;s.epoch=epoch;s.phase=accepted?UR130_ACCEPTED:UR130_ABORTED;
     return commit(j,s);

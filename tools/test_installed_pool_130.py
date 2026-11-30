@@ -72,6 +72,34 @@ def main(efi, out):
     call("update-pool-signed",bad,False)
     call("update-pool-signed",package,False)
     require(digest()==after,"bad or stale update changed disk")
+    # Each child process stops after a completed durable boundary on
+    # a separate sparse clone. Recovery runs in a fresh process without
+    # the source package; before commit keep 301, after commit keep 302.
+    for cut in ("held","data","staged","committed","accepted","checkpoint","released"):
+        clone=out/f"cut-{cut}.raw"
+        subprocess.run(["cp","--sparse=always","--reflink=auto",disk,clone],check=True)
+        with clone.open("r+b") as f:
+            rc=subprocess.run([program,"interrupt-pool-signed",str(f.fileno()),public,update,cut],
+                              pass_fds=(f.fileno(),)).returncode
+            require(rc==77,f"cut {cut}: {rc}")
+            subprocess.run([program,"recover-pool-signed",str(f.fileno()),public],pass_fds=(f.fileno(),),check=True)
+        expected=package if cut in ("held","data","staged") else update
+        other=update if expected==package else package
+        with clone.open("rb") as f:
+            subprocess.run([program,"verify-pool-signed",str(f.fileno()),public,expected],pass_fds=(f.fileno(),),check=True)
+            require(subprocess.run([program,"verify-pool-signed",str(f.fileno()),public,other],pass_fds=(f.fileno(),)).returncode==1,"wrong selected build")
+            run_image(program,"verify-pool-fixture",f)
+        recovered=tuple(span_digest(clone,*p) for p in parts)
+        with clone.open("r+b") as f:
+            subprocess.run([program,"recover-pool-signed",str(f.fileno()),public],pass_fds=(f.fileno(),),check=True)
+        require(recovered==tuple(span_digest(clone,*p) for p in parts),"recovery not idempotent")
+        require(recovered[0]==before[0],"cut changed ESP")
+        # A further actual install proves the recovered volume is writable
+        # and its reservation has been retired, without retaining versions.
+        with clone.open("r+b") as f:
+            subprocess.run([program,"update-pool-signed",str(f.fileno()),public,third],pass_fds=(f.fileno(),),check=True)
+        clone.unlink()
+    print("SINGLE POOL RECOVERY PASS: seven durable process cuts, cold recovery, user sentinel, idempotence, subsequent update",flush=True)
     call("update-pool-signed",update)
     call("verify-pool-signed",update)
     call("verify-pool-signed",package,False)
