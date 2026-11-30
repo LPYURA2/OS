@@ -61,7 +61,13 @@ int main(void){
            !iu_change(&j,IU_REVERT,0)&&!iu_change(&j,IU_PUBLISH,1)&&f.writes==w);
     step(&f,&j,IU_PREPARE,11);
     assert(j.state.active==0&&j.state.previous_build==0&&j.state.phase==IU_PREPARING);
-    step(&f,&j,IU_PUBLISH,0);step(&f,&j,IU_BEGIN_TRIAL,0);
+    step(&f,&j,IU_PUBLISH,0);
+    w=f.writes;
+    assert(iu_request_empty(&j));
+    f.bytes[2][511]=1;assert(!iu_request_empty(&j));f.bytes[2][511]=0;
+    f.fail=3;assert(!iu_request_empty(&j));f.fail=0;
+    assert(iu_request_empty(&j)&&f.writes==w);
+    step(&f,&j,IU_BEGIN_TRIAL,0);
     assert(!iu_change(&j,IU_BEGIN_TRIAL,0));
     struct iu_boot_ticket ticket,wrong;
     assert(iu_make_ticket(&j,&ticket));

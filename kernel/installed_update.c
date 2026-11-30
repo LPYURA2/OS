@@ -268,6 +268,11 @@ bool iu_request_cancel(struct iu_journal *j){
     if(!request_ready(j))return false;
     const uint8_t p[SECTOR]={0};return request_persist(j,p);
 }
+bool iu_request_empty(const struct iu_journal *j){
+    uint8_t p[SECTOR];
+    return j&&j->valid&&j->writable&&j->io.read&&
+        j->io.read(j->io.context,sector(&j->layout,2),p)&&blank(p,SECTOR);
+}
 enum iu_request_result iu_request_peek(const struct iu_journal *j,struct iu_import_request *out){
     if(!request_ready(j)||!out)return IU_REQ_INVALID;
     uint8_t p[SECTOR];struct iu_import_request r;

@@ -83,6 +83,9 @@ bool iu_request_submit(struct iu_journal *,const struct iu_import_request *);
 enum iu_request_result iu_request_peek(const struct iu_journal *,struct iu_import_request *);
 enum iu_request_result iu_request_take(struct iu_journal *,struct iu_import_request *);
 bool iu_request_cancel(struct iu_journal *);
+/* Physical emptiness check in any valid redundant journal phase.
+ * Not a request decoder or submission permission. Read-only, fail closed. */
+bool iu_request_empty(const struct iu_journal *);
 /* Trusted desktop supervisor API, not wired to UI or any user syscall yet. */
 bool s130_queue_update(const struct iu_import_request *);
 enum iu_request_result s130_update_status(struct iu_import_request *);

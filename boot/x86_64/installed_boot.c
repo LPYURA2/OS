@@ -248,10 +248,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
                  * modifying firmware session from LoadImage/StartImage.
                  * Do not reset unless the exact published state is readable;
                  * never continue booting a candidate if ResetSystem returns. */
-                struct iu_import_request pending;
                 if(!iu_open(&j,&layout,&io)||!j.writable||j.state.phase!=IU_STAGED||
                    j.state.candidate_build!=request.build||
-                   iu_request_peek(&j,&pending)!=IU_REQ_NONE)goto refused;
+                   !iu_request_empty(&j))goto refused;
                 arch_puts("STYLEOS AB IMPORT RESTART\n");
                 cold_restart(table);
                 goto refused;
