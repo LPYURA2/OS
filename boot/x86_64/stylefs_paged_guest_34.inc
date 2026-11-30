@@ -6,6 +6,7 @@
 #include <styleos/installed_update.h>
 #include <styleos/update_wizard_130.h>
 #include <styleos/trial_watchdog.h>
+#include <styleos/pool_generation_130.h>
 enum { S34_OBJECTS=256 };
 #else
 enum { S34_OBJECTS=32 };
@@ -58,7 +59,7 @@ struct s34_guard {
 #ifdef STYLEOS_INSTALLED_STYLEFS
  struct installed_part data,control;
  struct installed_disk admitted;
- bool writable,journal_only,request_only,update_trusted;
+ bool writable,journal_only,request_only,update_trusted,pool_mode,pool_probe;
  const struct iu_scope *update_scope;
 #endif
 };
@@ -76,12 +77,19 @@ static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
  if((a==S34_WRITE||a==S34_FLUSH)&&!g->tagged)return s34_deny(g);
 #ifdef STYLEOS_INSTALLED_STYLEFS
  if(a==S34_WRITE||a==S34_FLUSH){
-  if(!g->writable)return s34_deny(g);
+  if(!g->writable||g->pool_probe)return s34_deny(g);
  }
  if(a==S34_READ||a==S34_WRITE){
   if(!g->ata.bound||lba>=g->ata.sectors)return s34_deny(g);
   bool in_data=lba>=g->data.first&&lba-g->data.first<g->data.sectors;
-  if(g->update_scope){
+  if(g->pool_probe){
+   /* Cold boot authentication reads only GPT, exact CONTROL journal
+    * and POOL, never ESP payload or any unowned sector. */
+   bool gpt=lba<34||g->ata.sectors-lba<=33;
+   bool journal=lba>=g->control.first&&lba-g->control.first<2;
+   if(a!=S34_READ||(!gpt&&!journal&&!in_data))return s34_deny(g);
+  }else if(g->pool_mode&&(g->update_scope||g->journal_only))return s34_deny(g);
+  else if(g->update_scope){
    if(!g->tagged||!g->writable||!iu_scope_allow(g->update_scope,lba,a==S34_WRITE))return s34_deny(g);
   }else if(g->journal_only){
    if(!g->tagged||!g->writable||lba<g->control.first)return s34_deny(g);
@@ -206,12 +214,19 @@ _Static_assert(sizeof s34_storage%4096==0,"whole pages");
 #ifdef STYLEOS_INSTALLED_STYLEFS
 /* Separate image-owned pages, never borrow the process arena. The mapping
  * is attested with the existing inherited and owned-root proof before use. */
+struct s130_legacy_workspace {struct ig_workspace work;struct ig_transfer transfer;};
+struct s130_pool_workspace {struct pg130_workspace work;struct pc130_control control;};
 static _Alignas(4096) union {
- struct {struct ig_workspace work;struct ig_transfer transfer;} value;
- uint8_t pages[S34_ROUND(sizeof(struct ig_workspace)+sizeof(struct ig_transfer)+4096)];
+ struct s130_legacy_workspace value;
+ struct s130_pool_workspace pool;
+ uint8_t pages[S34_ROUND(sizeof(struct s130_legacy_workspace)>sizeof(struct s130_pool_workspace)?
+                        sizeof(struct s130_legacy_workspace):sizeof(struct s130_pool_workspace))];
 } s130_private;
 _Static_assert(sizeof s130_private%4096==0,"update pages");
 static bool s130_private_admitted;
+static uint64_t s130_data_root(void){
+ return s34_work.volume.objects.namespace_root?s34_work.volume.objects.namespace_root:1;
+}
 #endif
 static _Noreturn void s34_end(const char *s){
  arch_puts(s);arch_putc('\n');arch_halt();for(;;)__asm__ volatile("hlt");
@@ -318,7 +333,7 @@ static bool s42_load(uint64_t,uint64_t);
 static void installed_refresh(uint64_t parent,uint64_t first){
  if(s42_load(parent,first))return;
  s34_work.depth=0;
- if(!s42_load(1,0))arch_puts("STYLEFS DIRECTORY UNAVAILABLE\n");
+ if(!s42_load(s130_data_root(),0))arch_puts("STYLEFS DIRECTORY UNAVAILABLE\n");
 }
 #endif
 #endif
@@ -414,6 +429,11 @@ enum po64_status s113_explorer_offer(uint32_t pid,uint64_t handle,uint64_t root,
  struct ex112_queue *q=&s34_work.explorer;
  if(q->scope.active||q->state)return PO64_BUSY;
  if(!s34_work.volume.attached||!s34_work.volume.objects.active)return PO64_STALE;
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ /* Existing trusted launch call uses 1 for the visible volume root.
+  * Translate only that supervisor request, not application object IDs. */
+ if(directory==1)directory=s130_data_root();
+#endif
  enum po64_status rc=ex111_open(&q->scope,&s34_work.volume.objects,usr_global(),pid,handle,root,directory);
  if(rc!=PO64_OK)return rc;
  rc=ex117_bind_volume(q,&s34_work.volume,s34_work.volume.objects.writable?0:s34_work.previous);
@@ -749,7 +769,7 @@ bool s129_new_text(bool note,const char *text,size_t bytes,struct po64_row *out,
  struct po64_snapshot snap;struct po64_row row;
  if(po64_snapshot(s,&snap)!=PO64_OK||!s->pair.id_floor||s->pair.id_floor==UINT64_MAX)return false;
  const char *const path[]={"Users","1","Документы"};
- uint64_t parent=1;
+ uint64_t parent=s130_data_root();
  for(unsigned i=0;i<3;i++){
   if(draft129_find(s,snap,parent,path[i],&row)!=PO64_OK||row.entry.kind!=SD64_DIRECTORY)return false;
   parent=row.entry.target;
@@ -831,9 +851,10 @@ bool s46_begin_create(void){return s46_begin(1);}
 /* Only the root's separately provisioned Apps directory is accepted.
  * No arbitrary destination from user mode. Contents never establish trust. */
 static enum po64_status apps107(struct po64_service *s,struct po64_snapshot snap,uint64_t *id){
- const struct sd64_key key={.parent=1,.length=4,.name="Apps"};
+ uint64_t root=s->namespace_root?s->namespace_root:1;
+ const struct sd64_key key={.parent=root,.length=4,.name="Apps"};
  for(uint64_t i=0;i<s->node_cap;++i){
-  struct po64_row row;enum po64_status rc=po64_child_at(s,snap,1,i,&row);
+  struct po64_row row;enum po64_status rc=po64_child_at(s,snap,root,i,&row);
   if(rc!=PO64_OK)return rc;
   int cmp=sd64_compare(&row.entry.key,&key);
   if(!cmp){
@@ -939,9 +960,15 @@ static bool s130_open_preview(const struct po64_row *selected){
  struct po64_service *fs=&s34_work.volume.objects;
  struct po64_snapshot snap;struct po64_row folder,exact;
  if(po64_snapshot(fs,&snap)!=PO64_OK||
-    draft129_find(fs,snap,1,"Обновления",&folder)!=PO64_OK||
+    draft129_find(fs,snap,s130_data_root(),"Обновления",&folder)!=PO64_OK||
     folder.entry.kind!=SD64_DIRECTORY||folder.entry.target!=k->parent||
     s34_work.root_view.parent!=k->parent)return false;
+ /* Single-pool update worker not yet wired: never invoke the old
+  * A/B updater on this volume, even through the shell wizard. */
+ if(s34_work.guard.pool_mode){
+  s46.message="Мастер обновлений недоступен";
+  arch_puts("STYLEOS POOL WIZARD UNAVAILABLE\n");return true;
+ }
  char name[SD64_NAME+1];
  for(unsigned i=0;i<k->length;i++)name[i]=(char)k->name[i];
  name[k->length]=0;
@@ -1000,6 +1027,48 @@ bool s42_navigate(unsigned key){
  }
 }
 #ifdef STYLEOS_INSTALLED_STYLEFS
+/* The probe has read-only physical authority. Non-null deny-only callbacks
+ * permit pc130 to assess the redundant journal's structural write eligibility
+ * without performing any write. Actual writes are only admitted below after
+ * exact cold matching and restricted to the normal guarded POOL backend. */
+static bool s130_probe_no_write(void *ctx,uint64_t lba,const uint8_t p[512]){
+ (void)ctx;(void)lba;(void)p;return false;
+}
+static bool s130_probe_no_flush(void *ctx){(void)ctx;return false;}
+static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
+                           const struct pg130_boot_context *context){
+ if(!s130_private_admitted||!context||installed_boot_context()||installed_trial_ticket()||
+    context->disk_sectors!=g->ata.sectors)return false;
+ struct installed_pool_disk pool;
+ if(!installed_pool_open(s34_physical_read,g,g->ata.sectors,&pool)||!pool.redundant)return false;
+ g->data=pool.part[IP130_POOL];g->control=pool.part[IP130_CONTROL];
+ g->pool_mode=g->pool_probe=true;
+ struct pc130_control *control=&s130_private.pool.control;
+ struct iu_io probe={g,s34_physical_read,s130_probe_no_write,s130_probe_no_flush};
+ bool ok=pc130_open(control,&probe,g->ata.sectors,false)&&
+         pg130_context_match(&s130_private.pool.work,control,g->ata.sectors,context);
+ g->pool_probe=false;
+ if(!ok||g->denied)return false;
+ struct pv64_geometry geometry=control->geometry;
+ uint64_t identity=UINT64_C(14695981039346656037),gen=0;
+ for(unsigned i=0;i<16;++i){identity^=g->data.id[i];identity*=UINT64_C(1099511628211);}
+ g->writable=g->tagged=true;
+ const struct bs_backend backend={g,identity?identity:1,g->data.sectors,true,false,s34_read,s34_write,s34_flush};
+ if(bs_attach(svc,&backend,&gen)!=BS_OK)return false;
+ enum po64_status mounted=pv130_mount_subtree(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,
+    &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,
+    S34_OBJECTS,(struct sfs64_inventory){0},3);
+ ok=mounted==PO64_OK&&s34_work.volume.objects.pair.sequence==context->fs_sequence&&
+    s34_work.volume.objects.namespace_root==3&&s42_load(3,0);
+ if(!ok){
+  (void)pv64_close(&s34_work.volume);(void)bs_detach(svc,gen);return false;
+ }
+ arch_puts("STYLEOS POOL DATA READY");field("root",3);field("build",context->build);arch_putc('\n');
+ arch_puts("STYLEFS INSTALLED DATA");field("first",g->data.first);field("sectors",g->data.sectors);
+ field("disk-sectors",g->ata.sectors);field("writable",g->writable);
+ field("id-floor",s34_work.volume.objects.pair.id_floor);field("sequence",s34_work.volume.objects.pair.sequence);arch_putc('\n');
+ return true;
+}
 static void s39_admit(void){
  struct s34_guard *g=&s34_work.guard;
  struct bs_service *svc=&disk863.s.block;
@@ -1013,6 +1082,13 @@ static void s39_admit(void){
   field("ata-quarantined",g->ata.quarantined);field("words",g->words);arch_putc('\n');return;
  }
  arch_puts("STYLEFS INSTALL GPT BEGIN");field("disk-sectors",g->ata.sectors);arch_putc('\n');
+ const struct pg130_boot_context *pool=installed_pool_boot_context();
+ if(pool){
+  if(!s130_pool_admit(g,svc,pool)){
+   g->writable=g->tagged=false;arch_puts("STYLEOS POOL DATA REFUSED\n");
+  }
+  return; /* No fallback to a legacy or unrestricted mount. */
+ }
  if(!installed_disk_open(s34_physical_read,g,g->ata.sectors,&installed)){
   arch_puts("STYLEFS INSTALL REFUSE partition table\n");return;
  }

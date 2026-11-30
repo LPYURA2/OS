@@ -59,7 +59,7 @@ jobs:
         if: ${{ !cancelled() && steps.installed-build.outcome == 'success' }}
         run: |
           set -euo pipefail
-          python3 tools/test_installed_pool_boot_130.py --output build/installed/pool-efi 2>&1 | tee build/installed/pool-efi.log
+          python3 tools/test_installed_pool_boot_130.py --kernel build/installed/kernel/x86_64/BOOTX64.EFI --output build/installed/pool-efi 2>&1 | tee build/installed/pool-efi.log
       - name: Host generation and capacity acceptance
         id: generation-host
         if: ${{ !cancelled() && steps.installed-build.outcome == 'success' }}
@@ -92,6 +92,7 @@ jobs:
             build/installed/pool-host/test-public.bin
             build/installed/pool-efi.log
             build/installed/pool-efi/*/*.log
+            build/installed/pool-efi/*/*.ppm
             build/installed/pool-efi/*/command.json
             build/installed/pool-efi/test-public.bin
             build/installed/ab-boot/*/*.log

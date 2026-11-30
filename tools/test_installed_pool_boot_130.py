@@ -15,7 +15,7 @@ from sign_installed_generation import sign
 from system_update import raw_public
 from test import firmware_path
 from test_desktop_v0 import Desktop
-from test_installed_stylefs_guest import wait, complete_serial_lines, require
+from test_installed_stylefs_guest import wait, complete_serial_lines, require, boot as desktop_boot
 from test_installed_pool_130 import provision_pool, invoke, disk_digest
 from test_installed_generation import span_digest
 
@@ -104,7 +104,7 @@ def clone(src,dst):
     subprocess.run(["cp","--sparse=always","--reflink=auto",src,dst],check=True)
 
 
-def main(out):
+def main(out, kernel):
     out.mkdir(parents=True,exist_ok=False)
     program=helper(out)
     with tempfile.TemporaryDirectory(prefix="keys-",dir=out) as tmp:
@@ -122,6 +122,9 @@ def main(out):
         sign(aefi,a,401,key)
         sign(befi,b,402,key)
         sign(befi,wrong,402,foreign)
+        installed_a,installed_b=out/"kernel-a.supdate",out/"kernel-b.supdate"
+        sign(kernel,installed_a,403,key)
+        sign(kernel,installed_b,404,key)
     loader=build(public,out/"loader",single_pool=True)
     firmware=make_disk.create_disk(loader,out/"firmware.raw")
     disk=out/"pool.raw"
@@ -176,9 +179,35 @@ def main(out):
     rejected.unlink()
     disk.unlink()
     print("SINGLE POOL EFI PASS: distinct signed post-EBS children, pre/post commit recovery, cold FREE, degraded and wrong-key refusal",flush=True)
+    # Real installed kernel, not the small diagnostic EFI child. Empty
+    # profile uses the normal documented Users/1/Документы navigation.
+    actual=out/"desktop.raw"
+    parts,_=provision_pool(program,actual,256*1024*1024,empty_user=True)
+    esp_install(actual)
+    invoke(program,actual,public,"seed-pool-signed",installed_a)
+    def protected():
+        return tuple(span_digest(actual,*part) for part in parts[:2])
+    original=protected()
+    desktop_boot(out/"desktop-write",actual,parts,"draft",single_pool=True)
+    require(protected()==original,"user writes changed ESP or CONTROL")
+    invoke(program,actual,public,"verify-pool-signed",installed_a)
+    before=disk_digest(actual)
+    desktop_boot(out/"desktop-cold",actual,parts,"draft-cold",single_pool=True)
+    require(disk_digest(actual)==before,"cold desktop read wrote disk")
+    invoke(program,actual,public,"update-pool-signed",installed_b)
+    invoke(program,actual,public,"verify-pool-signed",installed_b)
+    before=disk_digest(actual)
+    desktop_boot(out/"desktop-updated",actual,parts,"draft-cold",single_pool=True)
+    require(disk_digest(actual)==before,"updated cold desktop read wrote disk")
+    require(protected()[0]==original[0],"update modified ESP")
+    with actual.open("rb") as f: run_image(program,"verify-pool-empty-user",f)
+    actual.unlink()
+    print("SINGLE POOL DESKTOP PASS: real kernel, scoped Data, document and note persistence across signed update",flush=True)
 
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output",type=Path,required=True)
-    main(p.parse_args().output.resolve())
+    p.add_argument("--kernel",type=Path,required=True)
+    a=p.parse_args()
+    main(a.output.resolve(),a.kernel.resolve())

@@ -1108,7 +1108,9 @@ void s863_shell_observe(const struct desk_event *ev,unsigned x,unsigned y,unsign
      s34_work.native_streams.queue==&s34_work.native_queue){
    arch_puts("STYLEOS FILE88 BOOT-STATE ready\n");
 #ifdef STYLEOS_INSTALLED_STYLEFS
-   if(writes){
+   if(writes&&s34_work.guard.pool_mode){
+    arch_puts("STYLEOS POOL FILE SERVICES READY\n");
+   }else if(writes){
     arch_puts(s130_context_ready()?"STYLEOS AB CONTEXT READY\n":"STYLEOS AB CONTEXT UNAVAILABLE\n");
     (void)s130_confirm();
     s130_private_available=s130_private_start();

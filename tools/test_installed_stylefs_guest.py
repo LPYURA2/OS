@@ -77,7 +77,8 @@ def keys(d, sequence):
 
 
 def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, post_ebs=False,
-         returned_candidate=False, preview_build=None, preview_bytes=None, mailbox_restart=False):
+         returned_candidate=False, preview_build=None, preview_bytes=None, mailbox_restart=False,
+         single_pool=False):
     out.mkdir()
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")
@@ -141,6 +142,10 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                     fields.get("disk-sectors")==disk.stat().st_size//512 and
                     fields.get("writable")==int(mode!="degraded"), "wrong admitted data geometry: "+repr(row))
             wait(d,b"STYLEOS FILE88 BOOT-STATE ready")
+            if single_pool:
+                wait(d,b"STYLEOS POOL CONTEXT COPIED")
+                wait(d,b"STYLEOS POOL DATA READY ")
+                wait(d,b"STYLEOS POOL FILE SERVICES READY")
             ready=wait(d,b"STYLEOS S863 READY ")
             baseline = stats(d)
             if mode in ("update-preview","update-prepare","update-reboot"):
