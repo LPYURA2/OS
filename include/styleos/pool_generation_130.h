@@ -16,6 +16,10 @@ struct pg130_workspace {
     struct dc64_node nodes[PG130_NODES];
     struct sfs64_run runs[PG130_RUNS],previous[PG130_RUNS];
     struct bs_service block;
+    /* Persistent, caller-owned mounts and writer: not on the kernel stack.
+     * Retain the broker's monotonic serial across every close/reopen. */
+    struct pv64_volume volume;
+    struct pp98_writer writer;
 };
 struct pg130_source { im_read read; void *context; uint64_t size; };
 enum pg130_boundary { PG130_HELD, PG130_DATA, PG130_STAGED,

@@ -1035,6 +1035,30 @@ static bool s130_probe_no_write(void *ctx,uint64_t lba,const uint8_t p[512]){
  (void)ctx;(void)lba;(void)p;return false;
 }
 static bool s130_probe_no_flush(void *ctx){(void)ctx;return false;}
+bool s130_reboot_installed(void){
+ s863_shell_guard();
+ struct s34_guard *g=&s34_work.guard;
+ struct po64_service *fs=&s34_work.volume.objects;
+ struct nf89_queue *q=&s34_work.native_queue;
+ /* Q35/TCG only: same admitted single-CPU shell and storage platform.
+  * A live application or uncommitted I/O must never be interrupted. */
+ if(!shell_fixture863()||!same_cache(&shell_cache863)||!s865_executor_idle()||
+    nwc_port_count(nwc_global())||desk_sessions_has_unsaved(desk_sessions_global())||
+    !g->tagged||!g->writable||g->denied||g->pool_probe||g->journal_only||g->update_scope||
+    !g->ata.bound||g->ata.busy||g->ata.pending_flush||g->ata.quarantined||
+    !fs->active||!fs->writable||fs->busy||fs->reader||fs->writer||
+    disk863.s.block.busy||s34_work.native_files.busy||q->busy||
+    q->read97_id||q->write99_id||s34_work.explorer.state==1)return false;
+ if(!s34_flush(g)||g->ata.pending_flush||g->ata.quarantined||
+    !same_cache(&shell_cache863)||!shell_fixture863())return false;
+ /* ICH9 RST_CNT in the QEMU Q35 model, not an arbitrary physical
+  * hardware port or firmware callback. Guest initiates the actual reset.
+  * No further disk I/O if the reset request does not complete. */
+ arch_puts("STYLEOS S863 RESET REQUEST Q35\n");
+ __asm__ volatile("outb %0,%1"::"a"((uint8_t)0x06),"Nd"((uint16_t)0xcf9):"memory");
+ arch_halt();
+ return false;
+}
 static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
                            const struct pg130_boot_context *context){
  if(!s130_private_admitted||!context||installed_boot_context()||installed_trial_ticket()||

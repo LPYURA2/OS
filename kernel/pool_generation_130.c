@@ -76,19 +76,20 @@ static bool source_equal(void *ctx,uint64_t at,const uint8_t *data,size_t bytes)
 static bool verify_current(struct pg130_workspace *w,struct pc130_control *c,const uint8_t key[32],
                            const struct pg130_source *src,const struct im_manifest *wanted){
     const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,false,false,pool_rd,0,0};
-    uint64_t gen=0;struct pv64_volume v={0};
+    uint64_t gen=0;struct pv64_volume *v=&w->volume;
+    if(v->attached||v->objects.active||v->objects.busy)return false;
     if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
-    bool ok=pv64_mount(&v,&w->block,gen,1,&c->geometry,false,&w->work,w->nodes,PG130_NODES,
+    bool ok=pv64_mount(v,&w->block,gen,1,&c->geometry,false,&w->work,w->nodes,PG130_NODES,
                        w->runs,0,PG130_RUNS)==PO64_OK;
     struct po64_row row;struct im_manifest actual;struct po64_snapshot snap;uint64_t token=0;
-    if(ok)ok=pg130_selected(&v.objects,key,&row,&actual,&snap)&&row.bytes==src->size&&
+    if(ok)ok=pg130_selected(v->objects,key,&row,&actual,&snap)&&row.bytes==src->size&&
              same_manifest(&actual,wanted)&&
-             po64_grant(&v.objects,1,&row.entry.key,row.entry.target,row.revision,&token)==PO64_OK;
+             po64_grant(v->objects,1,&row.entry.key,row.entry.target,row.revision,&token)==PO64_OK;
     if(ok){
-        ok=po64_read(&v.objects,1,token,source_equal,(void *)src)==PO64_OK;
-        if(po64_revoke(&v.objects,1,token)!=PO64_OK)ok=false;
+        ok=po64_read(v->objects,1,token,source_equal,(void *)src)==PO64_OK;
+        if(po64_revoke(v->objects,1,token)!=PO64_OK)ok=false;
     }
-    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    bool retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     return ok&&retired;
 }
 static bool staged_pump(void *ctx,im_sink sink,void *arg){
@@ -107,10 +108,11 @@ bool pg130_replace(struct pg130_workspace *w,struct pc130_control *c,const uint8
     if(im_verify(src->read,src->context,src->size,src->size,public_key,&requested)!=IM_OK)return false;
     struct pg130_report report={0};
     const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,true,false,pool_rd,pool_wr,pool_fl};
-    uint64_t gen=0;struct pv64_volume v={0};
+    uint64_t gen=0;struct pv64_volume *v=&w->volume;
+    if(v->attached||v->objects.active||v->objects.busy||w->writer.active)return false;
     if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
-    bool ok=pv64_mount(&v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK;
-    struct po64_service *fs=&v.objects;
+    bool ok=pv64_mount(v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK;
+    struct po64_service *fs=v->objects;
     struct po64_snapshot snap;struct po64_row row;
     struct im_manifest old;
     struct sfs64_space before={0},after={0};
@@ -118,7 +120,7 @@ bool pg130_replace(struct pg130_workspace *w,struct pc130_control *c,const uint8
     if(ok)ok=wanted->build>old.build&&snap.sequence<=UINT64_MAX-2&&
              c->hold.state.transaction!=UINT64_MAX&&po116_space(fs,snap,NULL,&before)==PO64_OK;
     size_t nc=0,np=0;
-    if(ok)ok=pp130_inventory(&w->block,&v.layout,&w->work.pair,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS,
+    if(ok)ok=pp130_inventory(&w->block,v->layout,&w->work.pair,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS,
                              snap.sequence,&nc,&np)==PP64_OK;
     uint64_t txn=c->hold.state.transaction+1;
     if(ok)ok=ur130_hold(&c->hold,txn,snap.sequence,old.build,wanted->build,
@@ -129,29 +131,29 @@ bool pg130_replace(struct pg130_workspace *w,struct pc130_control *c,const uint8
         report.run_count=c->hold.state.count;report.free_before=before.free_sectors;
         observe(observer,context,PG130_HELD,&report);
     }
-    struct pp98_writer writer={0};struct pp64_pair committed;
+    struct pp98_writer *writer=&w->writer;struct pp64_pair committed;
     /* Reuse the deterministic allocator under exclusive ownership. A
      * reserved writer must match EVERY run before the first data write.
      * Ordinary writers are fenced; only this trusted exclusive path
      * may consume the held sectors. No application mount exists here. */
-    if(ok)ok=pp98_begin(&writer,&w->block,&v.layout,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS,
+    if(ok)ok=pp98_begin(writer,&w->block,v->layout,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS,
                          snap.sequence,&row.entry.key,row.entry.target,row.revision,src->size)==PP64_OK&&
-             writer.run_count==c->hold.state.count;
-    for(size_t i=0;ok&&i<writer.run_count;i++)
+             writer->run_count==c->hold.state.count;
+    for(size_t i=0;ok&&i<writer->run_count;i++)
         ok=w->work.plan[i].first==c->hold.state.runs[i].first&&w->work.plan[i].sectors==c->hold.state.runs[i].sectors;
     bool done=false;
     while(ok&&!done){
-        ok=pp98_step(&writer,src->read,src->context,&done)==PP64_OK;
+        ok=pp98_step(writer,src->read,src->context,&done)==PP64_OK;
         if(ok)observe(observer,context,PG130_DATA,&report);
     }
     struct im_manifest staged;
-    if(ok)ok=im_verify_stream(staged_pump,&writer,src->size,src->size,public_key,&staged)==IM_OK&&
+    if(ok)ok=im_verify_stream(staged_pump,writer,src->size,src->size,public_key,&staged)==IM_OK&&
              same_manifest(&staged,wanted);
     if(ok)observe(observer,context,PG130_STAGED,&report);
-    if(ok)ok=pp98_commit(&writer,&committed)==PP64_OK&&committed.sequence==snap.sequence+1;
+    if(ok)ok=pp98_commit(writer,&committed)==PP64_OK&&committed.sequence==snap.sequence+1;
     if(ok)observe(observer,context,PG130_COMMITTED,&report);
-    if(writer.active)(void)pp98_cancel(&writer);
-    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    if(writer->active)(void)pp98_cancel(writer);
+    bool retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     if(!ok||!retired)return false;
     if(!verify_current(w,c,public_key,src,wanted))return false;
     if(!ur130_resolve(&c->hold,txn,committed.sequence,wanted->build,true))return false;
@@ -160,20 +162,20 @@ bool pg130_replace(struct pg130_workspace *w,struct pc130_control *c,const uint8
      * inode maps. The retained inventory now references the new file,
      * not the obsolete one. No payload writes or previous-version API. */
     if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
-    ok=pv64_mount(&v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK;
+    ok=pv64_mount(v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK;
     struct pp64_pair checkpoint;
-    if(ok)ok=v.objects.pair.sequence==committed.sequence&&
-              pp130_checkpoint_inode(&w->block,&v.layout,&w->work,w->nodes,PG130_NODES,w->runs,PG130_RUNS,
+    if(ok)ok=v->objects.pair.sequence==committed.sequence&&
+              pp130_checkpoint_inode(&w->block,v->layout,&w->work,w->nodes,PG130_NODES,w->runs,PG130_RUNS,
                                       committed.sequence,&checkpoint)==PP64_OK&&
               checkpoint.sequence==committed.sequence+1;
-    retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     if(!ok||!retired||!verify_current(w,c,public_key,src,wanted))return false;
     observe(observer,context,PG130_CHECKPOINT,&report);
     if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
-    ok=pv64_mount(&v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK&&
-       po64_snapshot(&v.objects,&snap)==PO64_OK&&snap.sequence==checkpoint.sequence&&
-       po116_space(&v.objects,snap,NULL,&after)==PO64_OK;
-    retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    ok=pv64_mount(v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK&&
+       po64_snapshot(v->objects,&snap)==PO64_OK&&snap.sequence==checkpoint.sequence&&
+       po116_space(v->objects,snap,NULL,&after)==PO64_OK;
+    retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     uint64_t old_sectors=sfs64_sectors(row.bytes),new_sectors=sfs64_sectors(src->size);
     if(!ok||!retired||old_sectors>UINT64_MAX-before.free_sectors||
        new_sectors>before.free_sectors+old_sectors||
@@ -233,36 +235,37 @@ bool pg130_recover(struct pg130_workspace *w,struct pc130_control *c,const uint8
                    struct pg130_report *out){
     if(!w||!c||!pub||!out||!c->writable||!c->hold.writable)return false;
     const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,true,false,pool_rd,pool_wr,pool_fl};
-    uint64_t gen=0;struct pv64_volume v={0};
+    uint64_t gen=0;struct pv64_volume *v=&w->volume;
+    if(v->attached||v->objects.active||v->objects.busy)return false;
     if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
-    bool ok=pv64_mount(&v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK;
+    bool ok=pv64_mount(v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK;
     struct po64_row row;struct im_manifest m;uint64_t seq=0;
-    if(ok)ok=recovery_active(&v,pub,&row,&m,&seq);
+    if(ok)ok=recovery_active(v,pub,&row,&m,&seq);
     struct ur130_state s=c->hold.state;
     struct pp64_pair pair;
     if(ok&&s.phase==UR130_HELD){
         if(m.build==s.old_root&&seq==s.epoch){
             /* Clear unpublished roots before proving the hold unused.
              * The selected revision and ID watermark remain unchanged. */
-            ok=pp64_prepare(&w->block,&v.layout,&w->work.pair,w->nodes,PG130_NODES,w->runs,PG130_RUNS,&pair)==PP64_OK&&
-               pair.sequence==seq&&unused_hold(w,&v,seq,&s)&&
+            ok=pp64_prepare(&w->block,v->layout,&w->work.pair,w->nodes,PG130_NODES,w->runs,PG130_RUNS,&pair)==PP64_OK&&
+               pair.sequence==seq&&unused_hold(w,v,seq,&s)&&
                ur130_resolve(&c->hold,s.transaction,seq,m.build,false);
         }else if(m.build==s.new_root&&s.epoch!=UINT64_MAX&&seq==s.epoch+1){
-            ok=held_map(w,&v,&row,&s)&&ur130_resolve(&c->hold,s.transaction,seq,m.build,true);
+            ok=held_map(w,v,&row,&s)&&ur130_resolve(&c->hold,s.transaction,seq,m.build,true);
         }else ok=false;
         if(ok)s=c->hold.state;
     }
     if(ok&&s.phase==UR130_ACCEPTED){
         ok=m.build==s.new_root&&s.epoch!=UINT64_MAX&&
-           (seq==s.epoch||seq==s.epoch+1)&&held_map(w,&v,&row,&s);
+           (seq==s.epoch||seq==s.epoch+1)&&held_map(w,v,&row,&s);
         if(ok&&seq==s.epoch){
-            ok=pp130_checkpoint_inode(&w->block,&v.layout,&w->work,w->nodes,PG130_NODES,w->runs,PG130_RUNS,seq,&pair)==PP64_OK&&pair.sequence==seq+1;
+            ok=pp130_checkpoint_inode(&w->block,v->layout,&w->work,w->nodes,PG130_NODES,w->runs,PG130_RUNS,seq,&pair)==PP64_OK&&pair.sequence==seq+1;
             if(ok)seq=pair.sequence;
         }
     }else if(ok&&s.phase==UR130_ABORTED){
-        ok=m.build==s.old_root&&seq==s.epoch&&unused_hold(w,&v,seq,&s);
+        ok=m.build==s.old_root&&seq==s.epoch&&unused_hold(w,v,seq,&s);
     }else if(ok&&s.phase!=UR130_FREE)ok=false;
-    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    bool retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     if(!ok||!retired)return false;
     if(s.phase==UR130_FREE){
         *out=(struct pg130_report){.new_build=m.build,.phase=UR130_FREE};
@@ -270,12 +273,12 @@ bool pg130_recover(struct pg130_workspace *w,struct pc130_control *c,const uint8
     }
     if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
     struct po64_row check;struct im_manifest actual;uint64_t verified=0;
-    ok=pv64_mount(&v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK&&
-       recovery_active(&v,pub,&check,&actual,&verified)&&verified==seq&&
+    ok=pv64_mount(v,&w->block,gen,1,&c->geometry,true,&w->work,w->nodes,PG130_NODES,w->runs,w->previous,PG130_RUNS)==PO64_OK&&
+       recovery_active(v,pub,&check,&actual,&verified)&&verified==seq&&
        check.entry.target==row.entry.target&&check.revision==row.revision&&same_manifest(&m,&actual);
-    if(ok)ok=s.phase==UR130_ACCEPTED?held_map(w,&v,&check,&s)&&identical_inventories(w,&v,seq):
-                                    unused_hold(w,&v,seq,&s);
-    retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    if(ok)ok=s.phase==UR130_ACCEPTED?held_map(w,v,&check,&s)&&identical_inventories(w,v,seq):
+                                    unused_hold(w,v,seq,&s);
+    retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     if(!ok||!retired||!ur130_release(&c->hold,s.transaction,seq,m.build))return false;
     *out=(struct pg130_report){.transaction=s.transaction,.old_build=s.old_root,
                                .new_build=m.build,.phase=s.phase};
@@ -302,24 +305,25 @@ bool pg130_load(struct pg130_workspace *w,struct pc130_control *c,const uint8_t 
        max_bytes<IM_HEADER||!c->hold.valid||!c->hold.writable||
        c->hold.state.phase!=UR130_FREE)return false;
     const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,false,false,pool_rd,0,0};
-    uint64_t gen=0;struct pv64_volume v={0};
+    uint64_t gen=0;struct pv64_volume *v=&w->volume;
+    if(v->attached||v->objects.active||v->objects.busy)return false;
     if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
-    bool ok=pv64_mount(&v,&w->block,gen,1,&c->geometry,false,&w->work,w->nodes,PG130_NODES,
+    bool ok=pv64_mount(v,&w->block,gen,1,&c->geometry,false,&w->work,w->nodes,PG130_NODES,
                        w->runs,0,PG130_RUNS)==PO64_OK;
     struct po64_row row;struct im_manifest expected,actual;struct po64_snapshot snap;
     struct pg130_buffer b={0};uint64_t token=0;
-    if(ok)ok=pg130_selected(&v.objects,key,&row,&expected,&snap)&&row.bytes<=max_bytes&&
+    if(ok)ok=pg130_selected(v->objects,key,&row,&expected,&snap)&&row.bytes<=max_bytes&&
              row.bytes<=SIZE_MAX&&row.bytes>=IM_HEADER;
     if(ok){
         b.length=(size_t)row.bytes;
         ok=allocate(context,b.length,&b.p)&&b.p;
     }
-    if(ok)ok=po64_grant(&v.objects,1,&row.entry.key,row.entry.target,row.revision,&token)==PO64_OK;
+    if(ok)ok=po64_grant(v->objects,1,&row.entry.key,row.entry.target,row.revision,&token)==PO64_OK;
     if(ok){
-        ok=po64_read(&v.objects,1,token,buffer_sink,&b)==PO64_OK&&b.seen==b.length;
-        if(po64_revoke(&v.objects,1,token)!=PO64_OK)ok=false;
+        ok=po64_read(v->objects,1,token,buffer_sink,&b)==PO64_OK&&b.seen==b.length;
+        if(po64_revoke(v->objects,1,token)!=PO64_OK)ok=false;
     }
-    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    bool retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     if(ok&&retired)ok=im_verify(buffer_read,&b,b.length,b.length,key,&actual)==IM_OK&&
                         same_manifest(&actual,&expected);
     else ok=false;
@@ -360,16 +364,17 @@ bool pg130_context_match(struct pg130_workspace *w,struct pc130_control *c,uint6
        !equal_bytes(ctx->control_id,c->layout.part[IP130_CONTROL].id,16)||
        !equal_bytes(ctx->pool_id,c->layout.part[IP130_POOL].id,16))return false;
     const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,false,false,pool_rd,0,0};
-    uint64_t gen=0;struct pv64_volume v={0};
+    uint64_t gen=0;struct pv64_volume *v=&w->volume;
+    if(v->attached||v->objects.active||v->objects.busy)return false;
     if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
-    bool ok=pv64_mount(&v,&w->block,gen,1,&c->geometry,false,&w->work,w->nodes,PG130_NODES,
+    bool ok=pv64_mount(v,&w->block,gen,1,&c->geometry,false,&w->work,w->nodes,PG130_NODES,
                       w->runs,0,PG130_RUNS)==PO64_OK;
     struct po64_row row;struct im_manifest m;struct po64_snapshot snap;
-    if(ok)ok=pg130_selected(&v.objects,ctx->public_key,&row,&m,&snap)&&
+    if(ok)ok=pg130_selected(v->objects,ctx->public_key,&row,&m,&snap)&&
              snap.sequence==ctx->fs_sequence&&row.entry.target==ctx->object&&
              row.revision==ctx->revision&&m.build==ctx->build&&m.bytes==ctx->bytes&&
              equal_bytes(m.digest,ctx->digest,64);
-    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    bool retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     return ok&&retired;
 }
 

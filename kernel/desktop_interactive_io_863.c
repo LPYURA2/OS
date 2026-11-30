@@ -23,7 +23,13 @@ void desk_pointer_clock_init(void){arch_puts("STYLEOS S863 CLOCK DENIED\n");}
 uint64_t desk_pointer_clock(void){return 0;}
 bool desk_pointer_near(uint64_t a,uint64_t b){(void)a;(void)b;return false;}
 #endif
-void desk_reboot(void){arch_puts("STYLEOS S863 RESET DENIED\n");}
+void desk_reboot(void){
+#ifdef STYLEOS_INSTALLED_STYLEFS
+ extern bool s130_reboot_installed(void);
+ if(s130_reboot_installed())return;
+#endif
+ arch_puts("STYLEOS S863 RESET DENIED\n");
+}
 #if (defined(STYLEOS_TEST_DESKTOP_STORAGE_SERVICE_863) || defined(STYLEOS_OWNED_SHELL_865))
 extern uint32_t s863_disk_probe(void);
 extern bool s863_disk_read(uint32_t,uint8_t[512]),s863_disk_write(uint32_t,const uint8_t[512]),s863_disk_flush(void);
