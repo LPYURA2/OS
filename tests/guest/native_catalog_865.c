@@ -104,10 +104,14 @@ static uint32_t nc_u32(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<
 static bool nc_equal(const uint8_t *a,const uint8_t *b,size_t n){unsigned diff=0;for(size_t j=0;j<n;j++)diff|=a[j]^b[j];return !diff;}
 /* Dedicated expanded fixture records. Only accepted under this explicitly
  * pinned test catalog, never in the ordinary kernel or generic installer. */
+static bool wide131_record(const uint8_t *r){
+ static const uint8_t a[8]="wide131",b[8]="bad131";
+ return nc_equal(r+40,a,8)||nc_equal(r+40,b,8);
+}
 static bool wide_record(const uint8_t *r){
  static const uint8_t a[8]={'w','i','d','e','7','5',0,0},b[8]={'f','a','u','l','t','7','5',0};
  static const uint8_t x[8]="ipc76",y[8]="wide76",z[8]="ipc81",q[8]="ipc84";
- return nc_equal(r+40,a,8)||nc_equal(r+40,b,8)||nc_equal(r+40,x,8)||nc_equal(r+40,y,8)||nc_equal(r+40,z,8)||nc_equal(r+40,q,8);
+ return wide131_record(r)||nc_equal(r+40,a,8)||nc_equal(r+40,b,8)||nc_equal(r+40,x,8)||nc_equal(r+40,y,8)||nc_equal(r+40,z,8)||nc_equal(r+40,q,8);
 }
 /* Only this pinned three-program workload waits for a second F9. Keep the
  * admission identities so a recycled slot can never receive the release. */
@@ -119,6 +123,12 @@ static struct wide_owner {
 static bool wide_waiting,wide_stop76;
 static bool wide_catalog(void){
  static const uint8_t names[3][8]={"wide75","fault75","peer75"};
+ for(unsigned i=0;i<3;i++)
+  if(!nc_equal(catalog+16+i*NC_RECORD+40,names[i],8))return false;
+ return true;
+}
+static bool wide131_catalog(void){
+ static const uint8_t names[3][8]={"wide131","bad131","peer75"};
  for(unsigned i=0;i<3;i++)
   if(!nc_equal(catalog+16+i*NC_RECORD+40,names[i],8))return false;
  return true;
@@ -245,7 +255,7 @@ static bool catalog_valid(unsigned *out){
   const uint8_t *r=catalog+16+j*NC_RECORD;
   uint32_t lba=nc_u32(r),bytes=nc_u32(r+4);
   if(lba<3072u||lba>=4095u||bytes<120u||
-     bytes>(count==3&&wide_record(r)?20480u:8192u)||(bytes+511)/512>4095u-lba)return false;
+     bytes>(count==3&&wide131_catalog()&&wide131_record(r)?61440u:count==3&&wide_record(r)?20480u:8192u)||(bytes+511)/512>4095u-lba)return false;
   bool named=false,ended=false,hashed=false;
   for(unsigned k=0;k<32;k++)if(r[8+k])hashed=true;
   for(unsigned k=0;k<8;k++){
@@ -272,7 +282,7 @@ static struct rt865_launch_request record_request(const uint8_t *r){
 static enum ps_status launch_record(const uint8_t *r,uint32_t *pid,uint32_t *win){
  struct rt865_launch_request request=record_request(r);
  if(!win&&wide_record(r)){
-  static uint8_t image[20480];
+  static uint8_t image[61440];
   const size_t bytes=request.source.bytes,blocks=(bytes+511u)/512u;
   if(bytes>sizeof image||!blocks)return PS_EVIDENCE;
   for(size_t i=0;i<blocks;++i)if(!catalog_read(0,request.source.lba+(uint32_t)i,image+i*512u)){
@@ -512,14 +522,15 @@ bool s865_native_catalog_request(void){
   * report both expanded leases and the legacy peer's actual allocation.
   * This path is limited to the explicit three-record fixture. */
  wide_stop76=valid&&count==3&&accepted==3&&stop76_catalog();
- if(valid&&count==3&&accepted==3&&(wide_catalog()||wide_stop76)){
+ const bool capacity131=valid&&count==3&&wide131_catalog();
+ if(valid&&count==3&&accepted==3&&(wide_catalog()||wide_stop76||capacity131)){
   static struct pa_row rows[PA_MAX_ROWS];
   struct pa_reply reply={0};
   const struct pa_request query={.version=PA_VERSION,.order=PI_BY_PID};
   if(s865_native_snapshot(&query,rows,PA_MAX_ROWS,&reply)!=PA_OK||
      reply.returned!=3||reply.total!=3||
      reply.measurement_flags!=(PA_MEASURE_CPU_TICKS|PA_MEASURE_MEMORY_BYTES)||
-     rows[0].resident_bytes!=7u*4096u||rows[1].resident_bytes!=7u*4096u||
+     rows[0].resident_bytes!=(capacity131?17u:7u)*4096u||rows[1].resident_bytes!=(capacity131?17u:7u)*4096u||
      rows[2].resident_bytes!=3u*4096u||!remember_wide_owners(rows)){
    native_wipe(catalog,sizeof catalog);native_catalog_busy=false;
    arch_puts("STYLEOS WIDE75 FAIL process accounting\n");return false;

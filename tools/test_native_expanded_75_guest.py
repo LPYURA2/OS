@@ -26,6 +26,7 @@ RELEASE=b'STYLEOS WIDE75 RELEASE'
 IRQ=b'STYLEOS NATIVE IRQ-RETIRE'
 IRQ_KEYS=('slot','root','initial','current','lvt','isr','irr')
 MIN_SLICES=2
+WIDE_CODE_PAGES=2
 
 class Sites(NamedTuple):
     wait: tuple
@@ -43,12 +44,12 @@ def wait_for_release(code,base,offset):
 
 def elf(code,wide):
     if wide:
-        blob=bytearray(5*P)
-        entry=CODE+P
-        struct.pack_into('<IIQQQQQQ',blob,64,1,5,P,CODE,0,P+len(code),2*P,P)
-        struct.pack_into('<IIQQQQQQ',blob,120,1,6,3*P,DATA,0,P+8,3*P,P)
-        blob[2*P:2*P+len(code)]=code
-        struct.pack_into('<Q',blob,4*P,0x12345678)
+        blob=bytearray((WIDE_CODE_PAGES+3)*P)
+        entry=CODE+(WIDE_CODE_PAGES-1)*P
+        struct.pack_into('<IIQQQQQQ',blob,64,1,5,P,CODE,0,(WIDE_CODE_PAGES-1)*P+len(code),WIDE_CODE_PAGES*P,P)
+        struct.pack_into('<IIQQQQQQ',blob,120,1,6,(WIDE_CODE_PAGES+1)*P,DATA,0,P+8,3*P,P)
+        blob[WIDE_CODE_PAGES*P:WIDE_CODE_PAGES*P+len(code)]=code
+        struct.pack_into('<Q',blob,(WIDE_CODE_PAGES+2)*P,0x12345678)
     else:
         blob=bytearray(P+len(code));entry=CODE
         struct.pack_into('<IIQQQQQQ',blob,64,1,5,P,CODE,0,len(code),P,P)
@@ -59,6 +60,7 @@ def elf(code,wide):
 
 def payload(fault):
     code=bytearray();fix=[]
+    base=CODE+(WIDE_CODE_PAGES-1)*P
     def emit(b):code.extend(b)
     def fail_if_ne():emit(b'\x0f\x85');fix.append(len(code));emit(bytes(4))
     # Read initialized data in page 2, check zero BSS in page 3, write
@@ -70,16 +72,16 @@ def payload(fault):
     sentinel=struct.pack('<I',0x7654321+int(fault))
     emit(b'\x48\xc7\x86\x00\x10\x00\x00'+marker)
     emit(b'\x68'+sentinel)
-    wait=wait_for_release(code,CODE+P,P+8)
+    wait=wait_for_release(code,base,P+8)
     emit(b'\xb8\x01\x00\x00\x00\xcd\x80')
-    yield_pc=CODE+P+len(code)
+    yield_pc=base+len(code)
     emit(b'\x85\xc0');fail_if_ne()
     emit(b'\x5b\x81\xfb'+sentinel);fail_if_ne()
     emit(b'\x48\x81\xbe\x00\x10\x00\x00'+marker);fail_if_ne()
     if fault:
-        terminal=CODE+P+len(code);emit(b'\x0f\x0b')
+        terminal=base+len(code);emit(b'\x0f\x0b')
     else:
-        emit(b'\xb8\x02\x00\x00\x00\xcd\x80');terminal=CODE+P+len(code)
+        emit(b'\xb8\x02\x00\x00\x00\xcd\x80');terminal=base+len(code)
     failure=len(code);emit(b'\x0f\x0b')
     for off in fix:struct.pack_into('<i',code,off,failure-off-4)
     return elf(code,True),Sites(wait,yield_pc,terminal)
@@ -105,7 +107,8 @@ def prepare(out):
     struct.pack_into('<8sII',catalog,0,b'STYLNAT1',1,3)
     with disk.open('r+b') as f:
         f.seek(4095*512);f.write(b'STYLEOS-S864-PROVISIONED-V1'.ljust(512,b'\0'))
-        for i,(name,lba,blob) in enumerate((('wide75',3072,good),('fault75',3120,bad),('peer75',3168,peer))):
+        fixtures=(('wide131',3072,good),('bad131',3200,bad),('peer75',3328,peer)) if WIDE_CODE_PAGES==12 else (('wide75',3072,good),('fault75',3120,bad),('peer75',3168,peer))
+        for i,(name,lba,blob) in enumerate(fixtures):
             struct.pack_into('<II32s8s',catalog,16+i*48,lba,len(blob),hashlib.sha256(blob).digest(),name.encode())
             f.seek(lba*512);f.write(blob)
             (out/(name+'.elf')).write_bytes(blob)
@@ -115,7 +118,7 @@ def prepare(out):
 def admissions(lines):
     wide=[v for _,v in records(lines,ADMIT,('pid','gen','root','bytes'))]
     peer=[v for _,v in records(lines,LEGACY,('slot','pid','gen','root','entry'))]
-    assert len(wide)==2 and all(v['bytes']==7*P for v in wide)
+    assert len(wide)==2 and all(v['bytes']==(WIDE_CODE_PAGES+5)*P for v in wide)
     assert len(peer)==1 and peer[0]['entry']==CODE
     apps=wide+peer
     for key in ('pid','gen','root'):
@@ -144,7 +147,7 @@ def verify(trace,lines,apps,pcs):
         assert ticks[key]==sum(e['root']==app['root'] and e['vector']==0x50 for e in before)
         wait_counts.append(len(sliced))
         ev=[e for e in events if e['pid']==app['pid']]
-        base=CODE+(P if index<2 else 0)
+        base=CODE+((WIDE_CODE_PAGES-1)*P if index<2 else 0)
         top=STACK+(2 if index<2 else 1)*P
         assert all(e['root']==app['root'] and base<=e['rip']<base+P and top-P<e['sp']<=top
                    and e['flags']&0x202==0x202 and e['error']==0 for e in ev)
@@ -209,7 +212,7 @@ def run(out):
             desktop.screen('before')
             r.mark();desktop.key('f9')
             r.receipt(b'STYLEOS WIDE75 ACCOUNT',('first','second','peer','flags'),
-                      first=7*P,second=7*P,peer=3*P,flags=3)
+                      first=(WIDE_CODE_PAGES+5)*P,second=(WIDE_CODE_PAGES+5)*P,peer=3*P,flags=3)
             r.receipt(b'STYLEOS NATIVE CATALOG',('valid','requested','accepted','resident'),valid=1,requested=3,accepted=3,resident=3)
             apps=admissions(r.lines())
             def all_preempted(lines):
@@ -230,7 +233,7 @@ def run(out):
     count,slices=verify(trace,lines,apps,pcs)
     assert digest(disk)==before
     result=dict(status='PASS',qemu=version,verified_cpl3_events=count,expanded_apps=2,
-                legacy_apps=1,pre_release_loop_irqs=slices,leased_app_pages=[7,7,3],
+                legacy_apps=1,pre_release_loop_irqs=slices,leased_app_pages=[WIDE_CODE_PAGES+5,WIDE_CODE_PAGES+5,3],rx_pages=WIDE_CODE_PAGES,entry_va=CODE+(WIDE_CODE_PAGES-1)*P,
                 guest_disk_writes=0,residual_leased_app_pages=0,iso_sha256=digest(iso),
                 data_disk_sha256=before,trace_sha256=digest(trace),uart_sha256=digest(serial))
     (out/'results.json').write_text(json.dumps(result,indent=2)+'\n')
@@ -239,4 +242,7 @@ def run(out):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path,required=True)
-    run(parser.parse_args().output)
+    parser.add_argument('--capacity-131',action='store_true')
+    args=parser.parse_args()
+    if args.capacity_131:WIDE_CODE_PAGES=12
+    run(args.output)

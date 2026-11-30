@@ -202,6 +202,19 @@ jobs:
             build/native-expanded-75/*.ppm
             build/native-expanded-75/*.elf
           if-no-files-found: warn
+      - name: Actual execution on twelfth RX page (131)
+        if: github.ref_name == 'feature/styleos-explorer-131'
+        run: python3 tools/test_native_expanded_75_guest.py --capacity-131 --output build/native-expanded-131
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'feature/styleos-explorer-131'
+        with:
+          name: native-expanded-131-guest
+          path: |
+            build/native-expanded-131/*.log
+            build/native-expanded-131/*.json
+            build/native-expanded-131/*.ppm
+            build/native-expanded-131/*.elf
+          if-no-files-found: warn
       - name: Package the tested expanded-app diagnostic ISO and its external programs
         uses: actions/upload-artifact@v4
         with:
