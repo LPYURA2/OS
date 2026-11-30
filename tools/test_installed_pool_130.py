@@ -2,6 +2,8 @@
 """Fresh single-pool signed seed and CONTROL acceptance (not boot)."""
 import argparse
 import hashlib
+import os
+import shutil
 from pathlib import Path
 import subprocess
 import uuid
@@ -17,6 +19,82 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
+def invoke(program, disk, public, action, *args, expected=0, capture=False):
+    mode = "rb" if action == "verify-pool-signed" else "r+b"
+    with disk.open(mode) as f:
+        result = subprocess.run([program, action, str(f.fileno()), public, *args],
+                                pass_fds=(f.fileno(),), capture_output=capture)
+    require(result.returncode == expected,
+            f"{action}: {result.returncode} != {expected}; {result.stderr!r}")
+    return result.stdout
+
+
+def disk_digest(disk):
+    return span_digest(disk, 0, disk.stat().st_size // 512)
+
+
+def provision_pool(program, disk, size):
+    parts = pool_sizes(size)
+    ids = [uuid.uuid4() for _ in parts]
+    with disk.open("x+b") as f:
+        f.truncate(size)
+        partition_table(f, size // 512, uuid.uuid4(), parts, ids, pool=True)
+        f.seek(parts[2][0] * 512)
+        f.write(geometry_sector(parts[2][1], ids[2]) * 2)
+        f.flush()
+        run_image(program, "provision-pool-fixture", f)
+    return parts, ids
+
+
+def capacity_refusal(program, disk, public, package, update, oversized):
+    # This candidate exceeds even the entire small pool; the same signed
+    # bytes must subsequently install in the roomy pool. No fake signatures
+    # or direct modification of allocator metadata.
+    require(oversized.stat().st_size > pool_sizes(disk.stat().st_size)[2][1] * 512,
+            "capacity fixture does not exceed pool")
+    invoke(program, disk, public, "seed-pool-signed", package)
+    before = disk_digest(disk)
+    output = invoke(program, disk, public, "interrupt-pool-signed", oversized,
+                    "held", expected=1, capture=True)
+    require(b"POOL HELD" not in output and b"POOL INTERRUPTED" not in output,
+            "capacity refusal reached HELD")
+    require(disk_digest(disk) == before, "capacity refusal changed disk")
+    invoke(program, disk, public, "verify-pool-signed", package)
+    invoke(program, disk, public, "recover-pool-signed")
+    require(disk_digest(disk) == before, "FREE recovery changed disk")
+    invoke(program, disk, public, "update-pool-signed", update)
+    invoke(program, disk, public, "verify-pool-signed", update)
+    with disk.open("rb") as f:
+        run_image(program, "verify-pool-fixture", f)
+    print("SINGLE POOL CAPACITY REFUSAL PASS: signed oversized package, zero writes, subsequent update",
+          flush=True)
+
+
+def degraded_refusal(program, clone, control_start, public, update, out):
+    # Independent negative fixtures, one intact journal copy each. A
+    # degraded hold is not write authority, even when the candidate is valid.
+    for index in (0, 1):
+        damaged = out / f"degraded-hold-{index}.raw"
+        subprocess.run(["cp", "--sparse=always", "--reflink=auto", clone, damaged], check=True)
+        with damaged.open("r+b") as f:
+            pos = (control_start + index) * 512
+            f.seek(pos)
+            byte = f.read(1)
+            require(byte == b"S", "expected STYHLD01 before corruption")
+            f.seek(pos)
+            f.write(bytes([byte[0] ^ 1]))
+            f.flush()
+            os.fsync(f.fileno())
+        before = disk_digest(damaged)
+        invoke(program, damaged, public, "recover-pool-signed", expected=1)
+        require(disk_digest(damaged) == before, "degraded recovery changed disk")
+        invoke(program, damaged, public, "update-pool-signed", update, expected=1)
+        require(disk_digest(damaged) == before, "degraded update changed disk")
+        damaged.unlink()
+    print("SINGLE POOL DEGRADED HOLD REFUSAL PASS: either copy damaged, no writes",
+          flush=True)
+
+
 def main(efi, out):
     out.mkdir(parents=True, exist_ok=False)
     program=helper(out)
@@ -30,22 +108,28 @@ def main(efi, out):
     sign(efi,update,302,private)
     third=out/"third.supdate"
     sign(efi,third,303,private)
+    # A signed larger PE overlay is a storage test only, never executed.
+    small_sectors = max(16384, ((package.stat().st_size + 511) // 512) * 4 + 4096)
+    small_size = (pool_sizes(256 * 1024 * 1024)[2][0] + small_sectors + 33) * 512
+    overlay = out / "capacity-overlay.efi"
+    shutil.copyfile(efi, overlay)
+    with overlay.open("r+b") as f:
+        f.truncate(small_sectors * 512)
+    oversized = out / "oversized.supdate"
+    sign(overlay, oversized, 304, private)
+    overlay.unlink()
     private.unlink()
     bad=out/"damaged.supdate"
     payload=bytearray(package.read_bytes())
     payload[-1]^=1
     bad.write_bytes(payload)
+    bad_new = out / "damaged-new.supdate"
+    payload = bytearray(update.read_bytes())
+    payload[-1] ^= 1
+    bad_new.write_bytes(payload)
     disk=out/"pool.raw"
     size=256*1024*1024
-    parts=pool_sizes(size)
-    ids=[uuid.uuid4() for _ in parts]
-    with disk.open("x+b") as f:
-        f.truncate(size)
-        partition_table(f,size//512,uuid.uuid4(),parts,ids,pool=True)
-        f.seek(parts[2][0]*512)
-        f.write(geometry_sector(parts[2][1],ids[2])*2)
-        f.flush()
-        run_image(program,"provision-pool-fixture",f)
+    parts, ids = provision_pool(program, disk, size)
     def digest():
         return tuple(span_digest(disk,*p) for p in parts)
     def call(action,pkg,expected=True):
@@ -70,6 +154,7 @@ def main(efi, out):
         require(not any(f.read((parts[1][1]-2)*512)),"unowned CONTROL sectors changed")
     print("SINGLE POOL SIGNED SEED PASS: tamper no writes, one signed file, cold authentication, bound CONTROL, duplicate refusal",flush=True)
     call("update-pool-signed",bad,False)
+    call("update-pool-signed",bad_new,False)
     call("update-pool-signed",package,False)
     require(digest()==after,"bad or stale update changed disk")
     # Each child process stops after a completed durable boundary on
@@ -82,7 +167,9 @@ def main(efi, out):
             rc=subprocess.run([program,"interrupt-pool-signed",str(f.fileno()),public,update,cut],
                               pass_fds=(f.fileno(),)).returncode
             require(rc==77,f"cut {cut}: {rc}")
-            subprocess.run([program,"recover-pool-signed",str(f.fileno()),public],pass_fds=(f.fileno(),),check=True)
+        if cut == "held":
+            degraded_refusal(program, clone, parts[1][0], public, update, out)
+        invoke(program, clone, public, "recover-pool-signed")
         expected=package if cut in ("held","data","staged") else update
         other=update if expected==package else package
         with clone.open("rb") as f:
@@ -117,6 +204,18 @@ def main(efi, out):
         require(not any(f.read((parts[1][1]-2)*512)),"unowned CONTROL sectors changed")
         run_image(program,"verify-pool-fixture",f)
     require(digest()[0]==before[0],"ESP changed after successive updates")
+    small = out / "capacity.raw"
+    provision_pool(program, small, small_size)
+    capacity_refusal(program, small, public, package, update, oversized)
+    small.unlink()
+    # Positive control: exact same signed candidate, different capacity.
+    invoke(program, disk, public, "update-pool-signed", oversized)
+    invoke(program, disk, public, "verify-pool-signed", oversized)
+    with disk.open("rb") as f:
+        run_image(program, "verify-pool-fixture", f)
+    require(digest()[0] == before[0], "capacity control changed ESP")
+    print("SINGLE POOL CAPACITY POSITIVE CONTROL PASS: same signed package installed in roomy pool",
+          flush=True)
     disk.unlink()
     print("SINGLE POOL UPDATE PASS: real held runs, staged signature, atomic revision, checkpoint, measured space, two successive updates",flush=True)
 
