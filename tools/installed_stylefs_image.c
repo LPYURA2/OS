@@ -269,7 +269,99 @@ static bool pool_signed_file(struct image disk,const struct installed_pool_disk 
     bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,gen)==BS_OK;
     return ok&&retired;
 }
-static bool pool_signed(struct image disk,const char *pub,const char *package,bool seed){
+/* Exclusive offline updater prototype. No simultaneous user mounts.
+ * The journal's old_root/new_root identify signed builds in this profile;
+ * epoch is the selected paired filesystem sequence. No separate A/B file.
+ * Any failure after HELD stops, leaves durable evidence for cold recovery. */
+static bool staged_pump(void *ctx,im_sink sink,void *arg){
+    return pp130_read_staged(ctx,sink,arg)==PP64_OK;
+}
+static bool same_manifest(const struct im_manifest *a,const struct im_manifest *b){
+    return a->build==b->build&&a->bytes==b->bytes&&!memcmp(a->digest,b->digest,sizeof a->digest);
+}
+static bool pool_replace(struct image disk,struct pc130_control *c,const uint8_t public_key[32],
+                         struct source *src,const struct im_manifest *wanted){
+    if(!c->writable||!c->hold.writable||c->hold.state.phase!=UR130_FREE)return false;
+    const struct installed_part *part=&c->layout.part[IP130_POOL];
+    struct image image={disk.fd,part->first,part->sectors};
+    const struct bs_backend be={&image,1,image.sectors,true,false,read_sector,write_sector,flush};
+    uint64_t gen=0;struct pv64_volume v={0};
+    if(bs_attach(&block,&be,&gen)!=BS_OK)return false;
+    bool ok=pv64_mount(&v,&block,gen,1,&c->geometry,true,&work,nodes,256,runs,previous,256)==PO64_OK;
+    struct po64_service *fs=&v.objects;
+    struct po64_snapshot snap;struct po64_row row;
+    struct sd64_key k=key(2,"Generation.supdate");
+    uint64_t token=0;struct im_manifest old;
+    struct sfs64_space before={0},after={0};
+    if(ok)ok=pool_tree(fs,false)&&po64_snapshot(fs,&snap)==PO64_OK&&
+             child(fs,snap,2,"Generation.supdate",&row)==PO64_OK&&row.entry.kind==SD64_FILE&&
+             po64_grant(fs,1,&k,row.entry.target,row.revision,&token)==PO64_OK;
+    if(ok){
+        struct pool_pump p={fs,token};
+        ok=im_verify_stream(pump,&p,row.bytes,row.bytes,public_key,&old)==IM_OK;
+        if(po64_revoke(fs,1,token)!=PO64_OK)ok=false;
+    }
+    if(ok)ok=wanted->build>old.build&&snap.sequence<=UINT64_MAX-2&&
+             c->hold.state.transaction!=UINT64_MAX&&po116_space(fs,snap,NULL,&before)==PO64_OK;
+    size_t nc=0,np=0;
+    if(ok)ok=pp130_inventory(&block,&v.layout,&work.pair,nodes,256,runs,previous,256,
+                             snap.sequence,&nc,&np)==PP64_OK;
+    uint64_t txn=c->hold.state.transaction+1;
+    if(ok)ok=ur130_hold(&c->hold,txn,snap.sequence,old.build,wanted->build,
+                        (struct sfs64_inventory){runs,nc},(struct sfs64_inventory){previous,np},
+                        (struct sfs64_update_budget){.generation_bytes=src->size});
+    if(ok)printf("POOL HELD txn=%llu runs=%u\n",(unsigned long long)txn,c->hold.state.count);
+    struct pp98_writer writer={0};struct pp64_pair committed;
+    /* Reuse the deterministic allocator under exclusive ownership. A
+     * reserved writer must match EVERY run before the first data write.
+     * Ordinary writers are fenced; only this trusted exclusive path
+     * may consume the held sectors. No application mount exists here. */
+    if(ok)ok=pp98_begin(&writer,&block,&v.layout,&work,nodes,256,runs,previous,256,
+                         snap.sequence,&k,row.entry.target,row.revision,src->size)==PP64_OK&&
+             writer.run_count==c->hold.state.count;
+    for(size_t i=0;ok&&i<writer.run_count;i++)
+        ok=work.plan[i].first==c->hold.state.runs[i].first&&work.plan[i].sectors==c->hold.state.runs[i].sectors;
+    bool done=false;
+    while(ok&&!done)ok=pp98_step(&writer,file_source,src,&done)==PP64_OK;
+    struct im_manifest staged;
+    if(ok)ok=im_verify_stream(staged_pump,&writer,src->size,src->size,public_key,&staged)==IM_OK&&
+             same_manifest(&staged,wanted);
+    if(ok)puts("POOL STAGED AUTHENTICATED");
+    if(ok)ok=pp98_commit(&writer,&committed)==PP64_OK&&committed.sequence==snap.sequence+1;
+    if(writer.active)(void)pp98_cancel(&writer);
+    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,gen)==BS_OK;
+    if(!ok||!retired)return false;
+    if(!pool_signed_file(disk,&c->layout,public_key,src,wanted,false))return false;
+    if(!ur130_resolve(&c->hold,txn,committed.sequence,wanted->build,true))return false;
+    /* Cold re-admit the committed revision and republish the identical
+     * inode maps. The retained inventory now references the new file,
+     * not the obsolete one. No payload writes or previous-version API. */
+    if(bs_attach(&block,&be,&gen)!=BS_OK)return false;
+    ok=pv64_mount(&v,&block,gen,1,&c->geometry,true,&work,nodes,256,runs,previous,256)==PO64_OK;
+    struct pp64_pair checkpoint;
+    if(ok)ok=v.objects.pair.sequence==committed.sequence&&
+              pp130_checkpoint_inode(&block,&v.layout,&work,nodes,256,runs,256,
+                                      committed.sequence,&checkpoint)==PP64_OK&&
+              checkpoint.sequence==committed.sequence+1;
+    retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,gen)==BS_OK;
+    if(!ok||!retired||!pool_signed_file(disk,&c->layout,public_key,src,wanted,false))return false;
+    if(bs_attach(&block,&be,&gen)!=BS_OK)return false;
+    ok=pv64_mount(&v,&block,gen,1,&c->geometry,true,&work,nodes,256,runs,previous,256)==PO64_OK&&
+       po64_snapshot(&v.objects,&snap)==PO64_OK&&snap.sequence==checkpoint.sequence&&
+       po116_space(&v.objects,snap,NULL,&after)==PO64_OK;
+    retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,gen)==BS_OK;
+    uint64_t old_sectors=sfs64_sectors(row.bytes),new_sectors=sfs64_sectors(src->size);
+    if(!ok||!retired||old_sectors>UINT64_MAX-before.free_sectors||
+       new_sectors>before.free_sectors+old_sectors||
+       after.free_sectors!=before.free_sectors+old_sectors-new_sectors)return false;
+    if(!ur130_release(&c->hold,txn,checkpoint.sequence,wanted->build))return false;
+    printf("POOL UPDATE PASS old=%llu new=%llu before-free=%llu after-free=%llu retired=%llu\n",
+           (unsigned long long)old.build,(unsigned long long)wanted->build,
+           (unsigned long long)before.free_sectors,(unsigned long long)after.free_sectors,
+           (unsigned long long)old_sectors);
+    return true;
+}
+static bool pool_signed(struct image disk,const char *pub,const char *package,bool seed,bool update){
     struct installed_pool_disk p;
     if(!installed_pool_open(read_sector,&disk,disk.sectors,&p)||!p.redundant)return false;
     uint8_t key_bytes[32],extra;int keyfd=open(pub,O_RDONLY|O_CLOEXEC);
@@ -281,7 +373,7 @@ static bool pool_signed(struct image disk,const char *pub,const char *package,bo
     struct stat st;ok=!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size>=IM_HEADER;
     struct source src={fd,ok?(uint64_t)st.st_size:0};struct im_manifest manifest;
     ok=ok&&im_verify(file_source,&src,src.size,src.size,key_bytes,&manifest)==IM_OK;
-    const struct iu_io io={&disk,read_sector,seed?write_sector:NULL,seed?flush:NULL};
+    const struct iu_io io={&disk,read_sector,(seed||update)?write_sector:NULL,(seed||update)?flush:NULL};
     struct pc130_control control;
     if(ok&&seed){
         uint8_t blank[512]={0},actual[512];
@@ -290,7 +382,9 @@ static bool pool_signed(struct image disk,const char *pub,const char *package,bo
         if(ok)ok=pool_signed_file(disk,&p,key_bytes,&src,&manifest,true)&&
                  pool_signed_file(disk,&p,key_bytes,&src,&manifest,false)&&
                  pc130_open(&control,&io,disk.sectors,true);
-    }else if(ok)ok=pc130_open(&control,&io,disk.sectors,false)&&
+    }else if(ok&&update)ok=pc130_open(&control,&io,disk.sectors,false)&&
+                           pool_replace(disk,&control,key_bytes,&src,&manifest);
+    else if(ok)ok=pc130_open(&control,&io,disk.sectors,false)&&
                    control.hold.state.phase==UR130_FREE&&
                    pool_signed_file(disk,&p,key_bytes,&src,&manifest,false);
     if(ok)printf("POOL CONTROL phase=%u capacity=%llu start=%llu\n",
@@ -311,7 +405,8 @@ int main(int argc,char **argv){
     bool pool_verify=argc==3&&!strcmp(argv[1],"verify-pool-fixture");
     bool pool_seed=argc==5&&!strcmp(argv[1],"seed-pool-signed");
     bool pool_signed_verify=argc==5&&!strcmp(argv[1],"verify-pool-signed");
-    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify)return 2;
+    bool pool_update=argc==5&&!strcmp(argv[1],"update-pool-signed");
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -319,7 +414,7 @@ int main(int argc,char **argv){
     if(errno||*end||fd<0||fd>INT32_MAX||fstat((int)fd,&st)||!S_ISREG(st.st_mode)||
        st.st_size<=0||st.st_size%512)return 2;
     struct image disk={(int)fd,0,(uint64_t)st.st_size/512};
-    if(pool_seed||pool_signed_verify)return pool_signed(disk,argv[3],argv[4],pool_seed)?0:1;
+    if(pool_seed||pool_signed_verify||pool_update)return pool_signed(disk,argv[3],argv[4],pool_seed,pool_update)?0:1;
     if(pool_format||pool_verify){
         struct installed_pool_disk p;
         if(!installed_pool_open(read_sector,&disk,disk.sectors,&p)||(pool_format&&!p.redundant))return 1;

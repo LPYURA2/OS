@@ -400,6 +400,52 @@ end:
  if(rc!=PP64_OK){pp96_wipe(r,sizeof *r);return rc;}
  *done=r->offset==r->file.bytes;return PP64_OK;
 }
+enum pp64_status pp130_read_staged(struct pp98_writer *r,pp64_sink sink,void *ctx){
+ if(!r||!r->active||r->busy||!sink||r->offset!=r->file.bytes)return PP64_INVALID;
+ r->busy=true;
+ struct sfs64_map map;enum pp64_status rc=PP64_CORRUPT;
+ uint8_t part[512];uint32_t sum=UINT32_MAX;
+ if(r->map_bytes>sizeof r->work->manifest||
+    !sfs64_map_decode(r->work->manifest,r->map_bytes,r->layout.data_sectors,r->layout.data_start,&map)||
+    map.file.id!=r->file.id||map.file.revision!=r->file.revision||map.file.bytes!=r->file.bytes)goto end;
+ for(uint64_t at=0;at<map.file.bytes;){
+  struct sfs_extent64 e;uint64_t local;size_t take=0,got=0;
+  uint64_t left=map.file.bytes-at;size_t n=left>sizeof part?sizeof part:(size_t)left;
+  if(!sfs64_map_chunk(&map,at,n,&e,&local,&take)||!take){rc=PP64_CORRUPT;goto end;}
+  if(sfs64_read_window(r->block,r->layout.owner,r->layout.data,e,local,part,take,&got)!=BS_OK||got!=take){
+   rc=PP64_IO;goto end;
+  }
+  sum=digest(sum,part,take);
+  if(!sink(ctx,at,part,take)){rc=PP64_CANCELLED;goto end;}
+  at+=take;
+ }
+ rc=sum==r->crc?PP64_OK:PP64_CORRUPT;
+end:
+ pp96_wipe(part,sizeof part);r->busy=false;return rc;
+}
+enum pp64_status pp130_checkpoint_inode(struct bs_service *b,const struct pp64_layout *l,
+ struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,size_t rcap,
+ uint64_t expected,struct pp64_pair *out){
+ if(!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs||!expected)return PP64_INVALID;
+ const void *p[]={b,l,w,a,runs,out};
+ size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,sizeof *out};
+ for(unsigned i=0;i<6;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ struct pp64_pair pair;
+ enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,runs,rcap,&pair);
+ if(rc!=PP64_OK)return rc;
+ if(pair.sequence!=expected)return PP64_INVALID;
+ if(expected==UINT64_MAX||pair.inode_epoch==UINT64_MAX)return PP64_FULL;
+ rc=pp64_prepare(b,l,&w->pair,a,cap,runs,rcap,&pair);
+ if(rc!=PP64_OK)return rc;
+ if(pair.sequence!=expected)return PP64_INVALID;
+ struct ir64_state *inode=&w->pair.inode;
+ /* added=true: next() exports every existing map without replacement. */
+ struct merge m={.b=b,.l=l,.w=w,.nodes=a,.count=(size_t)w->pair.dir.count,
+  .old=inode->root,.added=true,.error=PP64_OK};
+ enum ip64_status ir=ir64_publish(inode,&w->pair.iw,runs,rcap,inode->root.files,next,&m);
+ if(ir!=IP64_OK)return ir==IP64_CANCELLED&&m.error!=PP64_OK?m.error:ip(ir);
+ return pp64_commit(b,l,&w->pair,a,cap,runs,rcap,expected,pair.dir_epoch,inode->root.epoch,out);
+}
 enum pp64_status pp98_commit(struct pp98_writer *r,struct pp64_pair *out){
  if(!r||!r->active||r->busy||r->offset!=r->file.bytes||
     !writer_span(r,out,sizeof *out))return PP64_INVALID;

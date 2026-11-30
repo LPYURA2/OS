@@ -117,6 +117,18 @@ enum pp64_status pp98_begin(struct pp98_writer *,struct bs_service *,const struc
 enum pp64_status pp98_step(struct pp98_writer *,pp64_source,void *,bool *);
 enum pp64_status pp98_commit(struct pp98_writer *,struct pp64_pair *);
 enum pp64_status pp98_cancel(struct pp98_writer *);
+/* Trusted exclusive updater: authenticate the staged, unpublished data
+ * stream before commit. No metadata publication; sink provisional until
+ * successful full CRC. Caller must cancel on authentication failure. */
+enum pp64_status pp130_read_staged(struct pp98_writer *,pp64_sink,void *);
+/* Publish identical selected inode maps to the other metadata bank and
+ * pair receipt, without new data allocation. Only for a trusted
+ * authenticated selected root; no rollback to an older generation.
+ * This retires the older retained inode inventory after durable commit.
+ * On uncertain failure, cold reopen before doing anything else. */
+enum pp64_status pp130_checkpoint_inode(struct bs_service *,const struct pp64_layout *,
+ struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,size_t,
+ uint64_t expected,struct pp64_pair *);
 /* Same-volume copy into a new unused key and lifetime-unique ID.
  * Verify source CRC before publishing destination; source unchanged.
  * No reflink, overwrite, user callbacks or whole-file allocation. */

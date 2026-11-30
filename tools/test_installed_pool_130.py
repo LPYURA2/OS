@@ -26,6 +26,10 @@ def main(efi, out):
     public.write_bytes(raw_public(private))
     package=out/"initial.supdate"
     sign(efi,package,301,private)
+    update=out/"next.supdate"
+    sign(efi,update,302,private)
+    third=out/"third.supdate"
+    sign(efi,third,303,private)
     private.unlink()
     bad=out/"damaged.supdate"
     payload=bytearray(package.read_bytes())
@@ -45,7 +49,7 @@ def main(efi, out):
     def digest():
         return tuple(span_digest(disk,*p) for p in parts)
     def call(action,pkg,expected=True):
-        with disk.open("r+b" if action=="seed-pool-signed" else "rb") as f:
+        with disk.open("r+b" if action in ("seed-pool-signed","update-pool-signed") else "rb") as f:
             rc=subprocess.run([program,action,str(f.fileno()),public,pkg],pass_fds=(f.fileno(),)).returncode
         require(rc==(0 if expected else 1),f"{action}: {rc}")
     before=digest()
@@ -64,8 +68,29 @@ def main(efi, out):
         a,b=f.read(512),f.read(512)
         require(a==b and a[:8]==b"STYHLD01" and a[8:24]==ids[2].bytes_le,"wrong control journal")
         require(not any(f.read((parts[1][1]-2)*512)),"unowned CONTROL sectors changed")
-    disk.unlink()
     print("SINGLE POOL SIGNED SEED PASS: tamper no writes, one signed file, cold authentication, bound CONTROL, duplicate refusal",flush=True)
+    call("update-pool-signed",bad,False)
+    call("update-pool-signed",package,False)
+    require(digest()==after,"bad or stale update changed disk")
+    call("update-pool-signed",update)
+    call("verify-pool-signed",update)
+    call("verify-pool-signed",package,False)
+    after_update=digest()
+    call("update-pool-signed",package,False)
+    require(digest()==after_update and after_update[0]==before[0],"stale update or ESP changed")
+    call("update-pool-signed",third)
+    call("verify-pool-signed",third)
+    call("verify-pool-signed",update,False)
+    with disk.open("rb") as f:
+        f.seek(parts[1][0]*512)
+        a,b=f.read(512),f.read(512)
+        latest=max((a,b),key=lambda p:int.from_bytes(p[40:48],"little"))
+        require(latest[80]==0 and latest[81]==0,"reservation not FREE")
+        require(not any(f.read((parts[1][1]-2)*512)),"unowned CONTROL sectors changed")
+        run_image(program,"verify-pool-fixture",f)
+    require(digest()[0]==before[0],"ESP changed after successive updates")
+    disk.unlink()
+    print("SINGLE POOL UPDATE PASS: real held runs, staged signature, atomic revision, checkpoint, measured space, two successive updates",flush=True)
 
 
 if __name__=="__main__":
