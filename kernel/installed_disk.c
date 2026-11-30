@@ -34,8 +34,11 @@ static bool checksum(uint8_t *p,unsigned length,unsigned at){
     for(unsigned i=0;i<4;++i)p[at+i]=0;
     return stored==~crc(UINT32_MAX,p,length);
 }
+static const uint8_t pool_type[16]=
+    {0xd5,0x21,0x39,0x7c,0xa2,0x04,0xd7,0x47,0xb5,0x01,0x34,0x69,0x10,0x8d,0x71,0x05};
 static bool replica(installed_read read,void *ctx,uint64_t sectors,bool backup,
-                    struct installed_disk *layout,uint32_t *array_crc){
+                    struct installed_disk *layout,uint32_t *array_crc,bool pool){
+    const unsigned roles=pool?IP130_ROLES:INST_ROLES;
     uint64_t last=sectors-1, here=backup?last:1, other=backup?1:last;
     uint64_t array=backup?last-GPT_ARRAY_SECTORS:2;
     uint8_t block[SECTOR];
@@ -53,9 +56,10 @@ static bool replica(installed_read read,void *ctx,uint64_t sectors,bool backup,
         for(unsigned row=0;row<4;++row){
             unsigned role=i*4+row;
             const uint8_t *p=block+128*row;
-            if(role>=INST_ROLES){if(!zero(p,128))return false;continue;}
+            if(role>=roles){if(!zero(p,128))return false;continue;}
             uint64_t first=u64(p+32),end=u64(p+40);
-            if(!equal(p,type_ids[role],16)||zero(p+16,16)||equal(p+16,layout->id,16)||
+            const uint8_t *type=pool&&role==IP130_POOL?pool_type:type_ids[role];
+            if(!equal(p,type,16)||zero(p+16,16)||equal(p+16,layout->id,16)||
                first<next||end<first||end>last-33||(first%2048)||u64(p+48)!=0)return false;
             for(unsigned j=0;j<role;++j)if(equal(p+16,layout->part[j].id,16))return false;
             struct installed_part *part=&layout->part[role];
@@ -64,12 +68,18 @@ static bool replica(installed_read read,void *ctx,uint64_t sectors,bool backup,
             next=end+1;
         }
     }
-    if(~running!=wanted||layout->part[INST_CONTROL].sectors<3||
-       layout->part[INST_SYSTEM_A].sectors!=layout->part[INST_SYSTEM_B].sectors)return false;
+    if(~running!=wanted||layout->part[INST_CONTROL].sectors<3)return false;
+    if(pool){
+        /* Fresh single-pool geometry consumes all usable trailing LBAs.
+         * No hidden fixed slot, gap after CONTROL, or tail reserve. */
+        const struct installed_part *c=&layout->part[IP130_CONTROL],*p=&layout->part[IP130_POOL];
+        if(c->sectors!=2048||p->first!=c->first+c->sectors||
+           p->sectors<2048||p->first+p->sectors!=last-32)return false;
+    }else if(layout->part[INST_SYSTEM_A].sectors!=layout->part[INST_SYSTEM_B].sectors)return false;
     *array_crc=wanted;
     return true;
 }
-bool installed_disk_open(installed_read read,void *ctx,uint64_t sectors,struct installed_disk *out){
+static bool open_layout(installed_read read,void *ctx,uint64_t sectors,struct installed_disk *out,bool pool){
     if(!read||!out||sectors<68)return false;
     uint8_t mbr[SECTOR];
     uint64_t covered=sectors-1;
@@ -78,8 +88,8 @@ bool installed_disk_open(installed_read read,void *ctx,uint64_t sectors,struct i
        !zero(mbr+462,48))return false;
     struct installed_disk a={0},b={0};
     uint32_t ca=0,cb=0;
-    bool primary=replica(read,ctx,sectors,false,&a,&ca);
-    bool backup=replica(read,ctx,sectors,true,&b,&cb);
+    bool primary=replica(read,ctx,sectors,false,&a,&ca,pool);
+    bool backup=replica(read,ctx,sectors,true,&b,&cb,pool);
     if(!primary&&!backup)return false;
     if(primary&&backup){
         if(ca!=cb||!equal(a.id,b.id,16))return false;
@@ -91,6 +101,17 @@ bool installed_disk_open(installed_read read,void *ctx,uint64_t sectors,struct i
     *out=primary?a:b;
     out->redundant=primary&&backup;
     return true;
+}
+bool installed_disk_open(installed_read read,void *ctx,uint64_t sectors,struct installed_disk *out){
+    return open_layout(read,ctx,sectors,out,false);
+}
+bool installed_pool_open(installed_read read,void *ctx,uint64_t sectors,struct installed_pool_disk *out){
+    struct installed_disk d;
+    if(!out||!open_layout(read,ctx,sectors,&d,true))return false;
+    struct installed_pool_disk p={.redundant=d.redundant};
+    for(unsigned i=0;i<16;i++)p.id[i]=d.id[i];
+    for(unsigned i=0;i<IP130_ROLES;i++)p.part[i]=d.part[i];
+    *out=p;return true;
 }
 static bool volume_header(installed_read read,void *ctx,const struct installed_part *part,
                           unsigned copy,struct pv64_geometry *out){

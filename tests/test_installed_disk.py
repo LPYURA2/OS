@@ -26,6 +26,10 @@ class Disk(C.Structure):
     _fields_ = [("id", Byte*16), ("part", Part*5), ("redundant", C.c_bool)]
 
 
+class PoolDisk(C.Structure):
+    _fields_ = [("id", Byte*16), ("part", Part*3), ("redundant", C.c_bool)]
+
+
 class Geometry(C.Structure):
     _fields_ = [(name, U64) for name in ("start","sectors","dir","inode","data_start")]
 
@@ -40,6 +44,8 @@ class InstalledDisk(unittest.TestCase):
         cls.lib=C.CDLL(str(path))
         cls.lib.installed_disk_open.argtypes=[Read,C.c_void_p,U64,C.POINTER(Disk)]
         cls.lib.installed_disk_open.restype=C.c_bool
+        cls.lib.installed_pool_open.argtypes=[Read,C.c_void_p,U64,C.POINTER(PoolDisk)]
+        cls.lib.installed_pool_open.restype=C.c_bool
         cls.lib.installed_volume_open.argtypes=[Read,C.c_void_p,C.POINTER(Part),C.POINTER(Geometry),C.POINTER(C.c_bool)]
         cls.lib.installed_volume_open.restype=C.c_bool
 
@@ -170,6 +176,55 @@ class InstalledDisk(unittest.TestCase):
         struct.pack_into("<I",h,64,zlib.crc32(h))
         self.write(self.first,h*2)
         self.assertFalse(self.volume())
+
+    def test_single_pool_layout(self):
+        parts=install.pool_sizes(self.size)
+        ids=[uuid.uuid4() for _ in parts]
+        install.partition_table(self.image,self.count,self.diskid,parts,ids,pool=True)
+        p=PoolDisk()
+        def admitted():
+            return self.lib.installed_pool_open(self.read,None,self.count,C.byref(p))
+        self.assertTrue(admitted())
+        self.assertTrue(p.redundant)
+        self.assertEqual(p.part[2].first,parts[2][0])
+        self.assertEqual(p.part[2].sectors,parts[2][1])
+        self.assertEqual(sum(n for _,n in parts),self.count-33-parts[0][0])
+        self.assertFalse(self.open_disk())
+        self.write(1,bytes(512))
+        self.assertTrue(admitted());self.assertFalse(p.redundant)
+        install.partition_table(self.image,self.count,self.diskid,parts,ids,pool=True)
+        original=self.get(1)
+        install.partition_table(self.image,self.count,uuid.uuid4(),parts,ids,pool=True)
+        self.write(1,original)
+        self.assertFalse(admitted())
+        first,count=parts[2]
+        install.partition_table(self.image,self.count,self.diskid,parts[:2]+[(first,count-1)],ids,pool=True)
+        self.assertFalse(admitted())  # hidden tail reservation forbidden
+        install.partition_table(self.image,self.count,self.diskid,parts[:2]+[(first+2048,count-2048)],ids,pool=True)
+        self.assertFalse(admitted())  # gap after CONTROL forbidden
+        self.table()
+        self.assertFalse(admitted())  # old layout cannot silently become the pool
+        with self.assertRaises(ValueError):
+            install.pool_sizes(512)
+
+    def test_single_pool_real_paged_fixture(self):
+        # Sparse regular file, no bootloader or executable installed.
+        with tempfile.TemporaryDirectory() as root:
+            directory=Path(root)
+            program=install.helper(directory)
+            total=256*1024*1024//512
+            parts=install.pool_sizes(total*512)
+            ids=[uuid.uuid4() for _ in parts]
+            image=directory/"pool-fixture.raw"
+            with image.open("x+b") as disk:
+                disk.truncate(total*512)
+                install.partition_table(disk,total,uuid.uuid4(),parts,ids,pool=True)
+                disk.seek(parts[2][0]*512)
+                disk.write(install.geometry_sector(parts[2][1],ids[2])*2)
+                disk.flush()
+                install.run_image(program,"provision-pool-fixture",disk)
+            with image.open("rb") as disk:
+                install.run_image(program,"verify-pool-fixture",disk)
 
     def test_creation_preserves_existing_target(self):
         with tempfile.TemporaryDirectory() as root:

@@ -18,6 +18,8 @@ TYPES = [make_disk.ESP_TYPE_GUID] + [
     uuid.UUID(f"7c3921d5-04a2-47d7-b501-3469108d71{role:02x}") for role in range(1, 5)
 ]
 LABELS = ("StyleOS ESP", "StyleOS Boot State", "StyleOS A", "StyleOS B", "StyleOS Data")
+POOL_TYPES = (TYPES[0], TYPES[1], uuid.UUID("7c3921d5-04a2-47d7-b501-3469108d7105"))
+POOL_LABELS = ("StyleOS ESP", "StyleOS Boot State", "StyleOS Pool")
 SOURCES = ("installed_disk", "stylefs_paged_volume64", "stylefs_paged_object64",
            "stylefs_paged_stream64", "stylefs_paged_pair64", "stylefs_inode_root64",
            "stylefs_inode_pages64", "stylefs_namespace64", "stylefs_dircommit64",
@@ -59,6 +61,20 @@ def sizes(disk_bytes, image_bytes, growth_bytes):
     return parts + [(start, remaining)]
 
 
+def pool_sizes(disk_bytes):
+    """Fresh candidate geometry. No fixed A/B or per-generation growth budget."""
+    if disk_bytes <= 0 or disk_bytes % SECTOR or disk_bytes > (1 << 63) - 1:
+        raise ValueError("invalid disk length")
+    total = disk_bytes // SECTOR
+    start = make_disk.ESP_START_LBA
+    control = start + make_disk.ESP_SECTORS
+    pool = control + ALIGN
+    remaining = total - 33 - pool
+    if remaining < ALIGN:
+        raise ValueError("insufficient shared pool capacity")
+    return [(start, make_disk.ESP_SECTORS), (control, ALIGN), (pool, remaining)]
+
+
 def geometry_sector(sectors, ident):
     # Two metadata banks, each containing complete 4 KiB pages. Explicit
     # on-disk widths can evolve independently of this installer's defaults.
@@ -73,12 +89,15 @@ def geometry_sector(sectors, ident):
     return header
 
 
-def partition_table(f, total, uid, parts, ids):
+def partition_table(f, total, uid, parts, ids, *, pool=False):
+    types, labels = (POOL_TYPES, POOL_LABELS) if pool else (TYPES, LABELS)
+    if len(parts) != len(ids) or len(parts) != len(types):
+        raise ValueError("wrong partition count")
     table = bytearray(make_disk.GPT_ENTRY_COUNT * make_disk.GPT_ENTRY_SIZE)
     for i, ((first, size), ident) in enumerate(zip(parts, ids)):
-        struct.pack_into("<16s16sQQQ", table, 128*i, TYPES[i].bytes_le,
+        struct.pack_into("<16s16sQQQ", table, 128*i, types[i].bytes_le,
                          ident.bytes_le, first, first+size-1, 0)
-        label = LABELS[i].encode("utf-16-le")
+        label = labels[i].encode("utf-16-le")
         table[128*i+56:128*i+56+len(label)] = label
     crc = zlib.crc32(table)
     last = total - 1

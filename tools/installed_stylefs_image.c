@@ -133,6 +133,32 @@ static bool provision(struct image *image,const struct pv64_geometry *g){
     return ok&&retired;
 }
 static const char *const folders[]={"Загрузки","Документы","Проекты","Музыка","Изображения","Видео"};
+enum { POOL_FIXTURE_ROLE=INST_ROLES };
+/* Offline test provisioning only. The physical root contains disjoint
+ * System and Data directories. No executable or boot selector is installed. */
+static bool pool_tree(struct po64_service *fs,bool format){
+    uint64_t system=0,data=0,users=0,profile=0,ignored=0;
+    if(format){
+        if(!create_folder(fs,1,"System",&system)||!create_folder(fs,1,"Data",&data)||
+           !create_folder(fs,data,"Apps",&ignored)||!create_folder(fs,data,"Users",&users)||
+           !create_folder(fs,users,"1",&profile)||!create_folder(fs,data,"Обновления",&ignored))return false;
+        for(size_t i=0;i<sizeof folders/sizeof folders[0];i++)
+            if(!create_folder(fs,profile,folders[i],&ignored))return false;
+    }else{
+        if(!check_entry(fs,1,"System",NULL,false,&system)||
+           !check_entry(fs,1,"Data",NULL,false,&data)||
+           !check_entry(fs,data,"Apps",NULL,false,NULL)||
+           !check_entry(fs,data,"Users",NULL,false,&users)||
+           !check_entry(fs,users,"1",NULL,false,&profile)||
+           !check_entry(fs,data,"Обновления",NULL,false,NULL))return false;
+        for(size_t i=0;i<sizeof folders/sizeof folders[0];i++)
+            if(!check_entry(fs,profile,folders[i],NULL,false,NULL))return false;
+    }
+    if(system!=2||data!=3||profile<=data)return false;
+    printf("POOL ROOTS system=%llu data=%llu profile=%llu\n",
+           (unsigned long long)system,(unsigned long long)data,(unsigned long long)profile);
+    return true;
+}
 static bool populate(struct po64_service *fs,unsigned role,const char *efi,const char *tea){
     uint64_t id=0,ignored=0;
     if(role==INST_SYSTEM_B)return true;
@@ -171,7 +197,8 @@ static bool visit(struct image disk,const struct installed_part *part,unsigned r
     struct pv64_volume v={0};
     bool ok=pv64_mount(&v,&block,generation,1,&g,format,&work,nodes,256,runs,format?previous:NULL,256)==PO64_OK&&
             v.objects.pair.id_floor;
-    if(ok&&format)ok=populate(&v.objects,role,efi,tea);
+    if(ok&&role==POOL_FIXTURE_ROLE)ok=pool_tree(&v.objects,format);
+    else if(ok&&format)ok=populate(&v.objects,role,efi,tea);
     else if(ok&&verify_layout)ok=verify_install(&v.objects,role,efi,tea);
     if(ok&&query&&role==INST_DATA){
         uint64_t parent=0;
@@ -201,7 +228,9 @@ int main(int argc,char **argv){
     bool bad_update=argc==4&&!strcmp(argv[1],"put-update-bad");
     bool full_update=argc==4&&!strcmp(argv[1],"put-update-full");
     bool put_update=argc==4&&(!strcmp(argv[1],"put-update")||bad_update||full_update);
-    if(!format&&!verify&&!check&&!absent&&!put_update)return 2;
+    bool pool_format=argc==3&&!strcmp(argv[1],"provision-pool-fixture");
+    bool pool_verify=argc==3&&!strcmp(argv[1],"verify-pool-fixture");
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -209,6 +238,11 @@ int main(int argc,char **argv){
     if(errno||*end||fd<0||fd>INT32_MAX||fstat((int)fd,&st)||!S_ISREG(st.st_mode)||
        st.st_size<=0||st.st_size%512)return 2;
     struct image disk={(int)fd,0,(uint64_t)st.st_size/512};
+    if(pool_format||pool_verify){
+        struct installed_pool_disk p;
+        if(!installed_pool_open(read_sector,&disk,disk.sectors,&p)||(pool_format&&!p.redundant))return 1;
+        return visit(disk,&p.part[IP130_POOL],POOL_FIXTURE_ROLE,pool_format,pool_verify,NULL,NULL,NULL)?0:1;
+    }
     struct installed_disk layout;
     if(!installed_disk_open(read_sector,&disk,disk.sectors,&layout)||(format&&!layout.redundant))return 1;
     /* Offline image test/maintenance helper: one exact data path only.

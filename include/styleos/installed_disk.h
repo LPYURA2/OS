@@ -22,4 +22,16 @@ bool installed_disk_open(installed_read,void *,uint64_t,struct installed_disk *)
 bool installed_volume_open(installed_read,void *,const struct installed_part *,
                            struct pv64_geometry *,bool *redundant);
 
+/* Single-pool candidate layout: no fixed generation slots. Distinct GPT
+ * type GUID for POOL prevents old A/B loader from accepting this format.
+ * CONTROL reserves protected journal sectors, not image payload space.
+ * A degraded replica conveys read-only recovery, never write authority.
+ * This parser alone does not provide boot or update authorization. */
+enum installed_pool_role { IP130_ESP, IP130_CONTROL, IP130_POOL, IP130_ROLES };
+struct installed_pool_disk {
+    uint8_t id[16];
+    struct installed_part part[IP130_ROLES];
+    bool redundant;
+};
+bool installed_pool_open(installed_read,void *,uint64_t,struct installed_pool_disk *);
 #endif
