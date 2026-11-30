@@ -124,6 +124,22 @@ enum pp64_status pp64_copy(struct bs_service *,const struct pp64_layout *,struct
  struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
  uint64_t expected,const struct sd64_key *source,uint64_t source_id,uint64_t revision,uint64_t bytes,
  const struct sd64_key *destination,uint64_t new_id,struct pp64_pair *);
+/* Explicit shared-pool data writers. The trusted supervisor must obtain
+ * a valid durable hold and keep it immutable under exclusive ownership
+ * until completion/cancel (including all resumable steps). Empty fence is
+ * only permissible for a validated FREE journal or fixed-layout volume.
+ * These are not new user grants; existing fixed-layout wrappers remain. */
+enum pp64_status pp130_put_fenced(struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
+ struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ uint64_t expected,struct sfs64_inventory hold,const struct sd64_key *,uint64_t,uint64_t,uint64_t,
+ pp64_source,void *,struct pp64_pair *);
+enum pp64_status pp130_begin_fenced(struct pp98_writer *,struct bs_service *,const struct pp64_layout *,
+ struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ uint64_t expected,struct sfs64_inventory hold,const struct sd64_key *,uint64_t,uint64_t,uint64_t);
+enum pp64_status pp130_copy_fenced(struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
+ struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ uint64_t expected,struct sfs64_inventory hold,const struct sd64_key *,uint64_t,uint64_t,uint64_t,
+ const struct sd64_key *,uint64_t,struct pp64_pair *);
  /* Guarded mkdir, rename/move, empty rmdir and unlink. File deletion
  * retires its map and name in one paired commit; no secure erase. The
  * exact sequence and revision must match. Directory revision is zero.

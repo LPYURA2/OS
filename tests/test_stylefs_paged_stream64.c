@@ -48,10 +48,57 @@ static void check(char name,uint64_t id,uint64_t rev,uint64_t bytes,uint8_t seed
  struct sd64_key k=key(name);struct pattern s={seed,UINT64_MAX,0};
  assert(pp64_get(&b,&l,&w,nodes,128,current,128,pair.sequence,&k,id,rev,sink,&s)==PP64_OK&&s.seen==bytes);
 }
+#ifdef STYLEOS_UPDATE_HOLD_TEST
+static void fenced_writes(void){
+ /* Fresh empty volume. Place sentinels in the first 32 free sectors.
+  * The immutable hold excludes them from all three allocation paths. */
+ const struct sfs64_run held[]={{1,32},{80,8}};
+ const struct sfs64_inventory fence={held,2};
+ struct pattern p={77,UINT64_MAX,0};
+ struct sd64_key a=key('x'),c=key('y');
+ for(unsigned i=0;i<2;i++)for(uint64_t j=0;j<held[i].sectors;j++)
+  memset(disk[2+D+I+held[i].first+j],0x5a,512);
+ assert(fl(0));reopen();
+ unsigned before=writes;
+ assert(pp130_put_fenced(&b,&l,&w,nodes,128,current,previous,128,pair.sequence,
+  (struct sfs64_inventory){current,1},&a,2,0,512,source,&p,&pair)==PP64_INVALID&&writes==before);
+ assert(pp130_put_fenced(&b,&l,&w,nodes,128,current,previous,128,pair.sequence,
+  fence,&a,2,0,UINT64_C(300)*512,source,&p,&pair)==PP64_FULL&&writes==before);
+ assert(pp130_put_fenced(&b,&l,&w,nodes,128,current,previous,128,pair.sequence,
+  fence,&a,2,0,4097,source,&p,&pair)==PP64_OK);
+ reopen();check('x',2,1,4097,77);
+ assert(pp130_copy_fenced(&b,&l,&w,nodes,128,current,previous,128,pair.sequence,
+  fence,&a,2,1,4097,&c,3,&pair)==PP64_OK);
+ reopen();check('y',3,1,4097,77);
+ struct pp98_writer cursor={0};p.seed=91;bool done=false;
+ assert(pp130_begin_fenced(&cursor,&b,&l,&w,nodes,128,current,previous,128,pair.sequence,
+  fence,&a,2,1,8193)==PP64_OK);
+ assert(pp98_step(&cursor,source,&p,&done)==PP64_OK&&!done);
+ assert(pp98_cancel(&cursor)==PP64_CANCELLED);
+ reopen();check('x',2,1,4097,77);
+ assert(pp130_begin_fenced(&cursor,&b,&l,&w,nodes,128,current,previous,128,pair.sequence,
+  fence,&a,2,1,8193)==PP64_OK);
+ do{assert(pp98_step(&cursor,source,&p,&done)==PP64_OK);}while(!done);
+ assert(pp98_commit(&cursor,&pair)==PP64_OK);
+ reopen();check('x',2,2,8193,91);check('y',3,1,4097,77);
+ for(unsigned i=0;i<2;i++)for(uint64_t j=0;j<held[i].sectors;j++)
+  for(unsigned k=0;k<512;k++)assert(disk[2+D+I+held[i].first+j][k]==0x5a);
+ puts("STYLEFS FENCED WRITERS PASS: create, copy, resumable cancel/commit, no held sector overwritten");
+ /* Independent fixture; retain the exact historical 13-cut regression. */
+ memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
+ writes=fail=0;attach();
+ assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
+ assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
+ assert(pp64_provision(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();
+}
+#endif
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
  assert(pp64_provision(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();
+#ifdef STYLEOS_UPDATE_HOLD_TEST
+ fenced_writes();
+#endif
  struct pattern s={31,UINT64_MAX,0};
  assert(put('b',9,0,32769,&s)==PP64_OK);reopen();check('b',9,1,32769,31);
  s.seed=44;assert(put('a',2,0,513,&s)==PP64_OK);reopen();
