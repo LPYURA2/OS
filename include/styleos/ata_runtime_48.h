@@ -18,4 +18,6 @@ bool ata48_discover(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,v
 bool ata48_read(struct ata_runtime_48 *,uint64_t lba,uint8_t out[512]);
 bool ata48_write(struct ata_runtime_48 *,uint64_t lba,const uint8_t in[512]);
 bool ata48_flush(struct ata_runtime_48 *);
+/* Clean final barrier; only a trusted quiescent supervisor. */
+bool ata48_sync_clean(struct ata_runtime_48 *);
 #endif

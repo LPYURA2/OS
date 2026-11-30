@@ -60,10 +60,14 @@ int main(void){
         assert(!ata48_write(&a,cap,in)&&!ata48_read(&a,cap,out)&&!ata48_flush(&a)&&f.calls==before);
         for(unsigned j=0;j<512;++j)assert(out[j]==0xa5);
         assert(ata48_write(&a,lba,in)&&a.pending_flush);trace(&f,lba,0x34);
-        before=f.calls;assert(!ata48_read(&a,lba,out)&&!ata48_write(&a,lba,in)&&f.calls==before);
+        before=f.calls;assert(!ata48_read(&a,lba,out)&&!ata48_write(&a,lba,in)&&
+            !ata48_sync_clean(&a)&&f.calls==before);
         f.nregs=0;assert(ata48_flush(&a)&&!a.pending_flush);
         assert(f.nregs==3&&f.regs[2]==7&&f.values[2]==0xea);
         f.nregs=0;assert(ata48_read(&a,lba,out)&&!memcmp(in,out,512));trace(&f,lba,0x24);
+        f.nregs=0;before=f.commands;
+        assert(ata48_sync_clean(&a)&&!a.pending_flush&&f.commands==before+1&&
+               f.nregs==3&&f.regs[2]==7&&f.values[2]==0xea);
     }
     a=(struct ata_runtime_48){0};f=model(&a,39062500);
     assert(ata48_discover(&a,&ops,&f)&&a.sectors==39062500&&f.commands==1&&f.command==0xec);
@@ -73,6 +77,18 @@ int main(void){
         assert(!ata48_discover(&a,&ops,&f)&&a.quarantined&&!a.bound&&f.commands==1);
     }
     const uint64_t cap=UINT64_C(1)<<33,lba=UINT64_C(0x123456789);
+    a=(struct ata_runtime_48){0};f=model(&a,cap);
+    assert(ata48_bind(&a,&ops,&f,serial,cap));f.nregs=0;
+    unsigned sync_begin=f.calls;assert(ata48_sync_clean(&a));
+    unsigned sync_calls=f.calls-sync_begin;
+    for(unsigned i=1;i<=sync_calls;++i){
+        a=(struct ata_runtime_48){0};f=model(&a,cap);
+        assert(ata48_bind(&a,&ops,&f,serial,cap));f.nregs=0;f.fail_at=f.calls+i;
+        assert(!ata48_sync_clean(&a)&&a.quarantined&&!a.busy);
+        unsigned before=f.calls;
+        assert(!ata48_sync_clean(&a)&&f.calls==before);
+    }
+    printf("ATA48 CLEAN SYNC PASS: %u callback failures, pending write refused\n",sync_calls);
     a=(struct ata_runtime_48){0};f=model(&a,cap);
     assert(ata48_bind(&a,&ops,&f,serial,cap));f.nregs=0;
     unsigned begin=f.calls;assert(ata48_write(&a,lba,in));trace(&f,lba,0x34);

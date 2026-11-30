@@ -101,7 +101,7 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
             "mailbox restart requires isolated healthy trial")
     require(mode!="update-reboot" or (pci_watchdog and not automatic_watchdog and not mailbox_restart),
             "wizard reboot requires an isolated healthy trial with watchdog")
-    if automatic_watchdog or mailbox_restart or mode=="update-reboot":
+    if automatic_watchdog or mailbox_restart or mode in ("update-reboot","pool-reboot"):
         command.remove("-no-reboot")
     (out/"command.json").write_text(json.dumps(command, indent=2))
     with (out/"qemu.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE,
@@ -148,6 +148,28 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 wait(d,b"STYLEOS POOL FILE SERVICES READY")
             ready=wait(d,b"STYLEOS S863 READY ")
             baseline = stats(d)
+            if mode=="pool-reboot":
+                require(single_pool,"pool reboot requires signed single-pool kernel")
+                pointer={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",ready)}
+                d.x,d.y=pointer["x"],pointer["y"]
+                def menu_restart():
+                    d.click(80,770)
+                    d.click(100,650)
+                # Refusal while a document is dirty; no reset or writes.
+                keys(d,["f3","ctrl-n","x"])
+                menu_restart()
+                require(b"STYLEOS S863 RESET REQUEST Q35" not in uart.read_bytes(),"dirty document reset")
+                keys(d,["ctrl-s"])
+                wait(d,b"SFS129 DOCUMENT SAVE PASS")
+                menu_restart()
+                wait(d,b"STYLEOS S863 RESET REQUEST Q35",seconds=50)
+                wait(d,b"STYLEOS POOL LOADER",seconds=110,occurrence=2)
+                wait(d,b"STYLEOS POOL CONTEXT COPIED",seconds=110,occurrence=2)
+                wait(d,b"STYLEOS POOL DATA READY ",seconds=110,occurrence=2)
+                wait(d,b"STYLEOS POOL FILE SERVICES READY",seconds=110,occurrence=2)
+                wait(d,b"STYLEOS S863 READY ",seconds=110,occurrence=2)
+                d.screen("after-reboot");d.call("stop")
+                return dict(mode=mode,reset=True)
             if mode in ("update-preview","update-prepare","update-reboot"):
                 prepares=mode!="update-preview"
                 require(preview_build is not None and preview_bytes is not None,"missing preview expectation")

@@ -109,11 +109,20 @@ bool ata48_write(struct ata_runtime_48 *a,uint64_t lba,const uint8_t in[512])
     if(!delay(a)||!wait_status(a,false,ATA863_COMPLETION_POLLS))return finish(a,false);
     a->pending_flush=true;return finish(a,true);
 }
-bool ata48_flush(struct ata_runtime_48 *a)
+static bool flush_command(struct ata_runtime_48 *a)
 {
-    if(!ready(a)||!a->pending_flush)return false;
     a->busy=true;
     if(!select(a,0xe0)||!reg(a,7,0xea)||!delay(a)||
        !wait_status(a,false,ATA863_COMPLETION_POLLS))return finish(a,false);
     a->pending_flush=false;return finish(a,true);
+}
+bool ata48_flush(struct ata_runtime_48 *a)
+{
+    return ready(a)&&a->pending_flush&&flush_command(a);
+}
+/* Separate supervisor-only final barrier. Cannot commit an outstanding
+ * write or change the historical flush-pair contract. */
+bool ata48_sync_clean(struct ata_runtime_48 *a)
+{
+    return ready(a)&&!a->pending_flush&&flush_command(a);
 }

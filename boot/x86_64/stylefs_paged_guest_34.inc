@@ -1049,7 +1049,10 @@ bool s130_reboot_installed(void){
     !fs->active||!fs->writable||fs->busy||fs->reader||fs->writer||
     disk863.s.block.busy||s34_work.native_files.busy||q->busy||
     q->read97_id||q->write99_id||s34_work.explorer.state==1)return false;
- if(!s34_flush(g)||g->ata.pending_flush||g->ata.quarantined||
+ for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state==NF89_PENDING)return false;
+ g->live->ops=0;
+ if(!s34_live(g)||!s34_begin(g,S34_FLUSH,0)||!ata48_sync_clean(&g->ata)||
+    g->ata.pending_flush||g->ata.quarantined||
     !same_cache(&shell_cache863)||!shell_fixture863())return false;
  /* ICH9 RST_CNT in the QEMU Q35 model, not an arbitrary physical
   * hardware port or firmware callback. Guest initiates the actual reset.
