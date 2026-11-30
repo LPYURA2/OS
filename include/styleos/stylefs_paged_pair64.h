@@ -37,6 +37,19 @@ enum pp64_status pp64_prepare(struct bs_service *,const struct pp64_layout *,str
 enum pp64_status pp64_plan(struct bs_service *,const struct pp64_layout *,struct pp64_workspace *,
  struct dc64_node *,size_t node_cap,struct sfs64_run *current,struct sfs64_run *previous,size_t run_cap,
  uint64_t expected_sequence,uint64_t bytes,struct sfs64_run *out,size_t slots,size_t *count);
+/* Explicit shared-pool candidate APIs. All spans disjoint; inventories
+ * are borrowed until next metadata call. Caller must hold exclusive
+ * supervisor ownership across journal publication and allocation.
+ * Existing fixed-layout APIs still use no fence. */
+enum pp64_status pp130_inventory(struct bs_service *,const struct pp64_layout *,struct pp64_workspace *,
+ struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ uint64_t expected,size_t *current_count,size_t *previous_count);
+enum pp64_status pp130_plan_fenced(struct bs_service *,const struct pp64_layout *,struct pp64_workspace *,
+ struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ uint64_t expected,struct sfs64_inventory hold,uint64_t bytes,struct sfs64_run *,size_t,size_t *);
+enum pp64_status pp130_space_fenced(struct bs_service *,const struct pp64_layout *,struct pp64_workspace *,
+ struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ uint64_t expected,struct sfs64_inventory hold,struct sfs64_space *);
 /* Read-only allocator space; same validated retained inventory as plan.
  * Does not reserve or retire anything. Refuse unpublished newer roots.
  * No output on failure. Counts free data sectors, not metadata slots. */

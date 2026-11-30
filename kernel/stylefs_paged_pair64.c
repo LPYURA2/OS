@@ -295,34 +295,61 @@ static enum pp64_status retained_inventory(struct bs_service *b,const struct pp6
  }
  *count_current=nc;*count_previous=np;return PP64_OK;
 }
-enum pp64_status pp64_plan(struct bs_service *b,const struct pp64_layout *l,struct pp64_workspace *w,
+enum pp64_status pp130_inventory(struct bs_service *b,const struct pp64_layout *l,struct pp64_workspace *w,
  struct dc64_node *a,size_t cap,struct sfs64_run *current,struct sfs64_run *previous,size_t rcap,
- uint64_t expected,uint64_t bytes,struct sfs64_run *out,size_t slots,size_t *count){
+ uint64_t expected,size_t *nc,size_t *np){
+ if(!cap||cap>SIZE_MAX/sizeof *a||!rcap||rcap>SIZE_MAX/sizeof *current||!expected)return PP64_INVALID;
+ const void *p[]={b,l,w,a,current,previous,nc,np};
+ size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *nc,sizeof *np};
+ for(unsigned i=0;i<8;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ return retained_inventory(b,l,w,a,cap,current,previous,rcap,expected,nc,np);
+}
+enum pp64_status pp130_plan_fenced(struct bs_service *b,const struct pp64_layout *l,struct pp64_workspace *w,
+ struct dc64_node *a,size_t cap,struct sfs64_run *current,struct sfs64_run *previous,size_t rcap,
+ uint64_t expected,struct sfs64_inventory hold,uint64_t bytes,struct sfs64_run *out,size_t slots,size_t *count){
  if(!cap||cap>SIZE_MAX/sizeof *a||!rcap||rcap>SIZE_MAX/sizeof *current||slots>SIZE_MAX/sizeof *out||!expected||
-    (!out&&slots))return PP64_INVALID;
+    (!out&&slots)||hold.count>SIZE_MAX/sizeof *hold.runs||(hold.count&&!hold.runs))return PP64_INVALID;
  const void *p[]={b,l,w,a,current,previous,count,out};
  size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *count,slots*sizeof *out};
- for(unsigned i=0;i<(slots?8u:7u);i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ for(unsigned i=0;i<(slots?8u:7u);i++){
+  if(hold.count&&!sep(p[i],n[i],hold.runs,hold.count*sizeof *hold.runs))return PP64_INVALID;
+  for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ }
  size_t nc=0,np=0;
  enum pp64_status rc=retained_inventory(b,l,w,a,cap,current,previous,rcap,expected,&nc,&np);
  if(rc!=PP64_OK)return rc;
- enum sfs64_alloc_status ar=sfs64_allocate(l->data_sectors,l->data_start,
-  (struct sfs64_inventory){current,nc},(struct sfs64_inventory){previous,np},bytes,out,slots,count);
+ enum sfs64_alloc_status ar=sfs64_allocate_fenced(l->data_sectors,l->data_start,
+  (struct sfs64_inventory){current,nc},(struct sfs64_inventory){previous,np},hold,bytes,out,slots,count);
  return ar==SFS64_ALLOC_OK?PP64_OK:ar==SFS64_ALLOC_FULL||ar==SFS64_ALLOC_OUTPUT?PP64_FULL:PP64_INVALID;
+}
+
+enum pp64_status pp64_plan(struct bs_service *b,const struct pp64_layout *l,struct pp64_workspace *w,
+ struct dc64_node *a,size_t cap,struct sfs64_run *current,struct sfs64_run *previous,size_t rcap,
+ uint64_t expected,uint64_t bytes,struct sfs64_run *out,size_t slots,size_t *count){
+ return pp130_plan_fenced(b,l,w,a,cap,current,previous,rcap,expected,(struct sfs64_inventory){0},bytes,out,slots,count);
+}
+enum pp64_status pp130_space_fenced(struct bs_service *b,const struct pp64_layout *l,struct pp64_workspace *w,
+ struct dc64_node *a,size_t cap,struct sfs64_run *current,struct sfs64_run *previous,size_t rcap,
+ uint64_t expected,struct sfs64_inventory hold,struct sfs64_space *out){
+ if(!cap||cap>SIZE_MAX/sizeof *a||!rcap||rcap>SIZE_MAX/sizeof *current||!expected||
+    hold.count>SIZE_MAX/sizeof *hold.runs||(hold.count&&!hold.runs))return PP64_INVALID;
+ const void *p[]={b,l,w,a,current,previous,out};
+ size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *out};
+ for(unsigned i=0;i<7;++i){
+  if(hold.count&&!sep(p[i],n[i],hold.runs,hold.count*sizeof *hold.runs))return PP64_INVALID;
+  for(unsigned j=0;j<i;++j)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ }
+ size_t nc=0,np=0;
+ enum pp64_status rc=retained_inventory(b,l,w,a,cap,current,previous,rcap,expected,&nc,&np);
+ if(rc!=PP64_OK)return rc;
+ struct sfs64_space result;
+ if(sfs64_space_fenced(l->data_sectors,l->data_start,(struct sfs64_inventory){current,nc},
+     (struct sfs64_inventory){previous,np},hold,&result)!=SFS64_ALLOC_OK)return PP64_INVALID;
+ *out=result;return PP64_OK;
 }
 
 enum pp64_status pp116_space(struct bs_service *b,const struct pp64_layout *l,struct pp64_workspace *w,
  struct dc64_node *a,size_t cap,struct sfs64_run *current,struct sfs64_run *previous,size_t rcap,
  uint64_t expected,struct sfs64_space *out){
- if(!cap||cap>SIZE_MAX/sizeof *a||!rcap||rcap>SIZE_MAX/sizeof *current||!expected)return PP64_INVALID;
- const void *p[]={b,l,w,a,current,previous,out};
- size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *out};
- for(unsigned i=0;i<7;++i)for(unsigned j=0;j<i;++j)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
- size_t nc=0,np=0;
- enum pp64_status rc=retained_inventory(b,l,w,a,cap,current,previous,rcap,expected,&nc,&np);
- if(rc!=PP64_OK)return rc;
- struct sfs64_space result;
- if(sfs64_space_query(l->data_sectors,l->data_start,(struct sfs64_inventory){current,nc},
-     (struct sfs64_inventory){previous,np},&result)!=SFS64_ALLOC_OK)return PP64_INVALID;
- *out=result;return PP64_OK;
+ return pp130_space_fenced(b,l,w,a,cap,current,previous,rcap,expected,(struct sfs64_inventory){0},out);
 }
