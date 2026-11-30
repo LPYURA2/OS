@@ -20,6 +20,8 @@ struct pg130_workspace {
      * Retain the broker's monotonic serial across every close/reopen. */
     struct pv64_volume volume;
     struct pp98_writer writer;
+    /* Private immutable import map, separate from writer scratch. */
+    uint8_t import_map[IP64_MAP_MAX];
 };
 struct pg130_source { im_read read; void *context; uint64_t size; };
 enum pg130_boundary { PG130_HELD, PG130_DATA, PG130_STAGED,
@@ -68,4 +70,18 @@ bool pg130_context_match(struct pg130_workspace *,struct pc130_control *,uint64_
  * is mandatory. Do not reuse the boot receipt after filesystem mutation. */
 bool pg130_mount_data(struct pg130_workspace *,struct pc130_control *,uint64_t disk_sectors,
                       const struct pg130_boot_context *,uint64_t owner,struct pv64_volume *);
+/* Exact user-selected source in Data/Обновления. The approval is a
+ * value receipt, not a capability; revalidate on explicit install.
+ * A changed source, selected generation, volume or sequence is stale.
+ * No source deletion and no concurrent mounts. No RAM-sized file buffer. */
+struct pg130_approval {
+    struct po64_row source;
+    struct im_manifest active,candidate;
+    uint64_t sequence,journal_sequence,transaction;
+    uint8_t disk_id[16],pool_id[16];
+};
+bool pg130_preview_data(struct pg130_workspace *,struct pc130_control *,const uint8_t [32],
+                         const struct sd64_key *,struct pg130_approval *);
+bool pg130_install_data(struct pg130_workspace *,struct pc130_control *,const uint8_t [32],
+                         const struct pg130_approval *,struct pg130_report *,pg130_observer,void *);
 #endif

@@ -419,6 +419,53 @@ static bool pool_context_test(struct image disk,const char *pub,unsigned mode){
            mode,(unsigned long long)receipt.build);
     return true;
 }
+/* Offline fixture for the actual same-pool source path. No second
+ * mount during installation and no external file reads by the updater. */
+static bool pool_user_package(struct image disk,const char *pub,const char *package,unsigned mode){
+    uint8_t public_key[32],extra;int fd=open(pub,O_RDONLY|O_CLOEXEC);
+    if(fd<0)return false;
+    bool ok=read(fd,public_key,sizeof public_key)==(ssize_t)sizeof public_key&&read(fd,&extra,1)==0;
+    if(close(fd))ok=false;
+    const struct iu_io io={&disk,read_sector,write_sector,flush};
+    struct pc130_control control;
+    if(!ok||!pc130_open(&control,&io,disk.sectors,false)||!control.hold.writable||
+       control.hold.state.phase!=UR130_FREE)return false;
+    const struct installed_part *part=&control.layout.part[IP130_POOL];
+    struct image image={disk.fd,part->first,part->sectors};
+    const struct bs_backend be={&image,1,image.sectors,mode==0,false,read_sector,
+                                 mode==0?write_sector:NULL,mode==0?flush:NULL};
+    uint64_t gen=0;struct pv64_volume v={0};
+    if(bs_attach(&block,&be,&gen)!=BS_OK)return false;
+    ok=pv64_mount(&v,&block,gen,1,&control.geometry,mode==0,&work,nodes,256,runs,
+                  mode==0?previous:NULL,256)==PO64_OK;
+    uint64_t folder=0;
+    if(ok)ok=check_entry(&v.objects,3,"Обновления",NULL,false,&folder);
+    if(ok&&mode==0)ok=import_file(&v.objects,folder,"User.supdate",package);
+    if(ok&&mode==2)ok=check_entry(&v.objects,folder,"User.supdate",package,false,NULL);
+    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&block,gen)==BS_OK;
+    if(!ok||!retired)return false;
+    if(mode!=1)return true;
+    struct sd64_key k=key(folder,"User.supdate");
+    struct pg130_approval approved;
+    if(!pg130_preview_data(&pool_workspace,&control,public_key,&k,&approved))return false;
+    struct pg130_report report;
+    struct pg130_approval wrong=approved;
+    wrong.source.revision^=1;
+    if(pg130_install_data(&pool_workspace,&control,public_key,&wrong,&report,NULL,NULL))return false;
+    wrong=approved;wrong.sequence^=1;
+    if(pg130_install_data(&pool_workspace,&control,public_key,&wrong,&report,NULL,NULL))return false;
+    wrong=approved;wrong.candidate.digest[0]^=1;
+    if(pg130_install_data(&pool_workspace,&control,public_key,&wrong,&report,NULL,NULL))return false;
+    wrong=approved;wrong.pool_id[0]^=1;
+    if(pg130_install_data(&pool_workspace,&control,public_key,&wrong,&report,NULL,NULL))return false;
+    const struct sd64_key forbidden=key(2,"Generation.supdate");
+    if(pg130_preview_data(&pool_workspace,&control,public_key,&forbidden,&wrong))return false;
+    if(!pg130_install_data(&pool_workspace,&control,public_key,&approved,&report,NULL,NULL)||
+       report.new_build!=approved.candidate.build)return false;
+    if(pg130_install_data(&pool_workspace,&control,public_key,&approved,&report,NULL,NULL))return false;
+    puts("POOL USER SOURCE PASS");
+    return true;
+}
 int main(int argc,char **argv){
     bool empty_format=argc>=3&&argc<=4&&!strcmp(argv[1],"provision-empty");
     bool empty_verify=argc>=3&&argc<=4&&!strcmp(argv[1],"verify-empty");
@@ -438,12 +485,14 @@ int main(int argc,char **argv){
     bool pool_recovery=argc==4&&!strcmp(argv[1],"recover-pool-signed");
     bool pool_context=argc==4&&(!strcmp(argv[1],"check-pool-context")||
         !strcmp(argv[1],"write-pool-context")||!strcmp(argv[1],"verify-pool-context-file"));
+    bool pool_user=(argc==5&&(!strcmp(argv[1],"put-pool-user-package")||
+        !strcmp(argv[1],"verify-pool-user-package")))||(argc==4&&!strcmp(argv[1],"install-pool-user-package"));
     if(pool_interrupt){
         const char *cuts[]={"held","data","staged","committed","accepted","checkpoint","released"};
         bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
         if(!known)return 2;
     }
-    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context)return 2;
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -451,6 +500,8 @@ int main(int argc,char **argv){
     if(errno||*end||fd<0||fd>INT32_MAX||fstat((int)fd,&st)||!S_ISREG(st.st_mode)||
        st.st_size<=0||st.st_size%512)return 2;
     struct image disk={(int)fd,0,(uint64_t)st.st_size/512};
+    if(pool_user)return pool_user_package(disk,argv[3],argc==5?argv[4]:NULL,
+        !strcmp(argv[1],"put-pool-user-package")?0u:!strcmp(argv[1],"install-pool-user-package")?1u:2u)?0:1;
     if(pool_context)return pool_context_test(disk,argv[3],
         !strcmp(argv[1],"write-pool-context")?1u:!strcmp(argv[1],"verify-pool-context-file")?2u:0u)?0:1;
     if(pool_seed||pool_signed_verify||pool_update||pool_recovery)

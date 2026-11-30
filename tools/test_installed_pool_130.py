@@ -174,6 +174,25 @@ def main(efi, out):
     with context_disk.open("rb") as f: run_image(program,"verify-pool-fixture",f)
     context_disk.unlink()
     print("SINGLE POOL CONTEXT DATA PASS: 18 mismatches refused, System denied, scoped write, stale receipt denied, user file after update",flush=True)
+    # The source lives in the same actual pool. Corrupt signed candidate
+    # fails without writes, then a valid one is installed from its file map.
+    for source,valid in ((bad_new,False),(update,True)):
+        local=out/("user-package-good.raw" if valid else "user-package-bad.raw")
+        subprocess.run(["cp","--sparse=always","--reflink=auto",disk,local],check=True)
+        invoke(program,local,public,"put-pool-user-package",source)
+        original=disk_digest(local)
+        invoke(program,local,public,"install-pool-user-package",expected=0 if valid else 1)
+        if not valid:
+            require(disk_digest(local)==original,"corrupt user source changed disk")
+        invoke(program,local,public,"verify-pool-signed",update if valid else package)
+        invoke(program,local,public,"verify-pool-user-package",source)
+        with local.open("rb") as f: run_image(program,"verify-pool-fixture",f)
+        if valid:
+            after_install=disk_digest(local)
+            invoke(program,local,public,"install-pool-user-package",expected=1)
+            require(disk_digest(local)==after_install,"stale user source changed disk")
+        local.unlink()
+    print("SINGLE POOL USER SOURCE PASS: bounded streaming, bad/stale refusal, exact approval, original preserved",flush=True)
     # Each child process stops after a completed durable boundary on
     # a separate sparse clone. Recovery runs in a fresh process without
     # the source package; before commit keep 301, after commit keep 302.

@@ -393,3 +393,113 @@ bool pg130_mount_data(struct pg130_workspace *w,struct pc130_control *c,uint64_t
     if(pv64_close(v)==PO64_OK)(void)bs_detach(&w->block,gen);
     return false;
 }
+
+/* Exclusive supervisor only: this reader does not enter a filesystem
+ * service from inside the writer or retain any grant. The validated source
+ * file remains allocated in every retained inventory for the entire call.
+ * The only mutation is to the distinct canonical System file. */
+struct pg130_import_reader {
+    struct pc130_control *control;
+    struct sfs64_map map;
+    uint64_t base;
+};
+static bool import_read(void *opaque,uint64_t at,uint8_t *out,size_t bytes){
+    const struct pg130_import_reader *r=opaque;
+    if(!r||!out||at>r->map.file.bytes||bytes>r->map.file.bytes-at)return false;
+    while(bytes){
+        struct sfs_extent64 extent;uint64_t local;size_t take;
+        struct sfs_window64 window;
+        if(!sfs64_map_chunk(&r->map,at,bytes,&extent,&local,&take)||
+           !sfs64_window(extent,r->map.capacity,local,take,&window)||
+           !window.bytes||window.bytes>take||window.offset>=512||
+           window.bytes>512-window.offset||window.sector>UINT64_MAX-r->base)return false;
+        uint8_t sector[512];
+        if(!pool_rd(r->control,r->base+window.sector,sector))return false;
+        for(unsigned i=0;i<window.bytes;i++)out[i]=sector[window.offset+i];
+        at+=window.bytes;out+=window.bytes;bytes-=window.bytes;
+    }
+    return true;
+}
+static bool approval_same(const struct pg130_approval *a,const struct pg130_approval *b){
+    return a->sequence==b->sequence&&a->journal_sequence==b->journal_sequence&&
+        a->transaction==b->transaction&&equal_bytes(a->disk_id,b->disk_id,16)&&
+        equal_bytes(a->pool_id,b->pool_id,16)&&
+        a->source.entry.kind==SD64_FILE&&b->source.entry.kind==SD64_FILE&&
+        sd64_compare(&a->source.entry.key,&b->source.entry.key)==0&&
+        a->source.entry.target==b->source.entry.target&&a->source.revision==b->source.revision&&
+        a->source.bytes==b->source.bytes&&same_manifest(&a->active,&b->active)&&
+        same_manifest(&a->candidate,&b->candidate);
+}
+static bool import_prepare(struct pg130_workspace *w,struct pc130_control *c,const uint8_t pub[32],
+                           const struct sd64_key *name,struct pg130_approval *out,
+                           struct pg130_import_reader *reader){
+    if(!w||!c||!pub||!name||!out||!reader||!sd64_key_valid(name)||
+       !c->writable||!c->hold.writable||c->hold.state.phase!=UR130_FREE||
+       w->volume.attached||w->volume.objects.active||w->volume.objects.busy||w->writer.active)
+        return false;
+    static const char folder_name[]="Обновления";
+    static const char suffix[]=".supdate";
+    if(name->length<=sizeof suffix-1||
+       !equal_bytes(name->name+name->length-(sizeof suffix-1),(const uint8_t *)suffix,sizeof suffix-1))
+        return false;
+    const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,false,false,pool_rd,0,0};
+    uint64_t gen=0;struct pv64_volume *v=&w->volume;
+    if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
+    bool ok=pv64_mount(v,&w->block,gen,1,&c->geometry,false,&w->work,w->nodes,PG130_NODES,
+                       w->runs,0,PG130_RUNS)==PO64_OK;
+    struct pg130_approval receipt={0};struct po64_snapshot snap;
+    struct po64_row canonical,folder;uint64_t token=0;
+    struct po64_service *fs=&v->objects;
+    if(ok)ok=pg130_selected(fs,pub,&canonical,&receipt.active,&snap)&&
+             named_child(fs,snap,3,folder_name,sizeof folder_name-1,&folder)&&
+             folder.entry.kind==SD64_DIRECTORY&&folder.entry.target==name->parent&&
+             named_child(fs,snap,name->parent,(const char *)name->name,name->length,&receipt.source)&&
+             receipt.source.entry.kind==SD64_FILE&&receipt.source.entry.target!=canonical.entry.target&&
+             po64_grant(fs,1,&receipt.source.entry.key,receipt.source.entry.target,receipt.source.revision,&token)==PO64_OK;
+    if(ok){
+        struct pool_pump p={fs,token};
+        ok=im_verify_stream(pump,&p,receipt.source.bytes,receipt.source.bytes,pub,&receipt.candidate)==IM_OK&&
+           receipt.candidate.build>receipt.active.build;
+        if(po64_revoke(fs,1,token)!=PO64_OK)ok=false;
+    }
+    size_t map_bytes=0;
+    struct pg130_import_reader r={.control=c};
+    if(ok)ok=ip64_export(&w->block,v->layout.owner,v->layout.inode,&w->work.pair.inode.root,
+                          receipt.source.entry.target,&w->work.source,&map_bytes)==IP64_OK&&
+              map_bytes<=sizeof w->import_map;
+    if(ok){
+        for(size_t i=0;i<map_bytes;i++)w->import_map[i]=w->work.source.map[i];
+        ok=sfs64_map_decode(w->import_map,map_bytes,v->layout.data_sectors,v->layout.data_start,&r.map)&&
+            r.map.file.id==receipt.source.entry.target&&r.map.file.revision==receipt.source.revision&&
+            r.map.file.bytes==receipt.source.bytes;
+        r.base=c->geometry.start+2+c->geometry.dir_sectors+c->geometry.inode_sectors;
+    }
+    bool retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    if(!ok||!retired)return false;
+    receipt.sequence=snap.sequence;receipt.journal_sequence=c->hold.state.sequence;
+    receipt.transaction=c->hold.state.transaction;
+    for(unsigned i=0;i<16;i++){
+        receipt.disk_id[i]=c->layout.id[i];receipt.pool_id[i]=c->layout.part[IP130_POOL].id[i];
+    }
+    *out=receipt;*reader=r;return true;
+}
+bool pg130_preview_data(struct pg130_workspace *w,struct pc130_control *c,const uint8_t pub[32],
+                         const struct sd64_key *name,struct pg130_approval *out){
+    struct pg130_import_reader r;
+    return import_prepare(w,c,pub,name,out,&r);
+}
+bool pg130_install_data(struct pg130_workspace *w,struct pc130_control *c,const uint8_t pub[32],
+                         const struct pg130_approval *approved,struct pg130_report *report,
+                         pg130_observer observer,void *context){
+    if(!approved||!report||!sd64_key_valid(&approved->source.entry.key))return false;
+    struct pg130_approval now;struct pg130_import_reader r;
+    if(!import_prepare(w,c,pub,&approved->source.entry.key,&now,&r)||!approval_same(approved,&now))return false;
+    /* Verify the private map's exact bytes before any reservation. The
+     * lower controller independently verifies source, staged and published
+     * bytes. A signed but different candidate cannot borrow approval. */
+    struct im_manifest exact;
+    if(im_verify(import_read,&r,now.source.bytes,now.source.bytes,pub,&exact)!=IM_OK||
+       !same_manifest(&exact,&now.candidate))return false;
+    struct pg130_source input={import_read,&r,now.source.bytes};
+    return pg130_replace(w,c,pub,&input,report,observer,context);
+}

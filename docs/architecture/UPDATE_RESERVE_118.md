@@ -112,3 +112,7 @@ Added pg130_mount_data: exact cold pg130_context_match, FREE journal, exclusive 
 ## 130.52 — installed session header fix
 
 130.51 final installed workflow failed at compile, missing declarations desk_sessions_has_unsaved and desk_sessions_global in installed profile. Explicit desktop_sessions.h include in installed-only section. No relaxation, no new behavior. CI pending. 48 other jobs PASS. Main unchanged.
+
+## 130.53 — native same-pool user package source
+
+Added pg130_preview_data and pg130_install_data to common PG130. Exact Data/Обновления/*.supdate source, complete broker CRC and signature validation, approved row ID/revision/key/size, active/candidate signed manifests, paired sequence, journal sequence/transaction and disk/pool UUID. Re-admission before install; different receipt refused before reservation. Copy validated inode map to distinct caller-owned scratch and use bounded sector reads only from the allocated source extents while the canonical System file is replaced under exclusive ownership; no concurrent mount, no whole-file RAM copy, no application raw capability. Existing PG130 verifies source/staged/published bytes. User source untouched. Host fixture inserts valid/corrupt package in actual pool; checks bad/stale refusal and original byte-for-byte, tampered approval, canonical and user sentinel. CI pending. Not wired to desktop worker or UI yet. Service-owned download cleanup separate. Main unchanged. Next verify 130.52/53, connect quiescence/guarded controller and wizard, real reboot, final acceptance. No 131.
