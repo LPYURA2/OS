@@ -948,12 +948,13 @@ static bool keyboard(unsigned key, unsigned mods)
     /* Unmodified F5 refreshes the focused native window. With desktop
      * focus the existing Notes shortcut still reaches the shell. */
     const bool app_refresh=key==0x3fu&&!mods&&native_input.focus;
-    const bool system_key=((key>=0x3bu&&key<=0x44u)&&!app_refresh)||key==0x57u||key==0x58u||
+    const bool app_rename=key==0x3cu&&!mods&&nwc_keyboard_text(nwc_global(),native_input.focus);
+    const bool system_key=((key>=0x3bu&&key<=0x44u)&&!app_refresh&&!app_rename)||key==0x57u||key==0x58u||
                           key==DESK_KEY_LANGUAGE||key==0x15bu||
                           (key==0x01u&&mods==(DESK_CTRL|DESK_SHIFT))||
                           (key==0x0fu&&mods==DESK_ALT);
-    if(ndb_route_key((struct nwc_service *)nwc_global(),&native_input,
-                     width,work_area().h,key,mods,menu||system_key))return false;
+    if(ndb_route_keyboard((struct nwc_service *)nwc_global(),&native_input,
+                     width,work_area().h,key,mods,menu||system_key,character(key,(mods&DESK_SHIFT)!=0)))return false;
 #endif
 #ifdef STYLEOS_LIVE_VOLUME_46
     if(active()!=FILES||menu)s46_cancel();

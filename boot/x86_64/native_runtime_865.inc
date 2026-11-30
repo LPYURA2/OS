@@ -827,7 +827,8 @@ if(index==1){
  if(!p)fail("explorer125-owner");
  /* No namespace write authority; trusted scope only after exact package
   * match and before the first user dispatch. On failure retire normally. */
- if(s113_explorer_offer(p->pid,p->scheduler_handle,p->page_root,1)!=PO64_OK
+ if(nwc_enable_keyboard_text((struct nwc_service *)nwc_global(),p->pid,p->scheduler_handle,p->page_root,c.out.window)!=NWC_OK||
+    s113_explorer_offer(p->pid,p->scheduler_handle,p->page_root,1)!=PO64_OK
 #ifdef STYLEOS_EXPLORER_EDIT_131
     ||s120_explorer_allow_edit(p->pid,p->scheduler_handle,p->page_root)!=PO64_OK
 #endif

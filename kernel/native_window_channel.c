@@ -139,6 +139,15 @@ enum nwc_status nwc_claim(struct nwc_service *s,uint32_t pid,uint64_t handle,
     port->scheduler_handle=handle;port->user_root=root;port->next_sequence=1;
     return NWC_OK;
 }
+enum nwc_status nwc_enable_keyboard_text(struct nwc_service *s,uint32_t pid,uint64_t handle,uint64_t root,uint32_t win){
+ struct nwc_port *p=mut_port(s,win);
+ if(!selected(s,p)||!authentic(p,pid,handle,root))return NWC_DENIED;
+ p->keyboard_text=true;return NWC_OK;
+}
+bool nwc_keyboard_text(const struct nwc_service *s,uint32_t win){
+ const struct nwc_port *p=find_port(s,win);
+ return selected(s,p)&&p->keyboard_text;
+}
 static enum nwc_status enqueue(struct nwc_service *s,uint32_t win,
                                const struct nwc_event *event)
 {
@@ -160,6 +169,18 @@ enum nwc_status nwc_send_key(struct nwc_service *s,uint32_t win,
     struct nwc_event ev={0};
     ev.kind=NWC_KEY;ev.code=code;ev.modifiers=modifiers;ev.down=down;
     return enqueue(s,win,&ev);
+}
+enum nwc_status nwc_post_keyboard(struct nwc_service *s,uint32_t win,uint32_t code,uint32_t modifiers,uint32_t cp){
+ if(!code||code>0x10ffffu||(modifiers&~15u))return NWC_INVALID;
+ if(!nwc_keyboard_text(s,win)||!cp||(modifiers&6u))return nwc_send_key(s,win,code,modifiers,true);
+ if(cp<32u||(cp>=127u&&cp<=159u)||cp>0x10ffffu||(cp>=0xd800u&&cp<=0xdfffu))return NWC_INVALID;
+ struct nwc_event ev={0};ev.kind=NWC_TEXT;ev.code=code;ev.modifiers=modifiers;
+ if(cp<0x80){ev.size=1;ev.bytes[0]=(uint8_t)cp;}
+ else if(cp<0x800){ev.size=2;ev.bytes[0]=(uint8_t)(0xc0|(cp>>6));}
+ else if(cp<0x10000){ev.size=3;ev.bytes[0]=(uint8_t)(0xe0|(cp>>12));}
+ else {ev.size=4;ev.bytes[0]=(uint8_t)(0xf0|(cp>>18));}
+ if(ev.size>1)for(unsigned i=ev.size-1;i>0;--i){ev.bytes[i]=(uint8_t)(0x80|(cp&63));cp>>=6;}
+ return enqueue(s,win,&ev);
 }
 enum nwc_status nwc_send_text(struct nwc_service *s,uint32_t win,
                               const uint8_t *src,size_t len)

@@ -315,19 +315,22 @@ bool ndb_route_pointer(struct nwc_service *ipc,struct ndb_input *input,int width
     if(released)input->capture=0;
     return true;
 }
-bool ndb_route_key(struct nwc_service *ipc,struct ndb_input *input,int width,int height,
-                    uint32_t key,uint32_t modifiers,bool blocked)
+bool ndb_route_keyboard(struct nwc_service *ipc,struct ndb_input *input,int width,int height,
+                    uint32_t key,uint32_t modifiers,bool blocked,uint32_t cp)
 {
     if(!input)return false;
     if(blocked){input->focus=0;return false;}
     uint32_t id=input->focus;
     if(!id)return false;
     if(!focus_visible(ipc,width,height,id))input->focus=0;
-    else (void)nwc_send_key(ipc,id,key,modifiers,true);
+    else (void)nwc_post_keyboard(ipc,id,key,modifiers,cp);
     /* A full queue or revoked port must not reroute this key to a legacy app. */
     return true;
 }
 
+bool ndb_route_key(struct nwc_service *ipc,struct ndb_input *input,int width,int height,uint32_t key,uint32_t modifiers,bool blocked){
+ return ndb_route_keyboard(ipc,input,width,height,key,modifiers,blocked,0);
+}
 enum nwc_status ndb_request_close(struct nwc_service *ipc,const struct ndb_input *input,
                                   int width,int height,uint32_t expected_window)
 {

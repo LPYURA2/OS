@@ -66,7 +66,7 @@ struct nwc_port {
     struct nwc_event events[NWC_EVENTS];
     unsigned head, length;
     struct nwc_tile tile;
-    bool has_tile;
+    bool has_tile, keyboard_text;
     struct nwc_frame frame;
     struct nwc_patch patches[NWC_PATCH_SLOTS];
     unsigned patch_latest; /* 1-based last changed cell; 0 after full frame */
@@ -88,6 +88,11 @@ enum nwc_status nwc_start(struct nwc_service *,const struct pr_table *,
  * authenticated session and WS window have already been established. */
 enum nwc_status nwc_claim(struct nwc_service *,uint32_t pid,uint64_t handle,
                           uint64_t observed_user_root,uint32_t window_id);
+/* Trusted launch policy: opt in to one layout-aware text event per printable key.
+ * Physical code remains attached to the text event; never duplicate input. */
+enum nwc_status nwc_enable_keyboard_text(struct nwc_service *,uint32_t,uint64_t,uint64_t,uint32_t);
+bool nwc_keyboard_text(const struct nwc_service *,uint32_t);
+enum nwc_status nwc_post_keyboard(struct nwc_service *,uint32_t,uint32_t,uint32_t,uint32_t);
 /* Trusted window manager posts to the ACTIVE session only. Never callable
  * directly from user programs. An event is copied into a bounded queue. */
 enum nwc_status nwc_send_key(struct nwc_service *,uint32_t window_id,

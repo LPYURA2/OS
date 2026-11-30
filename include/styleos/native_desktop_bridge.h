@@ -46,6 +46,7 @@ bool ndb_route_pointer(struct nwc_service *,struct ndb_input *,int width,int hei
                         bool pressed,bool released,bool blocked);
 bool ndb_route_key(struct nwc_service *,struct ndb_input *,int width,int height,
                     uint32_t key,uint32_t modifiers,bool blocked);
+bool ndb_route_keyboard(struct nwc_service *,struct ndb_input *,int,int,uint32_t,uint32_t,bool,uint32_t);
 /* Trusted shell operations, restricted to current visible native ports.
  * Closing is cooperative Alt+F4 delivery, never forced termination.
  * No focus mutation while a pointer capture is in progress. */

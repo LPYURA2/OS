@@ -506,6 +506,15 @@ static bool key(uint32_t code, uint32_t modifiers)
         return false;
     }
 }
+/* Layout-aware keyboard events carry both text and the physical key.
+ * In an actual text field insert once; elsewhere interpret the key as
+ * a command (sort/menu digits) without accidentally inserting it. */
+static bool text_event(const struct sty_event *ev){
+ if(ev->modifiers&(STY_MOD_CTRL|STY_MOD_ALT))return false;
+ if(search.active&&!search.sort)return search_text(ev->bytes,ev->size);
+ if(edit.op)return edit_text(ev->bytes,ev->size);
+ return ev->code&&key(ev->code,ev->modifiers);
+}
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
  if(actions){
@@ -562,7 +571,7 @@ void explorer_main(void){
     if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
     if(key(ev.code,ev.modifiers))break;
    }
-   if(ev.kind==STY_TEXT&&!(ev.modifiers&(STY_MOD_CTRL|STY_MOD_ALT))&&(search.active?search_text(ev.bytes,ev.size):edit_text(ev.bytes,ev.size)))break;
+   if(ev.kind==STY_TEXT&&text_event(&ev))break;
    if(ev.kind==STY_POINTER&&ev.down){
     int32_t x=(int32_t)sty_le32(ev.bytes),y=(int32_t)sty_le32(ev.bytes+4);
     if(pointer(x,y))break;

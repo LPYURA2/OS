@@ -214,6 +214,25 @@ int main(void)
     expanded[8]=0;
     assert(nwc_text_wire(&ipc,pid_a,16,65536,0,expanded,NWC_TEXT_HEADER,&gen)==NWC_OK&&gen==13);
     assert(nwc_visible_text(&ipc,win_a,&text_count)&&!text_count);
+    /* Layout-aware input is per exact live port, not a global switch. */
+    assert(!nwc_keyboard_text(&ipc,win_a));
+    assert(nwc_enable_keyboard_text(&ipc,pid_b,32,131072,win_a)==NWC_DENIED);
+    assert(nwc_enable_keyboard_text(&ipc,pid_a,17,65536,win_a)==NWC_DENIED);
+    assert(nwc_enable_keyboard_text(&ipc,pid_a,16,65536,win_a)==NWC_OK);
+    assert(nwc_keyboard_text(&ipc,win_a)&&!nwc_keyboard_text(&ipc,win_b));
+    assert(nwc_post_keyboard(&ipc,win_a,0x2c,0,'z')==NWC_OK);
+    assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_OK);
+    assert(event.kind==NWC_TEXT&&event.code==0x2c&&event.size==1&&event.bytes[0]=='z');
+    assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_EMPTY);
+    assert(nwc_post_keyboard(&ipc,win_a,0x2c,1,0x42f)==NWC_OK);
+    assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_OK);
+    assert(event.kind==NWC_TEXT&&event.size==2&&event.bytes[0]==0xd0&&event.bytes[1]==0xaf&&event.modifiers==1);
+    assert(nwc_post_keyboard(&ipc,win_a,0x2c,2,'z')==NWC_OK);
+    assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_OK&&event.kind==NWC_KEY&&event.down);
+    assert(nwc_post_keyboard(&ipc,win_a,0x2c,0,0xd800)==NWC_INVALID);
+    assert(nwc_post_keyboard(&ipc,win_b,0x2c,0,'z')==NWC_DENIED);
+    assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_EMPTY);
+    puts("EXPLORER131 keyboard layout and exact live port PASS");
     puts("EXPLORER124 32 text runs atomic publication and refusal PASS");
     assert(ws_close_app(&windows,pid_a,win_a)==WS_OK);
     assert(nwc_send_key(&ipc,win_a,'X',0,true)==NWC_DENIED);

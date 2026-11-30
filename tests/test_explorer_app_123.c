@@ -204,6 +204,15 @@ int main(void){
  assert(edit.result==STY_F_OK&&edit_submissions==calls+1);
  assert(sty_le32(last_edit+4)==STY_EX_MOVE_UP&&sty_le32(last_edit+8)==0&&sty_ex_le64(last_edit+32)==2&&sty_ex_le64(last_edit+48)==3);
  assert(key(0x0e,0)&&!v.depth&&!begin_move(false));
+ /* One translated event selects a menu action without inserting its digit.
+  * The following translated event inserts actual UTF-8 once. */
+ assert(actions_open());
+ const struct sty_event digit={.kind=STY_TEXT,.code=0x02,.size=1,.bytes={'1'}};
+ assert(text_event(&digit)&&edit.op==STY_EX_NEW_FILE&&!edit.len);
+ const struct sty_event ru={.kind=STY_TEXT,.code=0x2c,.size=2,.bytes={0xd1,0x8f}};
+ assert(text_event(&ru)&&edit.len==2&&edit.name[0]==0xd1&&edit.name[1]==0x8f);
+ assert(key(0x01,0)&&!edit.op);
+ assert(!text_event(&ru));
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;
