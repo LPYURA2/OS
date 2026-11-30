@@ -281,3 +281,48 @@ bool pg130_recover(struct pg130_workspace *w,struct pc130_control *c,const uint8
                                .new_build=m.build,.phase=s.phase};
     return true;
 }
+
+struct pg130_buffer {uint8_t *p;size_t length,seen;};
+static bool buffer_sink(void *ctx,uint64_t at,const uint8_t *data,size_t n){
+    struct pg130_buffer *b=ctx;
+    if(at!=b->seen||at>b->length||n>b->length-at)return false;
+    for(size_t i=0;i<n;i++)b->p[b->seen+i]=data[i];
+    b->seen+=n;return true;
+}
+static bool buffer_read(void *ctx,uint64_t at,uint8_t *data,size_t n){
+    const struct pg130_buffer *b=ctx;
+    if(at>b->length||n>b->length-at)return false;
+    for(size_t i=0;i<n;i++)data[i]=b->p[(size_t)at+i];
+    return true;
+}
+bool pg130_load(struct pg130_workspace *w,struct pc130_control *c,const uint8_t key[32],
+                size_t max_bytes,pg130_allocate allocate,pg130_free release,void *context,
+                uint8_t **out,size_t *length,struct im_manifest *manifest){
+    if(!w||!c||!key||!allocate||!release||!out||!length||!manifest||
+       max_bytes<IM_HEADER||!c->hold.valid||!c->hold.writable||
+       c->hold.state.phase!=UR130_FREE)return false;
+    const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,false,false,pool_rd,0,0};
+    uint64_t gen=0;struct pv64_volume v={0};
+    if(bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
+    bool ok=pv64_mount(&v,&w->block,gen,1,&c->geometry,false,&w->work,w->nodes,PG130_NODES,
+                       w->runs,0,PG130_RUNS)==PO64_OK;
+    struct po64_row row;struct im_manifest expected,actual;struct po64_snapshot snap;
+    struct pg130_buffer b={0};uint64_t token=0;
+    if(ok)ok=pg130_selected(&v.objects,key,&row,&expected,&snap)&&row.bytes<=max_bytes&&
+             row.bytes<=SIZE_MAX&&row.bytes>=IM_HEADER;
+    if(ok){
+        b.length=(size_t)row.bytes;
+        ok=allocate(context,b.length,&b.p)&&b.p;
+    }
+    if(ok)ok=po64_grant(&v.objects,1,&row.entry.key,row.entry.target,row.revision,&token)==PO64_OK;
+    if(ok){
+        ok=po64_read(&v.objects,1,token,buffer_sink,&b)==PO64_OK&&b.seen==b.length;
+        if(po64_revoke(&v.objects,1,token)!=PO64_OK)ok=false;
+    }
+    bool retired=pv64_close(&v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
+    if(ok&&retired)ok=im_verify(buffer_read,&b,b.length,b.length,key,&actual)==IM_OK&&
+                        same_manifest(&actual,&expected);
+    else ok=false;
+    if(!ok){if(b.p)release(context,b.p);return false;}
+    *out=b.p;*length=b.length;*manifest=actual;return true;
+}

@@ -37,4 +37,13 @@ bool pg130_replace(struct pg130_workspace *,struct pc130_control *,const uint8_t
                    const struct pg130_source *,struct pg130_report *,pg130_observer,void *);
 bool pg130_recover(struct pg130_workspace *,struct pc130_control *,const uint8_t [32],
                    struct pg130_report *);
+/* Boot-only, read-only after recovery. Caller supplies an allocator and
+ * matching release; allocation remains private until the exact copied
+ * envelope is authenticated. max_bytes bounds the full envelope, not FS.
+ * On failure outputs are unchanged and any provisional buffer is released. */
+typedef bool (*pg130_allocate)(void *,size_t,uint8_t **);
+typedef void (*pg130_free)(void *,uint8_t *);
+bool pg130_load(struct pg130_workspace *,struct pc130_control *,const uint8_t [32],
+                size_t max_bytes,pg130_allocate,pg130_free,void *,
+                uint8_t **,size_t *,struct im_manifest *);
 #endif

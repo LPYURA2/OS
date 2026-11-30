@@ -7,7 +7,7 @@ import subprocess
 from install_stylefs import ROOT, SOURCES
 
 
-def build(public, output):
+def build(public, output, *, single_pool=False):
     key = Path(public).read_bytes()
     if len(key) != 32 or not any(key):
         raise ValueError("raw Ed25519 public key required")
@@ -20,7 +20,8 @@ def build(public, output):
     sources = [ROOT / "boot/x86_64/installed_boot.c", ROOT / "boot/x86_64/trial_watchdog.c", ROOT / "arch/x86_64/serial.c",
                ROOT / "kernel/runtime.c",
                *(ROOT / "kernel" / f"{s}.c" for s in
-                 (*SOURCES, "installed_update", "installed_manifest", "installed_generation")),
+                 (*SOURCES, "installed_update", "installed_manifest", "installed_generation",
+                  *(("pool_control_130", "update_reserve_130", "pool_generation_130") if single_pool else ()))),
                vendor / "monocypher.c", vendor / "monocypher-ed25519.c"]
     objects = []
     for i, source in enumerate(sources):
@@ -30,6 +31,7 @@ def build(public, output):
                         "-mno-red-zone", "-mno-sse", "-mno-mmx", "-msoft-float",
                         "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
                         "-mno-stack-arg-probe", "-DSTYLEOS_PAGED_GUEST_34=1",
+                        *(["-DSTYLEOS_SINGLE_POOL_BOOT_130=1"] if single_pool else []),
                         "-Wall", "-Wextra", "-Werror", "-I", ROOT / "include",
                         "-I", ROOT / "boot/x86_64", "-I", vendor, "-I", output,
                         "-c", source, "-o", obj], check=True)
@@ -45,5 +47,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--public", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--single-pool", action="store_true", help="isolated single-pool diagnostic loader")
     a = p.parse_args()
-    build(a.public.resolve(), a.output.resolve())
+    build(a.public.resolve(), a.output.resolve(), single_pool=a.single_pool)

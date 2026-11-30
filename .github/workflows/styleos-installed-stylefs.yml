@@ -55,8 +55,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/test_installed_pool_130.py --efi build/installed/kernel/x86_64/BOOTX64.EFI --output build/installed/pool-host 2>&1 | tee build/installed/pool-host.log
+      - name: Single pool EFI recovery and signed diagnostic launch
+        if: ${{ !cancelled() && steps.installed-build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 tools/test_installed_pool_boot_130.py --output build/installed/pool-efi 2>&1 | tee build/installed/pool-efi.log
       - name: Host generation and capacity acceptance
         id: generation-host
+        if: ${{ !cancelled() && steps.installed-build.outcome == 'success' }}
         run: |
           set -euo pipefail
           python3 tools/test_installed_generation.py --efi build/installed/kernel/x86_64/BOOTX64.EFI --output build/installed/generation 2>&1 | tee build/installed/generation-host.log
@@ -84,6 +90,10 @@ jobs:
             build/installed/generation-host.log
             build/installed/pool-host.log
             build/installed/pool-host/test-public.bin
+            build/installed/pool-efi.log
+            build/installed/pool-efi/*/*.log
+            build/installed/pool-efi/*/command.json
+            build/installed/pool-efi/test-public.bin
             build/installed/ab-boot/*/*.log
             build/installed/ab-boot/*/*.ppm
             build/installed/ab-boot/*/command.json

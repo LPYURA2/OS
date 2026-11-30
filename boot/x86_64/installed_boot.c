@@ -2,6 +2,9 @@
 #include <styleos/arch.h>
 #include <styleos/installed_generation.h>
 #include <styleos/trial_watchdog.h>
+#ifdef STYLEOS_SINGLE_POOL_BOOT_130
+#include <styleos/pool_generation_130.h>
+#endif
 #include "installed_boot_key.h"
 
 /* Standalone UEFI boot manager. No fallback to unsigned ESP kernel.
@@ -26,8 +29,13 @@ typedef EFI_STATUS (EFIAPI *start_fn)(EFI_HANDLE,UINTN *,CHAR16 **);
 static struct efi_guid loaded_guid={0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}};
 static struct efi_guid path_guid={0x09576e91,0x6d3f,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
 static struct efi_guid block_guid={0x964e5b21,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
+#ifdef STYLEOS_SINGLE_POOL_BOOT_130
+static struct pg130_workspace pool_work;
+static struct pc130_control pool_control;
+#else
 static struct ig_workspace work;
 static struct ig_transfer import_transfer;
+#endif
 static _Alignas(4096) uint8_t transfer[512];
 struct device {struct blockio *bio;uint32_t id;uint64_t sectors;};
 struct esp {uint8_t id[16];uint64_t first,sectors;};
@@ -79,8 +87,17 @@ static bool esp_id(struct efi_boot_services *bs,EFI_HANDLE image,struct esp *out
     }
     return false;
 }
+#ifdef STYLEOS_SINGLE_POOL_BOOT_130
+typedef struct installed_pool_disk boot_layout;
+#define BOOT_DISK_OPEN installed_pool_open
+#define BOOT_ESP IP130_ESP
+#else
+typedef struct installed_disk boot_layout;
+#define BOOT_DISK_OPEN installed_disk_open
+#define BOOT_ESP INST_ESP
+#endif
 static bool disk_find(struct efi_boot_services *bs,const struct esp *esp,struct device *out,
-                      struct installed_disk *layout){
+                      boot_layout *layout){
     /* LocateHandleBuffer follows ExitBootServices in the EFI boot table. */
     if(bs->hdr.header_size<320)return false;
     locate_fn locate=*(locate_fn *)((uint8_t *)bs+312);
@@ -92,9 +109,9 @@ static bool disk_find(struct efi_boot_services *bs,const struct esp *esp,struct 
         if(bs->handle_protocol(handles[i],&block_guid,&p)!=EFI_SUCCESS||!p)continue;
         struct blockio *bio=p;struct media *m=bio->media;
         if(!m||!bio->read||m->last==UINT64_MAX)continue;
-        struct device d={bio,m->id,m->last+1};struct installed_disk g;
-        if(!current(&d)||!installed_disk_open(read_disk,&d,d.sectors,&g))continue;
-        const struct installed_part *e=&g.part[INST_ESP];
+        struct device d={bio,m->id,m->last+1};boot_layout g;
+        if(!current(&d)||!BOOT_DISK_OPEN(read_disk,&d,d.sectors,&g))continue;
+        const struct installed_part *e=&g.part[BOOT_ESP];
         if(e->first!=esp->first||e->sectors!=esp->sectors||!same(e->id,esp->id,16))continue;
         *out=d;*layout=g;if(++found>1)break;
     }
@@ -105,6 +122,65 @@ static void build_note(const char *prefix,uint64_t n){
     do{a[k++]=(char)('0'+n%10);n/=10;}while(n);
     arch_puts(prefix);while(k)arch_putc(a[--k]);arch_putc('\n');
 }
+#ifdef STYLEOS_SINGLE_POOL_BOOT_130
+/* Isolated candidate: exact signed child, no legacy trial ticket and no
+ * boot_info change. A diagnostic child may exit boot services. Production
+ * kernel pool-context and post-EBS mount are a later integration gate. */
+static bool allocate_image(void *ctx,size_t n,uint8_t **p){
+    struct efi_boot_services *bs=ctx;
+    return bs->allocate_pool(EFI_LOADER_DATA,n,(void **)p)==EFI_SUCCESS&&*p;
+}
+static void free_image(void *ctx,uint8_t *p){
+    struct efi_boot_services *bs=ctx;
+    if(bs->free_pool(p)!=EFI_SUCCESS)arch_halt();
+}
+EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
+    arch_console_init();arch_puts("STYLEOS POOL LOADER\n");
+    if(!table||table->hdr.signature!=EFI_SYSTEM_TABLE_SIGNATURE||!table->boot_services)return EFI_INVALID_PARAMETER;
+    struct efi_boot_services *bs=table->boot_services;
+    if(bs->hdr.signature!=EFI_BOOT_SERVICES_SIGNATURE||!bs->handle_protocol||
+       !bs->allocate_pool||!bs->free_pool||!bs->load_image||!bs->start_image)return EFI_UNSUPPORTED;
+    struct esp esp;struct device d;boot_layout layout;
+    if(!esp_id(bs,image,&esp)||!disk_find(bs,&esp,&d,&layout)||!layout.redundant){
+        arch_puts("STYLEOS POOL REFUSE DISK\n");return EFI_DEVICE_ERROR;
+    }
+    bool writable=!d.bio->media->readonly&&d.bio->write&&d.bio->flush;
+    struct iu_io io={&d,read_disk,writable?write_disk:0,writable?flush:0};
+    if(!pc130_open(&pool_control,&io,d.sectors,false)||!pool_control.hold.writable){
+        arch_puts("STYLEOS POOL REFUSE JOURNAL\n");return EFI_DEVICE_ERROR;
+    }
+    /* Always recover through the same controller. FREE is read-only.
+     * A non-FREE journal is resolved before any executable is loaded. */
+    unsigned phase=pool_control.hold.state.phase;
+    struct pg130_report recovery;
+    if(!pg130_recover(&pool_work,&pool_control,installed_boot_key,&recovery)||
+       !pc130_open(&pool_control,&io,d.sectors,false)||!pool_control.hold.writable||
+       pool_control.hold.state.phase!=UR130_FREE){
+        arch_puts("STYLEOS POOL REFUSE RECOVERY\n");return EFI_DEVICE_ERROR;
+    }
+    if(phase!=UR130_FREE)build_note("STYLEOS POOL RECOVERED ",recovery.new_build);
+    uint8_t *buffer=0;size_t length=0;struct im_manifest m;
+    /* Explicit candidate envelope budget for full-buffer UEFI LoadImage.
+     * Not a StyleFS file-size limit or production resource policy. */
+    if(!pg130_load(&pool_work,&pool_control,installed_boot_key,64u*1024u*1024u,
+                   allocate_image,free_image,bs,&buffer,&length,&m)){
+        arch_puts("STYLEOS POOL REFUSE GENERATION\n");return EFI_DEVICE_ERROR;
+    }
+    if(length<IM_HEADER||m.bytes!=length-IM_HEADER||m.build!=recovery.new_build){
+        free_image(bs,buffer);return EFI_DEVICE_ERROR;
+    }
+    build_note("STYLEOS POOL VERIFIED ",m.build);
+    load_fn load=(load_fn)bs->load_image;start_fn start=(start_fn)bs->start_image;
+    EFI_HANDLE child=0;
+    EFI_STATUS rc=load(0,image,0,buffer+IM_HEADER,m.bytes,&child);
+    free_image(bs,buffer);
+    if(rc!=EFI_SUCCESS||!child){arch_puts("STYLEOS POOL REFUSE LOAD\n");return EFI_DEVICE_ERROR;}
+    build_note("STYLEOS POOL START ",m.build);
+    (void)start(child,0,0);
+    arch_puts("STYLEOS POOL CHILD RETURNED\n");
+    return EFI_DEVICE_ERROR;
+}
+#else
 /* A candidate may have changed firmware/device state before returning.
  * Do not launch another EFI in that session. ResetSystem is invoked only
  * after a durable abort, while boot services are still available. */
@@ -292,3 +368,5 @@ refused:
     arch_puts("STYLEOS AB REFUSE BOOT\n");
     return EFI_DEVICE_ERROR;
 }
+
+#endif /* STYLEOS_SINGLE_POOL_BOOT_130 */
