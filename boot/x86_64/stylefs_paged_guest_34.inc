@@ -1431,10 +1431,9 @@ static bool s130_pool_verify(struct uw_state *state,const struct sd64_key *displ
  p->approved=false;
  uint64_t sequence=0;
  if(!s130_pool_suspend(&sequence))return false;
- bool opened=s130_pool_control_open();
- bool ok=opened&&p->control.hold.state.sequence==ctx->journal_sequence&&
-     p->control.hold.state.transaction==ctx->transaction&&
-     pg130_preview_data(&p->work,&p->control,ctx->public_key,&p->selected.entry.key,&p->approval)&&
+ bool opened=s130_pool_control_open()&&
+     pg130_running_match(&p->work,&p->control,s34_work.guard.ata.sectors,ctx,sequence);
+ bool ok=opened&&pg130_preview_data(&p->work,&p->control,ctx->public_key,&p->selected.entry.key,&p->approval)&&
      p->approval.sequence==sequence&&p->approval.active.build==ctx->build&&
      s130_pool_equal(p->approval.active.digest,ctx->digest,64)&&
      s130_pool_same_row(&p->approval.source,&p->selected);
@@ -1455,13 +1454,17 @@ struct s130_pool_observation {struct uw_state *state;ig_observe observer;void *c
 static void s130_pool_observe(void *opaque,enum pg130_boundary boundary,const struct pg130_report *report){
  (void)report;struct s130_pool_observation *o=opaque;enum ig_progress phase;
  switch(boundary){
- case PG130_HELD:phase=IG_RESERVED;break;
+ case PG130_HELD:
+  o->state->completed=IG_VERIFIED;
+  if(o->observer)o->observer(o->context,IG_VERIFIED);
+  phase=IG_RESERVED;break;
  case PG130_STAGED:phase=IG_WRITTEN;break;
  case PG130_ACCEPTED:phase=IG_READBACK;break;
  case PG130_RELEASED:phase=IG_PUBLISHED;break;
  default:return;
  }
  o->state->completed=phase;
+ arch_puts("STYLEOS POOL WIZARD DURABLE");field("phase",phase);arch_putc('\n');
  if(o->observer)o->observer(o->context,phase);
 }
 static bool s130_pool_prepare(struct uw_state *state,ig_observe observer,void *context){
@@ -1476,18 +1479,29 @@ static bool s130_pool_prepare(struct uw_state *state,ig_observe observer,void *c
  uint64_t sequence=0;
  if(!s130_pool_suspend(&sequence))return false;
  p->approved=false;
- if(sequence!=p->approval.sequence||!s130_pool_control_open()){
+ if(sequence!=p->approval.sequence||!s130_pool_control_open()||
+    !pg130_running_match(&p->work,&p->control,g->ata.sectors,ctx,sequence)){
   g->pool_worker=g->pool_stage=false;p->uncertain=true;return false;
  }
- state->screen=UW_PROGRESS;state->completed=IG_VERIFIED;
- if(observer)observer(context,IG_VERIFIED);
+ state->screen=UW_PROGRESS;state->completed=0;
  g->pool_stage=true;
  struct pg130_report report;struct s130_pool_observation o={state,observer,context};
  bool ok=pg130_install_data(&p->work,&p->control,ctx->public_key,&p->approval,&report,s130_pool_observe,&o)&&
      report.new_build==state->selected.build&&report.phase==UR130_FREE&&
      state->completed==IG_PUBLISHED&&sequence<=UINT64_MAX-2;
  g->pool_stage=false;
- if(!ok||!s130_pool_control_open()||!s130_pool_resume(sequence+2)){
+ if(!ok){
+  /* A capacity/authentication refusal before publication need not disable
+   * Data, but only a cold proof of the unchanged running generation,
+   * sequence and redundant FREE journal is sufficient. */
+  if(s130_pool_control_open()&&pg130_running_match(&p->work,&p->control,g->ata.sectors,ctx,sequence)&&
+     s130_pool_resume(sequence)){
+   arch_puts("STYLEOS POOL UPDATE REFUSED CLEAN\n");return false;
+  }
+  g->pool_worker=g->pool_stage=false;p->uncertain=true;
+  arch_puts("STYLEOS POOL UPDATE RECOVERY REQUIRED\n");return false;
+ }
+ if(!s130_pool_control_open()||!s130_pool_resume(sequence+2)){
   g->pool_worker=g->pool_stage=false;p->uncertain=true;
   arch_puts("STYLEOS POOL UPDATE RECOVERY REQUIRED\n");return false;
  }

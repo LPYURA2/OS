@@ -353,9 +353,10 @@ bool pg130_context_make(const struct pc130_control *c,uint64_t sectors,uint64_t 
     if(!pg130_context_shape(&ctx))return false;
     *out=ctx;return true;
 }
-bool pg130_context_match(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,
-                         const struct pg130_boot_context *ctx){
-    if(!w||!c||!pg130_context_shape(ctx)||!c->hold.valid||!c->hold.writable||
+bool pg130_running_match(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,
+                         const struct pg130_boot_context *ctx,uint64_t sequence){
+    if(!w||!c||!pg130_context_shape(ctx)||sequence<ctx->fs_sequence||!c->layout.redundant||
+       !c->hold.valid||!c->hold.writable||
        c->hold.state.phase!=UR130_FREE||ctx->disk_sectors!=sectors||
        ctx->journal_sequence!=c->hold.state.sequence||ctx->transaction!=c->hold.state.transaction||
        ctx->pool_first!=c->layout.part[IP130_POOL].first||
@@ -371,13 +372,17 @@ bool pg130_context_match(struct pg130_workspace *w,struct pc130_control *c,uint6
                       w->runs,0,PG130_RUNS)==PO64_OK;
     struct po64_row row;struct im_manifest m;struct po64_snapshot snap;
     if(ok)ok=pg130_selected(&v->objects,ctx->public_key,&row,&m,&snap)&&
-             snap.sequence==ctx->fs_sequence&&row.entry.target==ctx->object&&
+             snap.sequence==sequence&&row.entry.target==ctx->object&&
              row.revision==ctx->revision&&m.build==ctx->build&&m.bytes==ctx->bytes&&
              equal_bytes(m.digest,ctx->digest,64);
     bool retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     return ok&&retired;
 }
 
+bool pg130_context_match(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,
+                         const struct pg130_boot_context *ctx){
+    return ctx&&pg130_running_match(w,c,sectors,ctx,ctx->fs_sequence);
+}
 bool pg130_mount_data(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,
                       const struct pg130_boot_context *ctx,uint64_t owner,struct pv64_volume *v){
     if(!w||!c||!v||!owner||v->attached||v->objects.active||v->objects.busy||

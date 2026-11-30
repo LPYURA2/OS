@@ -101,7 +101,7 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
             "mailbox restart requires isolated healthy trial")
     require(mode!="update-reboot" or (pci_watchdog and not automatic_watchdog and not mailbox_restart),
             "wizard reboot requires an isolated healthy trial with watchdog")
-    if automatic_watchdog or mailbox_restart or mode in ("update-reboot","pool-reboot"):
+    if automatic_watchdog or mailbox_restart or mode in ("update-reboot","pool-reboot","pool-update-reboot"):
         command.remove("-no-reboot")
     (out/"command.json").write_text(json.dumps(command, indent=2))
     with (out/"qemu.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE,
@@ -170,7 +170,7 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 wait(d,b"STYLEOS S863 READY ",seconds=110,occurrence=2)
                 d.screen("after-reboot");d.call("stop")
                 return dict(mode=mode,reset=True)
-            if mode in ("update-preview","update-prepare","update-reboot"):
+            if mode in ("update-preview","update-prepare","update-reboot","pool-update-reboot"):
                 prepares=mode!="update-preview"
                 require(preview_build is not None and preview_bytes is not None,"missing preview expectation")
                 pointer={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",ready)}
@@ -216,9 +216,27 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                         "implicit preparation without explicit action")
                 if prepares:
                     d.click(ox+800,oy+480)
+                    if mode=="pool-update-reboot":
+                        wait(d,b"STYLEOS POOL WIZARD PUBLISHED",seconds=180)
+                        for phase in (2,3,4,5):
+                            wait(d,f"STYLEOS POOL WIZARD DURABLE phase=0x{phase:x}".encode(),seconds=10)
                     wait(d,b"STYLEOS AB WIZARD STAGED",seconds=180)
                     wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=4")
                     d.screen("ready")
+                    if mode=="pool-update-reboot":
+                        require(single_pool and stats(d)["wr_bytes"]>baseline["wr_bytes"],"pool install did not write")
+                        d.click(ox+800,oy+480)
+                        wait(d,b"STYLEOS S863 RESET REQUEST Q35",seconds=50)
+                        wait(d,b"STYLEOS POOL LOADER",seconds=110,occurrence=2)
+                        wait(d,b"STYLEOS POOL CONTEXT COPIED",seconds=110,occurrence=2)
+                        second=wait(d,b"STYLEOS POOL DATA READY ",seconds=110,occurrence=2)
+                        values={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",second)}
+                        require(values.get("build")==preview_build and values.get("root")==3,
+                                "wrong updated signed build: "+repr(second))
+                        wait(d,b"STYLEOS POOL FILE SERVICES READY",seconds=110,occurrence=2)
+                        wait(d,b"STYLEOS S863 READY ",seconds=110,occurrence=2)
+                        d.screen("after-reboot");d.call("stop")
+                        return dict(mode=mode,receipt=got,reset=True)
                     if mode=="update-reboot":
                         # Check the durable stage before the explicit reboot.
                         # No QMP reset, no host staging, no mailbox request.

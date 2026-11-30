@@ -122,9 +122,10 @@ def main(out, kernel):
         sign(aefi,a,401,key)
         sign(befi,b,402,key)
         sign(befi,wrong,402,foreign)
-        installed_a,installed_b=out/"kernel-a.supdate",out/"kernel-b.supdate"
+        installed_a,installed_b,installed_c=out/"kernel-a.supdate",out/"kernel-b.supdate",out/"kernel-c.supdate"
         sign(kernel,installed_a,403,key)
         sign(kernel,installed_b,404,key)
+        sign(kernel,installed_c,405,key)
     loader=build(public,out/"loader",single_pool=True)
     firmware=make_disk.create_disk(loader,out/"firmware.raw")
     disk=out/"pool.raw"
@@ -205,6 +206,20 @@ def main(out, kernel):
     require(protected()==before_reset,"desktop restart changed ESP/CONTROL")
     invoke(program,actual,public,"verify-pool-signed",installed_b)
     with actual.open("rb") as f: run_image(program,"verify-pool-empty-user",f)
+    # Genuine GUI update from a bad and a good user-owned package.
+    damaged=out/"kernel-c-bad.supdate"
+    content=bytearray(installed_c.read_bytes());content[-1]^=1;damaged.write_bytes(content)
+    invoke(program,actual,public,"put-pool-bad-package",damaged)
+    invoke(program,actual,public,"put-pool-user-package",installed_c)
+    before_esp=protected()[0]
+    desktop_boot(out/"desktop-wizard",actual,parts,"pool-update-reboot",single_pool=True,
+                 preview_build=405,preview_bytes=installed_c.stat().st_size)
+    require(protected()[0]==before_esp,"wizard changed ESP")
+    invoke(program,actual,public,"verify-pool-signed",installed_c)
+    invoke(program,actual,public,"verify-pool-bad-package",damaged)
+    invoke(program,actual,public,"verify-pool-user-package",installed_c)
+    with actual.open("rb") as f: run_image(program,"verify-pool-empty-user",f)
+    print("SINGLE POOL GUI UPDATE PASS: bad package no writes, consent, actual installation, reset, user sources preserved",flush=True)
     actual.unlink()
     print("SINGLE POOL DESKTOP PASS: real kernel, scoped Data, document and note persistence across signed update",flush=True)
 

@@ -62,6 +62,11 @@ bool pg130_context_make(const struct pc130_control *,uint64_t disk_sectors,uint6
  * loader context, not from disk or an application. No mount escapes. */
 bool pg130_context_match(struct pg130_workspace *,struct pc130_control *,uint64_t disk_sectors,
                          const struct pg130_boot_context *);
+/* Live supervisor re-admission: exact sequence from the retired trusted
+ * Data mount, with the original authenticated system receipt and unchanged
+ * FREE journal. Does not fabricate or modify the boot receipt. */
+bool pg130_running_match(struct pg130_workspace *,struct pc130_control *,uint64_t,
+                         const struct pg130_boot_context *,uint64_t sequence);
 /* Startup admission only: freshly opened control, copied trusted context,
  * exclusive device, zero-initialized caller-owned volume. No simultaneous
  * unrestricted mount. The control and workspace remain live and immutable

@@ -142,7 +142,7 @@ static unsigned buttons(const struct uw_state *s,const struct sd64_key *source,s
         b[1]=(struct uw_button){756,95,UW_ACT_NEXT,"Далее"};return 2;
     case UW_CHANGES:
         b[0]=(struct uw_button){620,95,UW_ACT_BACK,"Назад"};
-        b[1]=(struct uw_button){724,127,UW_ACT_PREPARE,"Подготовить"};return 2;
+        b[1]=(struct uw_button){724,127,UW_ACT_PREPARE,s->single_pool?"Установить":"Подготовить"};return 2;
     case UW_READY:
         b[0]=(struct uw_button){607,95,UW_ACT_LATER,"Позже"};
         b[1]=(struct uw_button){711,140,UW_ACT_REBOOT,"Перезагрузить"};return 2;
@@ -259,7 +259,7 @@ bool uw_paint(const struct uw_state *s,uint64_t current_build,
         }break;}
     case UW_READY:
         text(p,27,143,818,s->single_pool?"Новая сборка установлена":"Новая сборка подготовлена",UW_TEXT,19,true,false);
-        text(p,27,176,818,"Обновление будет применено при следующей перезагрузке.",UW_MUTED,14,false,false);
+        text(p,27,176,818,s->single_pool?"Новая версия запустится при следующей перезагрузке.":"Обновление будет применено при следующей перезагрузке.",UW_MUTED,14,false,false);
         row(p,218,"Текущая система",active,UW_TEXT,true);
         row(p,253,"Новая система",candidate,UW_TEXT,true);
         row(p,288,s->single_pool?"Временный резерв":"Возврат к прошлой версии",s->single_pool?"Освобождён":"Предусмотрен",UW_TEXT,false);break;
