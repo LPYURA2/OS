@@ -108,3 +108,7 @@ Added pg130_mount_data: exact cold pg130_context_match, FREE journal, exclusive 
 ## 130.51 — clean ATA barrier and single-pool real reset acceptance
 
 130.50.1 published stack-workspace correction. Review found historical ata48_flush deliberately requires pending write, so final clean reset barrier must use a separate ata48_sync_clean. Shared command implementation, unchanged paired flush admission. Host test checks real modeled clean command, rejection during pending write, quarantine on each callback failure. Reboot now rejects pending queue slots, resets bounded guard counter and invokes clean barrier. Added actual single-pool menu reset test after signed 404, dirty document refusal then save and guest reset, second EFI loader/context/Data/services/desktop, no QMP reset, ESP/CONTROL unchanged. Old A/B regression intact. CI pending. No claim of successful reset until guest CI. Main unchanged. Next verify all actual results, live update worker/wizard, cleanup, I/O cuts and fragmentation, acceptance. No 131.
+
+## 130.52 — installed session header fix
+
+130.51 final installed workflow failed at compile, missing declarations desk_sessions_has_unsaved and desk_sessions_global in installed profile. Explicit desktop_sessions.h include in installed-only section. No relaxation, no new behavior. CI pending. 48 other jobs PASS. Main unchanged.

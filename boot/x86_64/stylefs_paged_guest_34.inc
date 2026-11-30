@@ -6,6 +6,7 @@
 #include <styleos/installed_update.h>
 #include <styleos/update_wizard_130.h>
 #include <styleos/trial_watchdog.h>
+#include <styleos/desktop_sessions.h>
 #include <styleos/pool_generation_130.h>
 enum { S34_OBJECTS=256 };
 #else
