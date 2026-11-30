@@ -3,14 +3,14 @@
 static struct edit_dialog {
  struct sty_ex_receipt at;
  uint64_t ordinal,id,revision,result;
- unsigned op,len;
+ unsigned op,len,ancestor;
  bool notice;
  uint8_t name[255];
 } edit;
 static uint8_t edit_wire[STY_EX_EDIT_BYTES];
 static bool begin_edit(unsigned op){
  if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||
-    op<STY_EX_NEW_FILE||op>STY_EX_DELETE||
+    op<STY_EX_NEW_FILE||op>STY_EX_MOVE_UP||(op==STY_EX_MOVE_UP&&!v.depth)||
     !v.location.mount||!v.location.sequence||!v.location.directory)return false;
  bool create=op<=STY_EX_NEW_DIR;
  if(!create&&(v.selected>=v.count||v.first>UINT64_MAX-v.selected))return false;
@@ -23,8 +23,12 @@ static bool begin_edit(unsigned op){
  }
  return true;
 }
+static bool begin_move(bool to_root){
+ if(!begin_edit(STY_EX_MOVE_UP))return false;
+ edit.ancestor=to_root?0:v.depth-1;return true;
+}
 static bool edit_text(const uint8_t *p,size_t n){
- if(!edit.op||edit.op==STY_EX_DELETE||!n||n>sizeof edit.name-edit.len)return false;
+ if(!edit.op||(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)||!n||n>sizeof edit.name-edit.len)return false;
  for(size_t i=0;i<n;){
   uint32_t cp;size_t k;
   if(!sty_utf8_next(p+i,n-i,&cp,&k)||cp<32||(cp>=127&&cp<=159)||cp=='/'||cp==92)return false;
@@ -34,7 +38,7 @@ static bool edit_text(const uint8_t *p,size_t n){
  edit.notice=false;return true;
 }
 static bool edit_backspace(void){
- if(!edit.op||edit.op==STY_EX_DELETE||!edit.len)return false;
+ if(!edit.op||(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)||!edit.len)return false;
  do{--edit.len;}while(edit.len&&(edit.name[edit.len]&0xc0)==0x80);
  edit.notice=false;return true;
 }
@@ -42,7 +46,7 @@ static void edit_cancel(void){edit=(struct edit_dialog){0};}
 static bool edit_confirm(void){
  if(!edit.op)return false;
  const bool remove=edit.op==STY_EX_DELETE;
- if(!sty_ex_edit_encode(edit_wire,sizeof edit_wire,edit.op,0,edit.at,
+ if(!sty_ex_edit_encode(edit_wire,sizeof edit_wire,edit.op,edit.ancestor,edit.at,
     edit.ordinal,edit.id,edit.revision,remove?0:edit.name,remove?0:edit.len)){
   edit.result=STY_F_INVALID;edit.notice=true;return true;
  }

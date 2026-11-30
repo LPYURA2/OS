@@ -3,12 +3,15 @@
 #include <string.h>
 #include "../apps/explorer/explorer.c"
 static unsigned op,ordinal,dir,phase;
+static bool shift_folder,child_file;
 static uint64_t serial;
 static bool fail_row,allow_edit,bad_receipt,common_names,reverse_names,changed_receipt;
 static unsigned edits,edit_submissions;
 static uint64_t edit_response;
 static uint8_t last_edit[STY_EX_EDIT_BYTES];
 static void put_row(uint8_t *p,unsigned i){
+ if(shift_folder)i=i==8?0:i==0?8:i;
+ if(dir&&child_file)i=1;
  memset(p,0,STY_EXPLORER_ROW_BYTES);
  p[0]=1;p[4]=i?1:2;p[8]=1;p[16]=(uint8_t)(i+2);p[40]=common_names?'x':(uint8_t)(reverse_names?'k'-i:'a'+i);
  if(common_names){p[8]=2;p[41]=(uint8_t)('a'+i);}
@@ -42,7 +45,8 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   if(op==0x147){
    assert(length==STY_EX_PAGE_BYTES);
    if(fail_row&&ordinal==0)return (struct sty_reply){STY_F_STALE,0};
-   unsigned available=dir||ordinal>=11?0:11-ordinal;
+   unsigned total=dir?(child_file?1:0):11;
+   unsigned available=ordinal>=total?0:total-ordinal;
    unsigned count=available>STY_EX_PAGE_ROWS?STY_EX_PAGE_ROWS:available;
    memset(p,0,length);p[0]=1;p[4]=(uint8_t)count;p[8]=1;p[16]=changed_receipt?2:1;p[24]=dir?2:1;
    for(unsigned i=0;i<count;++i)put_row(p+32+i*STY_EXPLORER_ROW_BYTES,ordinal+i);
@@ -50,7 +54,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   }
   assert(op==0x140&&length==296);
   if(fail_row&&ordinal==1)return (struct sty_reply){STY_F_STALE,0};
-  if(ordinal>=(dir?0:11))return (struct sty_reply){STY_F_END,0};
+  if(ordinal>=(dir?(child_file?1:0):11))return (struct sty_reply){STY_F_END,0};
   put_row(p,ordinal);
   return (struct sty_reply){0,0};
  }
@@ -182,6 +186,24 @@ int main(void){
  assert(key(0x32,STY_MOD_CTRL)&&key(0x01,0)&&!actions);
  assert(key(0x0e,0)&&!v.depth);
  assert(key(0x32,STY_MOD_CTRL)&&key(0x07,0)&&v.depth==1);
+ /* Existing shortcut remains valid when its ordinal changes, but never
+  * when the ID's name differs. Move source is bound to the current receipt. */
+ assert(key(0x20,STY_MOD_CTRL)&&pins[0].depth==1);
+ assert(key(0x0e,0)&&!v.depth);
+ shift_folder=true;load();
+ assert(key(0x02,STY_MOD_ALT)&&v.depth==1&&v.path[0].ordinal==8);
+ assert(key(0x0e,0)&&!v.depth);
+ shift_folder=false;child_file=true;load();
+ assert(key(0x1c,0)&&v.depth==1&&v.count==1);
+ assert(key(0x2d,STY_MOD_CTRL|STY_MOD_SHIFT)&&edit.op==STY_EX_MOVE_UP&&edit.ancestor==0&&render());
+ assert(!edit_text((const uint8_t *)"x",1)&&!edit_backspace());
+ unsigned calls=edit_submissions;
+ assert(key(0x01,0)&&edit_submissions==calls);
+ bad_receipt=false;edit_response=0;
+ assert(key(0x32,STY_MOD_CTRL)&&key(0x08,0)&&edit.op==STY_EX_MOVE_UP&&key(0x1c,0));
+ assert(edit.result==STY_F_OK&&edit_submissions==calls+1);
+ assert(sty_le32(last_edit+4)==STY_EX_MOVE_UP&&sty_le32(last_edit+8)==0&&sty_ex_le64(last_edit+32)==2&&sty_ex_le64(last_edit+48)==3);
+ assert(key(0x0e,0)&&!v.depth&&!begin_move(false));
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;
