@@ -299,6 +299,11 @@ static void pool_event(void *context,enum pg130_boundary point,const struct pg13
     const char *names[]={"held","data","staged","committed","accepted","checkpoint","released"};
     if(point==PG130_HELD)printf("POOL HELD txn=%llu runs=%u\n",(unsigned long long)r->transaction,r->run_count);
     if(point==PG130_STAGED)puts("POOL STAGED AUTHENTICATED");
+    if(point==PG130_COMMITTED)puts("POOL COMMITTED");
+    if(point==PG130_ACCEPTED)puts("POOL ACCEPTED");
+    if(point==PG130_CHECKPOINT)puts("POOL CHECKPOINT");
+    if(point==PG130_RELEASED)puts("POOL RELEASED");
+    if(point!=PG130_DATA)fflush(stdout);
     if((unsigned)point<sizeof names/sizeof names[0]&&cut&&!strcmp(cut,names[point])){
         printf("POOL INTERRUPTED %s\n",cut);fflush(stdout);_exit(77);
     }

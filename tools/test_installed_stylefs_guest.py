@@ -25,6 +25,17 @@ def complete_serial_lines(data):
     return [line.removesuffix(b"\r") for line in data.split(b"\n")[:-1]]
 
 
+def durable_phases(data):
+    marker=b"STYLEOS POOL WIZARD DURABLE "
+    phases=[]
+    for line in complete_serial_lines(data):
+        if line.startswith(marker):
+            value=re.fullmatch(rb"phase=0x([0-9a-fA-F]+)",line[len(marker):])
+            require(value is not None,"malformed durable phase receipt")
+            phases.append(int(value[1],16))
+    return phases
+
+
 def check_serial_framing():
     marker=b"STYLEFS INSTALLED DATA "
     receipt=marker+b"first=0x1 sectors=0x2 disk-sectors=0x3 writable=0x1"
@@ -37,6 +48,10 @@ def check_serial_framing():
             "partial failure marker accepted")
     require(complete_serial_lines(data+receipt+b"\n")==[b"earlier",receipt,receipt],
             "repeated serial receipt lost")
+    prefix=b"STYLEOS POOL WIZARD DURABLE phase=0x"
+    receipts=b"".join(prefix+f"{i:016x}".encode()+b"\r\n" for i in (2,3,4,5))
+    require(durable_phases(receipts)==[2,3,4,5],"padded durable phases lost")
+    require(durable_phases(receipts[:-1])==[2,3,4],"partial durable receipt accepted")
 
 
 def wait(d, marker, seconds=50, occurrence=1):
@@ -167,6 +182,7 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 keys(d,["f3","ctrl-n","x"])
                 menu_restart()
                 require(b"STYLEOS S863 RESET REQUEST Q35" not in uart.read_bytes(),"dirty document reset")
+                require(stats(d)["wr_bytes"]==baseline["wr_bytes"],"dirty restart wrote disk")
                 keys(d,["ctrl-s"])
                 wait(d,b"SFS129 DOCUMENT SAVE PASS")
                 menu_restart()
@@ -226,8 +242,8 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                     d.click(ox+800,oy+480)
                     if mode=="pool-update-reboot":
                         wait(d,b"STYLEOS POOL WIZARD PUBLISHED",seconds=180)
-                        for phase in (2,3,4,5):
-                            wait(d,f"STYLEOS POOL WIZARD DURABLE phase=0x{phase:x}".encode(),seconds=10)
+                        require(durable_phases(uart.read_bytes())==[2,3,4,5],
+                                "missing, repeated or out-of-order durable phase")
                     wait(d,b"STYLEOS AB WIZARD STAGED",seconds=180)
                     wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=4")
                     d.screen("ready")
