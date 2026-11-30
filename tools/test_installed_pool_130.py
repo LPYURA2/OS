@@ -33,7 +33,7 @@ def disk_digest(disk):
     return span_digest(disk, 0, disk.stat().st_size // 512)
 
 
-def provision_pool(program, disk, size):
+def provision_pool(program, disk, size, *, empty_user=False):
     parts = pool_sizes(size)
     ids = [uuid.uuid4() for _ in parts]
     with disk.open("x+b") as f:
@@ -42,7 +42,7 @@ def provision_pool(program, disk, size):
         f.seek(parts[2][0] * 512)
         f.write(geometry_sector(parts[2][1], ids[2]) * 2)
         f.flush()
-        run_image(program, "provision-pool-fixture", f)
+        run_image(program, "provision-pool-empty-user" if empty_user else "provision-pool-fixture", f)
     return parts, ids
 
 
@@ -185,6 +185,8 @@ def main(efi, out):
         # and its reservation has been retired, without retaining versions.
         with clone.open("r+b") as f:
             subprocess.run([program,"update-pool-signed",str(f.fileno()),public,third],pass_fds=(f.fileno(),),check=True)
+        with clone.open("rb") as f:
+            run_image(program,"verify-pool-fixture",f)
         clone.unlink()
     print("SINGLE POOL RECOVERY PASS: seven durable process cuts, cold recovery, user sentinel, idempotence, subsequent update",flush=True)
     call("update-pool-signed",update)
@@ -208,6 +210,20 @@ def main(efi, out):
     provision_pool(program, small, small_size)
     capacity_refusal(program, small, public, package, update, oversized)
     small.unlink()
+    # User documents are not admission requirements. Exercise the same
+    # portable controller on a valid fresh pool with no fixture document.
+    empty = out / "empty-user.raw"
+    provision_pool(program, empty, small_size, empty_user=True)
+    invoke(program, empty, public, "seed-pool-signed", package)
+    invoke(program, empty, public, "interrupt-pool-signed", update, "committed", expected=77)
+    invoke(program, empty, public, "recover-pool-signed")
+    invoke(program, empty, public, "verify-pool-signed", update)
+    invoke(program, empty, public, "update-pool-signed", third)
+    invoke(program, empty, public, "verify-pool-signed", third)
+    with empty.open("rb") as f:
+        run_image(program, "verify-pool-empty-user", f)
+    empty.unlink()
+    print("SINGLE POOL EMPTY USER PASS: seed, commit recovery, subsequent update without fixture document", flush=True)
     # Positive control: exact same signed candidate, different capacity.
     invoke(program, disk, public, "update-pool-signed", oversized)
     invoke(program, disk, public, "verify-pool-signed", oversized)

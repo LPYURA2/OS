@@ -34,7 +34,7 @@ def helper(directory):
                     "-I", ROOT / "third_party/monocypher",
                     ROOT / "tools/installed_stylefs_image.c",
                     *(ROOT / "kernel" / f"{name}.c" for name in
-                      (*SOURCES, "pool_control_130", "update_reserve_130", "installed_manifest")),
+                      (*SOURCES, "pool_control_130", "update_reserve_130", "installed_manifest", "pool_generation_130")),
                     *(ROOT / "third_party/monocypher" / f"{name}.c" for name in
                       ("monocypher", "monocypher-ed25519")),
                     "-o", program], check=True)

@@ -1,0 +1,40 @@
+#ifndef STYLEOS_POOL_GENERATION_130_H
+#define STYLEOS_POOL_GENERATION_130_H
+#include <styleos/pool_control_130.h>
+#include <styleos/installed_manifest.h>
+
+/* Trusted exclusive single-pool supervisor, independent of host files,
+ * firmware and UI. The caller owns a zero-initialized workspace and a
+ * pc130_control opened against this exact device for the entire call.
+ * No concurrent mounts, callbacks into the supervisor, or application
+ * block grants. Source and key remain stable. An uncertain failure
+ * requires cold recovery, never a blind retry. No boot authority here. */
+enum { PG130_NODES=256, PG130_RUNS=256 };
+struct pg130_workspace {
+    struct pp64_stream_workspace work;
+    struct dc64_node nodes[PG130_NODES];
+    struct sfs64_run runs[PG130_RUNS],previous[PG130_RUNS];
+    struct bs_service block;
+};
+struct pg130_source { im_read read; void *context; uint64_t size; };
+enum pg130_boundary { PG130_HELD, PG130_DATA, PG130_STAGED,
+    PG130_COMMITTED, PG130_ACCEPTED, PG130_CHECKPOINT, PG130_RELEASED };
+struct pg130_report {
+    uint64_t transaction,old_build,new_build,free_before,free_after,retired_sectors;
+    unsigned run_count,phase;
+};
+/* Optional synchronous observation of already-completed durable
+ * boundaries. Report is provisional until the call succeeds; no I/O
+ * or state mutation from observer. Host crash fixture may exit here. */
+typedef void (*pg130_observer)(void *,enum pg130_boundary,const struct pg130_report *);
+/* Authenticate the fixed root IDs and exact canonical signed file using
+ * one snapshot on a trusted unrestricted mount. User file content or
+ * presence is not an update admission requirement. Outputs only on success. */
+bool pg130_roots(struct po64_service *,struct po64_snapshot *);
+bool pg130_selected(struct po64_service *,const uint8_t [32],
+                    struct po64_row *,struct im_manifest *,struct po64_snapshot *);
+bool pg130_replace(struct pg130_workspace *,struct pc130_control *,const uint8_t [32],
+                   const struct pg130_source *,struct pg130_report *,pg130_observer,void *);
+bool pg130_recover(struct pg130_workspace *,struct pc130_control *,const uint8_t [32],
+                   struct pg130_report *);
+#endif
