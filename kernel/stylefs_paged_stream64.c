@@ -608,16 +608,39 @@ enum pp64_status pp131_copy_begin_fenced(struct pp131_copy *c,struct bs_service 
  if(len>sizeof c->source_manifest||!sfs64_map_decode(w->source.map,len,l->data_sectors,l->data_start,&map)||
     map.file.id!=id||map.file.revision!=rev||(!map.file.bytes&&map.file.checksum))return PP64_CORRUPT;
  if(map.file.bytes!=bytes)return PP64_INVALID;
- pp96_wipe(c,sizeof *c);c->source_bytes=len;
+ pp96_wipe(c,sizeof *c);c->source_bytes=len;c->source_block=b;c->source_layout=*l;
  for(size_t i=0;i<len;++i)c->source_manifest[i]=w->source.map[i];
  rc=writer_begin(&c->writer,b,l,w,a,cap,current,previous,rcap,expected,hold,dst,new_id,0,bytes,true);
  if(rc!=PP64_OK)pp96_wipe(c,sizeof *c);
  return rc;
 }
+enum pp64_status pp131_cross_begin_fenced(struct pp131_copy *c,const struct pp96_reader *r,
+ struct bs_service *b,const struct pp64_layout *l,struct pp64_stream_workspace *w,
+ struct dc64_node *a,size_t cap,struct sfs64_run *current,struct sfs64_run *previous,size_t rcap,
+ uint64_t expected,struct sfs64_inventory hold,const struct sd64_key *dst,uint64_t id,uint64_t bytes){
+ if(!c||!r||c->writer.active||c->writer.busy||!r->active||r->busy||r->offset||
+    r->crc!=UINT32_MAX||!r->block||!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *current)return PP64_INVALID;
+ const void *p[]={c,r,b,l,w,a,current,previous,dst};
+ size_t n[]={sizeof *c,sizeof *r,sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *dst};
+ for(unsigned i=0;i<9;++i)for(unsigned j=0;j<i;++j)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ if(!fence_span(hold,l,p,n,9))return PP64_INVALID;
+ if(r->block==b&&r->layout.data==l->data)return PP64_INVALID;
+ struct sfs64_map map;
+ if(r->map_bytes>sizeof c->source_manifest||
+    !sfs64_map_decode(r->manifest,r->map_bytes,r->layout.data_sectors,r->layout.data_start,&map)||
+    (!map.file.bytes&&map.file.checksum))return PP64_CORRUPT;
+ if(map.file.bytes!=bytes)return PP64_INVALID;
+ pp96_wipe(c,sizeof *c);c->source_block=r->block;c->source_layout=r->layout;
+ c->cross=true;c->source_bytes=r->map_bytes;
+ for(size_t i=0;i<c->source_bytes;++i)c->source_manifest[i]=r->manifest[i];
+ enum pp64_status rc=writer_begin(&c->writer,b,l,w,a,cap,current,previous,rcap,expected,hold,dst,id,0,bytes,true);
+ if(rc!=PP64_OK)pp96_wipe(c,sizeof *c);
+ return rc;
+}
 static bool copy131_map(struct pp131_copy *c,struct sfs64_map *m){
- return c->source_bytes<=sizeof c->source_manifest&&
-  sfs64_map_decode(c->source_manifest,c->source_bytes,c->writer.layout.data_sectors,c->writer.layout.data_start,m)&&
-  m->file.bytes==c->writer.file.bytes&&m->file.id!=c->writer.file.id;
+ return c->source_block&&c->source_bytes<=sizeof c->source_manifest&&
+  sfs64_map_decode(c->source_manifest,c->source_bytes,c->source_layout.data_sectors,c->source_layout.data_start,m)&&
+  m->file.bytes==c->writer.file.bytes&&(c->cross||m->file.id!=c->writer.file.id);
 }
 enum pp64_status pp131_copy_cancel(struct pp131_copy *c){
  if(!c||!c->writer.active||c->writer.busy||!c->writer.create)return PP64_INVALID;
@@ -628,7 +651,7 @@ enum pp64_status pp131_copy_cancel(struct pp131_copy *c){
 enum pp64_status pp131_copy_step(struct pp131_copy *c,bool *done){
  if(!c||!c->writer.active||c->writer.busy||!c->writer.create||
     !sep(done,sizeof *done,c,sizeof *c)||!writer_span(&c->writer,done,sizeof *done))return PP64_INVALID;
- struct copy48 src={.b=c->writer.block,.l=&c->writer.layout,.seen=c->writer.offset,
+ struct copy48 src={.b=c->source_block,.l=&c->source_layout,.seen=c->writer.offset,
   .sum=c->writer.crc,.error=PP64_OK};
  if(!copy131_map(c,&src.map)){(void)pp131_copy_cancel(c);return PP64_CORRUPT;}
  const unsigned budget=c->writer.file.bytes>=PP131_LARGE_FILE_BYTES?PP131_LARGE_STEP_SECTORS:PP96_STEP_SECTORS;

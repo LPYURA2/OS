@@ -145,6 +145,21 @@ enum po64_status po131_file_begin(struct po64_service *,struct po64_snapshot,
 enum po64_status po131_file_step(struct po64_service *,struct pp131_copy *,bool *);
 enum po64_status po131_file_commit(struct po64_service *,struct pp131_copy *);
 enum po64_status po131_file_cancel(struct po64_service *,struct pp131_copy *);
+/* Trusted cross-volume copy: both services remain exclusively pinned,
+ * independent workspaces, exact source and destination snapshots.
+ * Only destination receives writes. No source deletion, implicit overwrite,
+ * auto-retry or reconnect authority. Step/commit/cancel supervisor-only. */
+struct po131_cross {
+ struct pp131_copy file;
+ struct po64_service *source,*destination;
+ struct po64_snapshot from,to;
+ bool active;
+};
+enum po64_status po131_cross_begin(struct po131_cross *,struct po64_service *,struct po64_snapshot,
+ const struct po64_row *,struct po64_service *,struct po64_snapshot,const struct sd64_key *);
+enum po64_status po131_cross_step(struct po131_cross *,bool *);
+enum po64_status po131_cross_commit(struct po131_cross *);
+enum po64_status po131_cross_cancel(struct po131_cross *);
 /* Bounded synchronous tree copy. Source is never modified. Build a distinct
  * staging directory; publish requested name only after all child commits.
  * Failure after staging returns UNCERTAIN; recover/refresh, never auto-retry.

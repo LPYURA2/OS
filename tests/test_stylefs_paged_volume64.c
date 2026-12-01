@@ -93,6 +93,82 @@ static void provision29(uint64_t g,uint64_t owner,struct pp64_stream_workspace *
  assert(pp64_provision_ids(&b,&layout,&work->pair,ns,128,rs,128,&result)==PP64_OK);
  assert(bs_revoke_owner(&b,owner)==BS_OK);
 }
+static void cross30(void){
+ memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
+ memset(second_disk,0,sizeof second_disk);memset(second_durable,0,sizeof second_durable);
+ writes=fail=second_writes=0;
+ uint64_t ga=0,gz=0;
+ struct bs_backend ba={0,1,N,true,false,rd,wr,fl},bz={0,2,N,true,false,rd2,wr2,fl2};
+ assert(bs_attach(&b,&ba,&ga)==BS_OK&&bs_attach(&b,&bz,&gz)==BS_OK);
+ provision29(ga,7,&w,nodes,current);provision29(gz,9,&w29,nodes29,runs29);
+ struct pv64_geometry geom={0,N,D,I,1};
+ assert(pv64_mount(&a29,&b,ga,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,128,runs29,prior29,128)==PO64_OK);
+ struct po64_snapshot sa,sz;
+ struct sd64_key aa=key('a'),copy=key('c'),bad=key('b'),lost=key('l');
+ struct po64_row row,checkrow;
+ struct pattern p={73,UINT64_MAX,0};
+ assert(po64_snapshot(&a29.objects,&sa)==PO64_OK);
+ assert(po64_create_file(&a29.objects,sa,&aa,8193,source,&p,&row)==PO64_OK&&row.entry.target==2);
+ assert(pv64_close(&a29)==PO64_OK);
+ assert(pv64_mount(&a29,&b,ga,8,&geom,false,&w,nodes,128,current,0,128)==PO64_OK);
+ assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po64_snapshot(&z29.objects,&sz)==PO64_OK);
+ struct po131_cross j={0};
+ unsigned wa=writes,wz=second_writes;bool done=false;
+ assert(po131_cross_begin(&j,&a29.objects,sa,&row,&a29.objects,sa,&copy)==PO64_INVALID);
+ ++row.revision;
+ assert(po131_cross_begin(&j,&a29.objects,sa,&row,&z29.objects,sz,&copy)==PO64_STALE);
+ --row.revision;assert(writes==wa&&second_writes==wz);
+ assert(po131_cross_begin(&j,&a29.objects,sa,&row,&z29.objects,sz,&copy)==PO64_OK&&j.active);
+ assert(j.file.writer.file.id==row.entry.target); /* independent ID spaces */
+ assert(pv64_close(&a29)==PO64_BUSY&&pv64_close(&z29)==PO64_BUSY);
+ assert(po131_file_commit(&z29.objects,&j.file)==PO64_DENIED);
+ assert(po131_cross_commit(&j)==PO64_INVALID);
+ assert(po131_cross_step(&j,&done)==PO64_OK&&!done&&j.file.writer.offset==4096);
+ assert(po131_cross_cancel(&j)==PO64_CANCELLED&&!j.active&&!a29.objects.busy&&!z29.objects.busy);
+ assert(po64_child_at(&z29.objects,sz,1,0,&checkrow)==PO64_END);
+ assert(writes==wa);
+ assert(po131_cross_begin(&j,&a29.objects,sa,&row,&z29.objects,sz,&copy)==PO64_OK);
+ done=false;unsigned steps=0;while(!done){assert(po131_cross_step(&j,&done)==PO64_OK);++steps;}
+ assert(steps==3&&po131_cross_commit(&j)==PO64_OK&&!j.active&&writes==wa);
+ assert(po64_snapshot(&z29.objects,&sz)==PO64_OK);
+ assert(po64_child_at(&z29.objects,sz,1,0,&checkrow)==PO64_OK&&checkrow.bytes==8193&&checkrow.entry.target==2);
+ assert(po131_cross_begin(&j,&a29.objects,sa,&row,&z29.objects,sz,&copy)==PO64_DENIED);
+ /* Destination removal after staged bytes. Source remains readable. */
+ assert(po131_cross_begin(&j,&a29.objects,sa,&row,&z29.objects,sz,&bad)==PO64_OK);
+ assert(po131_cross_step(&j,&done)==PO64_OK&&!done);
+ wz=second_writes;assert(bs_detach(&b,gz)==BS_OK);
+ assert(po131_cross_step(&j,&done)==PO64_STALE&&!j.active&&a29.objects.active&&!a29.objects.busy&&!z29.objects.active);
+ assert(writes==wa&&second_writes==wz);
+ assert(pv64_close(&z29)==PO64_OK);
+ memcpy(second_disk,second_durable,sizeof second_disk);
+ assert(bs_attach(&b,&bz,&gz)==BS_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,128,runs29,prior29,128)==PO64_OK);
+ assert(po64_snapshot(&z29.objects,&sz)==PO64_OK);
+ assert(po64_child_at(&z29.objects,sz,1,0,&checkrow)==PO64_OK&&checkrow.entry.key.name[0]=='c');
+ assert(po64_child_at(&z29.objects,sz,1,1,&checkrow)==PO64_END);
+ uint64_t token=0;assert(po64_grant(&z29.objects,101,&copy,2,1,&token)==PO64_OK);
+ p=(struct pattern){73,UINT64_MAX,0};assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==8193);
+ /* Source removed after all bytes but before commit: no publication. */
+ assert(po131_cross_begin(&j,&a29.objects,sa,&row,&z29.objects,sz,&lost)==PO64_OK);
+ done=false;while(!done)assert(po131_cross_step(&j,&done)==PO64_OK);
+ wz=second_writes;assert(bs_detach(&b,ga)==BS_OK);
+ assert(po131_cross_commit(&j)==PO64_STALE&&!j.active&&!a29.objects.active&&z29.objects.active&&!z29.objects.busy);
+ assert(second_writes==wz&&writes==wa);
+ assert(po64_child_at(&z29.objects,sz,1,1,&checkrow)==PO64_END);
+ assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK);
+ memcpy(disk,durable,sizeof disk);memcpy(second_disk,second_durable,sizeof second_disk);
+ assert(bs_attach(&b,&ba,&ga)==BS_OK);
+ assert(pv64_mount(&a29,&b,ga,8,&geom,false,&w,nodes,128,current,0,128)==PO64_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,false,&w29,nodes29,128,runs29,0,128)==PO64_OK);
+ assert(po64_grant(&a29.objects,101,&aa,2,1,&token)==PO64_OK);
+ p.seen=0;assert(po64_read(&a29.objects,101,token,sink,&p)==PO64_OK&&p.seen==8193);
+ assert(po64_grant(&z29.objects,101,&copy,2,1,&token)==PO64_OK);
+ p.seen=0;assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==8193);
+ assert(po64_snapshot(&z29.objects,&sz)==PO64_OK&&po64_child_at(&z29.objects,sz,1,1,&checkrow)==PO64_END);
+ assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
+ puts("EXPLORER13130 CROSS VOLUME PASS: readonly source, equal IDs, cancel, both detach boundaries, independent cold bytes");
+}
 static void multi29(void){
  memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
  memset(second_disk,0,sizeof second_disk);memset(second_durable,0,sizeof second_durable);
@@ -276,6 +352,7 @@ int main(void){
  puts("STYLEFS 38 MOUNTED VOLUME PASS: owned grants, partial rollback, persistent handles, readonly mount, detach");
 #ifdef STYLEOS_EXPLORER_13129_TEST
  multi29();
+ cross30();
 #endif
  return 0;
 }

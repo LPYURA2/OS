@@ -161,12 +161,22 @@ enum pp64_status pp130_copy_fenced(struct bs_service *,const struct pp64_layout 
 enum { PP131_LARGE_STEP_SECTORS=64, PP131_LARGE_FILE_BYTES=1024*1024 };
 struct pp131_copy {
  struct pp98_writer writer;
+ struct bs_service *source_block;
+ struct pp64_layout source_layout;
+ bool cross;
  size_t source_bytes;
  uint8_t source_manifest[IP64_MAP_MAX];
 };
 enum pp64_status pp131_copy_begin_fenced(struct pp131_copy *,struct bs_service *,const struct pp64_layout *,
  struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
  uint64_t,struct sfs64_inventory,const struct sd64_key *,uint64_t,uint64_t,uint64_t,const struct sd64_key *,uint64_t);
+/* Trusted independent-volume constructor. Reader must be freshly
+ * authenticated at offset zero; caller retains exclusive source and
+ * destination grants/workspaces until terminal commit/cancel. */
+enum pp64_status pp131_cross_begin_fenced(struct pp131_copy *,const struct pp96_reader *,
+ struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
+ struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ uint64_t,struct sfs64_inventory,const struct sd64_key *,uint64_t,uint64_t);
 enum pp64_status pp131_copy_step(struct pp131_copy *,bool *);
 enum pp64_status pp131_copy_commit(struct pp131_copy *,struct pp64_pair *);
 enum pp64_status pp131_copy_cancel(struct pp131_copy *);

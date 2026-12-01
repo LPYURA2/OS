@@ -634,7 +634,7 @@ static enum po64_status copy_end(struct po64_service *s,enum po64_status rc){
  return rc;
 }
 static bool copy_owned(const struct po64_service *s,const struct pp131_copy *c){
- return s&&c&&s->active&&s->busy&&s->copy==c&&c->writer.active;
+ return s&&c&&s->active&&s->busy&&s->copy==c&&c->writer.active&&!c->cross;
 }
 enum po64_status po131_file_step(struct po64_service *s,struct pp131_copy *c,bool *done){
  if(!s||!c||!done)return PO64_INVALID;
@@ -667,6 +667,107 @@ enum po64_status po131_file_cancel(struct po64_service *s,struct pp131_copy *c){
  if(c->writer.busy)return PO64_BUSY;
  enum po64_status rc=status(pp131_copy_cancel(c));
  return c->writer.active?rc:copy_end(s,rc);
+}
+
+static bool cross_independent(struct po64_service *a,struct po64_service *b){
+ const void *x[]={a,a->work,a->nodes,a->runs,a->previous};
+ const void *y[]={b,b->work,b->nodes,b->runs,b->previous};
+ size_t nx[]={sizeof *a,sizeof *a->work,a->node_cap*sizeof *a->nodes,a->run_cap*sizeof *a->runs,a->run_cap*sizeof *a->previous};
+ size_t ny[]={sizeof *b,sizeof *b->work,b->node_cap*sizeof *b->nodes,b->run_cap*sizeof *b->runs,b->run_cap*sizeof *b->previous};
+ for(unsigned i=0;i<(a->writable?5u:4u);++i)
+  for(unsigned j=0;j<(b->writable?5u:4u);++j)if(!sep(x[i],nx[i],y[j],ny[j]))return false;
+ return true;
+}
+enum po64_status po131_cross_begin(struct po131_cross *j,struct po64_service *a,struct po64_snapshot from,
+ const struct po64_row *row,struct po64_service *b,struct po64_snapshot to,const struct sd64_key *dest){
+ if(!j||!a||!b||a==b||j->active||j->file.writer.active)return PO64_INVALID;
+ if(a->busy||b->busy)return PO64_BUSY;
+ if(!a->active||!b->active)return PO64_STALE;
+ if(!span(a,j,sizeof *j)||!span(b,j,sizeof *j)||!span(a,row,sizeof *row)||!span(b,row,sizeof *row)||
+    !span(a,dest,sizeof *dest)||!span(b,dest,sizeof *dest)||!sep(j,sizeof *j,row,sizeof *row)||
+    !sep(j,sizeof *j,dest,sizeof *dest)||!cross_independent(a,b)||
+    row->entry.kind!=SD64_FILE||row->entry.target<=1||!row->revision||
+    !sd64_key_valid(&row->entry.key)||!sd64_key_valid(dest))return PO64_INVALID;
+ if(!b->writable||!b->pair.id_floor)return PO64_DENIED;
+ if(!po64_snapshot_available(a,from)||!po64_snapshot_available(b,to))return PO64_STALE;
+ enum po64_status rc=live(a);if(rc!=PO64_OK)return rc;
+ if(!scope_parent(a,row->entry.key.parent))return PO64_DENIED;
+ uint64_t found=0;uint8_t kind=0;
+ rc=edit_lookup(a,&row->entry.key,&found,&kind);
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+ if(found!=row->entry.target||kind!=SD64_FILE)return PO64_STALE;
+ struct sfs64_file f;
+ enum ip64_status ir=ip64_stat(a->block,a->layout.owner,a->layout.inode,
+  &a->work->pair.inode.root,found,&a->work->pair.iw,&f);
+ if(ir!=IP64_OK){clear(a);return ir==IP64_IO?PO64_IO:PO64_CORRUPT;}
+ if(f.revision!=row->revision||f.bytes!=row->bytes)return PO64_STALE;
+ rc=edit_ready(b,to);if(rc!=PO64_OK)return rc;
+ if(!edit_parent(b,dest->parent))return PO64_DENIED;
+ if(b->work->pair.dir.count>=b->node_cap)return PO64_FULL;
+ uint64_t id=0;rc=edit_id(b,&id);if(rc!=PO64_OK)return rc;
+ rc=edit_lookup(b,dest,&found,&kind);if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ struct pp96_reader reader={0};
+ enum pp64_status pr=pp96_begin(&reader,a->block,&a->layout,a->work,a->nodes,a->node_cap,a->runs,
+  a->run_cap,from.sequence,&row->entry.key,row->entry.target,row->revision);
+ if(pr!=PP64_OK){clear(a);return status(pr);}
+ a->busy=b->busy=true;
+ pr=pp131_cross_begin_fenced(&j->file,&reader,b->block,&b->layout,b->work,b->nodes,b->node_cap,
+  b->runs,b->previous,b->run_cap,to.sequence,hold(b),dest,id,row->bytes);
+ (void)pp96_cancel(&reader);
+ if(pr!=PP64_OK){a->busy=b->busy=false;clear(b);return status(pr);}
+ j->source=a;j->destination=b;j->from=from;j->to=to;j->active=true;
+ a->copy=b->copy=&j->file;return PO64_OK;
+}
+static bool cross_owned(const struct po131_cross *j){
+ if(!j||!j->active||!j->source||!j->destination)return false;
+ const struct po64_service *a=j->source,*b=j->destination;
+ return a!=b&&a->active&&b->active&&a->busy&&b->busy&&
+  a->copy==&j->file&&b->copy==&j->file&&j->file.writer.active&&j->file.cross;
+}
+static bool cross_present(const struct po131_cross *j){
+ return po64_snapshot_available(j->source,j->from)&&po64_snapshot_available(j->destination,j->to);
+}
+static enum po64_status cross_end(struct po131_cross *j,enum po64_status rc){
+ struct po64_service *a=j->source,*b=j->destination;
+ if(j->file.writer.active){(void)pp131_copy_cancel(&j->file);if(j->file.writer.active)return PO64_BUSY;}
+ a->busy=b->busy=false;a->copy=b->copy=0;
+ /* On cancellation/media loss keep the surviving independent volume.
+  * Never touch the disconnected backend; uncertain writes require reopen. */
+ if(!po64_snapshot_available(a,j->from)||rc==PO64_CORRUPT||rc==PO64_IO)clear(a);
+ if(rc!=PO64_OK){
+  if(!po64_snapshot_available(b,j->to)||rc==PO64_UNCERTAIN)clear(b);
+  else{
+   enum po64_status check=live(b);
+   if(check!=PO64_OK&&rc==PO64_CANCELLED)rc=check;
+  }
+ }
+ j->active=false;j->source=j->destination=0;
+ return rc;
+}
+enum po64_status po131_cross_step(struct po131_cross *j,bool *done){
+ if(!j||!done)return PO64_INVALID;
+ if(!cross_owned(j))return PO64_DENIED;
+ if(j->file.writer.busy)return PO64_BUSY;
+ if(!span(j->source,done,sizeof *done)||!span(j->destination,done,sizeof *done)||
+    !sep(j,sizeof *j,done,sizeof *done))return PO64_INVALID;
+ if(!cross_present(j))return cross_end(j,PO64_STALE);
+ enum po64_status rc=status(pp131_copy_step(&j->file,done));
+ return rc==PO64_OK?rc:cross_end(j,rc);
+}
+enum po64_status po131_cross_commit(struct po131_cross *j){
+ if(!cross_owned(j))return PO64_DENIED;
+ if(j->file.writer.busy)return PO64_BUSY;
+ if(j->file.writer.offset!=j->file.writer.file.bytes)return PO64_INVALID;
+ if(!cross_present(j))return cross_end(j,PO64_STALE);
+ struct pp64_pair next;
+ enum po64_status rc=status(pp131_copy_commit(&j->file,&next));
+ if(rc==PO64_OK){j->destination->pair=next;forget(j->destination);}
+ return cross_end(j,rc);
+}
+enum po64_status po131_cross_cancel(struct po131_cross *j){
+ if(!cross_owned(j))return PO64_DENIED;
+ if(j->file.writer.busy)return PO64_BUSY;
+ return cross_end(j,cross_present(j)?PO64_CANCELLED:PO64_STALE);
 }
 
 /* One bounded serialized operation. Preflight the validated graph before

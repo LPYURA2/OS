@@ -28,6 +28,7 @@ jobs:
             grep -F 'EXPLORER116 actual free sectors, retained snapshot protection, readonly and stale refusal PASS' "build/explorer-117/$cc.log"
             grep -F 'EXPLORER117 real volume wire and SDK decoder PASS' "build/explorer-117/$cc.log"
             grep -F 'EXPLORER13129 MULTI VOLUME PASS' "build/explorer-117/$cc.log"
+            grep -F 'EXPLORER13130 CROSS VOLUME PASS' "build/explorer-117/$cc.log"
           done
       - uses: actions/upload-artifact@v4
         if: always()
