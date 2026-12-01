@@ -159,12 +159,16 @@ struct po131_tree {
  struct po64_service *service;
  struct po64_snapshot at;
  struct sd64_key stage,destination;
- struct po131_walk stack[PO131_TREE_MAX];
+ struct po131_walk stack[DC64_PATH_MAX];
  uint64_t first,bytes_total,bytes_done;
  unsigned depth,total,done;
- bool active;
+ bool active,streamed;
 };
 enum po64_status po131_tree_begin(struct po64_service *,struct po64_snapshot,
+ const struct po64_row *,const struct sd64_key *,struct po131_tree *);
+/* Streamed admission is bounded by the validated volume graph, path
+ * depth, 32-bit wire count and 64-bit byte total, not demo quotas. */
+enum po64_status po131_tree_stream_begin(struct po64_service *,struct po64_snapshot,
  const struct po64_row *,const struct sd64_key *,struct po131_tree *);
 enum po64_status po131_tree_step(struct po64_service *,struct po131_tree *);
 /* Streamed variant borrows a separate, zero-initialized file cursor and

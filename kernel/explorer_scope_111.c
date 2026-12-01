@@ -135,7 +135,7 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
      row.bytes!=s->clip.bytes||row.entry.key.length!=s->clip.entry.key.length)return PO64_STALE;
   for(unsigned i=0;i<row.entry.key.length;++i)if(row.entry.key.name[i]!=s->clip.entry.key.name[i])return PO64_STALE;
   if(row.entry.kind==SD64_DIRECTORY){
-   rc=s->clip_op==EX131_MARK_COPY?(job?po131_tree_begin(s->fs,s->snapshot,&row,&dest,job):po131_copy_tree(s->fs,s->snapshot,&row,&dest)):
+   rc=s->clip_op==EX131_MARK_COPY?(job?(file?po131_tree_stream_begin(s->fs,s->snapshot,&row,&dest,job):po131_tree_begin(s->fs,s->snapshot,&row,&dest,job)):po131_copy_tree(s->fs,s->snapshot,&row,&dest)):
       po64_change_directory(s->fs,s->snapshot,&row,&dest);
   }else if(row.entry.kind==SD64_FILE)rc=s->clip_op==EX131_MARK_COPY?(file?po131_file_begin(s->fs,s->snapshot,&row,&dest,file):po64_copy_file(s->fs,s->snapshot,&row,&dest,0)):
      po64_change_file(s->fs,s->snapshot,&row,&dest);

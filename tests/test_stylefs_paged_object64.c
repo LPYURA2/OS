@@ -938,6 +938,85 @@ static void fenced_broker(void){
  assert(pp64_provision(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();
 }
 #endif
+/* Separate real, larger in-memory block device. No synthetic rows or
+ * special copy implementation; reopen from independent durable bytes. */
+enum { D27=2+64*8,I27=2+64*8,F27=8192,N27=2+D27+I27+F27 };
+static uint8_t disk27[N27][512],durable27[N27][512];
+static bool rd27(void *c,uint64_t n,uint8_t *p){(void)c;if(n>=N27)return false;++reads;memcpy(p,disk27[n],512);return true;}
+static bool wr27(void *c,uint64_t n,const uint8_t *p){(void)c;assert(n<N27);if(++writes==fail)return false;memcpy(disk27[n],p,512);return true;}
+static bool fl27(void *c){(void)c;memcpy(durable27,disk27,sizeof disk27);return true;}
+static void attach27(void){
+ memset(&b,0,sizeof b);uint64_t g;
+ struct bs_backend be={0,1,N27,true,false,rd27,wr27,fl27};assert(bs_attach(&b,&be,&g)==BS_OK);
+ l=(struct pp64_layout){.owner=7,.dir_sectors=D27,.inode_sectors=I27,.data_sectors=F27,.data_start=1};
+ assert(bs_grant_range(&b,g,7,0,2,3,&l.receipt)==BS_OK);
+ assert(bs_grant_range(&b,g,7,2,D27,3,&l.dir)==BS_OK);
+ assert(bs_grant_range(&b,g,7,2+D27,I27,3,&l.inode)==BS_OK);
+ assert(bs_grant_range(&b,g,7,2+D27+I27,F27,3,&l.data)==BS_OK);
+}
+static void tree13127(void){
+ memset(disk27,0,sizeof disk27);memset(durable27,0,sizeof durable27);writes=fail=0;attach27();
+ assert(dc64_provision(&b,7,l.dir,D27)==DC64_OK);
+ assert(ir64_provision(&b,7,l.inode,I27,F27,1)==IP64_OK);
+ assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);
+ assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ struct po64_snapshot snap;assert(po64_snapshot(&service,&snap)==PO64_OK);
+ struct sd64_key src=key('s'),dst=key('d');
+ assert(po64_mkdir(&service,snap,&src,0)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ struct sd64_key large={.parent=2,.length=1,.name={'a'}};
+ const uint64_t bytes=UINT64_C(1048576)+17;
+ struct pattern p={42,UINT64_MAX,0};struct po64_row created;
+ assert(po64_create_file(&service,snap,&large,bytes,source,&p,&created)==PO64_OK);
+ assert(created.entry.target==3);
+ for(unsigned i=0;i<17;++i){
+  assert(po64_snapshot(&service,&snap)==PO64_OK);
+  struct sd64_key empty={.parent=2,.length=1,.name={(uint8_t)('b'+i)}};
+  assert(po64_create_empty(&service,snap,&empty,0)==PO64_OK);
+ }
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ struct po64_row original={.entry={src,2,SD64_DIRECTORY}};
+ struct po131_tree job={0};struct pp131_copy file={0};bool staged=false;
+ unsigned before=writes;
+ assert(po131_tree_begin(&service,snap,&original,&dst,&job)==PO64_FULL&&writes==before);
+ assert(po131_tree_stream_begin(&service,snap,&original,&dst,&job)==PO64_OK);
+ assert(job.total==19&&job.bytes_total==bytes&&job.streamed);
+ assert(po131_tree_step(&service,&job)==PO64_INVALID);
+ const uint64_t dest_id=job.first,first_seq=job.at.sequence;
+ unsigned payload_steps=0;
+ while(job.active){
+  bool active=file.writer.active,was_staged=staged;
+  uint64_t offset=file.writer.offset,seq=job.at.sequence;
+  before=writes;unsigned rd0=reads;
+  assert(po131_tree_stream_step(&service,&job,&file,&staged)==PO64_OK);
+  if(active&&!was_staged&&file.writer.file.bytes){
+   assert(file.writer.offset>offset&&file.writer.offset-offset<=4096);
+   assert(writes-before<=8&&reads-rd0<=16&&job.at.sequence==seq);
+   ++payload_steps;
+  }
+  assert(job.at.sequence>=seq&&job.at.sequence-seq<=1);
+ }
+ assert(payload_steps==257&&job.done==19&&job.bytes_done==bytes&&job.at.sequence==first_seq+19);
+ assert(!service.busy&&!file.writer.active&&!staged);
+ assert(po64_unmount(&service)==PO64_OK);
+ memcpy(disk27,durable27,sizeof disk27);attach27();
+ assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ struct po64_row row;
+ assert(po64_child_at(&service,snap,1,0,&row)==PO64_OK&&row.entry.target==dest_id);
+ for(unsigned i=0;i<18;++i){
+  assert(po64_child_at(&service,snap,dest_id,i,&row)==PO64_OK&&row.entry.target==dest_id+1+i&&row.bytes==(i?0:bytes));
+ }
+ assert(po64_child_at(&service,snap,dest_id,18,&row)==PO64_END);
+ struct sd64_key clone=large;clone.parent=dest_id;
+ uint64_t grant=0;
+ assert(po64_grant(&service,101,&clone,dest_id+1,1,&grant)==PO64_OK);
+ p=(struct pattern){42,UINT64_MAX,0};assert(po64_read(&service,101,grant,sink,&p)==PO64_OK&&p.seen==bytes);
+ assert(po64_grant(&service,101,&large,3,1,&grant)==PO64_OK);
+ p.seen=0;assert(po64_read(&service,101,grant,sink,&p)==PO64_OK&&p.seen==bytes);
+ assert(po64_unmount(&service)==PO64_OK);
+ puts("STYLEFS 13127 STREAM TREE PASS: 19 objects, 1048593 bytes, 257 bounded payload steps, cold source and clone");
+}
 static void copy13122(void){
  memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);writes=fail=0;attach();
  assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
@@ -1820,5 +1899,6 @@ int main(void){
  puts("STYLEFS 36 OBJECT WRITE PASS: authorized replacement, readonly/wrong principal denial, revocation, cancellation, uncertain close");
  puts("STYLEFS 35 OBJECT SERVICE PASS: exact revision, principal isolation, revoke, reentry, stale grant, readonly media");
  copy13122();
+ tree13127();
  return 0;
 }
