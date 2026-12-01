@@ -3,7 +3,7 @@
 #include <string.h>
 #include "../apps/explorer/explorer.c"
 static unsigned op,ordinal,dir,phase;
-static bool shift_folder,child_file,multi_mock,detached_mock,select_fail_mock,tree_mock,poll_mock;
+static bool shift_folder,child_file,multi_mock,detached_mock,select_fail_mock,tree_mock,poll_mock,known_mock;
 static unsigned mock_slot;
 static uint64_t serial;
 static bool fail_row,allow_edit,bad_receipt,common_names,reverse_names,changed_receipt;
@@ -20,6 +20,11 @@ static void put_row(uint8_t *p,unsigned i){
  if(common_names){p[8]=2;p[41]=(uint8_t)('a'+i);}
  if(i){p[32]=1;sty_ex_put64(p+24,UINT64_C(1099511627776));}
  if(tree_mock&&dir)p[16]=40;
+ if(known_mock&&!dir&&(i==0||i==8||i==9)){
+  const char *name=i==0?"Документы":i==8?"Проекты":"Музыка";
+  size_t len=strlen(name);memset(p+40,0,256);memcpy(p+40,name,len);p[8]=(uint8_t)len;
+  if(i==8){p[4]=2;memset(p+24,0,16);}
+ }
 }
 struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint64_t length){
  uint8_t *p=(uint8_t *)(uintptr_t)address;
@@ -433,6 +438,21 @@ int main(void){
  struct sty_explorer_row typ={.kind=1,.name_bytes=7,.name={'a','.','m','p','3','x','1'}};
  struct sty_text_run tr={.width=124};tr.count=tile_kind(&tr,&typ);
  assert(tr.count==6&&tr.cp[0]=='.'&&tr.cp[1]=='m');
+ /* Discover actual standard directory names, including beyond one page.
+  * A regular file named like a standard folder is never exposed as one. */
+ known_mock=true;v.first=0;load();
+ unsigned edits_before=edit_submissions;
+ assert(key(0x24,STY_MOD_CTRL)&&quick&&quick_known&&known_status==STY_F_OK&&render());
+ assert(known[0].id==2&&known[1].id==10&&known[1].ordinal==8&&!known[2].id);
+ assert(has_text("1. Документы")&&has_text("2. Проекты")&&!has_text("3. Музыка"));
+ assert(!key(0x04,0)&&quick&&edit_submissions==edits_before);
+ assert(pointer(200,175)&&!quick&&v.depth==1&&v.path[0].id==10);
+ assert(key(0x0e,0)&&!v.depth);
+ assert(key(0x24,STY_MOD_CTRL)&&quick_known);
+ changed_receipt=true;assert(key(0x02,0)&&!quick&&v.status==STY_F_STALE&&!v.count);
+ changed_receipt=false;known_mock=false;v.first=0;load();
+ assert(key(0x24,STY_MOD_CTRL)&&render()&&has_text("Стандартные папки не найдены"));
+ assert(key(0x01,0)&&!quick&&edit_submissions==edits_before);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

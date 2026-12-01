@@ -180,7 +180,60 @@ static struct folder_label current_folder(void){
  * If a directory changed position, refuse instead of opening a substitute. */
 enum { PIN_MAX=3 };
 static struct pin {uint64_t mount,root;unsigned slot,depth;struct path_entry path[DEPTH];} pins[PIN_MAX];
-static bool quick,actions;
+static bool quick,actions,quick_known;
+/* Standard directory shortcuts are discovered in the admitted current
+ * directory, never inferred from a profile number or from a disk name. */
+static const char *const known_names[]={"Документы","Проекты","Музыка","Изображения","Видео","Загрузки","Обновления"};
+enum { KNOWN_COUNT=sizeof known_names/sizeof known_names[0], KNOWN_PAGES=64 };
+static struct {uint64_t id,ordinal;} known[KNOWN_COUNT];
+static struct sty_ex_receipt known_at;
+static uint64_t known_status;
+static bool known_match(const struct sty_explorer_row *row,unsigned i){
+ if(row->kind!=2)return false;
+ const uint8_t *s=(const uint8_t *)known_names[i];
+ unsigned n=0;while(s[n])++n;
+ if(n!=row->name_bytes)return false;
+ for(unsigned j=0;j<n;++j)if(s[j]!=row->name[j])return false;
+ return true;
+}
+static bool known_show(void){
+ if(v.computer||v.scope_uncertain||v.properties||edit.op||search.active||v.status!=STY_F_OK)return false;
+ quick=quick_known=true;edit.notice=false;
+ known_at=v.location;known_status=STY_F_OK;
+ for(unsigned i=0;i<KNOWN_COUNT;++i)known[i].id=0;
+ uint64_t cursor=0;
+ for(unsigned page=0;page<KNOWN_PAGES;++page){
+  struct sty_ex_receipt at;unsigned count;
+  known_status=request(STY_EX_PAGE,cursor,STY_EX_PAGE_BYTES);
+  if(known_status!=STY_F_OK)break;
+  if(!sty_ex_page_decode(wire,sizeof wire,&at,search_page,STY_EX_PAGE_ROWS,&count)){known_status=STY_F_CORRUPT;break;}
+  if(!search_same(at,known_at)){known_status=STY_F_STALE;break;}
+  for(unsigned j=0;j<count;++j)for(unsigned i=0;i<KNOWN_COUNT;++i)if(known_match(&search_page[j],i)){
+   if(known[i].id){known_status=STY_F_CORRUPT;break;}
+   known[i].id=search_page[j].id;known[i].ordinal=cursor+j;
+  }
+  if(known_status!=STY_F_OK)break;
+  if(count<STY_EX_PAGE_ROWS)return true;
+  cursor+=count;(void)sty_yield();
+ }
+ if(known_status==STY_F_OK)known_status=STY_F_FULL;
+ else for(unsigned i=0;i<KNOWN_COUNT;++i)known[i].id=0;
+ return true;
+}
+static bool known_open(unsigned i){
+ if(!quick||!quick_known||i>=KNOWN_COUNT||!known[i].id)return false;
+ quick=quick_known=false;
+ if(v.computer||v.scope_uncertain||v.depth>=DEPTH||!search_same(v.location,known_at)){
+  edit.result=STY_F_STALE;edit.notice=true;return true;
+ }
+ v.first=known[i].ordinal/ROWS*ROWS;load();
+ unsigned pos=(unsigned)(known[i].ordinal-v.first);
+ if(v.status!=STY_F_OK||!search_same(v.location,known_at)||pos>=v.count||
+    v.rows[pos].id!=known[i].id||!known_match(&v.rows[pos],i)){
+  v.status=STY_F_STALE;v.count=0;return true;
+ }
+ v.selected=pos;change_directory(false);return true;
+}
 static void search_scope_changed(void){
  /* Search may switch the underlying broker scope while Computer stays
   * visible. Require explicit selection before ordinary navigation. */
@@ -421,7 +474,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
 static const char *status(void){
  if(context_menu)return "Контекстное меню / Esc: закрыть";
  if(actions)return "1–9: действие / Esc: закрыть";
- if(quick)return "Закрепления до закрытия приложения";
+ if(quick)return quick_known?"Реальные папки текущего каталога":"Закрепления до закрытия приложения";
  if(search.active)return search.sort?"Сортировка текущей папки":search.global?"Поиск по доступным томам":"Поиск: только текущая папка";
  if(edit.notice&&edit.result!=STY_F_OK)return edit_status();
  if(clipboard.op)return clipboard.op==STY_EX_MARK_MOVE?"Выбран для переноса: Ctrl+V":"Выбран для копирования: Ctrl+V";
@@ -459,6 +512,17 @@ static bool render(void){
  label(12,152,150,t->fg,v.computer?t->selection:t->panel,"Мой компьютер");
  if(quick){
   label(12,188,150,t->fg,t->selection,"Быстрый доступ");
+  if(quick_known){
+   label(188,114,434,t->fg,t->body,"Стандартные папки текущего каталога");
+   unsigned shown=0;
+   for(unsigned i=0;i<KNOWN_COUNT;++i)if(known[i].id){
+    struct sty_text_run *r=line(188,144+i*26,434,t->fg,t->body);
+    r->count=literal(r,decimal(r,0,i+1),". ");r->count=literal(r,r->count,known_names[i]);++shown;
+   }
+   if(!shown)label(188,144,434,t->fg,t->body,known_status==STY_F_OK?"Стандартные папки не найдены":"Не удалось проверить папки");
+   if(known_status==STY_F_FULL)label(188,328,434,t->accent,t->body,"Проверена только часть каталога");
+   label(188,350,434,t->accent,t->body,"Ctrl+J: закрепления");
+  }else{
   label(188,114,434,t->fg,t->body,"Закреплённые папки");
   for(unsigned i=0;i<PIN_MAX;++i){
    const struct pin *p=&pins[i];
@@ -471,6 +535,8 @@ static bool render(void){
    if(p->depth)label(526,150+i*48,104,t->accent,t->body,"Убрать");
   }
   label(188,310,434,t->fg,t->body,"Ctrl+D: закрепить текущую папку");
+  label(188,350,434,t->accent,t->body,"Ctrl+J: стандартные папки");
+  }
  }else if(context_menu){
   rect(context_x,context_y,232,216,t->panel);
   label(context_x+8,context_y+2,216,t->accent,t->panel,"Действия");
@@ -687,12 +753,18 @@ static bool key(uint32_t code, uint32_t modifiers)
     if(code==0x32&&modifiers==STY_MOD_CTRL)return actions_open();
     if(search.active)return search_key(code,modifiers);
     if(quick){
-        if(!modifiers&&code==0x01){quick=false;return true;}
-        if(!modifiers&&code>=0x02&&code<0x02+PIN_MAX)return pin_open(code-0x02);
+        if(!modifiers&&code==0x01){quick=quick_known=false;return true;}
+        if(code==0x24&&modifiers==STY_MOD_CTRL){if(quick_known){quick_known=false;return true;}return known_show();}
+        if(!modifiers&&code>=0x02){
+            unsigned i=code-0x02;
+            if(quick_known)return i<KNOWN_COUNT&&known_open(i);
+            return i<PIN_MAX&&pin_open(i);
+        }
         return false;
     }
+    if(!edit.op&&code==0x24&&modifiers==STY_MOD_CTRL)return known_show();
     if(!edit.op&&code==0x20&&modifiers==STY_MOD_CTRL)return pin_toggle();
-    if(!edit.op&&code==0x10&&modifiers==STY_MOD_CTRL){quick=true;return true;}
+    if(!edit.op&&code==0x10&&modifiers==STY_MOD_CTRL){quick=true;quick_known=false;return true;}
     if(!edit.op&&modifiers==STY_MOD_ALT&&code>=0x02&&code<0x02+PIN_MAX)return pin_open(code-0x02);
     if(code==0x1f&&modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT))return sort_open();
     if(code==0x21&&modifiers==STY_MOD_CTRL)return search_open();
@@ -818,7 +890,9 @@ static bool pointer(int32_t x,int32_t y){
   actions=false;return true;
  }
  if(quick){
-  if(x<174&&y>=112&&y<176){quick=false;if(y<144)root();else computer();return true;}
+  if(x<174&&y>=112&&y<176){quick=quick_known=false;if(y<144)root();else computer();return true;}
+  if(x>=188&&x<630&&y>=350&&y<370){if(quick_known){quick_known=false;return true;}return known_show();}
+  if(quick_known)return x>=188&&x<630&&y>=144&&y<144+KNOWN_COUNT*26&&known_open((unsigned)(y-144)/26);
   if(x>=188&&x<630&&y>=144&&y<144+PIN_MAX*48){unsigned i=(unsigned)(y-144)/48;return x>=526?pin_remove(i):pin_open(i);}
   return false;
  }
@@ -851,7 +925,7 @@ static bool pointer(int32_t x,int32_t y){
   return true;
  }
  if(y<32&&x>=340)return actions_open();
- if(y<32&&x>=120){quick=true;return true;}
+ if(y<32&&x>=120){quick=true;quick_known=false;return true;}
  if(x<174&&y>=112&&y<176){if(y<144)root();else computer();return true;}
  if(v.computer&&x>=184&&x<630&&y>=112&&y<360){
   unsigned i=v.disk_count==1?0:(unsigned)(y-112)/62;
