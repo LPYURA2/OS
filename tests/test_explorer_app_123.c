@@ -11,14 +11,17 @@ static unsigned edits,edit_submissions;
 static uint64_t edit_response;
 static bool transfer_mock_cancel,transfer_mock_pause;
 static uint64_t file_mock_bytes;
-static uint8_t last_edit[STY_EX_EDIT_BYTES];
+static uint8_t last_edit[STY_EX_EDIT_BYTES],last_preview[STY_EX_PREVIEW_REQUEST];
+static unsigned preview_mock_len;
+static uint8_t preview_mock_data[256];
+static bool preview_bad_id;
 static void put_row(uint8_t *p,unsigned i){
  if(shift_folder)i=i==8?0:i==0?8:i;
  if(dir&&child_file)i=1;
  memset(p,0,STY_EXPLORER_ROW_BYTES);
  p[0]=1;p[4]=i?1:2;p[8]=1;p[16]=(uint8_t)(i+2);p[40]=common_names?'x':(uint8_t)(reverse_names?'k'-i:'a'+i);
  if(common_names){p[8]=2;p[41]=(uint8_t)('a'+i);}
- if(i){p[32]=1;sty_ex_put64(p+24,UINT64_C(1099511627776));}
+ if(i){p[32]=1;sty_ex_put64(p+24,preview_mock_len?preview_mock_len:UINT64_C(1099511627776));}
  if(tree_mock&&dir)p[16]=40;
  if(known_mock&&!dir&&(i==0||i==8||i==9)){
   const char *name=i==0?"Документы":i==8?"Проекты":"Музыка";
@@ -29,6 +32,11 @@ static void put_row(uint8_t *p,unsigned i){
 struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint64_t length){
  uint8_t *p=(uint8_t *)(uintptr_t)address;
  if(operation==0x14c){assert(!arg&&!address&&length<=1);poll_mock=length!=0;return (struct sty_reply){0,0};}
+ if(operation==0x14d){
+  assert(length==sizeof last_preview&&!arg);
+  memcpy(last_preview,p,sizeof last_preview);
+  op=0x14d;phase=0;return (struct sty_reply){0,++serial};
+ }
  if(operation==0x145){
   ++edit_submissions;assert(length==STY_EX_EDIT_BYTES&&arg==0);
   memcpy(last_edit,p,sizeof last_edit);
@@ -48,6 +56,14 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  if(operation==0x143){
   assert(arg==serial);
   if(!phase++)return (struct sty_reply){STY_F_BUSY,0};
+  if(op==0x14d){
+   assert(length==STY_EX_PREVIEW_BYTES);
+   memset(p,0,length);p[0]=1;sty_put32(p+4,preview_mock_len);
+   sty_ex_put64(p+8,sty_ex_le64(last_preview+40)+(preview_bad_id?1:0));
+   sty_ex_put64(p+16,sty_ex_le64(last_preview+48));
+   sty_ex_put64(p+24,preview_mock_len);memcpy(p+40,preview_mock_data,preview_mock_len);
+   return (struct sty_reply){0,0};
+  }
   if(op==0x145){
    assert(length==STY_EX_RECEIPT_BYTES);++edits;
    if(edit_response)return (struct sty_reply){edit_response,0};
@@ -453,6 +469,24 @@ int main(void){
  changed_receipt=false;known_mock=false;v.first=0;load();
  assert(key(0x24,STY_MOD_CTRL)&&render()&&has_text("Стандартные папки не найдены"));
  assert(key(0x01,0)&&!quick&&edit_submissions==edits_before);
+ /* Open the exact selected regular file; text, HEX, stale reply,
+  * binary pagination and size refusal all leave namespace unchanged. */
+ preview_mock_len=12;memcpy(preview_mock_data,"Hello\nWorld!",12);load();v.selected=1;
+ assert(key(0x1c,0)&&preview.active&&preview.status==STY_F_OK&&!preview.hex&&render());
+ assert(has_text("Hello")&&has_text("World!")&&sty_ex_le64(last_preview+40)==v.rows[1].id);
+ assert(!key(0x31,STY_MOD_CTRL)&&!secondary_pointer(200,180)&&edit_submissions==edits_before);
+ assert(key(0x23,0)&&preview.hex&&render()&&has_text("48 65 6C 6C 6F 0A 57 6F 72 6C 64 21"));
+ assert(key(0x01,0)&&!preview.active&&!preview.content.count&&v.selected==1);
+ preview_bad_id=true;assert(key(0x1c,0)&&preview.status==STY_F_STALE&&!preview.content.count&&render());
+ assert(key(0x01,0));preview_bad_id=false;
+ preview_mock_len=256;memset(preview_mock_data,0xff,sizeof preview_mock_data);load();v.selected=1;
+ assert(key(0x1c,0)&&preview.hex&&render()&&preview.next==84);
+ assert(key(0x151,0)&&render()&&preview.next==168);
+ assert(key(0x149,0)&&render()&&preview.next==84);
+ assert(pointer(590,340)&&!preview.active);
+ preview_mock_len=0;load();v.selected=1;unsigned preview_serial=serial;
+ assert(key(0x1c,0)&&preview.status==STY_F_FULL&&serial==preview_serial&&render());
+ assert(key(0x01,0)&&!preview.active&&edit_submissions==edits_before);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

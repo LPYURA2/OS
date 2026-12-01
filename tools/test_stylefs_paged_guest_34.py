@@ -595,6 +595,33 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                     print("EXPLORER13123 cold four composed rows PASS",flush=True)
                                 click_explorer(92,125,23,"explorer-126-back")
                                 click_explorer(138,125,child_runs,"explorer-126-forward")
+                                # The original x.txt is the first row in both
+                                # normal and cold fixtures. Wait for the exact
+                                # owner's final frame and subsequent PARK.
+                                before_preview=refresh_stats()
+                                def preview_key(key,wanted):
+                                    old=complete_lines(uart.read_bytes())
+                                    d.key(key)
+                                    deadline=time.monotonic()+40
+                                    while time.monotonic()<deadline and proc.poll() is None:
+                                        tail=complete_lines(uart.read_bytes())[len(old):]
+                                        calls=[(v["op"],v["status"]) for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num and v["status"]!=4]
+                                        frames=records(tail,text_marker,text_keys)
+                                        parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                        if calls==wanted and frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0 and any(i>frames[-1][0] and v["pid"]==pid_num for i,v in parks):return
+                                        time.sleep(.025)
+                                    raise RuntimeError("actual preview input: "+repr(calls))
+                                preview_key("ret",[(0x14d,0),(0x143,0)])
+                                deadline=time.monotonic()+10
+                                while time.monotonic()<deadline:
+                                    shot=d.screen("explorer-13142-preview")
+                                    if all(shot.contains_color(276,y,420,20,bytes.fromhex("f3f0e9")) for y in (248,271)):break
+                                    time.sleep(.05)
+                                else:raise RuntimeError("actual preview text not composed")
+                                preview_key("esc",[])
+                                after_preview=refresh_stats()
+                                require(after_preview["rd_bytes"]>before_preview["rd_bytes"] and after_preview["wr_bytes"]==before_preview["wr_bytes"],"preview I/O evidence")
+                                print("EXPLORER142 actual verified text preview and zero writes PASS",flush=True)
                                 property_runs=20+(child_runs-14)//3
                                 click_explorer(260,160,property_runs,"explorer-126-properties")
                                 saved=d.screen("explorer-127-before-restart")

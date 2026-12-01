@@ -330,6 +330,70 @@ static bool pin_open(unsigned i){
  return true;
 }
 
+/* Explicit, bounded, read-only snapshot preview. The current directory,
+ * selected object and copy ticket are not changed by opening or closing it. */
+static struct {
+ struct sty_ex_preview content;
+ uint64_t status;
+ unsigned page,next;
+ uint16_t starts[40];
+ bool active,hex;
+} preview;
+static uint8_t preview_request[STY_EX_PREVIEW_REQUEST];
+static bool preview_is_text(const struct sty_ex_preview *p){
+ for(unsigned i=0;i<p->count;){
+  uint32_t cp;size_t n;
+  if(!sty_utf8_next(p->data+i,p->count-i,&cp,&n)||
+     (cp<32&&cp!=9&&cp!=10&&cp!=13)||(cp>=127&&cp<=159))return false;
+  i+=(unsigned)n;
+ }
+ return true;
+}
+static void preview_close(void){
+ preview.content=(struct sty_ex_preview){0};
+ preview.active=false;preview.page=preview.next=0;
+}
+static bool open_selected(void){
+ if(v.computer||v.properties||v.scope_uncertain||v.status!=STY_F_OK||v.selected>=v.count)return false;
+ const struct sty_explorer_row *r=&v.rows[v.selected];
+ if(r->kind==2){
+  if(v.depth>=DEPTH)return false;
+  change_directory(false);return true;
+ }
+ if(r->kind!=1||v.first>UINT64_MAX-v.selected)return false;
+ preview_close();preview.active=true;preview.hex=false;preview.starts[0]=0;
+ preview.status=STY_F_FULL;
+ if(r->bytes>STY_EX_VERIFY_MAX)return true;
+ preview.status=STY_F_INVALID;
+ if(!sty_ex_preview_encode(preview_request,sizeof preview_request,v.location,v.first+v.selected,r->id,r->revision))return true;
+ struct sty_reply q=sty_ex_preview_submit(preview_request,sizeof preview_request);
+ for(unsigned i=0;i<sizeof preview_request;++i)preview_request[i]=0;
+ if(q.status==STY_F_OK){
+  if(!q.value)q.status=STY_F_CORRUPT;
+  else do{
+   q.status=sty_explorer_take(q.value,wire,STY_EX_PREVIEW_BYTES).status;
+   if(q.status==STY_F_BUSY)(void)sty_yield();
+  }while(q.status==STY_F_BUSY);
+ }
+ if(q.status==STY_F_OK){
+  if(!sty_ex_preview_decode(wire,STY_EX_PREVIEW_BYTES,&preview.content)||
+     preview.content.id!=r->id||preview.content.revision!=r->revision||preview.content.total!=r->bytes){
+   preview.content=(struct sty_ex_preview){0};q.status=STY_F_STALE;
+  }else preview.hex=!preview_is_text(&preview.content);
+ }
+ for(unsigned i=0;i<STY_EX_PREVIEW_BYTES;++i)wire[i]=0;
+ preview.status=q.status;return true;
+}
+static bool preview_key(uint32_t code){
+ if(code==0x01||code==0x0e){preview_close();return true;}
+ if(preview.status!=STY_F_OK)return false;
+ if(code==0x23&&preview_is_text(&preview.content)){preview.hex=!preview.hex;preview.page=0;return true;}
+ if(code==0x149&&preview.page){--preview.page;return true;}
+ if(code==0x151&&preview.next<preview.content.count&&preview.page+1<40){
+  preview.starts[++preview.page]=(uint16_t)preview.next;return true;
+ }
+ return false;
+}
 /* Action palette shares the real controller, not a second file API. */
 static bool context_menu,context_selected;
 static unsigned context_x,context_y;
@@ -346,7 +410,7 @@ static bool action(unsigned i){
  case 2:(void)begin_edit(STY_EX_RENAME);break;
  case 3:(void)begin_edit(STY_EX_DELETE);break;
  case 4:properties();break;
- case 5:if(v.selected<v.count&&v.rows[v.selected].kind==2)change_directory(false);break;
+ case 5:(void)open_selected();break;
  case 6:(void)begin_move(false);break;
  case 7:(void)begin_move(true);break;
  case 8:(void)begin_edit(STY_EX_COPY_FILE);break;
@@ -358,7 +422,7 @@ static bool context_action(unsigned i){
  context_menu=false;
  if(!context_selected&&i!=3&&i!=7)return true;
  switch(i){
- case 0:if(v.selected<v.count&&v.rows[v.selected].kind==2)change_directory(false);break;
+ case 0:(void)open_selected();break;
  case 1:(void)mark_file(false);break;
  case 2:(void)mark_file(true);break;
  case 3:(void)begin_paste();break;
@@ -382,7 +446,7 @@ static bool toggle_view(void){
  v.tiles=!v.tiles;return true;
 }
 static bool secondary_pointer(int32_t x,int32_t y){
- if(x<184||x>=630||y<110||y>=370||v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick)return false;
+ if(x<184||x>=630||y<110||y>=370||v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick||preview.active||transfer_id)return false;
  unsigned i=row_at(x,y);
  context_selected=i<v.count;
  if(context_selected)v.selected=i;
@@ -438,6 +502,60 @@ static unsigned clipped(struct sty_text_run *r,unsigned at,const uint8_t *p,size
  if(n&&at<STY_TEXT_GLYPHS&&width<=r->width&&ellipsis<=r->width-width)r->cp[at++]=0x2026;
  return at;
 }
+static unsigned preview_line(struct sty_text_run *r,unsigned pos){
+ const struct sty_ex_preview *p=&preview.content;
+ if(preview.hex){
+  static const char digits[]="0123456789ABCDEF";
+  /* 12 bytes fit the actual proportional font in the 420px pane. */
+  for(unsigned i=0;i<12&&pos<p->count;++i,++pos){
+   uint8_t b=p->data[pos];
+   r->cp[r->count++]=(uint32_t)digits[b>>4];
+   r->cp[r->count++]=(uint32_t)digits[b&15];
+   if(i!=11&&pos+1<p->count)r->cp[r->count++]=' ';
+  }
+  return pos;
+ }
+ unsigned width=0;
+ while(pos<p->count&&r->count<STY_TEXT_GLYPHS){
+  uint32_t cp,advance;size_t n;
+  if(!sty_utf8_next(p->data+pos,p->count-pos,&cp,&n))break;
+  if(cp==10||cp==13){
+   pos+=(unsigned)n;
+   if(cp==13&&pos<p->count&&p->data[pos]==10)++pos;
+   break;
+  }
+  if(cp==9)cp=' ';
+  if(!sty_glyph_advance(cp,&advance)||advance>r->width-width)break;
+  r->cp[r->count++]=cp;pos+=(unsigned)n;width+=advance;
+ }
+ return pos;
+}
+static void preview_render(const struct theme *t){
+ rect(184,110,446,248,t->panel);
+ const struct sty_explorer_row *a=&v.rows[v.selected];
+ struct sty_text_run *r=line(196,116,420,t->fg,t->panel);
+ r->count=clipped(r,literal(r,0,"Просмотр: "),a->name,a->name_bytes);
+ if(preview.status!=STY_F_OK){
+  label(196,164,420,t->accent,t->panel,preview.status==STY_F_FULL?"Файл слишком большой для просмотра":
+   preview.status==STY_F_STALE?"Файл изменился или том отключён":
+   preview.status==STY_F_DENIED?"Чтение запрещено":"Не удалось прочитать файл");
+  label(196,336,420,t->fg,t->panel,"Esc: закрыть");return;
+ }
+ const struct sty_ex_preview *p=&preview.content;
+ r=line(196,140,420,t->accent,t->panel);
+ r->count=decimal(r,literal(r,0,preview.hex?"HEX / Байт: ":"Текст / Байт: "),p->count);
+ r->count=decimal(r,literal(r,r->count," / "),p->total);
+ if(!p->count)label(196,168,420,t->fg,t->panel,"Пустой файл");
+ unsigned pos=preview.starts[preview.page];
+ for(unsigned i=0;i<7&&pos<p->count;++i){
+  r=line(196,168+i*23,420,t->fg,t->panel);
+  unsigned next=preview_line(r,pos);
+  if(next==pos)break;
+  pos=next;
+ }
+ preview.next=pos;
+ label(196,334,420,t->fg,t->panel,"PgUp / PgDn   H: текст/HEX   Esc");
+}
 static unsigned size_label(struct sty_text_run *r,const struct sty_explorer_row *a){
  if(a->kind==2)return literal(r,0,"—");
  uint64_t n=a->bytes;unsigned unit=0;
@@ -472,6 +590,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
  return at;
 }
 static const char *status(void){
+ if(preview.active)return "Проверенный снимок / только чтение";
  if(context_menu)return "Контекстное меню / Esc: закрыть";
  if(actions)return "1–9: действие / Esc: закрыть";
  if(quick)return quick_known?"Реальные папки текущего каталога":"Закрепления до закрытия приложения";
@@ -497,7 +616,7 @@ static bool render(void){
  rect(0,68,WIDTH,36,t->bar);rect(0,104,174,266,t->panel);
  rect(0,370,WIDTH,30,t->bar);
  rect(4,quick?184:v.computer?148:112,166,28,t->selection);
- if(!v.tiles&&!quick&&!v.computer&&!v.properties&&v.status==STY_F_OK&&v.count)
+ if(!preview.active&&!v.tiles&&!quick&&!v.computer&&!v.properties&&v.status==STY_F_OK&&v.count)
   rect(184,144+v.selected*32,446,30,t->selection);
  label(12,6,600,t->fg,t->bar,"Проводник     Быстрый доступ       Действия");
  label(12,40,40,v.depth&&!v.computer?t->fg:t->accent,t->panel,"<");
@@ -510,7 +629,8 @@ static bool render(void){
  label(320,76,306,t->fg,t->bar,"Тема    Поиск    Сортировка    Вид");
  label(12,116,150,t->fg,v.computer?t->panel:t->selection,"Каталог");
  label(12,152,150,t->fg,v.computer?t->selection:t->panel,"Мой компьютер");
- if(quick){
+ if(preview.active)preview_render(t);
+ else if(quick){
   label(12,188,150,t->fg,t->selection,"Быстрый доступ");
   if(quick_known){
    label(188,114,434,t->fg,t->body,"Стандартные папки текущего каталога");
@@ -540,19 +660,18 @@ static bool render(void){
  }else if(context_menu){
   rect(context_x,context_y,232,216,t->panel);
   label(context_x+8,context_y+2,216,t->accent,t->panel,"Действия");
-  static const char *names[]={"Открыть папку","Копировать","Вырезать","Вставить","Переименовать","Удалить","Свойства","Создать папку"};
+  static const char *names[]={"Открыть / просмотр","Копировать","Вырезать","Вставить","Переименовать","Удалить","Свойства","Создать папку"};
   bool selected=context_selected&&v.selected<v.count;
-  bool file=selected&&v.rows[v.selected].kind==1;
   for(unsigned i=0;i<8;++i){
-   bool enabled=i==0?(selected&&!file):i==1||i==2?selected:i==3?clipboard.op!=0:i==7?true:selected;
+   bool enabled=i==3?clipboard.op!=0:i==7?true:selected;
    label(context_x+8,context_y+24+i*24,216,enabled?t->fg:t->accent,t->panel,names[i]);
   }
  }else if(actions){
   rect(184,110,446,248,t->panel);
   label(196,116,420,t->fg,t->panel,"Действия с файлами");
-  static const char *names[]={"1. Создать файл","2. Создать папку","3. Переименовать","4. Удалить","5. Свойства","6. Открыть папку","7. Переместить вверх","8. Переместить в корень","9. Копировать файл"};
+  static const char *names[]={"1. Создать файл","2. Создать папку","3. Переименовать","4. Удалить","5. Свойства","6. Открыть / просмотр","7. Переместить вверх","8. Переместить в корень","9. Копировать файл"};
   for(unsigned i=0;i<9;++i){
-   bool enabled=i<2||(v.selected<v.count&&(i!=5||v.rows[v.selected].kind==2)&&((i!=6&&i!=7)||v.depth)&&(i!=8||v.rows[v.selected].kind==1));
+   bool enabled=i<2||(v.selected<v.count&&((i!=6&&i!=7)||v.depth)&&(i!=8||v.rows[v.selected].kind==1));
    label(196,146+24*i,420,enabled?t->fg:t->accent,t->panel,names[i]);
   }
  }else if(search.active){
@@ -740,6 +859,7 @@ static bool render(void){
 }
 static bool key(uint32_t code, uint32_t modifiers)
 {
+    if(preview.active)return !modifiers&&preview_key(code);
     if(transfer_id)return (code==0x01&&!modifiers)?transfer_cancel():code==0x19&&modifiers==STY_MOD_CTRL&&transfer_pause();
     if(context_menu){
         if(!modifiers&&code==0x01){context_menu=false;return true;}
@@ -845,9 +965,7 @@ static bool key(uint32_t code, uint32_t modifiers)
     if(v.tiles&&(code==0x14b||code==0x4b))code=0x148;
     switch (code) {
     case 0x1c:
-        if (v.depth == DEPTH || v.selected >= v.count || v.rows[v.selected].kind != 2) return false;
-        change_directory(false);
-        return true;
+        return open_selected();
     case 0x0e:
         if (!v.depth) return false;
         change_directory(true);
@@ -880,6 +998,10 @@ static bool text_event(const struct sty_event *ev){
 }
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
+ if(preview.active){
+  if(y>=326&&y<358&&x>=184&&x<630)return preview_key(x<300?0x149:x<410?0x151:x<515?0x23:0x01);
+  return false;
+ }
  if(transfer_id)return y>=294&&y<326&&(x>=196&&x<372?transfer_cancel():x>=380&&x<616&&transfer_pause());
  if(context_menu){
   if(x>=(int32_t)context_x&&x<(int32_t)(context_x+232)&&y>=(int32_t)(context_y+24)&&y<(int32_t)(context_y+216))return context_action((unsigned)(y-context_y-24)/24);
@@ -956,7 +1078,7 @@ void explorer_main(void){
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
    if(ev.kind==STY_KEY&&ev.down){
-    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
+    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!preview.active)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
     if(key(ev.code,ev.modifiers))break;
    }
    if(ev.kind==STY_TEXT&&text_event(&ev))break;
