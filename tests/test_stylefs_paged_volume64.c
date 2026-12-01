@@ -8,6 +8,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef STYLEOS_EXPLORER_13129_TEST
+#include <styleos/explorer_queue_112.h>
+#endif
 enum {D=2+16*8,I=2+16*8,F=300,N=2+D+I+F};
 static uint8_t disk[N][512],durable[N][512];
 static struct bs_service b;static struct pp64_layout l;
@@ -64,6 +67,114 @@ static uint64_t generation(void){
 static bool reentry(void *ctx,uint64_t at,const uint8_t *p,size_t n){
  assert(pv64_close(&v)==PO64_BUSY);return sink(ctx,at,p,n);
 }
+#ifdef STYLEOS_EXPLORER_13129_TEST
+static uint8_t second_disk[N][512],second_durable[N][512];
+static unsigned second_writes;
+static bool rd2(void *c,uint64_t n,uint8_t *p){(void)c;if(n>=N)return false;memcpy(p,second_disk[n],512);return true;}
+static bool wr2(void *c,uint64_t n,const uint8_t *p){(void)c;if(n>=N)return false;++second_writes;memcpy(second_disk[n],p,512);return true;}
+static bool fl2(void *c){(void)c;memcpy(second_durable,second_disk,sizeof second_disk);return true;}
+static struct pv64_volume a29,z29;
+static struct pp64_stream_workspace w29;
+static struct dc64_node nodes29[128];
+static struct sfs64_run runs29[128],prior29[128];
+static struct pr_table proc29;
+static struct ws_service win29;
+static struct usr_runtime users29;
+static struct ex112_queue q29;
+static void provision29(uint64_t g,uint64_t owner,struct pp64_stream_workspace *work,struct dc64_node *ns,struct sfs64_run *rs){
+ struct pp64_layout layout={.owner=owner,.dir_sectors=D,.inode_sectors=I,.data_sectors=F,.data_start=1};
+ assert(bs_grant_range(&b,g,owner,0,2,3,&layout.receipt)==BS_OK);
+ assert(bs_grant_range(&b,g,owner,2,D,3,&layout.dir)==BS_OK);
+ assert(bs_grant_range(&b,g,owner,2+D,I,3,&layout.inode)==BS_OK);
+ assert(bs_grant_range(&b,g,owner,2+D+I,F,3,&layout.data)==BS_OK);
+ assert(dc64_provision(&b,owner,layout.dir,D)==DC64_OK);
+ assert(ir64_provision(&b,owner,layout.inode,I,F,1)==IP64_OK);
+ struct pp64_pair result;
+ assert(pp64_provision_ids(&b,&layout,&work->pair,ns,128,rs,128,&result)==PP64_OK);
+ assert(bs_revoke_owner(&b,owner)==BS_OK);
+}
+static void multi29(void){
+ memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
+ memset(second_disk,0,sizeof second_disk);memset(second_durable,0,sizeof second_durable);
+ writes=fail=second_writes=0;
+ uint64_t ga=0,gz=0;
+ struct bs_backend ba={0,1,N,true,false,rd,wr,fl},bz={0,2,N,true,false,rd2,wr2,fl2};
+ assert(bs_attach(&b,&ba,&ga)==BS_OK&&bs_attach(&b,&bz,&gz)==BS_OK&&ga!=gz);
+ provision29(ga,7,&w,nodes,current);provision29(gz,9,&w29,nodes29,runs29);
+ struct pv64_geometry geom={0,N,D,I,1};
+ assert(pv64_mount(&a29,&b,ga,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,128,runs29,prior29,128)==PO64_OK);
+ struct po64_snapshot sa,sz;
+ assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po64_snapshot(&z29.objects,&sz)==PO64_OK);
+ assert(sa.mount==sz.mount&&sa.sequence==sz.sequence);
+ struct sd64_key aa=key('a'),zz=key('z');struct po64_row made;
+ struct pattern p={11,UINT64_MAX,0};
+ assert(po64_create_file(&a29.objects,sa,&aa,513,source,&p,&made)==PO64_OK&&made.entry.target==2);
+ p.seed=22;assert(po64_create_file(&z29.objects,sz,&zz,513,source,&p,&made)==PO64_OK&&made.entry.target==2);
+ pr_init(&proc29);ws_init(&win29);
+ assert(usr_init(&users29,&proc29,&win29)==USR_OK);
+ uint32_t session=0,pid=0;
+ assert(usr_create(&users29,111,&session)==USR_OK&&usr_select(&users29,session)==USR_OK);
+ struct pr_admission spec={PR_NATIVE_USER,0,16,65536,4096,"Explorer"};
+ assert(pr_admit(&proc29,&spec,&pid)==PR_OK&&usr_bind(&users29,session,pid,16)==USR_OK);
+ assert(ex111_open(&q29.scope,&a29.objects,&users29,pid,16,65536,1)==PO64_OK);
+ assert(ex117_bind_volume(&q29,&a29,0)==PO64_OK);
+ assert(ex119_allow_edit(&q29.scope,pid,16,65536)==PO64_OK);
+ assert(ex131_admit_volume(&q29,&z29,0,999,false)!=PO64_OK&&q29.volume_count==1);
+ assert(ex131_admit_volume(&q29,&z29,0,1,false)==PO64_OK&&q29.volume_count==2);
+ assert(ex131_admit_volume(&q29,&z29,0,1,true)==PO64_DENIED);
+ uint64_t id=0;uint8_t wire[EX117_VOLUME_BYTES],receipt[EX120_RECEIPT_BYTES],packet[STY_EX_EDIT_BYTES];
+ unsigned wa=writes,wz=second_writes;
+ for(unsigned i=0;i<2;++i){
+  assert(ex112_submit(&q29,pid,16,65536,4,i,&id)==PO64_OK&&ex112_pump(&q29));
+  assert(ex112_take(&q29,pid,16,65536,id,wire,sizeof wire)==PO64_OK);
+  struct sty_explorer_volume info;assert(sty_explorer_volume_decode(wire,sizeof wire,&info)&&info.volume_bytes==(uint64_t)N*512);
+ }
+ assert(ex112_submit(&q29,pid,16,65536,4,2,&id)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,id,wire,sizeof wire)==PO64_END);
+ assert(ex119_edit(&q29.scope,pid,16,65536,EX131_MARK_COPY,0,2,1,0,(const uint8_t *)"a",1)==PO64_OK);
+ assert(ex112_submit(&q29,pid,17,65536,EX131_VOLUME_SELECT_OP,1,&id)==PO64_DENIED);
+ assert(ex112_submit(&q29,pid,16,65536,EX131_VOLUME_SELECT_OP,1,&id)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_OK);
+ struct po64_row row;
+ assert(q29.scope.fs==&z29.objects&&!q29.scope.clip_op&&!q29.scope.edit_allowed);
+ assert(ex111_row(&q29.scope,pid,16,65536,0,&row)==PO64_OK&&row.entry.key.name[0]=='z');
+ assert(ex119_edit(&q29.scope,pid,16,65536,EX119_FILE,0,0,0,0,(const uint8_t *)"x",1)==PO64_DENIED);
+ assert(ex112_submit(&q29,pid,16,65536,EX131_VOLUME_SELECT_OP,0,&id)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_OK&&q29.scope.edit_allowed);
+ assert(writes==wa&&second_writes==wz);
+ struct sty_ex_receipt loc={q29.scope.snapshot.mount,q29.scope.snapshot.sequence,1};
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_COPY_FILE,0,loc,0,2,1,(const uint8_t *)"c",1));
+ assert(ex120_submit_edit(&q29,pid,16,65536,packet,sizeof packet,&id)==PO64_OK);
+ assert(ex112_pump(&q29)&&q29.file.writer.active);
+ assert(ex112_pump(&q29)&&q29.file_staged);
+ wa=writes;assert(bs_detach(&b,ga)==BS_OK);
+ assert(ex112_pump(&q29)&&!q29.file.writer.active&&!a29.objects.busy);
+ assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_STALE);
+ assert(writes==wa&&second_writes==wz);
+ assert(ex112_submit(&q29,pid,16,65536,4,0,&id)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,id,wire,sizeof wire)==PO64_STALE);
+ assert(ex112_submit(&q29,pid,16,65536,EX131_VOLUME_SELECT_OP,1,&id)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_OK);
+ assert(ex111_row(&q29.scope,pid,16,65536,0,&row)==PO64_OK&&row.entry.key.name[0]=='z');
+ assert(pv64_close(&a29)==PO64_OK);
+ memcpy(disk,durable,sizeof disk);uint64_t reconnect=0;
+ assert(bs_attach(&b,&ba,&reconnect)==BS_OK&&reconnect!=ga);
+ assert(pv64_mount(&a29,&b,reconnect,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(ex112_submit(&q29,pid,16,65536,EX131_VOLUME_SELECT_OP,0,&id)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_STALE&&q29.scope.fs==&z29.objects);
+ assert(po64_snapshot(&a29.objects,&sa)==PO64_OK);
+ assert(po64_child_at(&a29.objects,sa,1,0,&row)==PO64_OK&&row.entry.key.name[0]=='a');
+ assert(po64_child_at(&a29.objects,sa,1,1,&row)==PO64_END);
+ uint64_t grant=0;assert(po64_grant(&a29.objects,101,&aa,2,1,&grant)==PO64_OK);
+ p=(struct pattern){11,UINT64_MAX,0};assert(po64_read(&a29.objects,101,grant,sink,&p)==PO64_OK&&p.seen==513);
+ assert(po64_grant(&z29.objects,101,&zz,2,1,&grant)==PO64_OK);
+ p=(struct pattern){22,UINT64_MAX,0};assert(po64_read(&z29.objects,101,grant,sink,&p)==PO64_OK&&p.seen==513);
+ ex112_discard(&q29);assert(!q29.volume_count&&!q29.scope.active);
+ assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
+ puts("EXPLORER13129 MULTI VOLUME PASS: independent devices, same local IDs, scoped select, detach cancellation, stale reattach refusal, cold bytes");
+}
+#endif
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -163,5 +274,8 @@ int main(void){
  assert(po64_read(&v.objects,10,other,sink,&p)==PO64_STALE);
  assert(pv64_close(&v)==PO64_OK&&grants()==0);
  puts("STYLEFS 38 MOUNTED VOLUME PASS: owned grants, partial rollback, persistent handles, readonly mount, detach");
+#ifdef STYLEOS_EXPLORER_13129_TEST
+ multi29();
+#endif
  return 0;
 }

@@ -313,7 +313,7 @@ void s88_native_file_reconcile(void){
   const struct usr_session *session=u?usr_find(u,o.session):0;
   if(!p||!pr_is_live(u->processes,o.pid)||p->scheduler_handle!=o.handle||
      p->page_root!=o.root||!session||session->state==USR_CLOSED||
-     !ex->scope.fs->active||ex->scope.fs->mount_id!=ex->scope.snapshot.mount)
+     (ex->volume_count<=1&&!ex->state&&(!ex->scope.fs->active||ex->scope.fs->mount_id!=ex->scope.snapshot.mount)))
    ex112_discard(ex);
  }
 
@@ -362,7 +362,7 @@ void s90_native_file_pump(void){
 #endif
   /* The Explorer cursor exclusively owns the object workspace until
    * commit/cancel. It must still be pumped while the volume is busy. */
-  if(q->files->fs->copy==&s34_work.explorer.file)
+  if(s34_work.explorer.scope.active&&s34_work.explorer.scope.fs->copy==&s34_work.explorer.file)
    (void)ex112_pump(&s34_work.explorer);
   else{
    (void)nf102_pump(&s34_work.native_streams);
@@ -467,7 +467,7 @@ bool s131_explorer_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
 uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
  uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value){
  *value=0;
- if(op>=EX113_ROW&&op<=EX131_PAUSE){
+ if(op>=EX113_ROW&&op<=EX131_VOLUME_SELECT){
   struct ex112_queue *q=&s34_work.explorer;
   if(op==EX131_PAUSE){if(address||size>1)return PO64_INVALID;return ex131_pause(q,pid,handle,root,token,size!=0);}
   if(op==EX131_CANCEL){if(address||size)return PO64_INVALID;return ex131_cancel(q,pid,handle,root,token);}
@@ -489,7 +489,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
   }
   if(op!=EX113_TAKE){
    if(address||size||(op==EX113_UP&&token))return PO64_INVALID;
-   return ex112_submit(q,pid,handle,root,op==EX127_PAGE?EX127_PAGE_OP:op==EX117_VOLUME?4u:(unsigned)(op-EX113_ROW+1),token,value);
+   return ex112_submit(q,pid,handle,root,op==EX131_VOLUME_SELECT?EX131_VOLUME_SELECT_OP:op==EX127_PAGE?EX127_PAGE_OP:op==EX117_VOLUME?4u:(unsigned)(op-EX113_ROW+1),token,value);
   }
   if((!address)!=(!size)||(size&&size!=EX112_WIRE_BYTES&&size!=EX117_VOLUME_BYTES&&size!=EX120_RECEIPT_BYTES&&size!=EX127_PAGE_BYTES))return PO64_INVALID;
   uint8_t *out=0;

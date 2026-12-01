@@ -39,16 +39,69 @@ void ex112_discard(struct ex112_queue *q){
   if(q->file.writer.active)return;
  }
  clear(q);ex111_close(&q->scope);q->volume=0;q->volume_ro_scratch=0;
+ for(unsigned i=0;i<EX115_VOLUME_MAX;++i)q->volumes[i]=(struct ex131_volume_slot){0};
+ q->volume_count=q->volume_selected=0;
 }
 enum po64_status ex117_bind_volume(struct ex112_queue *q,struct pv64_volume *v,struct sfs64_run *scratch){
  if(!q||!v||!q->scope.active||q->scope.fs!=&v->objects||q->state||q->volume||
     !v->attached||!v->objects.active||(v->objects.writable?!!scratch:!scratch))return PO64_INVALID;
- q->volume=v;q->volume_ro_scratch=scratch;return PO64_OK;
+ q->volume=v;q->volume_ro_scratch=scratch;
+ q->volumes[0]=(struct ex131_volume_slot){v,scratch,v->generation,q->scope.snapshot.mount,q->scope.dirs[0],q->scope.edit_allowed};
+ q->volume_count=1;q->volume_selected=0;return PO64_OK;
+}
+static bool slot_present(const struct ex131_volume_slot *a){
+ if(!a||!a->volume||!a->generation||!a->mount)return false;
+ const struct pv64_volume *v=a->volume;
+ return v->attached&&v->generation==a->generation&&v->objects.mount_id==a->mount&&
+  po64_snapshot_available(&v->objects,(struct po64_snapshot){a->mount,v->objects.pair.sequence});
+}
+enum po64_status ex131_admit_volume(struct ex112_queue *q,struct pv64_volume *v,struct sfs64_run *scratch,uint64_t root,bool edit){
+ if(!q||!v||!root||!q->volume_count||q->volume_count>EX115_VOLUME_MAX||
+    q->volume_selected>=q->volume_count)return PO64_INVALID;
+ if(q->state)return PO64_BUSY;
+ if(q->volume_count==EX115_VOLUME_MAX)return PO64_FULL;
+ struct nf85_owner o=q->scope.owner;
+ if(!authorized(q,o.pid,o.handle,o.root))return PO64_DENIED;
+ if(!v->attached||!v->objects.active||!v->block||
+    v->block!=q->volumes[0].volume->block||(v->objects.writable?!!scratch:!scratch)||
+    !separate(q,sizeof *q,v,sizeof *v))return PO64_INVALID;
+ for(unsigned i=0;i<q->volume_count;++i)if(q->volumes[i].volume==v)return PO64_DENIED;
+ struct ex111_scope trial={0};
+ enum po64_status rc=ex111_open(&trial,&v->objects,q->scope.users,o.pid,o.handle,o.root,root);
+ if(rc!=PO64_OK)return rc;
+ if(edit){rc=ex119_allow_edit(&trial,o.pid,o.handle,o.root);if(rc!=PO64_OK)return rc;}
+ q->volumes[q->volume_count++]=(struct ex131_volume_slot){v,scratch,v->generation,trial.snapshot.mount,root,edit};
+ return PO64_OK;
+}
+static enum po64_status volume_wire(struct ex112_queue *q,uint64_t at){
+ if(at>=q->volume_count)return PO64_END;
+ const struct ex131_volume_slot *a=&q->volumes[at];
+ if(!slot_present(a))return PO64_STALE;
+ struct po64_snapshot snap={a->mount,a->volume->objects.pair.sequence};
+ return ex117_volume_wire(a->volume,snap,a->scratch,q->wire,EX117_VOLUME_BYTES);
+}
+static enum po64_status volume_select(struct ex112_queue *q,uint64_t at){
+ if(at>=q->volume_count)return PO64_END;
+ const struct ex131_volume_slot *a=&q->volumes[at];
+ if(!slot_present(a))return PO64_STALE;
+ struct nf85_owner o=q->scope.owner;
+ struct ex111_scope trial={0};
+ enum po64_status rc=ex111_open(&trial,&a->volume->objects,q->scope.users,o.pid,o.handle,o.root,a->root);
+ if(rc!=PO64_OK)return rc;
+ bool edit=at==q->volume_selected?q->scope.edit_allowed:a->edit;
+ if(edit){rc=ex119_allow_edit(&trial,o.pid,o.handle,o.root);if(rc!=PO64_OK)return rc;}
+ /* Preserve the explicit policy on the old slot, not its path/tickets.
+  * Even equal file IDs and mount serials on distinct volumes cannot
+  * carry a clipboard or navigation capability across this boundary. */
+ q->volumes[q->volume_selected].edit=q->scope.edit_allowed;
+ q->scope=trial;q->volume_selected=(unsigned)at;
+ q->volume=a->volume;q->volume_ro_scratch=a->scratch;
+ return PO64_OK;
 }
 enum po64_status ex112_submit(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,unsigned op,uint64_t ordinal,uint64_t *id){
- if(!q||op<1||(op>4&&op!=6&&op!=EX127_PAGE_OP)||((op==3||op==6)&&ordinal)||!id)return PO64_INVALID;
+ if(!q||op<1||(op>4&&op!=6&&op!=EX127_PAGE_OP&&op!=EX131_VOLUME_SELECT_OP)||((op==3||op==6)&&ordinal)||!id)return PO64_INVALID;
  if(!authorized(q,p,h,r))return PO64_DENIED;
- if(op==4&&!q->volume)return PO64_DENIED;
+ if((op==4||op==EX131_VOLUME_SELECT_OP)&&!q->volume_count)return PO64_DENIED;
  if(!external(q,id,sizeof *id))return PO64_INVALID;
  if(q->state)return PO64_BUSY;
  if(q->serial==UINT64_MAX)return PO64_FULL;
@@ -138,14 +191,14 @@ bool ex112_pump(struct ex112_queue *q){
    get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,&q->tree,&q->file);
   if(rc==PO64_OK&&(q->tree.active||q->file.writer.active))return true;
  }else if(q->op==6)rc=ex119_refresh(&q->scope,o.pid,o.handle,o.root);
- else if(q->ordinal)rc=PO64_END; /* only one explicitly authorized mounted volume */
- else rc=ex117_volume_wire(q->volume,q->scope.snapshot,q->volume_ro_scratch,q->wire,EX117_VOLUME_BYTES);
+ else if(q->op==EX131_VOLUME_SELECT_OP)rc=volume_select(q,q->ordinal);
+ else rc=volume_wire(q,q->ordinal);
  if(rc==PO64_BUSY)return false;
  if(rc==PO64_OK&&q->op==1){
   if(!sd64_key_valid(&row.entry.key)||row.entry.target<2)rc=PO64_CORRUPT;
   else encode_row(q->wire,&row);
  }
- if(rc==PO64_OK&&(q->op==5||q->op==6)){
+ if(rc==PO64_OK&&(q->op==5||q->op==6||q->op==EX131_VOLUME_SELECT_OP)){
   put(q->wire,q->scope.snapshot.mount,8);put(q->wire+8,q->scope.snapshot.sequence,8);
   put(q->wire+16,q->scope.dirs[q->scope.depth-1],8);
  }
@@ -155,22 +208,23 @@ bool ex112_pump(struct ex112_queue *q){
 enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id,uint8_t *out,size_t n){
  if(!q||!id)return PO64_INVALID;
  if(!authorized(q,p,h,r)||q->id!=id)return PO64_DENIED;
- size_t expected=q->op==EX127_PAGE_OP?EX127_PAGE_BYTES:q->op==1?EX112_WIRE_BYTES:q->op==4?EX117_VOLUME_BYTES:(q->op==5||q->op==6)?EX120_RECEIPT_BYTES:0;
+ size_t expected=q->op==EX127_PAGE_OP?EX127_PAGE_BYTES:q->op==1?EX112_WIRE_BYTES:q->op==4?EX117_VOLUME_BYTES:(q->op==5||q->op==6||q->op==EX131_VOLUME_SELECT_OP)?EX120_RECEIPT_BYTES:0;
  if(expected?(!out||n!=expected||!external(q,out,n)):(out||n))return PO64_INVALID;
  if(q->state!=2)return PO64_BUSY;
  enum po64_status rc=q->result;
  struct po64_service *fs=q->scope.fs;
  /* Edit receipt describes the completed transaction, not a fresh view. */
- if(q->op!=5&&(!fs->active||fs->mount_id!=q->scope.snapshot.mount||fs->pair.sequence!=q->scope.snapshot.sequence))rc=PO64_STALE;
- if(q->op==4&&(!q->volume||!q->volume->attached||!q->volume->block))rc=PO64_STALE;
- if(q->op==4&&q->volume&&q->volume->attached&&q->volume->block){
-  bool present=false;
-  for(unsigned i=0;i<BS_DEVICES;++i){
-   const struct bs_device *d=&q->volume->block->devices[i];
-   if(d->generation==q->volume->generation&&d->generation&&!d->recovery)present=true;
+ if(q->op!=5&&q->op!=4&&(!fs->active||fs->mount_id!=q->scope.snapshot.mount||fs->pair.sequence!=q->scope.snapshot.sequence))rc=PO64_STALE;
+ if(q->op==4&&rc==PO64_OK){
+  if(q->ordinal>=q->volume_count)rc=PO64_STALE;
+  else{
+   const struct ex131_volume_slot *a=&q->volumes[q->ordinal];
+   if(!slot_present(a)||get(q->wire+8,8)!=a->mount||
+      !po64_snapshot_available(&a->volume->objects,(struct po64_snapshot){a->mount,get(q->wire+16,8)}))rc=PO64_STALE;
   }
-  if(!present)rc=PO64_STALE;
  }
+ if(q->op==EX131_VOLUME_SELECT_OP&&rc==PO64_OK&&
+    (!slot_present(&q->volumes[q->volume_selected])||!po64_snapshot_available(fs,q->scope.snapshot)))rc=PO64_STALE;
  if(q->op==EX127_PAGE_OP&&rc==PO64_OK){
   if(!po64_snapshot_available(fs,q->scope.snapshot))rc=PO64_STALE;
   else{

@@ -7,7 +7,7 @@
 enum { STY_EXPLORER_ROW_BYTES=296, STY_EXPLORER_NAME=255 };
 enum { STY_EX_PAGE_ROWS=7, STY_EX_PAGE_HEADER=32,
        STY_EX_PAGE_BYTES=STY_EX_PAGE_HEADER+STY_EX_PAGE_ROWS*STY_EXPLORER_ROW_BYTES };
-enum sty_explorer_op { STY_EX_ROW=1, STY_EX_ENTER=2, STY_EX_UP=3, STY_EX_VOLUME=4, STY_EX_PAGE=7 };
+enum sty_explorer_op { STY_EX_ROW=1, STY_EX_ENTER=2, STY_EX_UP=3, STY_EX_VOLUME=4, STY_EX_PAGE=7, STY_EX_VOLUME_SELECT=8 };
 struct sty_explorer_row { uint64_t id,bytes,revision; uint32_t kind,name_bytes; uint8_t name[256]; };
 static inline uint64_t sty_ex_le64(const uint8_t *p){
  return (uint64_t)sty_le32(p)|((uint64_t)sty_le32(p+4)<<32);
@@ -49,8 +49,8 @@ static inline bool sty_explorer_volume_decode(const uint8_t *p,size_t n,struct s
 /* Live candidate 113. Submit returns request ID in value; take consumes
  * exactly once when ready. A directory grant must be provided by supervisor. */
 static inline struct sty_reply sty_explorer_submit(unsigned op,uint64_t ordinal){
- if(op<STY_EX_ROW||(op>STY_EX_VOLUME&&op!=STY_EX_PAGE)||(op==STY_EX_UP&&ordinal))return (struct sty_reply){STY_F_INVALID,0};
- return sty_call(op==STY_EX_PAGE?0x147u:op==STY_EX_VOLUME?0x144u:0x140u+op-1,ordinal,0,0);
+ if(op<STY_EX_ROW||(op>STY_EX_VOLUME&&op!=STY_EX_PAGE&&op!=STY_EX_VOLUME_SELECT)||(op==STY_EX_UP&&ordinal))return (struct sty_reply){STY_F_INVALID,0};
+ return sty_call(op==STY_EX_VOLUME_SELECT?0x14bu:op==STY_EX_PAGE?0x147u:op==STY_EX_VOLUME?0x144u:0x140u+op-1,ordinal,0,0);
 }
 static inline struct sty_reply sty_explorer_take(uint64_t id,uint8_t *packet,size_t size){
  if(!id||(!packet)!=(!size)||(size&&size!=STY_EXPLORER_ROW_BYTES&&size!=STY_EXPLORER_VOLUME_BYTES&&size!=24&&size!=STY_EX_PAGE_BYTES))

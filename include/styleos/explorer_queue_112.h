@@ -7,10 +7,21 @@
  * Submit/take memory-only; pump may perform synchronous metadata I/O. */
 enum { EX112_WIRE_BYTES=296, EX120_EDIT_BYTES=320, EX120_RECEIPT_BYTES=24 };
 enum { EX127_PAGE_OP=7, EX127_PAGE_HEADER=32, EX127_PAGE_BYTES=EX127_PAGE_HEADER+PO64_PAGE_MAX*EX112_WIRE_BYTES };
+/* Fixed per-session admissions. Slots are never silently reused after
+ * detach/remount. Each root and edit policy is supervisor-approved. */
+enum { EX131_VOLUME_SELECT_OP=8 };
+struct ex131_volume_slot {
+ struct pv64_volume *volume;
+ struct sfs64_run *scratch;
+ uint64_t generation,mount,root;
+ bool edit;
+};
 struct ex112_queue {
  struct ex111_scope scope;
  struct pv64_volume *volume; /* trusted visible volume; same object scope */
  struct sfs64_run *volume_ro_scratch;
+ struct ex131_volume_slot volumes[EX115_VOLUME_MAX];
+ unsigned volume_count,volume_selected;
  uint64_t serial,id,ordinal;
  unsigned op,state;
  enum po64_status result;
@@ -26,6 +37,9 @@ struct ex112_queue {
 enum po64_status ex112_submit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,unsigned,uint64_t,uint64_t *);
 /* Supervisor binds exact mounted volume after successful scoped admission. */
 enum po64_status ex117_bind_volume(struct ex112_queue *,struct pv64_volume *,struct sfs64_run *);
+/* Supervisor only: append an independently mounted volume and approved root
+ * to this exact live session. No new block grants or auto-discovery. */
+enum po64_status ex131_admit_volume(struct ex112_queue *,struct pv64_volume *,struct sfs64_run *,uint64_t,bool);
 /* Submit copies exact validated command. No I/O or retained user address.
  * Operation 5 is edit; operation 6 is refresh via ordinary submit. */
 enum po64_status ex120_submit_edit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,const uint8_t *,size_t,uint64_t *);
