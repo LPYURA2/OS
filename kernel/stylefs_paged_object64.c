@@ -706,14 +706,17 @@ enum po64_status po131_cross_begin(struct po131_cross *j,struct po64_service *a,
  if(b->work->pair.dir.count>=b->node_cap)return PO64_FULL;
  uint64_t id=0;rc=edit_id(b,&id);if(rc!=PO64_OK)return rc;
  rc=edit_lookup(b,dest,&found,&kind);if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
- struct pp96_reader reader={0};
- enum pp64_status pr=pp96_begin(&reader,a->block,&a->layout,a->work,a->nodes,a->node_cap,a->runs,
-  a->run_cap,from.sequence,&row->entry.key,row->entry.target,row->revision);
- if(pr!=PP64_OK){clear(a);return status(pr);}
+ /* Source metadata was authenticated by live(a), and the independent
+  * workspace remains untouched while destination admission runs. Avoid
+  * a page-sized reader on the bounded freestanding supervisor stack. */
+ size_t map_bytes=0;
+ ir=ip64_export(a->block,a->layout.owner,a->layout.inode,&a->work->pair.inode.root,
+  row->entry.target,&a->work->source,&map_bytes);
+ if(ir!=IP64_OK){clear(a);return ir==IP64_IO?PO64_IO:PO64_CORRUPT;}
  a->busy=b->busy=true;
- pr=pp131_cross_begin_fenced(&j->file,&reader,b->block,&b->layout,b->work,b->nodes,b->node_cap,
+ enum pp64_status pr=pp131_cross_begin_fenced(&j->file,a->block,&a->layout,a->work->source.map,map_bytes,
+  row->entry.target,row->revision,b->block,&b->layout,b->work,b->nodes,b->node_cap,
   b->runs,b->previous,b->run_cap,to.sequence,hold(b),dest,id,row->bytes);
- (void)pp96_cancel(&reader);
  if(pr!=PP64_OK){a->busy=b->busy=false;clear(b);return status(pr);}
  j->source=a;j->destination=b;j->from=from;j->to=to;j->active=true;
  a->copy=b->copy=&j->file;return PO64_OK;

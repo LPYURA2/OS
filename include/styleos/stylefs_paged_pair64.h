@@ -170,10 +170,12 @@ struct pp131_copy {
 enum pp64_status pp131_copy_begin_fenced(struct pp131_copy *,struct bs_service *,const struct pp64_layout *,
  struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
  uint64_t,struct sfs64_inventory,const struct sd64_key *,uint64_t,uint64_t,uint64_t,const struct sd64_key *,uint64_t);
-/* Trusted independent-volume constructor. Reader must be freshly
- * authenticated at offset zero; caller retains exclusive source and
- * destination grants/workspaces until terminal commit/cancel. */
-enum pp64_status pp131_cross_begin_fenced(struct pp131_copy *,const struct pp96_reader *,
+/* Trusted independent-volume constructor. Source map must be freshly
+ * exported from the authenticated selected inode root. Caller retains
+ * exclusive source/destination grants and workspaces through commit/cancel.
+ * Copies the manifest into the cursor, never retains a scratch pointer. */
+enum pp64_status pp131_cross_begin_fenced(struct pp131_copy *,struct bs_service *,const struct pp64_layout *,
+ const uint8_t *,size_t,uint64_t,uint64_t,
  struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
  struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
  uint64_t,struct sfs64_inventory,const struct sd64_key *,uint64_t,uint64_t);

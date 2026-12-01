@@ -614,25 +614,27 @@ enum pp64_status pp131_copy_begin_fenced(struct pp131_copy *c,struct bs_service 
  if(rc!=PP64_OK)pp96_wipe(c,sizeof *c);
  return rc;
 }
-enum pp64_status pp131_cross_begin_fenced(struct pp131_copy *c,const struct pp96_reader *r,
+enum pp64_status pp131_cross_begin_fenced(struct pp131_copy *c,struct bs_service *source_block,const struct pp64_layout *source_layout,
+ const uint8_t *manifest,size_t len,uint64_t source_id,uint64_t source_revision,
  struct bs_service *b,const struct pp64_layout *l,struct pp64_stream_workspace *w,
  struct dc64_node *a,size_t cap,struct sfs64_run *current,struct sfs64_run *previous,size_t rcap,
  uint64_t expected,struct sfs64_inventory hold,const struct sd64_key *dst,uint64_t id,uint64_t bytes){
- if(!c||!r||c->writer.active||c->writer.busy||!r->active||r->busy||r->offset||
-    r->crc!=UINT32_MAX||!r->block||!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *current)return PP64_INVALID;
- const void *p[]={c,r,b,l,w,a,current,previous,dst};
- size_t n[]={sizeof *c,sizeof *r,sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *dst};
- for(unsigned i=0;i<9;++i)for(unsigned j=0;j<i;++j)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
- if(!fence_span(hold,l,p,n,9))return PP64_INVALID;
- if(r->block==b&&r->layout.data==l->data)return PP64_INVALID;
+ if(!c||!source_block||!source_layout||!manifest||c->writer.active||c->writer.busy||
+    !len||len>sizeof c->source_manifest||source_id<=1||!source_revision||
+    !cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *current)return PP64_INVALID;
+ const void *p[]={c,source_layout,manifest,b,l,w,a,current,previous,dst};
+ size_t n[]={sizeof *c,sizeof *source_layout,len,sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *dst};
+ for(unsigned i=0;i<10;++i)for(unsigned j=0;j<i;++j)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ if(!fence_span(hold,l,p,n,10))return PP64_INVALID;
+ if(source_block==b&&source_layout->data==l->data)return PP64_INVALID;
+ if(source_block!=b)for(unsigned i=0;i<10;++i)if(!sep(p[i],n[i],source_block,sizeof *source_block))return PP64_INVALID;
  struct sfs64_map map;
- if(r->map_bytes>sizeof c->source_manifest||
-    !sfs64_map_decode(r->manifest,r->map_bytes,r->layout.data_sectors,r->layout.data_start,&map)||
-    (!map.file.bytes&&map.file.checksum))return PP64_CORRUPT;
+ if(!sfs64_map_decode(manifest,len,source_layout->data_sectors,source_layout->data_start,&map)||
+    map.file.id!=source_id||map.file.revision!=source_revision||(!map.file.bytes&&map.file.checksum))return PP64_CORRUPT;
  if(map.file.bytes!=bytes)return PP64_INVALID;
- pp96_wipe(c,sizeof *c);c->source_block=r->block;c->source_layout=r->layout;
- c->cross=true;c->source_bytes=r->map_bytes;
- for(size_t i=0;i<c->source_bytes;++i)c->source_manifest[i]=r->manifest[i];
+ pp96_wipe(c,sizeof *c);c->source_block=source_block;c->source_layout=*source_layout;
+ c->cross=true;c->source_bytes=len;
+ for(size_t i=0;i<len;++i)c->source_manifest[i]=manifest[i];
  enum pp64_status rc=writer_begin(&c->writer,b,l,w,a,cap,current,previous,rcap,expected,hold,dst,id,0,bytes,true);
  if(rc!=PP64_OK)pp96_wipe(c,sizeof *c);
  return rc;
