@@ -470,7 +470,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 return [v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value"))]
                             if dual_raw is not None:
                                 require(len(records(lines,b"STYLEOS EXPLORER133 PEER MOUNT",("generation","sectors","sequence")))==1,"actual peer mount receipt")
-                                def dual_key(key,label,wanted=None):
+                                def dual_key(key,label,wanted=None,expected_runs=None):
                                     old=complete_lines(uart.read_bytes())
                                     old_frames=len(records(old,text_marker,text_keys))
                                     d.key(key)
@@ -482,7 +482,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                         actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
                                         frames=records(log,text_marker,text_keys)[old_frames:]
                                         parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
-                                        if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0 and any(v["pid"]==pid_num for _,v in parks) and (wanted is None or actual==wanted):
+                                        if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0 and any(v["pid"]==pid_num for _,v in parks) and (wanted is None or actual==wanted) and (expected_runs is None or frames[-1][1]["bytes"]==12+expected_runs*280):
                                             d.screen(label)
                                             return actual
                                         time.sleep(.025)
@@ -518,6 +518,24 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 dual_key("ret","dual-tree-complete",mark)
                                 lines=complete_lines(uart.read_bytes())
                                 print("EXPLORER133 actual two-disk UI file/tree transfer PASS",flush=True)
+                                # Actual scoped search across both disks; three
+                                # x.txt matches: master d, peer d, peer copied t.
+                                def both_writes():
+                                    return tuple(sorted((x.get("qdev",""),x["stats"]["wr_bytes"]) for x in d.call("query-blockstats") if x.get("qdev","").endswith((DEVICE,peer))))
+                                frozen=both_writes()
+                                require(len(frozen)==2,"search exact two devices")
+                                dual_key("tab","search133-computer",listing)
+                                dual_key("ctrl-f","search135-open",[])
+                                for i,k in enumerate("txt"):dual_key(k,"search135-query-"+str(i),[])
+                                scan=dual_key("ret","search135-three-results",expected_runs=21)
+                                require(scan[0]==(0x14c,0) and scan[-1]==(0x14c,0) and scan.count((0x14c,0))==2,"search worker on/off")
+                                require(scan.count((0x14b,0))==2 and scan.count((0x141,0))==4 and scan.count((0x142,0))==4 and all(status==0 for _,status in scan),"search traverses both admitted roots")
+                                dual_key("down","search135-second-hit",[])
+                                dual_key("down","search135-third-hit",[])
+                                dual_key("ret","search135-locate-peer-clone",[(0x14b,0),(0x143,0),(0x140,0),(0x143,0),(0x141,0),(0x143,0),(0x147,0),(0x143,0)],17)
+                                require(both_writes()==frozen,"search or selection wrote disk")
+                                print("EXPLORER135 actual Computer search PASS: three nested matches, two devices, exact path replay, no writes",flush=True)
+                                lines=complete_lines(uart.read_bytes())
                             else:
                                 # Same real root, two app-local palettes, no filesystem writes or requests.
                                 before_theme=refresh_stats()

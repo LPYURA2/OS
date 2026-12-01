@@ -227,7 +227,19 @@ int main(void){
  search_close();assert(v.computer&&v.scope_uncertain);detached_mock=false;load();assert(open_volume(0));
  computer();assert(search_open()&&search_text((const uint8_t *)"b",1)&&search_start(false)&&search_step());
  assert(search_key(0x01,0)&&!poll_mock&&v.computer&&v.scope_uncertain);
- assert(open_volume(0));tree_mock=multi_mock=child_file=false;
+ assert(open_volume(0));
+ computer();common_names=true;assert(search_open()&&search_text((const uint8_t *)"x",1)&&search_start(false));
+ unsigned hits=0,pages=0;
+ for(;;){
+  for(unsigned steps=0;search.running;++steps){assert(steps<80&&search_step());}
+  hits+=search.count;++pages;
+  assert(!poll_mock&&render()&&pages<=5);
+  if(!search.more)break;
+  assert(search_start(true)&&poll_mock);
+ }
+ assert(search.complete&&hits==24&&pages==5&&search.checked==24);
+ search_close();common_names=false;assert(open_volume(0));
+ tree_mock=multi_mock=child_file=false;
  v.first=0;load();assert(key(0x1c,0)&&v.depth==1);
  assert(key(0x20,STY_MOD_CTRL)&&pins[0].depth==1&&pins[0].path[0].id==2);
  assert(key(0x0e,0)&&!v.depth);
