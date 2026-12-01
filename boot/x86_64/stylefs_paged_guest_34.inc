@@ -455,6 +455,9 @@ enum po64_status s120_explorer_allow_edit(uint32_t pid,uint64_t handle,uint64_t 
  if(!s865_executor_idle())return PO64_DENIED;
  return ex119_allow_edit(&s34_work.explorer.scope,pid,handle,root);
 }
+bool s131_explorer_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
+ return ex131_poll_input(&s34_work.explorer,pid,handle,root);
+}
 uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
  uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value){
  *value=0;

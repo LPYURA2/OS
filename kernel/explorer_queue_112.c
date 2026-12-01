@@ -136,6 +136,10 @@ enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t
  }else if(rc==PO64_OK&&expected)for(size_t i=0;i<expected;++i)out[i]=q->wire[i];
  clear(q);return rc;
 }
+bool ex131_poll_input(const struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r){
+ return q&&q->id&&q->op==5&&(q->state==1||q->state==2)&&q->scope.edit_allowed&&
+  get(q->edit+4,4)==EX131_PASTE&&!get(q->edit+56,8)&&ex111_authorized(&q->scope,p,h,r);
+}
 /* No disk I/O, no consumption of the terminal receipt. */
 enum po64_status ex131_progress(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id,uint8_t *out,size_t n){
  if(!q||!id||!out||n!=EX131_PROGRESS_BYTES)return PO64_INVALID;

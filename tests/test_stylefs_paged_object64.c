@@ -1522,12 +1522,19 @@ int main(void){
   struct sty_ex_receipt loc={queue.scope.snapshot.mount,queue.scope.snapshot.sequence,1};
   assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_PASTE,0,loc,ordinal,root_id,0,(const uint8_t *)"l",1));
   uint64_t request_id;
+  assert(!ex131_poll_input(&queue,owner,32,131072));
   assert(ex120_submit_edit(&queue,owner,32,131072,packet,sizeof packet,&request_id)==PO64_OK);
+  assert(ex131_poll_input(&queue,owner,32,131072));
   if(pass){
    assert(ex112_pump(&queue)&&queue.tree.active);
    assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_BUSY);
+   assert(ex131_poll_input(&queue,owner,32,131072));
   }
   unsigned w0=writes,r0=reads;
+  assert(ex131_poll_input(&queue,owner,32,131072));
+  assert(!ex131_poll_input(&queue,owner,33,131072));
+  assert(!ex131_poll_input(&queue,owner,32,135168));
+  assert(!ex131_poll_input(&queue,0,32,131072));
   assert(ex131_progress(&queue,owner,33,131072,request_id,progress,sizeof progress)==PO64_DENIED);
   assert(ex131_progress(&queue,owner,32,131072,request_id+1,progress,sizeof progress)==PO64_DENIED);
   assert(ex131_progress(&queue,owner,32,131072,request_id,progress,sizeof progress)==(pass?PO64_OK:PO64_BUSY));
@@ -1538,8 +1545,10 @@ int main(void){
   assert(ex131_cancel(&queue,owner,33,131072,request_id)==PO64_DENIED);
   assert(ex131_cancel(&queue,owner,32,131072,request_id)==PO64_OK);
   assert(ex131_cancel(&queue,owner,32,131072,request_id)==PO64_END);
+  assert(ex131_poll_input(&queue,owner,32,131072));
   assert(!ex112_pump(&queue)&&writes==w0&&reads==r0);
   assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_CANCELLED);
+  assert(!ex131_poll_input(&queue,owner,32,131072));
   assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_DENIED);
  }
  ex112_discard(&queue);

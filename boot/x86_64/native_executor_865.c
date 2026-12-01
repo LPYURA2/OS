@@ -19,6 +19,7 @@ static struct {uint64_t generation,window;} input_wait70[PS_MAX_SLOTS];
 static uint8_t native_text_stage124[NWC_TEXT_WIRE_MAX];
 #ifdef STYLEOS_LIVE_VOLUME_39
 static struct {uint64_t generation,request;} file_wait95[PS_MAX_SLOTS];
+bool s131_explorer_poll_input(uint32_t,uint64_t,uint64_t);
 #endif
 #endif
 #define V 0x50u
@@ -377,7 +378,15 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
     /* Preserve the original EMPTY or DENIED result for the approved retry
      * loop clients. Hidden but authentic ports are not revocations.
      * Single CPU + IF=0 serialize receive, park, enqueue and wake scan. */
-    if(s865_sample_wait_allowed(ticket->pid,ticket->handle,ticket->child_root)){
+    /* A directory transfer must observe progress and consume its terminal
+     * receipt even without keyboard/mouse events. Preserve the EMPTY return
+     * and ordinary yield, but do not park this exact outstanding owner.
+     * Hidden/locked ports retain the existing visibility wait policy. */
+    bool transfer_poll=false;
+#ifdef STYLEOS_LIVE_VOLUME_39
+    if(pixel==NWC_EMPTY)transfer_poll=s131_explorer_poll_input(ticket->pid,ticket->handle,ticket->child_root);
+#endif
+    if(!transfer_poll&&s865_sample_wait_allowed(ticket->pid,ticket->handle,ticket->child_root)){
      if(rt865_bank_wait_state(&bank862,runtime860,safe,id,ticket->pid,ticket->handle,ticket->child_root,true)!=PS_OK)
       fail848("70-input-park");
      input_wait70[id].generation=ticket->handle;input_wait70[id].window=pending860.gpr[1];
