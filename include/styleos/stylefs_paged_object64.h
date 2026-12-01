@@ -142,6 +142,8 @@ enum po64_status po64_copy_file(struct po64_service *,struct po64_snapshot,
  * Cancellation revalidates the selected root, so may perform disk I/O. */
 enum po64_status po131_file_begin(struct po64_service *,struct po64_snapshot,
  const struct po64_row *,const struct sd64_key *,struct pp131_copy *);
+enum po64_status po131_file_replace_begin(struct po64_service *,struct po64_snapshot,
+ const struct po64_row *,const struct sd64_key *,struct pp131_copy *);
 enum po64_status po131_file_step(struct po64_service *,struct pp131_copy *,bool *);
 enum po64_status po131_file_commit(struct po64_service *,struct pp131_copy *);
 enum po64_status po131_file_cancel(struct po64_service *,struct pp131_copy *);
@@ -156,6 +158,8 @@ struct po131_cross {
  bool active;
 };
 enum po64_status po131_cross_begin(struct po131_cross *,struct po64_service *,struct po64_snapshot,
+ const struct po64_row *,struct po64_service *,struct po64_snapshot,const struct sd64_key *);
+enum po64_status po131_cross_replace_begin(struct po131_cross *,struct po64_service *,struct po64_snapshot,
  const struct po64_row *,struct po64_service *,struct po64_snapshot,const struct sd64_key *);
 enum po64_status po131_cross_step(struct po131_cross *,bool *);
 enum po64_status po131_cross_commit(struct po131_cross *);

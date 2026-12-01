@@ -37,7 +37,7 @@ enum po64_status ex119_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
  unsigned ancestor,const uint8_t *name,size_t name_bytes);
 enum po64_status ex131_edit_start(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
- unsigned,uint64_t,uint64_t,uint64_t,unsigned,const uint8_t *,size_t,struct po131_tree *,struct pp131_copy *);
+ unsigned,uint64_t,uint64_t,uint64_t,unsigned,const uint8_t *,size_t,struct po131_tree *,struct pp131_copy *,bool);
 /* Revalidate same mount and explicit root; discard old path and ordinals.
  * Only ID-managed volumes allow refresh after external namespace change. */
 enum po64_status ex119_refresh(struct ex111_scope *,uint32_t,uint64_t,uint64_t);

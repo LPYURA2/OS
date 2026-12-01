@@ -96,8 +96,9 @@ enum po64_status ex119_refresh(struct ex111_scope *s,uint32_t pid,uint64_t handl
 }
 enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
- unsigned ancestor,const uint8_t *name,size_t name_bytes,struct po131_tree *job,struct pp131_copy *file){
+ unsigned ancestor,const uint8_t *name,size_t name_bytes,struct po131_tree *job,struct pp131_copy *file,bool replace){
  if(op<EX119_FILE||op>EX131_PASTE)return PO64_INVALID;
+ if(replace&&(!file||!expected_revision||(op!=EX131_COPY_FILE&&op!=EX131_PASTE)))return PO64_INVALID;
  enum po64_status rc=check(s,pid,handle,root);
  if(rc!=PO64_OK)return rc;
  /* A COPY mark only captures an exact visible row; it never grants
@@ -136,10 +137,11 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
   if(row.entry.target!=expected_id||row.revision!=expected_revision||row.entry.kind!=s->clip.entry.kind||
      row.bytes!=s->clip.bytes||row.entry.key.length!=s->clip.entry.key.length)return PO64_STALE;
   for(unsigned i=0;i<row.entry.key.length;++i)if(row.entry.key.name[i]!=s->clip.entry.key.name[i])return PO64_STALE;
+  if(replace&&(row.entry.kind!=SD64_FILE||s->clip_op!=EX131_MARK_COPY))return PO64_DENIED;
   if(row.entry.kind==SD64_DIRECTORY){
    rc=s->clip_op==EX131_MARK_COPY?(job?(file?po131_tree_stream_begin(s->fs,s->snapshot,&row,&dest,job):po131_tree_begin(s->fs,s->snapshot,&row,&dest,job)):po131_copy_tree(s->fs,s->snapshot,&row,&dest)):
       po64_change_directory(s->fs,s->snapshot,&row,&dest);
-  }else if(row.entry.kind==SD64_FILE)rc=s->clip_op==EX131_MARK_COPY?(file?po131_file_begin(s->fs,s->snapshot,&row,&dest,file):po64_copy_file(s->fs,s->snapshot,&row,&dest,0)):
+  }else if(row.entry.kind==SD64_FILE)rc=s->clip_op==EX131_MARK_COPY?(file?(replace?po131_file_replace_begin(s->fs,s->snapshot,&row,&dest,file):po131_file_begin(s->fs,s->snapshot,&row,&dest,file)):po64_copy_file(s->fs,s->snapshot,&row,&dest,0)):
      po64_change_file(s->fs,s->snapshot,&row,&dest);
   else return PO64_CORRUPT;
  }else if(create){
@@ -152,7 +154,7 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
   if(row.entry.target!=expected_id||row.revision!=expected_revision)return PO64_STALE;
   if(op==EX131_COPY_FILE){
    if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
-   rc=file?po131_file_begin(s->fs,s->snapshot,&row,&dest,file):po64_copy_file(s->fs,s->snapshot,&row,&dest,0);
+   rc=file?(replace?po131_file_replace_begin(s->fs,s->snapshot,&row,&dest,file):po131_file_begin(s->fs,s->snapshot,&row,&dest,file)):po64_copy_file(s->fs,s->snapshot,&row,&dest,0);
   }else if(row.entry.kind==SD64_FILE)rc=po64_change_file(s->fs,s->snapshot,&row,remove?0:&dest);
   else if(row.entry.kind==SD64_DIRECTORY)rc=po64_change_directory(s->fs,s->snapshot,&row,remove?0:&dest);
   else return PO64_CORRUPT;
@@ -166,5 +168,5 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
 enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
  unsigned ancestor,const uint8_t *name,size_t name_bytes){
- return ex131_edit_start(s,pid,handle,root,op,ordinal,expected_id,expected_revision,ancestor,name,name_bytes,0,0);
+ return ex131_edit_start(s,pid,handle,root,op,ordinal,expected_id,expected_revision,ancestor,name,name_bytes,0,0,false);
 }

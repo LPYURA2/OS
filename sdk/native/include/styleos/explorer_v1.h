@@ -88,6 +88,13 @@ static inline bool sty_ex_edit_encode_paused(uint8_t *p,size_t n,unsigned op,uns
  if(!sty_ex_edit_encode(p,n,op,ancestor,at,ordinal,object,revision,name,len))return false;
  sty_put32(p,2);return true;
 }
+/* Explicit regular-file replacement, optionally initially paused. The
+ * destination name is bound to the exact selected directory receipt. */
+static inline bool sty_ex_edit_encode_replace(uint8_t *p,size_t n,unsigned op,unsigned ancestor,
+ struct sty_ex_receipt at,uint64_t ordinal,uint64_t object,uint64_t revision,const uint8_t *name,unsigned len,bool paused){
+ if(!revision||!sty_ex_edit_encode_paused(p,n,op,ancestor,at,ordinal,object,revision,name,len))return false;
+ sty_put32(p,paused?4:3);return true;
+}
 static inline bool sty_ex_receipt_decode(const uint8_t *p,size_t n,struct sty_ex_receipt *out){
  if(!p||!out||n!=STY_EX_RECEIPT_BYTES)return false;
  struct sty_ex_receipt v={sty_ex_le64(p),sty_ex_le64(p+8),sty_ex_le64(p+16)};

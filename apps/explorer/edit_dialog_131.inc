@@ -3,8 +3,8 @@
 static struct edit_dialog {
  struct sty_ex_receipt at;
  uint64_t ordinal,id,revision,result;
- unsigned op,len,ancestor,slot;
- bool notice,partial_tree,skipped;
+ unsigned op,len,ancestor,slot,conflict_kind;
+ bool notice,partial_tree,skipped,replace;
  uint8_t name[255];
 } edit,clipboard;
 static uint8_t edit_wire[STY_EX_EDIT_BYTES];
@@ -48,17 +48,17 @@ static bool edit_text(const uint8_t *p,size_t n){
   i+=k;
  }
  for(size_t i=0;i<n;++i)edit.name[edit.len++]=p[i];
- edit.notice=false;return true;
+ edit.notice=false;edit.replace=false;return true;
 }
 static bool edit_backspace(void){
  if(!edit.op||(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)||!edit.len)return false;
  do{--edit.len;}while(edit.len&&(edit.name[edit.len]&0xc0)==0x80);
- edit.notice=false;return true;
+ edit.notice=false;edit.replace=false;return true;
 }
 /* A denied request is a name conflict only if exact snapshot and actual
  * destination name are independently observed. No inferred permission. */
 static struct sty_explorer_row conflict_rows[STY_EX_PAGE_ROWS];
-static uint64_t edit_name_lookup(const uint8_t *name,unsigned len){
+static uint64_t edit_name_lookup(const uint8_t *name,unsigned len,unsigned *kind){
  uint64_t cursor=0;
  for(;;){
   struct sty_ex_receipt at;unsigned count;
@@ -70,7 +70,7 @@ static uint64_t edit_name_lookup(const uint8_t *name,unsigned len){
    const struct sty_explorer_row *r=&conflict_rows[i];
    if(r->name_bytes!=len)continue;
    unsigned j=0;while(j<len&&r->name[j]==name[j])++j;
-   if(j==len)return STY_F_OK;
+   if(j==len){if(kind)*kind=r->kind;return STY_F_OK;}
   }
   if(count<STY_EX_PAGE_ROWS)return STY_F_END;
   if(cursor>UINT64_MAX-count)return STY_F_CORRUPT;
@@ -79,10 +79,16 @@ static uint64_t edit_name_lookup(const uint8_t *name,unsigned len){
 }
 static bool edit_conflict(void){
  if(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP||edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)return false;
- return edit_name_lookup(edit.name,edit.len)==STY_F_OK;
+ edit.conflict_kind=0;edit.replace=false;
+ return edit_name_lookup(edit.name,edit.len,&edit.conflict_kind)==STY_F_OK;
 }
 static bool copy_transfer(void);
 static bool conflict_choices(void){return edit.op&&edit.notice&&edit.result==STY_F_DENIED&&copy_transfer();}
+static bool conflict_replace_available(void){return conflict_choices()&&edit.revision&&edit.conflict_kind==1;}
+static bool conflict_replace(void){
+ if(!conflict_replace_available())return false;
+ edit.replace=true;edit.notice=false;return true;
+}
 static bool conflict_skip(void){
  if(!conflict_choices())return false;
  clipboard=(struct edit_dialog){0};
@@ -105,7 +111,7 @@ static bool conflict_keep_both(void){
   if(number>=10)candidate[n++]=(uint8_t)('0'+number/10);
   candidate[n++]=(uint8_t)('0'+number%10);candidate[n++]=')';
   for(unsigned i=split;i<edit.len;++i)candidate[n++]=edit.name[i];
-  uint64_t rc=edit_name_lookup(candidate,n);
+  uint64_t rc=edit_name_lookup(candidate,n,0);
   if(rc==STY_F_OK)continue;
   if(rc!=STY_F_END){edit.result=rc;return true;}
   for(unsigned i=0;i<n;++i)edit.name[i]=candidate[i];
@@ -183,8 +189,11 @@ static unsigned transfer_fill(uint64_t done,uint64_t total,unsigned width){
 static bool edit_confirm_mode(bool paused){
  if(!edit.op||(paused&&!copy_transfer()))return false;
  const bool remove=edit.op==STY_EX_DELETE;
- if(!(paused?sty_ex_edit_encode_paused:sty_ex_edit_encode)(edit_wire,sizeof edit_wire,edit.op,edit.ancestor,edit.at,
-    edit.ordinal,edit.id,edit.revision,remove?0:edit.name,remove?0:edit.len)){
+ bool encoded=edit.replace?sty_ex_edit_encode_replace(edit_wire,sizeof edit_wire,edit.op,edit.ancestor,edit.at,
+    edit.ordinal,edit.id,edit.revision,edit.name,edit.len,paused):
+    (paused?sty_ex_edit_encode_paused:sty_ex_edit_encode)(edit_wire,sizeof edit_wire,edit.op,edit.ancestor,edit.at,
+    edit.ordinal,edit.id,edit.revision,remove?0:edit.name,remove?0:edit.len);
+ if(!encoded){
   edit.result=STY_F_INVALID;edit.notice=true;return true;
  }
  struct sty_reply q=sty_ex_edit_submit(edit_wire,sizeof edit_wire);

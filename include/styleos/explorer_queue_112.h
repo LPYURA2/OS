@@ -41,7 +41,7 @@ struct ex112_queue {
   unsigned slot;
   bool active;
  } cross_clip;
- bool cross_request;
+ bool cross_request,replace_request;
  bool file_request,file_staged,file_cancel;
  bool paused,pause_seen; /* queue-owned, not durable */
 };

@@ -19,7 +19,7 @@ static void clear(struct ex112_queue *q){
  }
  po131_tree_abandon(&q->tree);
  q->paused=q->pause_seen=false;
- q->file_request=q->file_staged=q->file_cancel=q->cross_request=false;
+ q->file_request=q->file_staged=q->file_cancel=q->cross_request=q->replace_request=false;
  q->count=0;
  q->state=0;q->id=0;q->op=0;q->ordinal=0;q->result=PO64_INVALID;
  for(unsigned i=0;i<EX112_WIRE_BYTES;++i)q->wire[i]=0;
@@ -126,11 +126,12 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  if(q->state)return PO64_BUSY;
  unsigned version=(unsigned)get(packet,4),op=(unsigned)get(packet+4,4),ancestor=(unsigned)get(packet+8,4),len=(unsigned)get(packet+12,4);
  uint64_t ordinal=get(packet+40,8),object=get(packet+48,8),revision=get(packet+56,8);
- if((version!=1&&version!=2)||op<1||op>EX131_CROSS_PASTE||len>SD64_NAME)return PO64_INVALID;
+ if((version<1||version>4)||op<1||op>EX131_CROSS_PASTE||len>SD64_NAME)return PO64_INVALID;
  if(!q->scope.edit_allowed&&op!=EX131_MARK_COPY)return PO64_DENIED;
  const bool copy=op==EX131_COPY_FILE||op==EX131_CROSS_PASTE||
   (op==EX131_PASTE&&q->scope.clip_op==EX131_MARK_COPY);
- if(version==2&&!copy)return PO64_INVALID;
+ if(version!=1&&!copy)return PO64_INVALID;
+ if(version>=3&&!revision)return PO64_INVALID;
  if(get(packet+16,8)!=q->scope.snapshot.mount||get(packet+24,8)!=q->scope.snapshot.sequence||
     get(packet+32,8)!=q->scope.dirs[q->scope.depth-1])return PO64_STALE;
  if(op<=2?(ordinal||object||revision):object<2)return PO64_INVALID;
@@ -146,7 +147,8 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  for(unsigned i=0;i<EX120_EDIT_BYTES;++i)q->edit[i]=packet[i];
  q->cross_request=op==EX131_CROSS_PASTE;
  q->file_request=q->cross_request||op==EX131_COPY_FILE||(op==EX131_PASTE&&revision&&q->scope.clip_op==EX131_MARK_COPY);
- q->paused=version==2;q->pause_seen=false;
+ q->replace_request=version>=3;
+ q->paused=version==2||version==4;q->pause_seen=false;
  q->id=++q->serial;q->op=5;q->state=1;*id=q->id;return PO64_OK;
 }
 static enum po64_status cross_start(struct ex112_queue *q,const uint8_t *p,unsigned len){
@@ -165,12 +167,14 @@ static enum po64_status cross_start(struct ex112_queue *q,const uint8_t *p,unsig
   * services validate exact snapshots and scoped parent before writing. */
  struct po64_row source=*row;
  if(source.entry.kind==SD64_DIRECTORY){
+  if(q->replace_request)return PO64_DENIED;
   enum po64_status rc=po131_cross_tree_begin(&a->volume->objects,q->cross_clip.at,&source,
    q->scope.fs,q->scope.snapshot,&dest,&q->tree);
   if(rc==PO64_OK)q->scope.snapshot=q->tree.at;
   return rc;
  }
- return po131_cross_begin(&q->cross,&a->volume->objects,q->cross_clip.at,&source,
+ return q->replace_request?po131_cross_replace_begin(&q->cross,&a->volume->objects,q->cross_clip.at,&source,
+    q->scope.fs,q->scope.snapshot,&dest):po131_cross_begin(&q->cross,&a->volume->objects,q->cross_clip.at,&source,
     q->scope.fs,q->scope.snapshot,&dest);
 }
 static bool cross_present(const struct ex112_queue *q){
@@ -259,7 +263,7 @@ bool ex112_pump(struct ex112_queue *q){
     if(rc==PO64_OK)q->scope.snapshot.sequence=q->scope.fs->pair.sequence;
    }else rc=po131_file_step(q->scope.fs,&q->file,&q->file_staged);
   }else rc=ex131_edit_start(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
-   get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,&q->tree,&q->file);
+   get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,&q->tree,&q->file,q->replace_request);
   if(rc==PO64_OK&&(q->tree.active||q->file.writer.active))return true;
   const unsigned edit_op=(unsigned)get(p+4,4);
   if(edit_op==EX131_MARK_COPY||edit_op==EX131_MARK_MOVE){

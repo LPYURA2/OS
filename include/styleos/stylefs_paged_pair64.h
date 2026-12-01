@@ -163,13 +163,18 @@ struct pp131_copy {
  struct pp98_writer writer;
  struct bs_service *source_block;
  struct pp64_layout source_layout;
- bool cross;
+ bool cross,replace;
  size_t source_bytes;
  uint8_t source_manifest[IP64_MAP_MAX];
 };
 enum pp64_status pp131_copy_begin_fenced(struct pp131_copy *,struct bs_service *,const struct pp64_layout *,
  struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
  uint64_t,struct sfs64_inventory,const struct sd64_key *,uint64_t,uint64_t,uint64_t,const struct sd64_key *,uint64_t);
+/* Explicit file replacement keeps destination ID and increments its exact
+ * revision. The prior destination remains selected until paired commit. */
+enum pp64_status pp131_replace_begin_fenced(struct pp131_copy *,struct bs_service *,const struct pp64_layout *,
+ struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ uint64_t,struct sfs64_inventory,const struct sd64_key *,uint64_t,uint64_t,uint64_t,const struct sd64_key *,uint64_t,uint64_t);
 /* Trusted independent-volume constructor. Source map must be freshly
  * exported from the authenticated selected inode root. Caller retains
  * exclusive source/destination grants and workspaces through commit/cancel.
@@ -179,6 +184,11 @@ enum pp64_status pp131_cross_begin_fenced(struct pp131_copy *,struct bs_service 
  struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
  struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
  uint64_t,struct sfs64_inventory,const struct sd64_key *,uint64_t,uint64_t);
+enum pp64_status pp131_cross_replace_begin_fenced(struct pp131_copy *,struct bs_service *,const struct pp64_layout *,
+ const uint8_t *,size_t,uint64_t,uint64_t,
+ struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
+ struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ uint64_t,struct sfs64_inventory,const struct sd64_key *,uint64_t,uint64_t,uint64_t);
 enum pp64_status pp131_copy_step(struct pp131_copy *,bool *);
 enum pp64_status pp131_copy_commit(struct pp131_copy *,struct pp64_pair *);
 enum pp64_status pp131_copy_cancel(struct pp131_copy *);
