@@ -1443,6 +1443,7 @@ int main(void){
  check('w',next129,1,513,91);
  puts("STYLEFS 129 ATOMIC DRAFT PASS");
  /* Real nested source, independent cloned identity, content and collision. */
+ {
  assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
  assert(po64_snapshot(&service,&snap)==PO64_OK);
  struct sd64_key tree=key('m'),target=key('n');
@@ -1478,6 +1479,7 @@ int main(void){
  assert(po64_child_at(&service,snap,sub_id,0,&row)==PO64_OK&&row.entry.target==sub_id+1&&row.bytes==515);
  assert(po64_unmount(&service)==PO64_OK);
  puts("STYLEFS 131 BOUNDED TREE COPY PASS");
+ }
  puts("STYLEFS 49 ID SERVICE PASS: explicit v2, auto allocate, no reuse after unlink and cold boot, folder and copy, damaged receipt refusal");
  puts("STYLEFS 48 COPY PASS: 32KiB+17, exact source, independent data, zero file, CRC rejection, no partial publication");
  puts("STYLEFS 47 DIRECTORY SERVICE PASS: mkdir, cross-parent move, cold reopen, cycle and nonempty refusal, empty rmdir");
