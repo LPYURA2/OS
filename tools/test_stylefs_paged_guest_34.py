@@ -250,6 +250,13 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                         d.key("down");d.key("down")
                     d.key("ret")
                     wait_exact(b"SFS42 ENTER DIRECTORY",3 if install107 and installed107 else 2)
+                    if explorer_cold131:
+                        # Independent cold mount check13120 has authenticated
+                        # stage ID16, Explorer.tea ID6 and completed d ID11.
+                        # The incomplete .style-copy-* sorts before the package.
+                        # Select the actual package, not the staging directory;
+                        # keep the subsequent real launch/identity checks intact.
+                        d.key("down")
                     def wait_prefix(marker,count=1):
                         deadline=time.monotonic()+40
                         while time.monotonic()<deadline and proc.poll() is None:

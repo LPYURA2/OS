@@ -45,7 +45,12 @@ def main():
         require(before!=hashlib.sha256(recovered.read_bytes()).digest(),"write fixture unchanged")
         run(tool,"check13120",recovered,"verified")
         result["cold_host_mount_verified"]=True
-        cold=boot(out/"cold",iso,raw,N,SERIAL,"SFS39 MOUNT PASS",0,fw,live=True,tea69=True,tea_stop_only=True,native_file88=True,explorer_app125_pages=pages,explorer_cold131=True)
+        try:
+            cold=boot(out/"cold",iso,raw,N,SERIAL,"SFS39 MOUNT PASS",0,fw,live=True,tea69=True,tea_stop_only=True,native_file88=True,explorer_app125_pages=pages,explorer_cold131=True)
+        except Exception:
+            log=out/"cold/debug.log"
+            if log.exists():print(log.read_bytes()[-16384:].decode("ascii",errors="replace"),flush=True)
+            raise
         require(cold["written_bytes"]==0,"cold boot wrote data")
         after=hashlib.sha256(b"".join(read_sector(raw,x) for x in range(START,N))).digest()
         require(after==hashlib.sha256(recovered.read_bytes()).digest(),"cold boot altered volume")
