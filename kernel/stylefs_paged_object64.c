@@ -337,8 +337,25 @@ bool po64_snapshot_available(const struct po64_service *s,struct po64_snapshot s
  return true;
 }
 
-enum po64_status po64_children(struct po64_service *s,struct po64_snapshot snap,
- uint64_t parent,uint64_t first,struct po64_row *rows,size_t capacity,size_t *returned)
+static bool stage_id(const struct sd64_key *key,uint64_t *id){
+ static const uint8_t prefix[]=".style-copy-";
+ if(!key||key->length!=28)return false;
+ for(unsigned i=0;i<12;++i)if(key->name[i]!=prefix[i])return false;
+ uint64_t n=0;
+ for(unsigned i=12;i<28;++i){
+  uint8_t c=key->name[i];
+  unsigned d=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:16;
+  if(d>=16)return false;
+  n=(n<<4)|d;
+ }
+ *id=n;return true;
+}
+bool po134_stage_name(const struct sd64_key *key){uint64_t id;return stage_id(key,&id);}
+static bool stage_record(const struct sd64_record *e){
+ uint64_t id=0;return e->kind==SD64_DIRECTORY&&stage_id(&e->key,&id)&&id>1&&id==e->target;
+}
+static enum po64_status children(struct po64_service *s,struct po64_snapshot snap,
+ uint64_t parent,uint64_t first,struct po64_row *rows,size_t capacity,size_t *returned,bool visible)
 {
  if(!s||!parent||!snap.mount||!snap.sequence||!capacity||capacity>PO64_PAGE_MAX)return PO64_INVALID;
  if(s->busy)return PO64_BUSY;
@@ -365,10 +382,12 @@ enum po64_status po64_children(struct po64_service *s,struct po64_snapshot snap,
  }
  size_t n=0;
  if(first<count-lo){
-  uint64_t index=lo+first;
+  uint64_t index=lo+(visible?0:first),skip=visible?first:0;
   while(n<capacity&&index<count){
    rc=row_read(s,index++,&e);if(rc!=PO64_OK)return rc;
    if(e.key.parent!=parent)break;
+   if(visible&&stage_record(&e))continue;
+   if(skip){--skip;continue;}
    struct po64_row row={.entry=e};
    if(e.kind==SD64_FILE){
     struct sfs64_file f;
@@ -383,6 +402,18 @@ enum po64_status po64_children(struct po64_service *s,struct po64_snapshot snap,
  return PO64_OK;
 }
 
+enum po64_status po64_children(struct po64_service *s,struct po64_snapshot snap,
+ uint64_t parent,uint64_t first,struct po64_row *rows,size_t capacity,size_t *returned){
+ return children(s,snap,parent,first,rows,capacity,returned,false);
+}
+enum po64_status po134_visible_children(struct po64_service *s,struct po64_snapshot snap,
+ uint64_t parent,uint64_t first,struct po64_row *rows,size_t capacity,size_t *returned){
+ return children(s,snap,parent,first,rows,capacity,returned,true);
+}
+enum po64_status po134_visible_child(struct po64_service *s,struct po64_snapshot snap,uint64_t parent,uint64_t ordinal,struct po64_row *out){
+ size_t count=0;enum po64_status rc=po134_visible_children(s,snap,parent,ordinal,out,1,&count);
+ return rc==PO64_OK&&!count?PO64_END:rc;
+}
 enum po64_status po64_child_at(struct po64_service *s,struct po64_snapshot snap,uint64_t parent,uint64_t ordinal,struct po64_row *out){
  size_t count=0;
  enum po64_status rc=po64_children(s,snap,parent,ordinal,out,1,&count);
@@ -839,6 +870,22 @@ static enum po64_status tree_begin(struct po64_service *s,struct po64_snapshot s
  rc=edit_lookup(s,dest,&id,&kind);
  if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
  const size_t count=(size_t)a->work->pair.dir.count,dest_count=(size_t)s->work->pair.dir.count;
+ /* Do not clone a diagnostic staging subtree as ordinary content.
+  * Refuse before any destination write if a source contains one.
+  * The supervisor can inspect raw rows and recover it independently. */
+ if(po134_stage_name(dest)||po134_stage_name(&old->entry.key))return PO64_DENIED;
+ for(uint64_t i=0;i<count;++i){
+  struct sd64_record e;
+  rc=row_read(a,i,&e);if(rc!=PO64_OK)return rc;
+  if(!stage_record(&e))continue;
+  uint64_t parent=e.key.parent;
+  for(unsigned depth=0;parent!=1&&depth<DC64_PATH_MAX;++depth){
+   if(parent==old->entry.target)return PO64_DENIED;
+   const struct dc64_node *n=node(a->nodes,count,parent);
+   if(!n)return PO64_CORRUPT;
+   parent=n->parent;
+  }
+ }
  unsigned total=1,dest_depth=0;uint64_t bytes=0,needed_sectors=0;
  for(uint64_t parent=dest->parent;parent!=1;){
   const struct dc64_node *n=node(s->nodes,dest_count,parent);

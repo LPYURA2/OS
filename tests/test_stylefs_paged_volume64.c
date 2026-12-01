@@ -310,6 +310,25 @@ static void cross30(void){
  struct sd64_key cancelled=key('u'),removed=key('v');
  assert(sd64_lookup(&b,10,z29.objects.layout.dir,&w29.pair.dir.root,&cancelled,w29.pair.dw.page,&found,&kind)==SD64_MISSING);
  assert(sd64_lookup(&b,10,z29.objects.layout.dir,&w29.pair.dir.root,&removed,w29.pair.dw.page,&found,&kind)==SD64_MISSING);
+ /* Raw cold diagnostics above retained both incomplete roots. The
+  * Explorer-visible view must never expose or count either root. */
+ struct po64_row visible[PO64_PAGE_MAX];size_t visible_count=0;
+ assert(po134_visible_children(&z29.objects,sz,1,0,visible,PO64_PAGE_MAX,&visible_count)==PO64_OK);
+ assert(visible_count==3&&visible[0].entry.target==2&&visible[1].entry.target==3&&visible[2].entry.target==copied_root);
+ assert(po134_visible_child(&z29.objects,sz,1,1,&checkrow)==PO64_OK&&checkrow.entry.target==3);
+ assert(po134_visible_child(&z29.objects,sz,1,3,&checkrow)==PO64_END);
+ assert(ex111_open(&q30.scope,&z29.objects,&users30,pid,16,65536,1)==PO64_OK);
+ assert(ex117_bind_volume(&q30,&z29,prior29)==PO64_OK);
+ uint8_t page[STY_EX_PAGE_BYTES];struct sty_explorer_row shown[STY_EX_PAGE_ROWS];unsigned shown_count=0;
+ struct sty_ex_receipt shown_at;
+ assert(ex112_submit(&q30,pid,16,65536,EX127_PAGE_OP,0,&request)==PO64_OK&&ex112_pump(&q30));
+ assert(ex112_take(&q30,pid,16,65536,request,page,sizeof page)==PO64_OK);
+ assert(sty_ex_page_decode(page,sizeof page,&shown_at,shown,STY_EX_PAGE_ROWS,&shown_count)&&shown_count==3&&shown[2].id==copied_root);
+ assert(ex111_enter(&q30.scope,pid,16,65536,0)==PO64_DENIED); /* visible c, not raw staging directory */
+ assert(ex111_enter(&q30.scope,pid,16,65536,2)==PO64_OK&&q30.scope.dirs[1]==copied_root);
+ assert(ex111_up(&q30.scope,pid,16,65536)==PO64_OK);
+ ex112_discard(&q30);
+ puts("EXPLORER13134 HIDDEN STAGING PASS: raw cold evidence retained, visible page and navigation exclude incomplete roots");
  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
  puts("EXPLORER13132 CROSS TREE PASS: nested data, empty file, aggregate progress, cancel, source detach, cold absence and clone");
  /* Replacement uses real two-device queue and preserves existing target
@@ -367,7 +386,7 @@ static void cross30(void){
  /* Same-volume replacement through explicit COPY_FILE op. */
  assert(po64_snapshot(&z29.objects,&sz)==PO64_OK);
  uint64_t ordinal=0;
- do{assert(po64_child_at(&z29.objects,sz,1,ordinal,&source_row)==PO64_OK);if(source_row.entry.target==3)break;++ordinal;}while(ordinal<128);
+ do{assert(po134_visible_child(&z29.objects,sz,1,ordinal,&source_row)==PO64_OK);if(source_row.entry.target==3)break;++ordinal;}while(ordinal<128);
  assert(source_row.entry.target==3&&source_row.bytes==8193&&source_row.revision==1);
  assert(po131_file_replace_begin(&z29.objects,sz,&source_row,&n,&q30.file)==PO64_DENIED);
  assert(po131_file_replace_begin(&z29.objects,sz,&source_row,&missing,&q30.file)==PO64_STALE);

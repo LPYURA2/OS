@@ -230,7 +230,7 @@ static const char *edit_status(void){
  case STY_F_UNCERTAIN:return "Не завершено — проверить том (F5)";
  case STY_F_BUSY:return "Служба занята";
  case STY_F_IO:return "Ошибка дисковой операции";
- case STY_F_CANCELLED:return edit.skipped?"Объект пропущен":edit.partial_tree?"Отменено; проверьте временную папку":"Копирование отменено";
+ case STY_F_CANCELLED:return edit.skipped?"Объект пропущен":edit.partial_tree?"Отменено; неполная копия скрыта":"Копирование отменено";
  default:return "Операция не выполнена";
  }
 }

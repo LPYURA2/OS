@@ -57,7 +57,7 @@ enum po64_status ex111_row(struct ex111_scope *s,uint32_t pid,uint64_t handle,ui
  if(!separated(out,sizeof *out,s,sizeof *s)||!separated(out,sizeof *out,s->fs,sizeof *s->fs)||
     !separated(out,sizeof *out,s->users,sizeof *s->users)||
     !separated(out,sizeof *out,s->users->processes,sizeof *s->users->processes))return PO64_INVALID;
- return po64_child_at(s->fs,s->snapshot,s->dirs[s->depth-1],ordinal,out);
+ return po134_visible_child(s->fs,s->snapshot,s->dirs[s->depth-1],ordinal,out);
 }
 enum po64_status ex111_enter(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,uint64_t ordinal){
  struct po64_row row;
@@ -115,6 +115,7 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
   dest.length=(uint8_t)name_bytes;
   for(size_t i=0;i<name_bytes;++i)dest.name[i]=name[i];
   if(!sd64_key_valid(&dest))return PO64_INVALID;
+  if(po134_stage_name(&dest))return PO64_DENIED;
  }
  if(op==EX131_MARK_COPY||op==EX131_MARK_MOVE){
   struct po64_row row;
@@ -132,7 +133,7 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
   if(!s->clip_op||s->clip_at.mount!=s->snapshot.mount||s->clip_at.sequence!=s->snapshot.sequence||
      s->clip_ordinal!=ordinal||s->clip.entry.target!=expected_id||s->clip.revision!=expected_revision)return PO64_STALE;
   struct po64_row row;
-  rc=po64_child_at(s->fs,s->snapshot,s->clip.entry.key.parent,ordinal,&row);
+  rc=po134_visible_child(s->fs,s->snapshot,s->clip.entry.key.parent,ordinal,&row);
   if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
   if(row.entry.target!=expected_id||row.revision!=expected_revision||row.entry.kind!=s->clip.entry.kind||
      row.bytes!=s->clip.bytes||row.entry.key.length!=s->clip.entry.key.length)return PO64_STALE;

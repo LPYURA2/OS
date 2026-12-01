@@ -142,6 +142,7 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
   struct sd64_key key={.parent=1,.length=(uint16_t)len};
   for(unsigned i=0;i<len;++i)key.name[i]=packet[64+i];
   if(!sd64_key_valid(&key))return PO64_INVALID;
+  if(po134_stage_name(&key))return PO64_DENIED;
  }
  if(q->serial==UINT64_MAX)return PO64_FULL;
  for(unsigned i=0;i<EX120_EDIT_BYTES;++i)q->edit[i]=packet[i];
@@ -205,7 +206,7 @@ bool ex112_pump(struct ex112_queue *q){
  }
  else if(q->op==EX127_PAGE_OP){
   const struct ex111_scope *s=&q->scope;
-  rc=po64_children(s->fs,s->snapshot,s->dirs[s->depth-1],q->ordinal,q->rows,PO64_PAGE_MAX,&q->count);
+  rc=po134_visible_children(s->fs,s->snapshot,s->dirs[s->depth-1],q->ordinal,q->rows,PO64_PAGE_MAX,&q->count);
  }else if(q->op==5){
   const uint8_t *p=q->edit;
   unsigned len=(unsigned)get(p+12,4);

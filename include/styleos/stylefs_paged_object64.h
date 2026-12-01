@@ -104,6 +104,13 @@ enum po64_status po116_space(struct po64_service *,struct po64_snapshot,struct s
 /* Read a bounded contiguous page under one full on-disk validation.
  * Rows are private staging until success. On error no count is published. */
 enum { PO64_PAGE_MAX=7 };
+/* Explorer-visible view hides only exact, ID-bound incomplete copy roots.
+ * Raw trusted diagnostic enumeration remains unchanged. Visible ordinals
+ * must be used consistently for listing, navigation and edit tickets. */
+bool po134_stage_name(const struct sd64_key *);
+enum po64_status po134_visible_children(struct po64_service *,struct po64_snapshot,
+ uint64_t,uint64_t,struct po64_row *,size_t,size_t *);
+enum po64_status po134_visible_child(struct po64_service *,struct po64_snapshot,uint64_t,uint64_t,struct po64_row *);
 enum po64_status po64_children(struct po64_service *,struct po64_snapshot,
  uint64_t parent,uint64_t first,struct po64_row *,size_t capacity,size_t *returned);
 /* Memory-only revocation check for queued results between pump and take. */
