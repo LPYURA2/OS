@@ -1378,6 +1378,36 @@ int main(void){
   assert(usr_select(&users,2)==USR_OK);
   assert(ex112_take(&q,peer,32,131072,req,packet,sizeof packet)==PO64_OK);
   assert(sty_explorer_decode(packet,sizeof packet,&decoded)&&decoded.id==2&&decoded.bytes==513&&decoded.revision==2);
+  /* Exact scoped preview of the real 513-byte revision. The whole file
+   * is verified even though only its 256-byte prefix leaves the queue. */
+  uint8_t preq[STY_EX_PREVIEW_REQUEST];
+  struct sty_ex_preview preview={0};
+  struct sty_ex_receipt actual_at={q.scope.snapshot.mount,q.scope.snapshot.sequence,6};
+  assert(sty_ex_preview_encode(preq,sizeof preq,actual_at,0,2,2));
+  nr=reads;unsigned handles_before=0;
+  for(unsigned i=0;i<PO64_HANDLES;++i)handles_before+=service.handles[i].token!=0;
+  assert(ex140_submit_preview(&q,peer,33,131072,preq,sizeof preq,&req)==PO64_DENIED);
+  assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&reads==nr);
+  memset(preq,0,sizeof preq);
+  assert(ex112_take(&q,peer,32,131072,req,packet,sizeof packet)==PO64_BUSY&&reads==nr);
+  assert(ex112_pump(&q));
+  nr=reads;unsigned handles_after=0;
+  for(unsigned i=0;i<PO64_HANDLES;++i)handles_after+=service.handles[i].token!=0;
+  assert(handles_after==handles_before);
+  assert(ex112_take(&q,peer,32,135168,req,packet,sizeof packet)==PO64_DENIED);
+  assert(ex112_take(&q,peer,32,131072,req,packet,sizeof packet)==PO64_OK&&reads==nr);
+  assert(sty_ex_preview_decode(packet,sizeof packet,&preview)&&preview.total==513&&preview.count==256&&preview.id==2&&preview.revision==2);
+  for(unsigned i=0;i<preview.count;++i)assert(preview.data[i]==byte(55,i));
+  assert(sty_ex_preview_encode(preq,sizeof preq,actual_at,0,2,1));
+  assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&ex112_pump(&q));
+  packet[0]=0xab;
+  assert(ex112_take(&q,peer,32,131072,req,packet,sizeof packet)==PO64_STALE&&packet[0]==0xab);
+  assert(sty_ex_preview_encode(preq,sizeof preq,actual_at,0,2,2));
+  assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&ex112_pump(&q));
+  b.devices[0].recovery=true;
+  assert(ex112_take(&q,peer,32,131072,req,packet,sizeof packet)==PO64_STALE&&packet[0]==0xab);
+  b.devices[0].recovery=false;
+  puts("EXPLORER140 scoped verified prefix, identity refusal and no leaked grant PASS");
   ex112_discard(&q);
   assert(!q.scope.active&&!q.id&&q.serial==req);
   puts("EXPLORER112 deferred actual rows, SDK wire, identity and retirement PASS");

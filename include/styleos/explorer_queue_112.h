@@ -9,7 +9,11 @@ enum { EX112_WIRE_BYTES=296, EX120_EDIT_BYTES=320, EX120_RECEIPT_BYTES=24 };
 enum { EX127_PAGE_OP=7, EX127_PAGE_HEADER=32, EX127_PAGE_BYTES=EX127_PAGE_HEADER+PO64_PAGE_MAX*EX112_WIRE_BYTES };
 /* Fixed per-session admissions. Slots are never silently reused after
  * detach/remount. Each root and edit policy is supervisor-approved. */
-enum { EX131_VOLUME_SELECT_OP=8 };
+enum { EX131_VOLUME_SELECT_OP=8, EX140_PREVIEW_OP=9 };
+/* Preview reads and verifies the whole bounded file before publishing a
+ * prefix. No file handle, arbitrary path or unverified bytes escape. */
+enum { EX140_REQUEST_BYTES=56, EX140_PREVIEW_MAX=256, EX140_VERIFY_MAX=4096 };
+
 struct ex131_volume_slot {
  struct pv64_volume *volume;
  struct sfs64_run *scratch;
@@ -56,6 +60,7 @@ enum po64_status ex131_admit_volume(struct ex112_queue *,struct pv64_volume *,st
 /* Submit copies exact validated command. No I/O or retained user address.
  * Operation 5 is edit; operation 6 is refresh via ordinary submit. */
 enum po64_status ex120_submit_edit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,const uint8_t *,size_t,uint64_t *);
+enum po64_status ex140_submit_preview(struct ex112_queue *,uint32_t,uint64_t,uint64_t,const uint8_t *,size_t,uint64_t *);
 bool ex112_pump(struct ex112_queue *);
 enum po64_status ex112_take(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
 /* True only for the exact live owner of an outstanding directory paste,

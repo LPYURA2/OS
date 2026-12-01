@@ -21,6 +21,7 @@ jobs:
             "build/explorer-120/$cc" | tee "build/explorer-120/$cc.log"
             grep -F 'EXPLORER111 real scoped directory navigation, owner denial, mutation refresh PASS' "build/explorer-120/$cc.log"
             grep -F 'EXPLORER112 deferred actual rows, SDK wire, identity and retirement PASS' "build/explorer-120/$cc.log"
+            grep -F 'EXPLORER140 scoped verified prefix, identity refusal and no leaked grant PASS' "build/explorer-120/$cc.log"
             grep -F 'EXPLORER119 scoped namespace edits, refresh and durable preservation PASS' "build/explorer-120/$cc.log"
             grep -F 'EXPLORER120 deferred namespace wire, immutable input, stale refusal and durable receipt PASS' "build/explorer-120/$cc.log"
           done

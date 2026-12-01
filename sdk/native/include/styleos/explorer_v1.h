@@ -118,6 +118,26 @@ static inline bool sty_ex_page_decode(const uint8_t *p,size_t n,struct sty_ex_re
   (void)sty_explorer_decode(p+STY_EX_PAGE_HEADER+i*STY_EXPLORER_ROW_BYTES,STY_EXPLORER_ROW_BYTES,&rows[i]);
  *count=used;*where=at;return true;
 }
+enum { STY_EX_PREVIEW_REQUEST=56,STY_EX_PREVIEW_BYTES=296,STY_EX_PREVIEW_MAX=256,STY_EX_VERIFY_MAX=4096 };
+struct sty_ex_preview {uint64_t id,revision,total;unsigned count;uint8_t data[STY_EX_PREVIEW_MAX];};
+static inline bool sty_ex_preview_encode(uint8_t *p,size_t n,struct sty_ex_receipt at,uint64_t ordinal,uint64_t id,uint64_t revision){
+ if(!p||n!=STY_EX_PREVIEW_REQUEST||!at.mount||!at.sequence||!at.directory||id<2||!revision)return false;
+ for(unsigned i=0;i<n;++i)p[i]=0;
+ sty_put32(p,1);sty_ex_put64(p+8,at.mount);sty_ex_put64(p+16,at.sequence);sty_ex_put64(p+24,at.directory);
+ sty_ex_put64(p+32,ordinal);sty_ex_put64(p+40,id);sty_ex_put64(p+48,revision);return true;
+}
+static inline struct sty_reply sty_ex_preview_submit(const uint8_t *p,size_t n){
+ if(!p||n!=STY_EX_PREVIEW_REQUEST)return (struct sty_reply){STY_F_INVALID,0};
+ return sty_call(0x14du,0,(uintptr_t)p,n);
+}
+static inline bool sty_ex_preview_decode(const uint8_t *p,size_t n,struct sty_ex_preview *out){
+ if(!p||!out||n!=STY_EX_PREVIEW_BYTES||sty_le32(p)!=1||sty_ex_le64(p+32))return false;
+ struct sty_ex_preview v={.id=sty_ex_le64(p+8),.revision=sty_ex_le64(p+16),.total=sty_ex_le64(p+24),.count=sty_le32(p+4)};
+ if(v.id<2||!v.revision||v.total>STY_EX_VERIFY_MAX||
+    v.count!=(v.total<STY_EX_PREVIEW_MAX?v.total:STY_EX_PREVIEW_MAX))return false;
+ for(unsigned i=0;i<STY_EX_PREVIEW_MAX;++i){if(i>=v.count&&p[40+i])return false;v.data[i]=p[40+i];}
+ *out=v;return true;
+}
 static inline struct sty_reply sty_ex_edit_submit(const uint8_t *p,size_t n){
  if(!p||n!=STY_EX_EDIT_BYTES)return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(0x145u,0,(uintptr_t)p,n);

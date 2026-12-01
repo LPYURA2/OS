@@ -485,7 +485,7 @@ bool s131_explorer_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
 uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
  uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value){
  *value=0;
- if(op>=EX113_ROW&&op<=EX135_SEARCH_POLL){
+ if(op>=EX113_ROW&&op<=EX140_PREVIEW){
   struct ex112_queue *q=&s34_work.explorer;
   if(op==EX135_SEARCH_POLL){if(token||address||size>1)return PO64_INVALID;return ex135_search_poll(q,pid,handle,root,size!=0);}
   if(op==EX131_PAUSE){if(address||size>1)return PO64_INVALID;return ex131_pause(q,pid,handle,root,token,size!=0);}
@@ -495,6 +495,12 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    uint8_t *out=(uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
    if(!out)return PO64_INVALID;
    return ex131_progress(q,pid,handle,root,token,out,(size_t)size);
+  }
+  if(op==EX140_PREVIEW){
+   if(token||!address||size!=EX140_REQUEST_BYTES)return PO64_INVALID;
+   const uint8_t *packet=(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
+   if(!packet)return PO64_INVALID;
+   return ex140_submit_preview(q,pid,handle,root,packet,(size_t)size,value);
   }
   if(op==EX120_EDIT){
    if(token||!address||size!=EX120_EDIT_BYTES)return PO64_INVALID;

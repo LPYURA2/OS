@@ -153,6 +153,50 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  q->paused=version==2||version==4;q->pause_seen=false;
  q->id=++q->serial;q->op=5;q->state=1;*id=q->id;return PO64_OK;
 }
+enum po64_status ex140_submit_preview(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,const uint8_t *packet,size_t n,uint64_t *id){
+ if(!q||!packet||n!=EX140_REQUEST_BYTES||!id)return PO64_INVALID;
+ if(!authorized(q,p,h,r))return PO64_DENIED;
+ if(!external(q,packet,n)||!external(q,id,sizeof *id)||!separate(packet,n,id,sizeof *id))return PO64_INVALID;
+ if(q->state)return PO64_BUSY;
+ if(q->search_poll)return PO64_DENIED;
+ if(get(packet,4)!=1||get(packet+4,4)||get(packet+40,8)<2||!get(packet+48,8))return PO64_INVALID;
+ if(get(packet+8,8)!=q->scope.snapshot.mount||get(packet+16,8)!=q->scope.snapshot.sequence||
+    get(packet+24,8)!=q->scope.dirs[q->scope.depth-1])return PO64_STALE;
+ if(q->serial==UINT64_MAX)return PO64_FULL;
+ for(unsigned i=0;i<EX140_REQUEST_BYTES;++i)q->edit[i]=packet[i];
+ q->id=++q->serial;q->op=EX140_PREVIEW_OP;q->ordinal=get(packet+32,8);q->state=1;*id=q->id;
+ return PO64_OK;
+}
+struct preview_sink {uint8_t *out;uint64_t total,seen;};
+static bool preview_collect(void *opaque,uint64_t at,const uint8_t *data,size_t n){
+ struct preview_sink *s=opaque;
+ if(at!=s->seen||at>s->total||n>s->total-at)return false;
+ for(size_t i=0;i<n&&at+i<EX140_PREVIEW_MAX;++i)s->out[at+i]=data[i];
+ s->seen+=n;return true;
+}
+static enum po64_status preview_read(struct ex112_queue *q,struct nf85_owner o){
+ struct po64_row row;
+ enum po64_status rc=ex111_row(&q->scope,o.pid,o.handle,o.root,q->ordinal,&row);
+ if(rc!=PO64_OK)return rc;
+ if(row.entry.target!=get(q->edit+40,8)||row.revision!=get(q->edit+48,8))return PO64_STALE;
+ if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
+ if(row.bytes>EX140_VERIFY_MAX)return PO64_FULL;
+ struct po64_service *fs=q->scope.fs;
+ /* Temporary read-only token, never exposed to the client or retained
+  * across supervisor calls. The normal native broker owns high-bit IDs. */
+ const uint64_t principal=UINT64_C(0x4000000000000000)|o.pid;
+ uint64_t token=0;
+ rc=po64_grant(fs,principal,&row.entry.key,row.entry.target,row.revision,&token);
+ if(rc!=PO64_OK)return rc;
+ struct preview_sink sink={q->wire+40,row.bytes,0};
+ rc=po64_read(fs,principal,token,preview_collect,&sink);
+ enum po64_status retired=po64_revoke(fs,principal,token);
+ if(rc!=PO64_OK)return rc;
+ if(retired!=PO64_OK||sink.seen!=row.bytes)return PO64_UNCERTAIN;
+ put(q->wire,1,4);put(q->wire+4,row.bytes<EX140_PREVIEW_MAX?row.bytes:EX140_PREVIEW_MAX,4);
+ put(q->wire+8,row.entry.target,8);put(q->wire+16,row.revision,8);put(q->wire+24,row.bytes,8);
+ return PO64_OK;
+}
 static enum po64_status cross_start(struct ex112_queue *q,const uint8_t *p,unsigned len){
  if(!q->cross_clip.active||q->cross_clip.slot>=q->volume_count||
     q->volume_selected>=q->volume_count||q->cross_clip.slot==q->volume_selected)return PO64_STALE;
@@ -281,6 +325,7 @@ bool ex112_pump(struct ex112_queue *q){
   q->cross_clip.active=false;rc=ex119_refresh(&q->scope,o.pid,o.handle,o.root);
  }
  else if(q->op==EX131_VOLUME_SELECT_OP)rc=volume_select(q,q->ordinal);
+ else if(q->op==EX140_PREVIEW_OP)rc=preview_read(q,o);
  else rc=volume_wire(q,q->ordinal);
  if(rc==PO64_BUSY)return false;
  if(rc==PO64_OK&&q->op==1){
@@ -297,7 +342,7 @@ bool ex112_pump(struct ex112_queue *q){
 enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id,uint8_t *out,size_t n){
  if(!q||!id)return PO64_INVALID;
  if(!authorized(q,p,h,r)||q->id!=id)return PO64_DENIED;
- size_t expected=q->op==EX127_PAGE_OP?EX127_PAGE_BYTES:q->op==1?EX112_WIRE_BYTES:q->op==4?EX117_VOLUME_BYTES:(q->op==5||q->op==6||q->op==EX131_VOLUME_SELECT_OP)?EX120_RECEIPT_BYTES:0;
+ size_t expected=q->op==EX127_PAGE_OP?EX127_PAGE_BYTES:(q->op==1||q->op==EX140_PREVIEW_OP)?EX112_WIRE_BYTES:q->op==4?EX117_VOLUME_BYTES:(q->op==5||q->op==6||q->op==EX131_VOLUME_SELECT_OP)?EX120_RECEIPT_BYTES:0;
  if(expected?(!out||n!=expected||!external(q,out,n)):(out||n))return PO64_INVALID;
  if(q->state!=2)return PO64_BUSY;
  enum po64_status rc=q->result;
@@ -314,6 +359,7 @@ enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t
  }
  if(q->op==EX131_VOLUME_SELECT_OP&&rc==PO64_OK&&
     (!slot_present(&q->volumes[q->volume_selected])||!po64_snapshot_available(fs,q->scope.snapshot)))rc=PO64_STALE;
+ if(q->op==EX140_PREVIEW_OP&&rc==PO64_OK&&!po64_snapshot_available(fs,q->scope.snapshot))rc=PO64_STALE;
  if(q->op==EX127_PAGE_OP&&rc==PO64_OK){
   if(!po64_snapshot_available(fs,q->scope.snapshot))rc=PO64_STALE;
   else{
