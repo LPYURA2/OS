@@ -31,7 +31,7 @@ bool ex111_authorized(const struct ex111_scope *,uint32_t,uint64_t,uint64_t);
  * directory copy is bounded and uses a distinct staging name; paste
  * targets only the current admitted directory. Single-use, no overwrite.
  * No overwrite, recursive deletion, raw block or file-data grant. */
-enum ex119_op { EX119_FILE=1, EX119_DIRECTORY, EX119_RENAME, EX119_DELETE, EX119_MOVE_UP, EX131_COPY_FILE, EX131_MARK_COPY, EX131_MARK_MOVE, EX131_PASTE };
+enum ex119_op { EX119_FILE=1, EX119_DIRECTORY, EX119_RENAME, EX119_DELETE, EX119_MOVE_UP, EX131_COPY_FILE, EX131_MARK_COPY, EX131_MARK_MOVE, EX131_PASTE, EX131_CROSS_PASTE };
 enum po64_status ex119_allow_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t);
 enum po64_status ex119_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,

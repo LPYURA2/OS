@@ -31,6 +31,17 @@ struct ex112_queue {
  size_t count;
  struct po131_tree tree;
  struct pp131_copy file;
+ struct po131_cross cross;
+ /* Exact source ticket captured only from successful scoped COPY mark.
+  * Never from caller-provided volume/parent/path or bare local ID. */
+ struct {
+  struct po64_row row;
+  struct po64_snapshot at;
+  uint64_t ordinal;
+  unsigned slot;
+  bool active;
+ } cross_clip;
+ bool cross_request;
  bool file_request,file_staged,file_cancel;
  bool paused,pause_seen; /* queue-owned, not durable */
 };

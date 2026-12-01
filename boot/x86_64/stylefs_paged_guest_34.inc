@@ -362,7 +362,8 @@ void s90_native_file_pump(void){
 #endif
   /* The Explorer cursor exclusively owns the object workspace until
    * commit/cancel. It must still be pumped while the volume is busy. */
-  if(s34_work.explorer.scope.active&&s34_work.explorer.scope.fs->copy==&s34_work.explorer.file)
+  if(s34_work.explorer.cross.active||
+     (s34_work.explorer.scope.active&&s34_work.explorer.scope.fs->copy==&s34_work.explorer.file))
    (void)ex112_pump(&s34_work.explorer);
   else{
    (void)nf102_pump(&s34_work.native_streams);

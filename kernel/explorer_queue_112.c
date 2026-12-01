@@ -19,7 +19,7 @@ static void clear(struct ex112_queue *q){
  }
  po131_tree_abandon(&q->tree);
  q->paused=q->pause_seen=false;
- q->file_request=q->file_staged=q->file_cancel=false;
+ q->file_request=q->file_staged=q->file_cancel=q->cross_request=false;
  q->count=0;
  q->state=0;q->id=0;q->op=0;q->ordinal=0;q->result=PO64_INVALID;
  for(unsigned i=0;i<EX112_WIRE_BYTES;++i)q->wire[i]=0;
@@ -27,6 +27,7 @@ static void clear(struct ex112_queue *q){
 }
 /* Only safe supervisor retirement, never a user trap. */
 static enum po64_status stop_file(struct ex112_queue *q){
+ if(q->cross.active)return po131_cross_cancel(&q->cross);
  if(!q->file.writer.active)return PO64_CANCELLED;
  struct po64_service *fs=q->scope.fs;
  if(fs&&fs->copy==&q->file)return po131_file_cancel(fs,&q->file);
@@ -34,10 +35,11 @@ static enum po64_status stop_file(struct ex112_queue *q){
 }
 void ex112_discard(struct ex112_queue *q){
  if(!q)return;
- if(q->file.writer.active){
+ if(q->file.writer.active||q->cross.active){
   (void)stop_file(q);
-  if(q->file.writer.active)return;
+  if(q->file.writer.active||q->cross.active)return;
  }
+ q->cross_clip.active=false;
  clear(q);ex111_close(&q->scope);q->volume=0;q->volume_ro_scratch=0;
  for(unsigned i=0;i<EX115_VOLUME_MAX;++i)q->volumes[i]=(struct ex131_volume_slot){0};
  q->volume_count=q->volume_selected=0;
@@ -96,9 +98,9 @@ static enum po64_status volume_select(struct ex112_queue *q,uint64_t at){
  if(rc!=PO64_OK)return rc;
  bool edit=at==q->volume_selected?q->scope.edit_allowed:a->edit;
  if(edit){rc=ex119_allow_edit(&trial,o.pid,o.handle,o.root);if(rc!=PO64_OK)return rc;}
- /* Preserve the explicit policy on the old slot, not its path/tickets.
-  * Even equal file IDs and mount serials on distinct volumes cannot
-  * carry a clipboard or navigation capability across this boundary. */
+ /* Ordinary local tickets and navigation are reset. The separately
+  * captured cross-volume ticket remains usable only on another slot. */
+ if(q->cross_clip.active&&q->cross_clip.slot==at)q->cross_clip.active=false;
  q->volumes[q->volume_selected].edit=q->scope.edit_allowed;
  q->scope=trial;q->volume_selected=(unsigned)at;
  q->volume=a->volume;q->volume_ro_scratch=a->scratch;
@@ -121,7 +123,7 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  if(q->state)return PO64_BUSY;
  unsigned op=(unsigned)get(packet+4,4),ancestor=(unsigned)get(packet+8,4),len=(unsigned)get(packet+12,4);
  uint64_t ordinal=get(packet+40,8),object=get(packet+48,8),revision=get(packet+56,8);
- if(get(packet,4)!=1||op<1||op>EX131_PASTE||len>SD64_NAME)return PO64_INVALID;
+ if(get(packet,4)!=1||op<1||op>EX131_CROSS_PASTE||len>SD64_NAME||(op==EX131_CROSS_PASTE&&!revision))return PO64_INVALID;
  if(get(packet+16,8)!=q->scope.snapshot.mount||get(packet+24,8)!=q->scope.snapshot.sequence||
     get(packet+32,8)!=q->scope.dirs[q->scope.depth-1])return PO64_STALE;
  if(op<=2?(ordinal||object||revision):object<2)return PO64_INVALID;
@@ -135,8 +137,31 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  }
  if(q->serial==UINT64_MAX)return PO64_FULL;
  for(unsigned i=0;i<EX120_EDIT_BYTES;++i)q->edit[i]=packet[i];
- q->file_request=op==EX131_COPY_FILE||(op==EX131_PASTE&&revision&&q->scope.clip_op==EX131_MARK_COPY);
+ q->cross_request=op==EX131_CROSS_PASTE;
+ q->file_request=q->cross_request||op==EX131_COPY_FILE||(op==EX131_PASTE&&revision&&q->scope.clip_op==EX131_MARK_COPY);
  q->id=++q->serial;q->op=5;q->state=1;*id=q->id;return PO64_OK;
+}
+static enum po64_status cross_start(struct ex112_queue *q,const uint8_t *p,unsigned len){
+ if(!q->cross_clip.active||q->cross_clip.slot>=q->volume_count||
+    q->volume_selected>=q->volume_count||q->cross_clip.slot==q->volume_selected)return PO64_STALE;
+ const struct ex131_volume_slot *a=&q->volumes[q->cross_clip.slot],*b=&q->volumes[q->volume_selected];
+ const struct po64_row *row=&q->cross_clip.row;
+ if(!slot_present(a)||!slot_present(b)||q->scope.fs!=&b->volume->objects||
+    !po64_snapshot_available(&a->volume->objects,q->cross_clip.at)||
+    !po64_snapshot_available(q->scope.fs,q->scope.snapshot)||
+    get(p+40,8)!=q->cross_clip.ordinal||get(p+48,8)!=row->entry.target||
+    get(p+56,8)!=row->revision)return PO64_STALE;
+ struct sd64_key dest={.parent=q->scope.dirs[q->scope.depth-1],.length=(uint16_t)len};
+ for(unsigned i=0;i<len;++i)dest.name[i]=p[64+i];
+ /* Copy the trusted source row out of queue-owned storage; both object
+  * services validate exact snapshots and scoped parent before writing. */
+ struct po64_row source=*row;
+ return po131_cross_begin(&q->cross,&a->volume->objects,q->cross_clip.at,&source,
+    q->scope.fs,q->scope.snapshot,&dest);
+}
+static bool cross_present(const struct ex112_queue *q){
+ return q->cross.active&&po64_snapshot_available(q->cross.source,q->cross.from)&&
+  po64_snapshot_available(q->cross.destination,q->cross.to);
 }
 static void encode_row(uint8_t *wire,const struct po64_row *row){
  put(wire,1,4);put(wire+4,row->entry.kind,4);put(wire+8,row->entry.key.length,4);
@@ -153,12 +178,12 @@ bool ex112_pump(struct ex112_queue *q){
  else if(q->op==3)rc=ex111_up(&q->scope,o.pid,o.handle,o.root);
  else if(!authorized(q,o.pid,o.handle,o.root)){
   rc=q->tree.active?PO64_UNCERTAIN:PO64_DENIED;
-  if(q->file.writer.active){
+  if(q->file.writer.active||q->cross.active){
    enum po64_status stopped=stop_file(q);
-   if(q->file.writer.active)return false;
+   if(q->file.writer.active||q->cross.active)return false;
    if(stopped!=PO64_CANCELLED)rc=stopped;
   }
-  po131_tree_abandon(&q->tree);
+  po131_tree_abandon(&q->tree);q->cross_clip.active=false;
  }
  else if(q->op==EX127_PAGE_OP){
   const struct ex111_scope *s=&q->scope;
@@ -166,7 +191,17 @@ bool ex112_pump(struct ex112_queue *q){
  }else if(q->op==5){
   const uint8_t *p=q->edit;
   unsigned len=(unsigned)get(p+12,4);
-  if(q->tree.active){
+  if(q->cross_request){
+   if(q->cross.active){
+    if(q->file_cancel||!cross_present(q))rc=po131_cross_cancel(&q->cross);
+    else if(q->paused)return false;
+    else if(q->file_staged){
+     rc=po131_cross_commit(&q->cross);
+     if(rc==PO64_OK)q->scope.snapshot.sequence=q->scope.fs->pair.sequence;
+    }else rc=po131_cross_step(&q->cross,&q->file_staged);
+   }else rc=cross_start(q,p,len);
+   if(rc==PO64_OK&&q->cross.active)return true;
+  }else if(q->tree.active){
    if(q->file_cancel||!po64_snapshot_available(q->scope.fs,q->tree.at)){
     const bool cancelled=q->file_cancel;
     enum po64_status stopped=stop_file(q);
@@ -196,7 +231,19 @@ bool ex112_pump(struct ex112_queue *q){
   }else rc=ex131_edit_start(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
    get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,&q->tree,&q->file);
   if(rc==PO64_OK&&(q->tree.active||q->file.writer.active))return true;
- }else if(q->op==6)rc=ex119_refresh(&q->scope,o.pid,o.handle,o.root);
+  const unsigned edit_op=(unsigned)get(p+4,4);
+  if(edit_op==EX131_MARK_COPY||edit_op==EX131_MARK_MOVE){
+   q->cross_clip.active=false;
+   if(rc==PO64_OK&&edit_op==EX131_MARK_COPY&&q->volume_count&&
+      q->scope.clip_op==EX131_MARK_COPY&&q->scope.clip.entry.kind==SD64_FILE){
+    q->cross_clip.row=q->scope.clip;q->cross_clip.at=q->scope.clip_at;
+    q->cross_clip.ordinal=q->scope.clip_ordinal;q->cross_clip.slot=q->volume_selected;
+    q->cross_clip.active=true;
+   }
+  }else if(rc!=PO64_BUSY&&rc!=PO64_DENIED)q->cross_clip.active=false;
+ }else if(q->op==6){
+  q->cross_clip.active=false;rc=ex119_refresh(&q->scope,o.pid,o.handle,o.root);
+ }
  else if(q->op==EX131_VOLUME_SELECT_OP)rc=volume_select(q,q->ordinal);
  else rc=volume_wire(q,q->ordinal);
  if(rc==PO64_BUSY)return false;
@@ -254,6 +301,15 @@ enum po64_status ex131_progress(struct ex112_queue *q,uint32_t p,uint64_t h,uint
  if(!authorized(q,p,h,r)||q->id!=id||q->op!=5||!q->scope.edit_allowed)return PO64_DENIED;
  if(!external(q,out,n))return PO64_INVALID;
  if(q->state==2)return PO64_END;
+ if(q->cross.active){
+  if(!cross_present(q))return PO64_STALE;
+  for(size_t i=0;i<n;++i)out[i]=0;
+  put(out,1,4);put(out+8,1,4);
+  put(out+16,q->cross.file.writer.offset,8);put(out+24,q->cross.file.writer.file.bytes,8);
+  put(out+32,q->scope.snapshot.sequence,8);
+  if(q->paused)q->pause_seen=true;
+  return PO64_OK;
+ }
  if(q->file.writer.active&&!q->tree.active){
   if(!po64_snapshot_available(q->scope.fs,q->scope.snapshot))return PO64_STALE;
   for(size_t i=0;i<n;++i)out[i]=0;
@@ -280,11 +336,11 @@ enum po64_status ex131_cancel(struct ex112_queue *q,uint32_t p,uint64_t h,uint64
  if(!authorized(q,p,h,r)||q->id!=id||q->op!=5||!q->scope.edit_allowed)return PO64_DENIED;
  if(q->state==2||q->file_cancel)return PO64_END;
  if(q->state!=1)return PO64_DENIED;
- if(q->file.writer.active&&(q->file_request||q->tree.active)){
+ if(q->cross.active||(q->file.writer.active&&(q->file_request||q->tree.active))){
   q->file_cancel=true;q->paused=q->pause_seen=false;return PO64_OK;
  }
  if(q->file_request){
-  q->scope.clip_op=0;q->scope.clip=(struct po64_row){0};
+  q->cross_clip.active=false;q->scope.clip_op=0;q->scope.clip=(struct po64_row){0};
   q->paused=q->pause_seen=false;q->state=2;q->result=PO64_CANCELLED;
   return PO64_OK;
  }
@@ -307,6 +363,7 @@ enum po64_status ex131_pause(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_
  if(q->state==2||q->file_cancel)return PO64_END;
  if(q->state!=1)return PO64_DENIED;
  if(q->file_request){
+  if(q->cross.active&&!cross_present(q))return PO64_STALE;
   if(q->file.writer.active&&!po64_snapshot_available(q->scope.fs,q->scope.snapshot))return PO64_STALE;
   q->paused=pause;q->pause_seen=false;return PO64_OK;
  }

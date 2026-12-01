@@ -13,7 +13,7 @@ struct view {
  struct sty_explorer_volume volume;
  struct sty_explorer_volume disks[STY_EXPLORER_VOLUME_MAX];
  uint64_t disk_status[STY_EXPLORER_VOLUME_MAX];
- unsigned disk_count,disk_cursor;
+ unsigned disk_count,disk_cursor,active_volume;
  uint64_t first,status,root_id;
  unsigned count,selected,depth;
  bool more,computer,warm,properties,scope_uncertain;
@@ -161,20 +161,20 @@ static void refresh(void)
 enum { PIN_MAX=3 };
 static struct pin {uint64_t mount,root;unsigned depth;struct path_entry path[DEPTH];} pins[PIN_MAX];
 static bool quick,actions;
-/* Slots are kernel-admitted, never guessed physical drive names. Any
- * attempted scope change clears session shortcuts/clipboard and path.
- * Equal local object IDs on different volumes are not interchangeable. */
+/* Slots are kernel-admitted, never guessed physical drive names. A
+ * successful different-volume switch preserves only a file-copy ticket.
+ * Ordinary path/shortcut/move tickets never cross a scope boundary. */
 static bool open_volume(unsigned i){
  if(!v.computer||i>=v.disk_count||v.disk_status[i]!=STY_F_OK)return false;
  uint64_t rc=request(STY_EX_VOLUME_SELECT,i,STY_EX_RECEIPT_BYTES);
  struct sty_ex_receipt receipt;
  v.depth=v.trail=0;v.first=0;v.properties=false;v.root_id=0;
- clipboard=(struct edit_dialog){0};
+ if(clipboard.op!=STY_EX_MARK_COPY||!clipboard.revision||clipboard.slot==i)clipboard=(struct edit_dialog){0};
  for(unsigned j=0;j<PIN_MAX;++j)pins[j].depth=0;
  if(rc!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)){
-  v.scope_uncertain=true;load();edit.result=rc==STY_F_OK?STY_F_CORRUPT:rc;edit.notice=true;return true;
+  clipboard=(struct edit_dialog){0};v.scope_uncertain=true;load();edit.result=rc==STY_F_OK?STY_F_CORRUPT:rc;edit.notice=true;return true;
  }
- v.location=receipt;v.scope_uncertain=false;v.computer=false;load();return true;
+ v.location=receipt;v.active_volume=i;v.scope_uncertain=false;v.computer=false;load();return true;
 }
 static bool pin_toggle(void){
  if(v.computer||v.properties||v.status!=STY_F_OK||!v.depth||!v.root_id)return false;
@@ -458,7 +458,7 @@ static bool render(void){
   label(388,302,220,t->fg,t->body,transfer_paused?"Продолжить (Ctrl+P)":"Пауза (Ctrl+P)");
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
-  label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_PASTE?"Вставить в текущую папку":"Удалить объект?");
+  label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_CROSS_PASTE?"Копировать с другого тома":edit.op==STY_EX_PASTE?"Вставить в текущую папку":"Удалить объект?");
   rect(196,157,420,32,t->body);
   struct sty_text_run *r=line(204,165,402,t->fg,t->body);
   r->count=edit.len?clipped(r,0,edit.name,edit.len):literal(r,0,"Введите имя");

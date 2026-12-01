@@ -3,7 +3,7 @@
 static struct edit_dialog {
  struct sty_ex_receipt at;
  uint64_t ordinal,id,revision,result;
- unsigned op,len,ancestor;
+ unsigned op,len,ancestor,slot;
  bool notice,partial_tree;
  uint8_t name[255];
 } edit,clipboard;
@@ -19,7 +19,7 @@ static bool begin_edit(unsigned op){
  bool create=op<=STY_EX_NEW_DIR;
  if(!create&&(v.selected>=v.count||v.first>UINT64_MAX-v.selected))return false;
  if(op==STY_EX_COPY_FILE&&v.rows[v.selected].kind!=1)return false;
- edit=(struct edit_dialog){.at=v.location,.op=op};
+ edit=(struct edit_dialog){.at=v.location,.op=op,.slot=v.active_volume};
  if(!create){
   const struct sty_explorer_row *r=&v.rows[v.selected];
   edit.ordinal=v.first+v.selected;edit.id=r->id;edit.revision=r->revision;
@@ -34,8 +34,11 @@ static bool begin_move(bool to_root){
 }
 static bool begin_paste(void){
  if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||!clipboard.op)return false;
- if(clipboard.at.mount!=v.location.mount||clipboard.at.sequence!=v.location.sequence){clipboard=(struct edit_dialog){0};edit.result=STY_F_STALE;edit.notice=true;return true;}
- edit=clipboard;edit.at=v.location;edit.op=STY_EX_PASTE;edit.notice=false;return true;
+ bool cross=clipboard.slot!=v.active_volume;
+ if(cross?(clipboard.op!=STY_EX_MARK_COPY||!clipboard.revision):(clipboard.at.mount!=v.location.mount||clipboard.at.sequence!=v.location.sequence)){
+  clipboard=(struct edit_dialog){0};edit.result=STY_F_STALE;edit.notice=true;return true;
+ }
+ edit=clipboard;edit.at=v.location;edit.op=cross?STY_EX_CROSS_PASTE:STY_EX_PASTE;edit.notice=false;return true;
 }
 static bool edit_text(const uint8_t *p,size_t n){
  if(!edit.op||(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)||!n||n>sizeof edit.name-edit.len)return false;
@@ -128,7 +131,7 @@ static bool transfer_pause(void){
  return transfer_step();
 }
 static bool directory_paste(void){return edit.op==STY_EX_PASTE&&clipboard.op==STY_EX_MARK_COPY&&!edit.revision;}
-static bool copy_transfer(void){return edit.op==STY_EX_COPY_FILE||(edit.op==STY_EX_PASTE&&clipboard.op==STY_EX_MARK_COPY);}
+static bool copy_transfer(void){return edit.op==STY_EX_COPY_FILE||edit.op==STY_EX_CROSS_PASTE||(edit.op==STY_EX_PASTE&&clipboard.op==STY_EX_MARK_COPY);}
 /* Exact floor(width*done/total), even for UINT64_MAX-sized files.
  * Accumulate the fractional numerator without multiplying or overflowing. */
 static unsigned transfer_fill(uint64_t done,uint64_t total,unsigned width){

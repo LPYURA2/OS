@@ -112,6 +112,16 @@ int main(void){
  assert(pointer(20,120)&&v.computer);
  select_fail_mock=false;
  assert(pointer(200,190)&&!v.computer&&!v.scope_uncertain&&v.depth==0&&render());
+ /* Cross-volume controller: mark a file, switch slots, preserve only
+  * the explicit copy ticket, submit distinct cross paste op. */
+ assert(v.active_volume==1);allow_edit=true;v.selected=1;
+ assert(mark_file(false)&&clipboard.op==STY_EX_MARK_COPY&&clipboard.slot==1&&clipboard.revision);
+ assert(key(0x0f,0)&&v.computer&&open_volume(0)&&v.active_volume==0&&clipboard.op==STY_EX_MARK_COPY);
+ assert(begin_paste()&&edit.op==STY_EX_CROSS_PASTE&&edit_confirm()&&transfer_id);
+ assert(sty_le32(last_edit+4)==STY_EX_CROSS_PASTE);
+ assert(!transfer_step()&&transfer_id);
+ assert(transfer_step()&&!transfer_id&&!clipboard.op&&edit.result==STY_F_OK);
+ allow_edit=false;edit_submissions=0;edits=0;
  multi_mock=false;
  fail_row=true;load();assert(v.status==STY_F_STALE&&!v.count&&render());
  fail_row=false;key(0x3f,0);assert(v.status==0&&v.count==ROWS&&render());

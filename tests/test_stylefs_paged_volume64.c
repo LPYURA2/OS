@@ -168,6 +168,58 @@ static void cross30(void){
  assert(po64_snapshot(&z29.objects,&sz)==PO64_OK&&po64_child_at(&z29.objects,sz,1,1,&checkrow)==PO64_END);
  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
  puts("EXPLORER13130 CROSS VOLUME PASS: readonly source, equal IDs, cancel, both detach boundaries, independent cold bytes");
+ /* Scoped queued clipboard transfer through the same admission/receipt
+  * path as the real application. Both volumes explicitly editable. */
+ assert(pv64_mount(&a29,&b,ga,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,128,runs29,prior29,128)==PO64_OK);
+ pr_init(&proc29);ws_init(&win29);
+ assert(usr_init(&users29,&proc29,&win29)==USR_OK);
+ uint32_t session=0,pid=0;
+ assert(usr_create(&users29,111,&session)==USR_OK&&usr_select(&users29,session)==USR_OK);
+ struct pr_admission spec={PR_NATIVE_USER,0,16,65536,4096,"Explorer"};
+ assert(pr_admit(&proc29,&spec,&pid)==PR_OK&&usr_bind(&users29,session,pid,16)==USR_OK);
+ assert(ex111_open(&q29.scope,&a29.objects,&users29,pid,16,65536,1)==PO64_OK);
+ assert(ex117_bind_volume(&q29,&a29,0)==PO64_OK);
+ assert(ex119_allow_edit(&q29.scope,pid,16,65536)==PO64_OK);
+ assert(ex131_admit_volume(&q29,&z29,0,1,true)==PO64_OK);
+ uint8_t packet[STY_EX_EDIT_BYTES],receipt[STY_EX_RECEIPT_BYTES],progress[STY_EX_PROGRESS_BYTES];
+ uint64_t request=0;struct sty_ex_receipt loc={q29.scope.snapshot.mount,q29.scope.snapshot.sequence,1};
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_MARK_COPY,0,loc,0,2,1,(const uint8_t *)"a",1));
+ assert(ex120_submit_edit(&q29,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&q29.cross_clip.active);
+ assert(ex112_submit(&q29,pid,16,65536,EX131_VOLUME_SELECT_OP,1,&request)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&!q29.scope.clip_op&&q29.cross_clip.active);
+ loc=(struct sty_ex_receipt){q29.scope.snapshot.mount,q29.scope.snapshot.sequence,1};
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,0,2,1,(const uint8_t *)"c",1));
+ wa=writes;wz=second_writes;
+ assert(ex120_submit_edit(&q29,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,request,receipt,sizeof receipt)==PO64_DENIED&&q29.cross_clip.active);
+ assert(writes==wa&&second_writes==wz);
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,0,2,1,(const uint8_t *)"n",1));
+ assert(ex120_submit_edit(&q29,pid,16,65536,packet,sizeof packet,&request)==PO64_OK);
+ assert(ex131_pause(&q29,pid,16,65536,request,true)==PO64_OK);
+ assert(ex112_pump(&q29)&&q29.cross.active);
+ assert(ex131_progress(&q29,pid,16,65536,request,progress,sizeof progress)==PO64_OK);
+ struct sty_ex_progress decoded;
+ assert(sty_ex_progress_decode(progress,sizeof progress,&decoded)&&decoded.total==1&&!decoded.done&&!decoded.bytes_done&&decoded.bytes_total==8193);
+ wz=second_writes;for(unsigned i=0;i<20;++i)assert(!ex112_pump(&q29));
+ assert(writes==wa&&second_writes==wz);
+ assert(ex131_pause(&q29,pid,16,65536,request,false)==PO64_OK);
+ assert(ex112_pump(&q29)&&q29.cross.file.writer.offset==4096);
+ assert(ex131_progress(&q29,pid,16,65536,request,progress,sizeof progress)==PO64_OK);
+ assert(sty_ex_progress_decode(progress,sizeof progress,&decoded)&&decoded.bytes_done==4096&&!decoded.done);
+ while(q29.state==1)assert(ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&!q29.cross_clip.active&&!q29.cross.active);
+ assert(writes==wa);
+ assert(ex120_submit_edit(&q29,pid,16,65536,packet,sizeof packet,&request)==PO64_STALE); /* old destination receipt */
+ ex112_discard(&q29);assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK);
+ memcpy(second_disk,second_durable,sizeof second_disk);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,false,&w29,nodes29,128,runs29,0,128)==PO64_OK);
+ struct sd64_key n=key('n');
+ assert(po64_grant(&z29.objects,101,&n,3,1,&token)==PO64_OK);
+ p=(struct pattern){73,UINT64_MAX,0};assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==8193);
+ assert(pv64_close(&z29)==PO64_OK&&grants()==0);
+ puts("EXPLORER13131 CROSS QUEUE PASS: scoped clipboard, collision retry, pause/progress, one-shot receipt, cold clone");
 }
 static void multi29(void){
  memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
