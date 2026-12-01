@@ -44,7 +44,8 @@ int main(int argc,char **argv){
  bool install=!strcmp(argv[1],"newtea107");
  bool explorer125=!strcmp(argv[1],"newtea125");
  bool explorer=explorer125||!strcmp(argv[1],"newtea121");
- bool check_copy=!strcmp(argv[1],"check131");
+ bool check_cancel=!strcmp(argv[1],"check13120");
+ bool check_copy=check_cancel||!strcmp(argv[1],"check131");
  bool check_explorer=check_copy||!strcmp(argv[1],"check121");
  bool ids=install||explorer||!strcmp(argv[1],"new50")||!strcmp(argv[1],"check50");
  bool stream=!strcmp(argv[1],"newtea103");
@@ -105,7 +106,7 @@ int main(int argc,char **argv){
   struct sd64_key k={.parent=3,.length=1,.name={'z'}};
   uint64_t id=0;uint8_t kind=0;struct sfs64_file file;
   ok=!strcmp(argv[3],"verified")&&pp64_mount(&b,&l,&w.pair,nodes,32,runs,32,&pair)==PP64_OK&&
-   pair.sequence==(check_copy?21u:10u)&&pair.id_floor==(check_copy?15u:8u)&&
+   pair.sequence==(check_cancel?22u:check_copy?21u:10u)&&pair.id_floor==(check_cancel?16u:check_copy?15u:8u)&&
    sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==8&&kind==SD64_FILE&&
    ip64_stat(&b,1,l.inode,&w.pair.inode.root,id,&w.pair.iw,&file)==IP64_OK&&file.bytes==0&&file.revision==1;
   k.name[0]='y';
@@ -143,6 +144,18 @@ int main(int argc,char **argv){
    }
    k=(struct sd64_key){.parent=5,.length=28,.name=".style-copy-000000000000000b"};
    if(ok)ok=sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_MISSING;
+   if(ok&&check_cancel){
+    k=(struct sd64_key){.parent=5,.length=1,.name="q"};
+    ok=sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_MISSING;
+    k=(struct sd64_key){.parent=5,.length=28,.name=".style-copy-0000000000000010"};
+    if(ok)ok=sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==16&&kind==SD64_DIRECTORY;
+    /* Exact ID floor and sequence ensure only the staging mkdir committed. */
+    for(unsigned j=0;ok&&j<4;++j){
+     k=(struct sd64_key){.parent=16,.length=(uint8_t)strlen(names[j])};
+     memcpy(k.name,names[j],k.length);
+     ok=sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_MISSING;
+    }
+   }
   }
  }else if(ok&&check_stream){
   uint64_t seen=0;struct sd64_key k={.parent=3,.length=5,.name="z.bin"};

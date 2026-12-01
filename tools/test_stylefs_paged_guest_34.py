@@ -625,9 +625,28 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 edit_key("down","explorer-13115-select-e")
                                 edit_key("ret","explorer-13115-enter-e")
                                 edit_key("ctrl-v","explorer-13115-paste-tree")
-                                old=complete_lines(uart.read_bytes())
-                                old_frames=len(records(old,text_marker,text_keys))
-                                d.key("ret")
+                                def start_paused(label):
+                                    old=complete_lines(uart.read_bytes())
+                                    old_frames=len(records(old,text_marker,text_keys))
+                                    d.key("ctrl-ret")
+                                    deadline=time.monotonic()+40
+                                    while time.monotonic()<deadline and proc.poll() is None:
+                                        log=complete_lines(uart.read_bytes())
+                                        tail=log[len(old):]
+                                        calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                        pairs=[(v["op"],v["status"]) for v in calls]
+                                        parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                        if (0x145,0) in pairs and (0x14a,0) in pairs and (0x148,0) in pairs and any(v["pid"]==pid_num for _,v in parks):break
+                                        time.sleep(.025)
+                                    else:raise RuntimeError("actual staged pause: "+repr(pairs))
+                                    require(not any(v["op"]==0x143 and v["status"]!=4 for v in calls),"paused job completed prematurely")
+                                    frozen=refresh_stats()
+                                    time.sleep(.35)
+                                    require(refresh_stats()["wr_bytes"]==frozen["wr_bytes"],"paused transfer wrote data")
+                                    d.screen(label)
+                                    return old,old_frames,frozen["wr_bytes"]
+                                old,old_frames,_=start_paused("explorer-13120-paused")
+                                d.key("ctrl-p")
                                 deadline=time.monotonic()+60
                                 progress_seen=False
                                 while time.monotonic()<deadline and proc.poll() is None:
@@ -638,12 +657,40 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                         progress_seen=True
                                     actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
                                     frames=records(log,text_marker,text_keys)[old_frames:]
-                                    if actual==[(0x145,0),(0x143,0),(0x147,0),(0x143,0)] and frames and frames[-1][1]["bytes"]==12+20*280:break
+                                    if actual==[(0x145,0),(0x14a,0),(0x14a,0),(0x143,0),(0x147,0),(0x143,0)] and frames and frames[-1][1]["bytes"]==12+20*280:break
                                     time.sleep(.025)
                                 else:raise RuntimeError("tree transfer final receipt/frame: "+repr(actual))
                                 require(progress_seen and len(frames)>=2,"real transfer progress query and frames")
                                 d.screen("explorer-13115-tree-copied")
                                 print("EXPLORER13117 real progress protocol PASS",flush=True)
+                                print("EXPLORER13120 actual pause and resume PASS",flush=True)
+                                # New independent copy, staged but never published. The
+                                # already verified successful copy and original remain.
+                                edit_key("backspace","explorer-13120-root")
+                                edit_key("down","explorer-13120-select-source")
+                                mark("ctrl-c","explorer-13120-mark-source")
+                                edit_key("down","explorer-13120-select-d")
+                                edit_key("down","explorer-13120-select-e")
+                                edit_key("ret","explorer-13120-enter-e")
+                                edit_key("ctrl-v","explorer-13120-paste")
+                                edit_key("backspace","explorer-13120-clear-name")
+                                edit_key("q","explorer-13120-cancel-name")
+                                _,_,frozen_writes=start_paused("explorer-13120-staged-cancel")
+                                old=complete_lines(uart.read_bytes())
+                                d.key("esc")
+                                deadline=time.monotonic()+40
+                                while time.monotonic()<deadline and proc.poll() is None:
+                                    log=complete_lines(uart.read_bytes())
+                                    tail=log[len(old):]
+                                    calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                    actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
+                                    parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                    if actual==[(0x149,0),(0x143,8),(0x147,0),(0x143,0)] and any(v["pid"]==pid_num for _,v in parks):break
+                                    time.sleep(.025)
+                                else:raise RuntimeError("real cancel terminal receipt: "+repr(actual))
+                                require(refresh_stats()["wr_bytes"]==frozen_writes,"cancel/reload wrote to disk")
+                                d.screen("explorer-13120-cancelled")
+                                print("EXPLORER13120 staged cancellation and no further writes PASS",flush=True)
                                 lines=complete_lines(uart.read_bytes())
                                 print("EXPLORER131 actual UI create rename cancel delete recreate PASS",flush=True)
                         if file_probe92:

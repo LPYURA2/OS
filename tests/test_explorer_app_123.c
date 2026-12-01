@@ -260,9 +260,9 @@ int main(void){
  assert(mark_file(false)&&clipboard.op==STY_EX_MARK_COPY&&clipboard.revision==0);
  assert(begin_paste()&&edit_confirm()&&transfer_id&&transfer_progress.total==3&&render());
  assert(!key(0x1c,0)&&!text_event(&ru));
- assert(key(0x42,0)&&transfer_paused&&transfer_mock_pause&&render());
+ assert(key(0x19,STY_MOD_CTRL)&&transfer_paused&&transfer_mock_pause&&render());
  assert(pointer(400,310)&&!transfer_paused&&!transfer_mock_pause&&render());
- assert(key(0x42,0)&&transfer_paused&&transfer_mock_pause);
+ assert(key(0x19,STY_MOD_CTRL)&&transfer_paused&&transfer_mock_pause);
  assert(key(0x01,0)&&transfer_mock_cancel&&transfer_cancelling&&render());
  assert(!transfer_step()&&transfer_id);
  assert(transfer_step()&&!transfer_id&&!transfer_paused&&edit.result==STY_F_CANCELLED&&!clipboard.op);

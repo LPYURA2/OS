@@ -43,7 +43,7 @@ def main():
     recovered.write_bytes(b"".join(read_sector(raw,x) for x in range(START,N)))
     if args.edit_131:
         require(before!=hashlib.sha256(recovered.read_bytes()).digest(),"write fixture unchanged")
-        run(tool,"check131",recovered,"verified")
+        run(tool,"check13120",recovered,"verified")
         result["cold_host_mount_verified"]=True
         cold=boot(out/"cold",iso,raw,N,SERIAL,"SFS39 MOUNT PASS",0,fw,live=True,tea69=True,tea_stop_only=True,native_file88=True,explorer_app125_pages=pages,explorer_cold131=True)
         require(cold["written_bytes"]==0,"cold boot wrote data")

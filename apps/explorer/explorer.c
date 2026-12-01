@@ -420,7 +420,7 @@ static bool render(void){
   rect(196,294,176,32,t->body);
   label(204,302,160,t->fg,t->body,"Отмена");
   rect(380,294,236,32,t->body);
-  label(388,302,220,t->fg,t->body,transfer_paused?"Продолжить (F8)":"Пауза (F8)");
+  label(388,302,220,t->fg,t->body,transfer_paused?"Продолжить (Ctrl+P)":"Пауза (Ctrl+P)");
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
   label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_PASTE?"Вставить в текущую папку":"Удалить объект?");
@@ -494,7 +494,7 @@ static bool render(void){
 }
 static bool key(uint32_t code, uint32_t modifiers)
 {
-    if(transfer_id)return !modifiers&&(code==0x01?transfer_cancel():code==0x42&&transfer_pause());
+    if(transfer_id)return (code==0x01&&!modifiers)?transfer_cancel():code==0x19&&modifiers==STY_MOD_CTRL&&transfer_pause();
     if(context_menu){
         if(!modifiers&&code==0x01){context_menu=false;return true;}
         return false;
