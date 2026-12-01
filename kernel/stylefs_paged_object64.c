@@ -803,8 +803,8 @@ static enum po64_status tree_step(struct po64_service *s,struct po131_tree *job,
   return PO64_OK;
  }
  if(job->done!=job->total||job->bytes_done!=job->bytes_total)return tree_failed(job);
- struct po64_row staged={.entry={job->stage,job->first,SD64_DIRECTORY}};
- rc=po64_change_directory(s,job->at,&staged,&job->destination);
+ struct po64_row staged_dir={.entry={job->stage,job->first,SD64_DIRECTORY}};
+ rc=po64_change_directory(s,job->at,&staged_dir,&job->destination);
  if(rc!=PO64_OK)return tree_failed(job);
  job->at.sequence=s->pair.sequence;job->active=false;
  return PO64_OK;

@@ -85,3 +85,5 @@ Correct initial shortcut F8 (reserved by the shell for Processes) to Ctrl+P, ret
 
 ## 131.26 — stream file payload inside directory transfer
 131.25 seven workflows SUCCESS (guest 46640958560). Add po131_tree_stream_step using queue's existing exclusive pp131_copy and staged flag; separate begin, 4KiB payload step, commit; update durable object count only on child commit and show aggregate staged bytes including current file offset. Queue prioritizes tree state over child cursor; paused tree holds exact snapshot, cancel active child deferred to safe supervisor, then abandon incomplete directory; retirement releases exclusive cursor before discard. Existing synchronous trusted tree API remains unchanged. Tests preserve old cancellation boundaries and add cancel/retirement after staged nested payload with cold absence and source bytes; real directory QEMU regression unchanged. 16-object/1MiB preflight limits retained until larger-volume, performance and failure testing. Both palettes unchanged. No main/132/APK. CI pending.
+
+131.26.1: fix compiler-reported staged variable name collision in tree_step (run 46662842524). No logic or test changes. Re-run all gates.
