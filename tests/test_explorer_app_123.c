@@ -410,6 +410,26 @@ int main(void){
  /* Reusing a slot with a different mount cannot reopen the old pin. */
  pins[0].mount=99;assert(pin_open(0)&&v.computer&&v.scope_uncertain&&edit.result==STY_F_STALE);
  assert(pins[0].depth&&pin_remove(0)&&!pins[0].depth);
+ /* Six genuine tile rows, stable ordinals, no synthetic previews. */
+ computer();assert(open_volume(1));
+ v.first=0;load();assert(v.count==ROWS&&!v.tiles);
+ unsigned requests_before=serial;
+ assert(key(0x26,STY_MOD_CTRL)&&v.tiles&&render()&&serial==requests_before);
+ assert(nt==30&&nr==13&&has_text("Плитки / Ctrl+L: список"));
+ assert(pointer(350,160)&&v.selected==1);
+ assert(!pointer(327,160)&&v.selected==1); /* gutter */
+ assert(key(0x150,0)&&v.selected==4);
+ assert(key(0x150,0)&&v.first==6&&v.selected==1);
+ assert(key(0x148,0)&&v.first==0&&v.selected==4);
+ assert(key(0x14b,0)&&v.selected==3);
+ assert(secondary_pointer(490,160)&&v.selected==2&&context_selected);
+ assert(key(0x01,0)&&!context_menu);
+ assert(pointer(190,160)&&v.selected==0&&key(0x1c,0)&&v.depth==1);
+ assert(render()&&v.tiles&&v.count==1);
+ assert(key(0x0e,0)&&!v.depth&&pointer(585,80)&&!v.tiles&&render()&&nt==32);
+ struct sty_explorer_row typ={.kind=1,.name_bytes=7,.name={'a','.','m','p','3','x','1'}};
+ struct sty_text_run tr={.width=124};tr.count=tile_kind(&tr,&typ);
+ assert(tr.count==6&&tr.cp[0]=='.'&&tr.cp[1]=='m');
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

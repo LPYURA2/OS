@@ -5,7 +5,7 @@
 #include <styleos/explorer_v1.h>
 #include <styleos/graphics_v1.h>
 #include <styleos/theme_v1.h>
-enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=15 };
+enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=15,TILE_COLS=3,TILE_W=148,TILE_H=104 };
 struct path_entry {uint64_t ordinal,id;uint32_t len;uint8_t name[256];};
 struct view {
  struct sty_explorer_row rows[STY_EX_PAGE_ROWS];
@@ -16,7 +16,7 @@ struct view {
  unsigned disk_count,disk_cursor,active_volume;
  uint64_t first,status,root_id;
  unsigned count,selected,depth;
- bool more,computer,warm,properties,scope_uncertain;
+ bool more,computer,warm,properties,scope_uncertain,tiles;
  unsigned trail;
  struct path_entry path[DEPTH];
 };
@@ -316,9 +316,21 @@ static bool context_action(unsigned i){
  }
  return true;
 }
+static unsigned row_at(int32_t x,int32_t y){
+ if(x<184||x>=630||y<144)return ROWS;
+ if(!v.tiles)return (unsigned)(y-144)/32;
+ unsigned dx=(unsigned)(x-184),dy=(unsigned)(y-144);
+ if(dx%TILE_W>=140||dy%TILE_H>=96)return ROWS;
+ unsigned i=(dy/TILE_H)*TILE_COLS+dx/TILE_W;
+ return i<ROWS?i:ROWS;
+}
+static bool toggle_view(void){
+ if(v.computer||v.properties||v.status!=STY_F_OK)return false;
+ v.tiles=!v.tiles;return true;
+}
 static bool secondary_pointer(int32_t x,int32_t y){
  if(x<184||x>=630||y<110||y>=370||v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick)return false;
- unsigned i=y>=144?(unsigned)(y-144)/32:ROWS;
+ unsigned i=row_at(x,y);
  context_selected=i<v.count;
  if(context_selected)v.selected=i;
  context_x=(unsigned)x>398?398:(unsigned)x;
@@ -373,6 +385,25 @@ static unsigned clipped(struct sty_text_run *r,unsigned at,const uint8_t *p,size
  if(n&&at<STY_TEXT_GLYPHS&&width<=r->width&&ellipsis<=r->width-width)r->cp[at++]=0x2026;
  return at;
 }
+static unsigned size_label(struct sty_text_run *r,const struct sty_explorer_row *a){
+ if(a->kind==2)return literal(r,0,"—");
+ uint64_t n=a->bytes;unsigned unit=0;
+ const char *units[]={" Б"," КиБ"," МиБ"," ГиБ"," ТиБ"," ПиБ"," ЭиБ"};
+ while(n>=1024&&unit<6){n/=1024;++unit;}
+ return literal(r,decimal(r,0,n),units[unit]);
+}
+/* Extensions are names, not a content signature or a thumbnail. */
+static unsigned tile_kind(struct sty_text_run *r,const struct sty_explorer_row *a){
+ if(a->kind==2)return literal(r,0,"Папка");
+ unsigned dot=a->name_bytes;
+ while(dot&&a->name[dot-1]!='.')--dot;
+ if(dot<=1||dot==a->name_bytes||a->name_bytes-dot>8)return literal(r,0,"Файл");
+ for(unsigned i=dot;i<a->name_bytes;++i){
+  unsigned ch=a->name[i];
+  if(!((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')))return literal(r,0,"Файл");
+ }
+ return clipped(r,literal(r,0,"."),a->name+dot,a->name_bytes-dot);
+}
 static unsigned location_label(struct sty_text_run *r,unsigned at,unsigned slot,const struct folder_label *f){
  at=decimal(r,literal(r,at,"Том "),slot+1);
  if(!f->len)return literal(r,at," / корень");
@@ -413,7 +444,7 @@ static bool render(void){
  rect(0,68,WIDTH,36,t->bar);rect(0,104,174,266,t->panel);
  rect(0,370,WIDTH,30,t->bar);
  rect(4,quick?184:v.computer?148:112,166,28,t->selection);
- if(!quick&&!v.computer&&!v.properties&&v.status==STY_F_OK&&v.count)
+ if(!v.tiles&&!quick&&!v.computer&&!v.properties&&v.status==STY_F_OK&&v.count)
   rect(184,144+v.selected*32,446,30,t->selection);
  label(12,6,600,t->fg,t->bar,"Проводник     Быстрый доступ       Действия");
  label(12,40,40,v.depth&&!v.computer?t->fg:t->accent,t->panel,"<");
@@ -423,7 +454,7 @@ static bool render(void){
  address->count=breadcrumb(address);
  label(12,76,142,t->fg,t->bar,"Обновить");
  label(166,76,142,t->fg,t->bar,v.properties?"Закрыть":"Свойства");
- label(320,76,306,t->fg,t->bar,"Тема    Поиск    Сортировка");
+ label(320,76,306,t->fg,t->bar,"Тема    Поиск    Сортировка    Вид");
  label(12,116,150,t->fg,v.computer?t->panel:t->selection,"Каталог");
  label(12,152,150,t->fg,v.computer?t->selection:t->panel,"Мой компьютер");
  if(quick){
@@ -584,6 +615,18 @@ static bool render(void){
   uint64_t scale=v.volume.volume_bytes/420+1;
   unsigned fill=(unsigned)(v.volume.free_bytes/scale);
   if(fill)rect(188,222,fill,8,t->accent);
+ }else if(!v.computer&&v.tiles){
+  label(188,114,434,t->fg,t->body,"Плитки / Ctrl+L: список");
+  if(v.status==STY_F_OK&&!v.count)label(188,150,434,t->fg,t->body,"Пустая папка");
+  if(v.status==STY_F_OK)for(unsigned i=0;i<v.count;++i){
+   const struct sty_explorer_row *a=&v.rows[i];
+   unsigned x=184+(i%TILE_COLS)*TILE_W,y=144+(i/TILE_COLS)*TILE_H;
+   uint32_t bg=i==v.selected?t->selection:t->panel;
+   rect(x,y,140,96,bg);
+   struct sty_text_run *r=line(x+8,y+8,124,t->accent,bg);r->count=tile_kind(r,a);
+   r=line(x+8,y+36,124,t->fg,bg);r->count=clipped(r,0,a->name,a->name_bytes);
+   r=line(x+8,y+64,124,t->fg,bg);r->count=size_label(r,a);
+  }
  }else if(!v.computer){
   rect(184,110,446,28,t->bar);
   label(188,114,234,t->fg,t->bar,"Имя");
@@ -597,13 +640,7 @@ static bool render(void){
    r->count=clipped(r,0,a->name,a->name_bytes);
    label(426,y,72,t->fg,bg,a->kind==2?"Папка":"Файл");
    r=line(502,y,126,t->fg,bg);
-   if(a->kind==2)r->count=literal(r,0,"—");
-   else{
-    uint64_t n=a->bytes;unsigned unit=0;
-    const char *units[]={" Б"," КиБ"," МиБ"," ГиБ"," ТиБ"," ПиБ"," ЭиБ"};
-    while(n>=1024&&unit<6){n/=1024;++unit;}
-    r->count=decimal(r,0,n);r->count=literal(r,r->count,units[unit]);
-   }
+   r->count=size_label(r,a);
   }
  }
  label(12,375,616,t->fg,t->bar,status());
@@ -650,6 +687,7 @@ static bool key(uint32_t code, uint32_t modifiers)
         if(code==0x0e)return edit_backspace();
         return false;
     }
+    if(code==0x26&&modifiers==STY_MOD_CTRL)return toggle_view();
     if(code==0x2e&&modifiers==STY_MOD_CTRL)return mark_file(false);
     if(code==0x2d&&modifiers==STY_MOD_CTRL)return mark_file(true);
     if(code==0x2f&&modifiers==STY_MOD_CTRL)return begin_paste();
@@ -691,6 +729,26 @@ static bool key(uint32_t code, uint32_t modifiers)
         return false;
     }
     if (v.properties || v.status != STY_F_OK) return false;
+    if(v.tiles&&(code==0x150||code==0x50||code==0x148||code==0x48)){
+        if(!v.count)return false;
+        unsigned col=v.selected%TILE_COLS;
+        if(code==0x150||code==0x50){
+            if(v.selected+TILE_COLS<v.count)v.selected+=TILE_COLS;
+            else if(v.more&&v.first<=UINT64_MAX-v.count){
+                v.first+=v.count;load();
+                if(v.count)v.selected=col<v.count?col:v.count-1;
+            }else return false;
+        }else{
+            if(v.selected>=TILE_COLS)v.selected-=TILE_COLS;
+            else if(v.first){
+                v.first=v.first>=ROWS?v.first-ROWS:0;load();
+                if(v.count)v.selected=TILE_COLS+col<v.count?TILE_COLS+col:v.count-1;
+            }else return false;
+        }
+        return true;
+    }
+    if(v.tiles&&(code==0x14d||code==0x4d))code=0x150;
+    if(v.tiles&&(code==0x14b||code==0x4b))code=0x148;
     switch (code) {
     case 0x1c:
         if (v.depth == DEPTH || v.selected >= v.count || v.rows[v.selected].kind != 2) return false;
@@ -767,7 +825,7 @@ static bool pointer(int32_t x,int32_t y){
   return true;
  }
  if(y>=68&&y<104){
-  if(x<154)refresh();else if(x<308)properties();else if(x<400)v.warm=!v.warm;else if(x<462)return search_open();else return sort_open();
+  if(x<154)refresh();else if(x<308)properties();else if(x<400)v.warm=!v.warm;else if(x<462)return search_open();else if(x<560)return sort_open();else return toggle_view();
   return true;
  }
  if(y<32&&x>=340)return actions_open();
@@ -780,8 +838,8 @@ static bool pointer(int32_t x,int32_t y){
   if(v.disk_status[i]==STY_F_OK)return open_volume(i);
   return true;
  }
- if(!v.computer&&!v.properties&&v.status==STY_F_OK&&x>=184&&x<630&&y>=144&&y<144+ROWS*32){
-  unsigned i=(unsigned)(y-144)/32;
+ if(!v.computer&&!v.properties&&v.status==STY_F_OK){
+  unsigned i=row_at(x,y);
   if(i<v.count&&v.selected!=i){v.selected=i;return true;}
  }
  return false;

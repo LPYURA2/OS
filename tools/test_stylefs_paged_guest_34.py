@@ -551,6 +551,19 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 require(refresh_stats()["wr_bytes"]==before_theme["wr_bytes"],"theme wrote data")
                                 require(len(records(complete_lines(uart.read_bytes()),b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")))==before_theme_calls,"theme triggered file request")
                                 print("EXPLORER13119 both actual local palettes PASS",flush=True)
+                                # Actual alternate layout, same three real objects.
+                                # No namespace requests or writes just to switch view.
+                                before_view=refresh_stats()
+                                require(not checked_key("ctrl-l",True),"tile toggle performed file request")
+                                deadline=time.monotonic()+10
+                                while time.monotonic()<deadline:
+                                    shot=d.screen("explorer-13138-tiles")
+                                    if all(shot.contains_color(x,260,124,20,bytes.fromhex("f3f0e9")) for x in (272,420,568)):break
+                                    time.sleep(.05)
+                                else:raise RuntimeError("actual tile names missing")
+                                require(not checked_key("ctrl-l",True),"list toggle performed file request")
+                                require(refresh_stats()["wr_bytes"]==before_view["wr_bytes"],"view toggle wrote data")
+                                print("EXPLORER138 actual list/tile switch PASS",flush=True)
                                 click_explorer(290,265,23,"explorer-126-selected")
                                 before_refresh=refresh_stats()
                                 refreshed=checked_key("f5",True)
