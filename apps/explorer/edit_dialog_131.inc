@@ -4,7 +4,7 @@ static struct edit_dialog {
  struct sty_ex_receipt at;
  uint64_t ordinal,id,revision,result;
  unsigned op,len,ancestor;
- bool notice;
+ bool notice,partial_tree;
  uint8_t name[255];
 } edit,clipboard;
 static uint8_t edit_wire[STY_EX_EDIT_BYTES];
@@ -90,7 +90,8 @@ static bool edit_finish(uint64_t result,bool admitted){
   if(edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)clipboard=edit;
   else clipboard=(struct edit_dialog){0};
  }else if(result==STY_F_STALE||result==STY_F_UNCERTAIN||result==STY_F_CANCELLED)clipboard=(struct edit_dialog){0};
- edit=(struct edit_dialog){.result=result,.notice=true};
+ bool partial_tree=result==STY_F_CANCELLED&&edit.op==STY_EX_PASTE&&!edit.revision;
+ edit=(struct edit_dialog){.result=result,.notice=true,.partial_tree=partial_tree};
  if(result==STY_F_OK)v.first=0;
  load();return true;
 }
@@ -101,7 +102,8 @@ static bool transfer_sample(void){
     p.sequence<edit.at.sequence||p.sequence<transfer_progress.sequence||
     p.done<transfer_progress.done||p.bytes_done<transfer_progress.bytes_done||
     (transfer_progress.total&&(p.total!=transfer_progress.total||p.bytes_total!=transfer_progress.bytes_total)))return false;
- bool changed=p.sequence!=transfer_progress.sequence||p.done!=transfer_progress.done;
+ bool changed=p.sequence!=transfer_progress.sequence||p.done!=transfer_progress.done||
+  p.bytes_done!=transfer_progress.bytes_done||p.total!=transfer_progress.total;
  transfer_progress=p;return changed;
 }
 static bool transfer_step(void){
@@ -126,8 +128,20 @@ static bool transfer_pause(void){
  return transfer_step();
 }
 static bool directory_paste(void){return edit.op==STY_EX_PASTE&&clipboard.op==STY_EX_MARK_COPY&&!edit.revision;}
+static bool copy_transfer(void){return edit.op==STY_EX_COPY_FILE||(edit.op==STY_EX_PASTE&&clipboard.op==STY_EX_MARK_COPY);}
+/* Exact floor(width*done/total), even for UINT64_MAX-sized files.
+ * Accumulate the fractional numerator without multiplying or overflowing. */
+static unsigned transfer_fill(uint64_t done,uint64_t total,unsigned width){
+ if(!total)return 0;
+ if(done>=total)return width;
+ uint64_t rem=0;unsigned fill=0;
+ for(unsigned i=0;i<width;++i){
+  if(rem>=total-done){rem-=total-done;++fill;}else rem+=done;
+ }
+ return fill;
+}
 static bool edit_confirm_mode(bool paused){
- if(!edit.op||(paused&&!directory_paste()))return false;
+ if(!edit.op||(paused&&!copy_transfer()))return false;
  const bool remove=edit.op==STY_EX_DELETE;
  if(!sty_ex_edit_encode(edit_wire,sizeof edit_wire,edit.op,edit.ancestor,edit.at,
     edit.ordinal,edit.id,edit.revision,remove?0:edit.name,remove?0:edit.len)){
@@ -137,7 +151,7 @@ static bool edit_confirm_mode(bool paused){
  bool admitted=q.status==STY_F_OK&&q.value;
  uint64_t result=q.status;
  for(unsigned i=0;i<sizeof edit_wire;++i)edit_wire[i]=0;
- if(admitted&&directory_paste()){
+ if(admitted&&copy_transfer()){
   transfer_id=q.value;transfer_progress=(struct sty_ex_progress){0};transfer_cancelling=transfer_paused=false;
   if(paused)return transfer_pause();
   (void)transfer_sample();return true;
@@ -167,7 +181,7 @@ static const char *edit_status(void){
  case STY_F_UNCERTAIN:return "Не завершено — проверить том (F5)";
  case STY_F_BUSY:return "Служба занята";
  case STY_F_IO:return "Ошибка дисковой операции";
- case STY_F_CANCELLED:return "Отменено; проверьте временную папку";
+ case STY_F_CANCELLED:return edit.partial_tree?"Отменено; проверьте временную папку":"Копирование отменено";
  default:return "Операция не выполнена";
  }
 }

@@ -398,7 +398,7 @@ static bool render(void){
   else r->count=literal(r,0,"Поиск по имени");
  }else if(transfer_id){
   rect(184,110,446,248,t->panel);
-  label(196,122,420,t->fg,t->panel,"Копирование папки");
+  label(196,122,420,t->fg,t->panel,directory_paste()?"Копирование папки":"Копирование файла");
   struct sty_text_run *r=line(196,150,420,t->fg,t->panel);
   r->count=clipped(r,0,edit.name,edit.len);
   r=line(196,180,420,t->fg,t->panel);
@@ -413,10 +413,11 @@ static bool render(void){
   }else r->count=literal(r,0,"Ожидание данных службы");
   rect(196,238,420,12,t->body);
   if(transfer_progress.total){
-   unsigned fill=(unsigned)((uint64_t)420*transfer_progress.done/transfer_progress.total);
+   unsigned fill=transfer_progress.bytes_total?transfer_fill(transfer_progress.bytes_done,transfer_progress.bytes_total,420):
+      transfer_fill(transfer_progress.done,transfer_progress.total,420);
    if(fill)rect(196,238,fill,12,t->accent);
   }
-  label(196,265,420,t->accent,t->panel,transfer_cancelling?"Отмена запрошена":transfer_paused?(transfer_progress.total?"Пауза":"Подготовка к паузе..."):transfer_progress.total&&transfer_progress.done==transfer_progress.total?"Завершение записи...":"Копирование...");
+  label(196,265,420,t->accent,t->panel,transfer_cancelling?"Отмена запрошена":transfer_paused?(transfer_progress.total?"Пауза":"Подготовка к паузе..."):transfer_progress.total&&transfer_progress.bytes_done==transfer_progress.bytes_total&&(!directory_paste()||transfer_progress.done==transfer_progress.total)?"Завершение записи...":"Копирование...");
   rect(196,294,176,32,t->body);
   label(204,302,160,t->fg,t->body,"Отмена");
   rect(380,294,236,32,t->body);
@@ -433,7 +434,7 @@ static bool render(void){
    dest->count=literal(dest,0,"В: ");
    if(edit.ancestor){const struct path_entry *p=&v.path[edit.ancestor-1];dest->count=clipped(dest,dest->count,p->name,p->len);}
    else dest->count=literal(dest,dest->count,"корень доступного каталога");
-  }else label(196,205,420,t->fg,t->panel,edit.op==STY_EX_DELETE?"Удаление требует подтверждения":directory_paste()?"Enter: начать / Ctrl+Enter: с паузой":"Enter: подтвердить / Esc: отменить");
+  }else label(196,205,420,t->fg,t->panel,edit.op==STY_EX_DELETE?"Удаление требует подтверждения":copy_transfer()?"Enter: начать / Ctrl+Enter: с паузой":"Enter: подтвердить / Esc: отменить");
   rect(196,250,176,32,t->selection);rect(380,250,176,32,t->body);
   label(204,258,160,t->fg,t->selection,"Подтвердить");
   label(388,258,160,t->fg,t->body,"Отмена");

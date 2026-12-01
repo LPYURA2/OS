@@ -580,12 +580,58 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 require(actual==[(0x145,0),(0x143,2),(0x147,0),(0x143,0)],"exact collision refusal and lookup")
                                 require(refresh_stats()["wr_bytes"]==before_conflict["wr_bytes"],"collision wrote data")
                                 require(not edit_key("esc","explorer-131-conflict-skip"),"skip caused I/O")
+                                def start_paused(label):
+                                    old=complete_lines(uart.read_bytes())
+                                    old_frames=len(records(old,text_marker,text_keys))
+                                    d.key("ctrl-ret")
+                                    deadline=time.monotonic()+40
+                                    while time.monotonic()<deadline and proc.poll() is None:
+                                        log=complete_lines(uart.read_bytes())
+                                        tail=log[len(old):]
+                                        calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                        pairs=[(v["op"],v["status"]) for v in calls]
+                                        parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                        if (0x145,0) in pairs and (0x14a,0) in pairs and (0x148,0) in pairs and any(v["pid"]==pid_num for _,v in parks):break
+                                        time.sleep(.025)
+                                    else:raise RuntimeError("actual staged pause: "+repr(pairs))
+                                    require(not any(v["op"]==0x143 and v["status"]!=4 for v in calls),"paused job completed prematurely")
+                                    frozen=refresh_stats()
+                                    time.sleep(.35)
+                                    require(refresh_stats()["wr_bytes"]==frozen["wr_bytes"],"paused transfer wrote data")
+                                    d.screen(label)
+                                    return old,old_frames,frozen["wr_bytes"]
+                                def finish_file_transfer(key,label,wanted):
+                                    old=complete_lines(uart.read_bytes())
+                                    old_frames=len(records(old,text_marker,text_keys))
+                                    d.key(key)
+                                    deadline=time.monotonic()+40
+                                    while time.monotonic()<deadline and proc.poll() is None:
+                                        log=complete_lines(uart.read_bytes())
+                                        tail=log[len(old):]
+                                        calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                        actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
+                                        frames=records(log,text_marker,text_keys)[old_frames:]
+                                        parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                        if actual==wanted and frames and any(v["pid"]==pid_num for _,v in parks):break
+                                        time.sleep(.025)
+                                    else:raise RuntimeError("single file transfer receipt: "+repr(actual))
+                                    d.screen(label)
                                 # The selected x.txt is the original nonempty source.
                                 edit_key("ctrl-shift-c","explorer-131-copy-dialog")
                                 for j in range(5):edit_key("backspace","explorer-131-copy-clear-"+str(j))
                                 edit_key("z","explorer-131-copy-name-1")
                                 edit_key("z","explorer-131-copy-name-2")
-                                commit("explorer-131-copied")
+                                _,_,frozen=start_paused("explorer-13125-file-paused")
+                                finish_file_transfer("esc","explorer-13125-file-cancelled",[(0x149,0),(0x143,8),(0x147,0),(0x143,0)])
+                                require(refresh_stats()["wr_bytes"]==frozen,"paused file cancellation wrote data")
+                                # Recreate the same request, proving cancellation did not publish zz.
+                                edit_key("ctrl-shift-c","explorer-13125-file-retry")
+                                for j in range(5):edit_key("backspace","explorer-13125-retry-clear-"+str(j))
+                                edit_key("z","explorer-13125-retry-name-1")
+                                edit_key("z","explorer-13125-retry-name-2")
+                                start_paused("explorer-13125-file-paused-again")
+                                finish_file_transfer("ctrl-p","explorer-131-copied",[(0x14a,0),(0x143,0),(0x147,0),(0x143,0)])
+                                print("EXPLORER13125 actual file pause, cancel and resume PASS",flush=True)
                                 # Clipboard source captured from actual listing, then navigate.
                                 def mark(key,label):
                                     before=refresh_stats()
@@ -595,7 +641,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 mark("ctrl-c","explorer-13112-copy-source")
                                 edit_key("backspace","explorer-13112-root")
                                 edit_key("ctrl-v","explorer-13112-paste-root")
-                                commit("explorer-13112-copied-root")
+                                finish_file_transfer("ret","explorer-13112-copied-root",[(0x145,0),(0x143,0),(0x147,0),(0x143,0)])
                                 for j in range(3):edit_key("down","explorer-13112-root-select-"+str(j))
                                 mark("ctrl-x","explorer-13112-cut-source")
                                 edit_key("down","explorer-13112-select-d")
@@ -638,26 +684,6 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 edit_key("down","explorer-13115-select-e")
                                 edit_key("ret","explorer-13115-enter-e")
                                 edit_key("ctrl-v","explorer-13115-paste-tree")
-                                def start_paused(label):
-                                    old=complete_lines(uart.read_bytes())
-                                    old_frames=len(records(old,text_marker,text_keys))
-                                    d.key("ctrl-ret")
-                                    deadline=time.monotonic()+40
-                                    while time.monotonic()<deadline and proc.poll() is None:
-                                        log=complete_lines(uart.read_bytes())
-                                        tail=log[len(old):]
-                                        calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
-                                        pairs=[(v["op"],v["status"]) for v in calls]
-                                        parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
-                                        if (0x145,0) in pairs and (0x14a,0) in pairs and (0x148,0) in pairs and any(v["pid"]==pid_num for _,v in parks):break
-                                        time.sleep(.025)
-                                    else:raise RuntimeError("actual staged pause: "+repr(pairs))
-                                    require(not any(v["op"]==0x143 and v["status"]!=4 for v in calls),"paused job completed prematurely")
-                                    frozen=refresh_stats()
-                                    time.sleep(.35)
-                                    require(refresh_stats()["wr_bytes"]==frozen["wr_bytes"],"paused transfer wrote data")
-                                    d.screen(label)
-                                    return old,old_frames,frozen["wr_bytes"]
                                 old,old_frames,_=start_paused("explorer-13120-paused")
                                 d.key("ctrl-p")
                                 deadline=time.monotonic()+60
