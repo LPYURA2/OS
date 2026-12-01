@@ -110,6 +110,7 @@ struct pp98_writer {
  struct sfs64_run *current;size_t node_cap,run_cap,map_bytes,run_count;
  struct pp64_pair pair;struct sfs64_file file;
  uint64_t offset;uint32_t crc;bool active,busy;
+ bool create;struct sd64_key destination;
 };
 enum pp64_status pp98_begin(struct pp98_writer *,struct bs_service *,const struct pp64_layout *,
  struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
@@ -152,7 +153,21 @@ enum pp64_status pp130_copy_fenced(struct bs_service *,const struct pp64_layout 
  struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
  uint64_t expected,struct sfs64_inventory hold,const struct sd64_key *,uint64_t,uint64_t,uint64_t,
  const struct sd64_key *,uint64_t,struct pp64_pair *);
- /* Guarded mkdir, rename/move, empty rmdir and unlink. File deletion
+ /* Exclusive trusted copy cursor; no competing writer, remount or workspace reuse.
+ * Begin/commit metadata are synchronous. Step stages and verifies <=8 sectors.
+ * The new destination is published only on successful full CRC and commit. */
+struct pp131_copy {
+ struct pp98_writer writer;
+ size_t source_bytes;
+ uint8_t source_manifest[IP64_MAP_MAX];
+};
+enum pp64_status pp131_copy_begin_fenced(struct pp131_copy *,struct bs_service *,const struct pp64_layout *,
+ struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
+ uint64_t,struct sfs64_inventory,const struct sd64_key *,uint64_t,uint64_t,uint64_t,const struct sd64_key *,uint64_t);
+enum pp64_status pp131_copy_step(struct pp131_copy *,bool *);
+enum pp64_status pp131_copy_commit(struct pp131_copy *,struct pp64_pair *);
+enum pp64_status pp131_copy_cancel(struct pp131_copy *);
+/* Guarded mkdir, rename/move, empty rmdir and unlink. File deletion
  * retires its map and name in one paired commit; no secure erase. The
  * exact sequence and revision must match. Directory revision is zero.
  * Caller supplies lifetime-unique IDs and serializes exclusive grants. */

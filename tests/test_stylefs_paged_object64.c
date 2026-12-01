@@ -938,6 +938,64 @@ static void fenced_broker(void){
  assert(pp64_provision(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();
 }
 #endif
+static void copy13122(void){
+ memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);writes=fail=0;attach();
+ assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
+ assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
+ assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);reopen();
+ const struct sfs64_run hold_run={1,8};const struct sfs64_inventory fence={&hold_run,1};
+ for(unsigned i=1;i<=8;++i)memset(disk[2+D+I+i],0x5a,512);
+ assert(fl(0));
+ struct sd64_key a=key('a'),z=key('z'),e=key('e'),q=key('q');
+ struct pattern p={117,UINT64_MAX,0};
+ assert(pp130_put_fenced(&b,&l,&w,nodes,128,current,previous,128,pair.sequence,fence,&a,2,0,8193,source,&p,&pair)==PP64_OK);
+ uint64_t seq=pair.sequence;struct pp131_copy c={0};struct pp64_pair result={0};bool done=false;
+ unsigned before=writes;
+ assert(pp131_copy_begin_fenced(&c,&b,&l,&w,nodes,128,current,previous,128,seq,fence,&a,2,2,8193,&z,3)==PP64_INVALID);
+ assert(pp131_copy_begin_fenced(&c,&b,&l,&w,nodes,128,current,previous,128,seq,fence,&a,2,1,8192,&z,3)==PP64_INVALID);
+ assert(pp131_copy_begin_fenced(&c,&b,&l,&w,nodes,128,current,previous,128,seq,fence,&a,2,1,8193,&z,4)==PP64_INVALID);
+ assert(writes==before&&!c.writer.active);
+ assert(pp131_copy_begin_fenced(&c,&b,&l,&w,nodes,128,current,previous,128,seq,fence,&a,2,1,8193,&z,3)==PP64_OK);
+ assert(pp131_copy_commit(&c,&result)==PP64_INVALID&&c.writer.active&&!result.sequence);
+ before=writes;unsigned r0=reads;
+ assert(pp131_copy_step(&c,&done)==PP64_OK&&!done&&c.writer.offset==4096);
+ assert(writes-before<=8&&reads-r0<=16);
+ assert(pp131_copy_cancel(&c)==PP64_CANCELLED&&!c.writer.active&&!c.source_bytes);
+ reopen();assert(pair.sequence==seq&&pair.id_floor==2);check('a',2,1,8193,117);
+ uint64_t id=0;uint8_t kind=0;
+ assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&z,w.pair.dw.page,&id,&kind)==SD64_MISSING);
+ assert(pp131_copy_begin_fenced(&c,&b,&l,&w,nodes,128,current,previous,128,seq,fence,&a,2,1,8193,&z,3)==PP64_OK);
+ unsigned steps=0;done=false;
+ while(!done){
+  before=writes;r0=reads;uint64_t old=c.writer.offset;
+  assert(pp131_copy_step(&c,&done)==PP64_OK&&c.writer.offset>old&&c.writer.offset-old<=4096);
+  assert(writes-before<=8&&reads-r0<=16);++steps;
+ }
+ assert(steps==3&&pp131_copy_commit(&c,&result)==PP64_OK&&result.sequence==seq+1&&result.id_floor==3&&!c.writer.active);
+ reopen();check('a',2,1,8193,117);check('z',3,1,8193,117);
+ assert(pp131_copy_begin_fenced(&c,&b,&l,&w,nodes,128,current,previous,128,pair.sequence,fence,&a,2,1,8193,&z,4)==PP64_INVALID);
+ assert(pp130_put_fenced(&b,&l,&w,nodes,128,current,previous,128,pair.sequence,fence,&e,4,0,0,0,0,&pair)==PP64_OK);
+ assert(pp131_copy_begin_fenced(&c,&b,&l,&w,nodes,128,current,previous,128,pair.sequence,fence,&e,4,1,0,&q,5)==PP64_OK);
+ done=false;assert(pp131_copy_step(&c,&done)==PP64_OK&&done);
+ assert(pp131_copy_commit(&c,&result)==PP64_OK&&result.id_floor==5);
+ reopen();check('e',4,1,0,0);check('q',5,1,0,0);
+ size_t len=0;assert(ip64_export(&b,7,l.inode,&w.pair.inode.root,2,&w.source,&len)==IP64_OK);
+ struct sfs64_map map;assert(sfs64_map_decode(w.source.map,len,F,1,&map));
+ struct sfs_extent64 extent;uint64_t local=0;size_t take=0;
+ assert(sfs64_map_chunk(&map,8192,1,&extent,&local,&take)&&take==1);
+ uint64_t physical=2+D+I+extent.first+local/512;
+ disk[physical][0]^=1;assert(fl(0));reopen();seq=pair.sequence;
+ struct sd64_key bad=key('b');
+ assert(pp131_copy_begin_fenced(&c,&b,&l,&w,nodes,128,current,previous,128,seq,fence,&a,2,1,8193,&bad,6)==PP64_OK);
+ done=false;assert(pp131_copy_step(&c,&done)==PP64_OK&&!done);
+ assert(pp131_copy_step(&c,&done)==PP64_OK&&!done);
+ assert(pp131_copy_step(&c,&done)==PP64_CORRUPT&&!c.writer.active);
+ reopen();assert(pair.sequence==seq&&pair.id_floor==5);
+ assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&bad,w.pair.dw.page,&id,&kind)==SD64_MISSING);
+ disk[physical][0]^=1;assert(fl(0));reopen();check('a',2,1,8193,117);check('z',3,1,8193,117);
+ for(unsigned i=1;i<=8;++i)for(unsigned j=0;j<512;++j)assert(disk[2+D+I+i][j]==0x5a);
+ puts("STYLEFS 13122 RESUMABLE COPY PASS: 4KiB steps, cancel, cold bytes, empty, stale identity, CRC, allocation fence");
+}
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -1610,5 +1668,6 @@ int main(void){
  puts("STYLEFS 45 NAMESPACE SERVICE PASS: create, rename, unlink, stale snapshot, no overwrite, token invalidation, cold reopen, RO denial");
  puts("STYLEFS 36 OBJECT WRITE PASS: authorized replacement, readonly/wrong principal denial, revocation, cancellation, uncertain close");
  puts("STYLEFS 35 OBJECT SERVICE PASS: exact revision, principal isolation, revoke, reentry, stale grant, readonly media");
+ copy13122();
  return 0;
 }
