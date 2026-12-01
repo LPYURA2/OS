@@ -43,17 +43,17 @@ static bool finish(struct ata_runtime_48 *a,bool ok)
 {a->busy=false;if(!ok)a->quarantined=true;return ok;}
 static bool select(struct ata_runtime_48 *a,uint8_t drive)
 {
-    return wait_status(a,false,ATA857_POLLS)&&reg(a,8,2)&&reg(a,6,drive)&&
+    return wait_status(a,false,ATA857_POLLS)&&reg(a,8,2)&&reg(a,6,(uint8_t)(drive|(a->slave?0x10:0)))&&
         delay(a)&&wait_status(a,false,ATA857_POLLS);
 }
 static bool identify(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *ops,
-                void *ctx,const char serial[20],uint64_t expected)
+                void *ctx,const char serial[20],uint64_t expected,bool slave)
 {
     if(!a||!ops||expected>ATA48_SECTORS||
        !ops->read_ops.status||!ops->read_ops.write_reg||!ops->read_ops.read_data||
        !ops->write_data||a->ops||a->context||a->sectors||a->busy||a->bound||
-       a->quarantined||a->pending_flush)return false;
-    a->ops=ops;a->context=ctx;a->busy=true;
+       a->quarantined||a->pending_flush||a->slave)return false;
+    a->ops=ops;a->context=ctx;a->slave=slave;a->busy=true;
     uint16_t w[256];
     if(!select(a,0xa0)||!reg(a,1,0)||!reg(a,2,0)||!reg(a,3,0)||!reg(a,4,0)||
        !reg(a,5,0)||!reg(a,7,0xec)||!delay(a)||!wait_status(a,true,ATA857_POLLS))
@@ -68,11 +68,15 @@ static bool identify(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *
 bool ata48_bind(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *ops,
                 void *ctx,const char serial[20],uint64_t expected)
 {
-    return serial&&expected&&identify(a,ops,ctx,serial,expected);
+    return serial&&expected&&identify(a,ops,ctx,serial,expected,false);
+}
+bool ata48_bind_slave(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *ops,void *ctx,const char serial[20],uint64_t expected)
+{
+    return serial&&expected&&identify(a,ops,ctx,serial,expected,true);
 }
 bool ata48_discover(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *ops,void *ctx)
 {
-    return identify(a,ops,ctx,0,0);
+    return identify(a,ops,ctx,0,0,false);
 }
 static bool ready(const struct ata_runtime_48 *a)
 {return a&&a->bound&&!a->busy&&!a->quarantined&&a->sectors&&a->sectors<=ATA48_SECTORS;}

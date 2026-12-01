@@ -57,6 +57,9 @@ struct s34_guard {
  struct {unsigned r;uint8_t v;} seq[13];
  unsigned len,pos,words;enum s34_action action;
  bool issued,tagged,denied;
+#ifdef STYLEOS_EXPLORER_DUAL_133
+ bool peer;
+#endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
  struct installed_part data,control;
  struct installed_disk admitted;
@@ -116,7 +119,11 @@ static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
   if(!same_cache(&shell_cache863)||!s34_live(g))return s34_deny(g);
  }
  g->len=g->pos=g->words=0;g->issued=false;g->action=a;
- s34_add(g,8,2);s34_add(g,6,a==S34_IDENT?0xa0:0xe0);
+ uint8_t drive=a==S34_IDENT?0xa0:0xe0;
+#ifdef STYLEOS_EXPLORER_DUAL_133
+ if(g->peer)drive|=0x10;
+#endif
+ s34_add(g,8,2);s34_add(g,6,drive);
  if(a==S34_IDENT){for(unsigned i=1;i<=5;i++)s34_add(g,i,0);s34_add(g,7,0xec);}
  else if(a==S34_FLUSH)s34_add(g,7,0xea);
  else{
@@ -202,6 +209,13 @@ struct s34_work {
  struct ex112_queue explorer;
 #endif
  struct s34_guard guard;
+#ifdef STYLEOS_EXPLORER_DUAL_133
+ struct s34_guard peer_guard;
+ struct pv64_volume peer_volume;
+ struct pp64_stream_workspace peer_stream;
+ struct dc64_node peer_nodes[S34_OBJECTS];
+ struct sfs64_run peer_current[S34_OBJECTS],peer_previous[S34_OBJECTS];
+#endif
  uint64_t token;
  unsigned observations;
  struct dp41_view root_view;
@@ -455,6 +469,9 @@ enum po64_status s113_explorer_offer(uint32_t pid,uint64_t handle,uint64_t root,
  enum po64_status rc=ex111_open(&q->scope,&s34_work.volume.objects,usr_global(),pid,handle,root,directory);
  if(rc!=PO64_OK)return rc;
  rc=ex117_bind_volume(q,&s34_work.volume,s34_work.volume.objects.writable?0:s34_work.previous);
+#ifdef STYLEOS_EXPLORER_DUAL_133
+ if(rc==PO64_OK)rc=ex131_admit_volume(q,&s34_work.peer_volume,0,1,true);
+#endif
  if(rc!=PO64_OK)ex112_discard(q);
  return rc;
 }
@@ -1664,6 +1681,27 @@ static void s39_admit(void){
   (void)pv64_close(&s34_work.volume);(void)bs_detach(svc,gen);
   arch_puts("SFS39 REFUSE directory\n");return;
  }
+#ifdef STYLEOS_EXPLORER_DUAL_133
+ /* Same pre-attested controller and exclusive supervisor PIO callbacks.
+  * The peer is explicitly selected only in this isolated test profile.
+  * A refused peer is terminal here, never a fallback to an unknown disk. */
+ struct s34_guard *peer=&s34_work.peer_guard;
+ peer->live=&disk863.s.live;peer->peer=true;
+ if(!s34_begin(peer,S34_IDENT,0)||!ata48_bind_slave(&peer->ata,&s34_ops,peer,"STYLEOS-SFS50-PEER  ",S34_N))
+  fail("133-peer-identity");
+ if(!s34_begin(peer,S34_READ,0)||!ata48_read(&peer->ata,0,buf))fail("133-peer-tag-read");
+ static const char peer_tag[]="STYLEOS-SFS50-PEER-V1";
+ for(unsigned i=0;i<512;++i)if(buf[i]!=(i<sizeof peer_tag-1?(uint8_t)peer_tag[i]:0))fail("133-peer-tag");
+ peer->tagged=true;
+ const struct bs_backend peer_backend={peer,UINT64_C(0x701080862850),S34_CAP,true,false,s34_read,s34_write,s34_flush};
+ uint64_t peer_gen=0;
+ if(bs_attach(svc,&peer_backend,&peer_gen)!=BS_OK||
+    pv64_mount(&s34_work.peer_volume,svc,peer_gen,BLOCK_SHELL_OWNER,&geometry,true,&s34_work.peer_stream,
+     s34_work.peer_nodes,S34_OBJECTS,s34_work.peer_current,s34_work.peer_previous,S34_OBJECTS)!=PO64_OK||
+    !s34_work.peer_volume.objects.pair.id_floor)fail("133-peer-mount");
+ arch_puts("STYLEOS EXPLORER133 PEER MOUNT");field("generation",peer_gen);field("sectors",peer->ata.sectors);
+ field("sequence",s34_work.peer_volume.objects.pair.sequence);arch_putc('\n');
+#endif
  arch_puts("SFS39 MOUNT PASS\n");
 }
 #endif

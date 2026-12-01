@@ -44,6 +44,7 @@ int main(int argc,char **argv){
  bool install=!strcmp(argv[1],"newtea107");
  bool explorer125=!strcmp(argv[1],"newtea125");
  bool explorer=explorer125||!strcmp(argv[1],"newtea121");
+ bool check_dual=!strcmp(argv[1],"check133");
  bool check_cancel=!strcmp(argv[1],"check13120");
  bool check_copy=check_cancel||!strcmp(argv[1],"check131");
  bool check_explorer=check_copy||!strcmp(argv[1],"check121");
@@ -55,7 +56,7 @@ int main(int argc,char **argv){
  bool create=live||!strcmp(argv[1],"new");
  bool object=!strcmp(argv[1],"get37");
  bool verify=!strcmp(argv[1],"check46")||!strcmp(argv[1],"check50");
- if((create&&argc!=(tea?4:3))||(!create&&(argc!=4||(!verify&&!object&&!check_stream&&!check_explorer&&strcmp(argv[1],"get")))))return 1;
+ if((create&&argc!=(tea?4:3))||(!create&&(argc!=4||(!verify&&!object&&!check_stream&&!check_explorer&&!check_dual&&strcmp(argv[1],"get")))))return 1;
  if(tea){
   FILE *f=fopen(argv[3],"rb");if(!f)return 1;
   tea69_size=fread(tea69,1,sizeof tea69,f);
@@ -102,7 +103,30 @@ int main(int argc,char **argv){
   struct sd64_key k={.parent=3,.length=5,.name="z.bin"};
   ok=pp64_put(&b,&l,&w,nodes,32,runs,previous,32,pair.sequence,&k,7,0,8193,source103,0,&pair)==PP64_OK;
  }
- if(ok&&check_explorer){
+ if(ok&&check_dual){
+  struct sd64_key k={.parent=1,.length=1,.name="q"};
+  uint64_t id=0;uint8_t kind=0;
+  ok=!strcmp(argv[3],"verified")&&pp64_mount(&b,&l,&w.pair,nodes,32,runs,32,&pair)==PP64_OK&&
+    pair.sequence==8&&pair.id_floor==7&&
+    sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==5&&kind==SD64_FILE;
+  /* Independent CRC-checked reads and byte comparisons. */
+  FILE *tmp=tmpfile();
+  ok=ok&&tmp&&pp64_get(&b,&l,&w,nodes,32,runs,32,pair.sequence,&k,5,1,sink,tmp)==PP64_OK;
+  if(tmp){
+   if(ok){rewind(tmp);for(unsigned i=0;ok&&i<1041;++i)ok=fgetc(tmp)==(int)((i*37u+i/512u*91u+13u)&255u);ok=ok&&fgetc(tmp)==EOF;}
+   if(fclose(tmp))ok=false;
+  }
+  k=(struct sd64_key){.parent=1,.length=1,.name="t"};
+  ok=ok&&sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==6&&kind==SD64_DIRECTORY;
+  k=(struct sd64_key){.parent=6,.length=5,.name="x.txt"};uint64_t seen=0;
+  ok=ok&&sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==7&&kind==SD64_FILE&&
+    pp64_get(&b,&l,&w,nodes,32,runs,32,pair.sequence,&k,7,1,sink131,&seen)==PP64_OK&&seen==sizeof text43-1;
+  k=(struct sd64_key){.parent=1,.length=28,.name=".style-copy-0000000000000006"};
+  ok=ok&&sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_MISSING;
+  /* Existing peer file and nested directory also still readable. */
+  k=(struct sd64_key){.parent=3,.length=5,.name="x.txt"};seen=0;
+  ok=ok&&pp64_get(&b,&l,&w,nodes,32,runs,32,pair.sequence,&k,4,1,sink131,&seen)==PP64_OK&&seen==sizeof text43-1;
+ }else if(ok&&check_explorer){
   struct sd64_key k={.parent=3,.length=1,.name={'z'}};
   uint64_t id=0;uint8_t kind=0;struct sfs64_file file;
   ok=!strcmp(argv[3],"verified")&&pp64_mount(&b,&l,&w.pair,nodes,32,runs,32,&pair)==PP64_OK&&

@@ -39,10 +39,10 @@ def verify_pair(default,added):
     check_map(default['mtree'],False);check_map(added['mtree'],True)
     return {'four_ranges_appear_with_piix3':True,'scope':'paired paused Q35 fixture only','exclusive_owner_proven':False,'ata_admitted':False}
 
-def verify_ready(ready):
+def verify_ready(ready, peer=None):
     need(ready['status'].get('running') is False,'not paused')
     ids=identities(ready['pci']);need(ids.get(40)==(0x8086,0x7010,0x0101,'styleos-ide') and sum(v[2]==0x0101 for v in ids.values())==1,'unique IDE')
-    tree_device(ready['qtree']);check_map(ready['mtree'],True)
+    tree_device(ready['qtree'],peer);check_map(ready['mtree'],True)
     return {'four_ranges_observed':True,'exclusive_owner_proven':False,'ata_admitted':False}
 
 def load(p,prefix=''):

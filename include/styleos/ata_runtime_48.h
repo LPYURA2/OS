@@ -9,11 +9,13 @@ struct ata_runtime_48 {
     const struct ata_runtime_ops_863 *ops;
     void *context;
     uint64_t sectors;
-    bool busy,bound,quarantined,pending_flush;
+    bool busy,bound,quarantined,pending_flush,slave;
 };
 bool ata48_geometry(const uint16_t words[256],uint64_t expected);
 bool ata48_bind(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,
                 void *,const char serial[20],uint64_t expected);
+/* Explicit trusted two-device fixture; never a port or discovery grant. */
+bool ata48_bind_slave(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,void *,const char serial[20],uint64_t);
 bool ata48_discover(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,void *);
 bool ata48_read(struct ata_runtime_48 *,uint64_t lba,uint8_t out[512]);
 bool ata48_write(struct ata_runtime_48 *,uint64_t lba,const uint8_t in[512]);

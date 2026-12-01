@@ -90,6 +90,14 @@ int main(void){
     }
     printf("ATA48 CLEAN SYNC PASS: %u callback failures, pending write refused\n",sync_calls);
     a=(struct ata_runtime_48){0};f=model(&a,cap);
+    assert(ata48_bind_slave(&a,&ops,&f,serial,cap)&&a.slave&&f.values[1]==0xb0);
+    f.nregs=0;assert(ata48_write(&a,lba,in)&&f.values[1]==0xf0);
+    f.nregs=0;assert(ata48_flush(&a)&&f.values[1]==0xf0);
+    f.nregs=0;assert(ata48_read(&a,lba,out)&&f.values[1]==0xf0&&!memcmp(in,out,512));
+    a=(struct ata_runtime_48){0};f=model(&a,cap);f.identify[10]^=1;
+    assert(!ata48_bind_slave(&a,&ops,&f,serial,cap)&&a.quarantined&&!a.bound);
+    assert(!ata48_read(&a,lba,out)&&!ata48_write(&a,lba,in));
+    a=(struct ata_runtime_48){0};f=model(&a,cap);
     assert(ata48_bind(&a,&ops,&f,serial,cap));f.nregs=0;
     unsigned begin=f.calls;assert(ata48_write(&a,lba,in));trace(&f,lba,0x34);
     f.nregs=0;assert(ata48_flush(&a));unsigned count=f.calls-begin;

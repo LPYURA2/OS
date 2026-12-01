@@ -19,7 +19,7 @@ def controller_identity(d):
     fields=((d,'slot',5),(d,'function',0),(ident,'vendor',0x8086),(ident,'device',0x7010),(cls,'class',0x0101))
     return d.get('qdev_id')==CONTROLLER and all(type(obj.get(k)) is int and obj[k]==v for obj,k,v in fields)
 
-def tree_device(tree):
+def tree_device(tree, peer=None):
     """Find direct parent bus/controller in HMP info qtree indentation tree."""
     need(isinstance(tree,str), 'qtree type')
     stack=[]; found=[]; controllers=[]; siblings=[]
@@ -42,7 +42,10 @@ def tree_device(tree):
     need(len(found)==1,'device qtree')
     node,parents=found[0]
     need(node[2]=='ide-hd' and len(parents)>=2 and parents[-1][1:]==('bus',CONTROLLER+'.1','') and parents[-2]==controllers[0],'wrong IDE channel')
-    need(siblings==[node],'extra secondary IDE device')
+    if peer is None:
+        need(siblings==[node],'extra secondary IDE device')
+    else:
+        need(peer!=DEVICE and len(siblings)==2 and all(x[2]=='ide-hd' for x in siblings) and {x[3] for x in siblings}=={DEVICE,peer},'exact dual secondary IDE devices')
 
 def verify_fixture(*, blocks, nodes, qtree, unit, pci, graph, path, original, current, seed):
     # This verifier deliberately refuses unrecognized QMP schema or topology.
