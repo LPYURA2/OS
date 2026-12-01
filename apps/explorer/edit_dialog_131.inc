@@ -4,7 +4,7 @@ static struct edit_dialog {
  struct sty_ex_receipt at;
  uint64_t ordinal,id,revision,result;
  unsigned op,len,ancestor,slot;
- bool notice,partial_tree;
+ bool notice,partial_tree,skipped;
  uint8_t name[255];
 } edit,clipboard;
 static uint8_t edit_wire[STY_EX_EDIT_BYTES];
@@ -58,23 +58,60 @@ static bool edit_backspace(void){
 /* A denied request is a name conflict only if exact snapshot and actual
  * destination name are independently observed. No inferred permission. */
 static struct sty_explorer_row conflict_rows[STY_EX_PAGE_ROWS];
-static bool edit_conflict(void){
- if(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP||edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)return false;
+static uint64_t edit_name_lookup(const uint8_t *name,unsigned len){
  uint64_t cursor=0;
  for(;;){
   struct sty_ex_receipt at;unsigned count;
-  if(request(STY_EX_PAGE,cursor,STY_EX_PAGE_BYTES)!=STY_F_OK||
-     !sty_ex_page_decode(wire,sizeof wire,&at,conflict_rows,STY_EX_PAGE_ROWS,&count)||
-     at.mount!=edit.at.mount||at.sequence!=edit.at.sequence||at.directory!=edit.at.directory)return false;
+  uint64_t rc=request(STY_EX_PAGE,cursor,STY_EX_PAGE_BYTES);
+  if(rc!=STY_F_OK)return rc;
+  if(!sty_ex_page_decode(wire,sizeof wire,&at,conflict_rows,STY_EX_PAGE_ROWS,&count))return STY_F_CORRUPT;
+  if(at.mount!=edit.at.mount||at.sequence!=edit.at.sequence||at.directory!=edit.at.directory)return STY_F_STALE;
   for(unsigned i=0;i<count;++i){
    const struct sty_explorer_row *r=&conflict_rows[i];
-   if(r->name_bytes!=edit.len)continue;
-   unsigned j=0;while(j<edit.len&&r->name[j]==edit.name[j])++j;
-   if(j==edit.len)return true;
+   if(r->name_bytes!=len)continue;
+   unsigned j=0;while(j<len&&r->name[j]==name[j])++j;
+   if(j==len)return STY_F_OK;
   }
-  if(count<STY_EX_PAGE_ROWS||cursor>UINT64_MAX-count)return false;
+  if(count<STY_EX_PAGE_ROWS)return STY_F_END;
+  if(cursor>UINT64_MAX-count)return STY_F_CORRUPT;
   cursor+=count;(void)sty_yield();
  }
+}
+static bool edit_conflict(void){
+ if(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP||edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)return false;
+ return edit_name_lookup(edit.name,edit.len)==STY_F_OK;
+}
+static bool copy_transfer(void);
+static bool conflict_choices(void){return edit.op&&edit.notice&&edit.result==STY_F_DENIED&&copy_transfer();}
+static bool conflict_skip(void){
+ if(!conflict_choices())return false;
+ clipboard=(struct edit_dialog){0};
+ edit=(struct edit_dialog){.result=STY_F_CANCELLED,.notice=true,.skipped=true};
+ return true;
+}
+/* Offer a verified unused name; never submit or overwrite automatically.
+ * Preserve a regular file extension, and do not split UTF-8 bytes. */
+static bool conflict_keep_both(void){
+ if(!conflict_choices())return false;
+ unsigned split=edit.len;
+ if(edit.revision)for(unsigned i=1;i<edit.len;++i)if(edit.name[i]=='.')split=i;
+ uint8_t candidate[255];
+ for(unsigned number=2;number<=99;++number){
+  const unsigned suffix=number<10?4:5;
+  if(edit.len>sizeof candidate-suffix){edit.result=STY_F_INVALID;return true;}
+  unsigned n=0;
+  for(unsigned i=0;i<split;++i)candidate[n++]=edit.name[i];
+  candidate[n++]=' ';candidate[n++]='(';
+  if(number>=10)candidate[n++]=(uint8_t)('0'+number/10);
+  candidate[n++]=(uint8_t)('0'+number%10);candidate[n++]=')';
+  for(unsigned i=split;i<edit.len;++i)candidate[n++]=edit.name[i];
+  uint64_t rc=edit_name_lookup(candidate,n);
+  if(rc==STY_F_OK)continue;
+  if(rc!=STY_F_END){edit.result=rc;return true;}
+  for(unsigned i=0;i<n;++i)edit.name[i]=candidate[i];
+  edit.len=n;edit.notice=false;return true;
+ }
+ edit.result=STY_F_FULL;return true;
 }
 static void edit_cancel(void){edit=(struct edit_dialog){0};}
 static bool edit_finish(uint64_t result,bool admitted){
@@ -146,7 +183,7 @@ static unsigned transfer_fill(uint64_t done,uint64_t total,unsigned width){
 static bool edit_confirm_mode(bool paused){
  if(!edit.op||(paused&&!copy_transfer()))return false;
  const bool remove=edit.op==STY_EX_DELETE;
- if(!sty_ex_edit_encode(edit_wire,sizeof edit_wire,edit.op,edit.ancestor,edit.at,
+ if(!(paused?sty_ex_edit_encode_paused:sty_ex_edit_encode)(edit_wire,sizeof edit_wire,edit.op,edit.ancestor,edit.at,
     edit.ordinal,edit.id,edit.revision,remove?0:edit.name,remove?0:edit.len)){
   edit.result=STY_F_INVALID;edit.notice=true;return true;
  }
@@ -184,7 +221,7 @@ static const char *edit_status(void){
  case STY_F_UNCERTAIN:return "Не завершено — проверить том (F5)";
  case STY_F_BUSY:return "Служба занята";
  case STY_F_IO:return "Ошибка дисковой операции";
- case STY_F_CANCELLED:return edit.partial_tree?"Отменено; проверьте временную папку":"Копирование отменено";
+ case STY_F_CANCELLED:return edit.skipped?"Объект пропущен":edit.partial_tree?"Отменено; проверьте временную папку":"Копирование отменено";
  default:return "Операция не выполнена";
  }
 }

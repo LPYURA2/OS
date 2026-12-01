@@ -267,6 +267,7 @@ int main(void){
  assert(key(0x0e,0)&&edit_text((const uint8_t *)"new",3));
  edit_response=0;
  assert(key(0x1c,STY_MOD_CTRL)&&transfer_id&&transfer_paused&&transfer_progress.total==1&&!transfer_progress.done&&render());
+ assert(sty_le32(last_edit)==2);
  assert(key(0x19,STY_MOD_CTRL)&&!transfer_paused);
  file_mock_bytes=UINT64_MAX/2;
  assert(transfer_step()&&transfer_id&&transfer_progress.bytes_done==file_mock_bytes&&render());
@@ -317,6 +318,21 @@ int main(void){
  assert(sty_le32(last_edit+4)==STY_EX_MARK_MOVE);
  assert(begin_paste()&&edit.op==STY_EX_PASTE&&edit.revision==0);
  assert(key(0x01,0)&&!edit.op);
+ /* Confirmed conflict choice: no writes on skip or alternate name proposal.
+  * The next explicit Enter submits the alternate name using the old receipt. */
+ v.first=0;load();v.selected=1;clipboard=(struct edit_dialog){0};
+ assert(begin_edit(STY_EX_COPY_FILE));edit_response=STY_F_DENIED;
+ assert(edit_confirm()&&transfer_id);
+ assert(!transfer_step()&&transfer_step()&&!transfer_id&&conflict_choices()&&render());
+ unsigned conflict_calls=edit_submissions;
+ assert(pointer(200,260)&&edit.op==STY_EX_COPY_FILE&&!edit.notice&&edit.len==5&&!memcmp(edit.name,"b (2)",5));
+ assert(edit_submissions==conflict_calls);
+ edit_response=0;assert(edit_confirm()&&transfer_id&&!transfer_step()&&transfer_step()&&!transfer_id);
+ assert(sty_le32(last_edit+12)==5&&!memcmp(last_edit+64,"b (2)",5));
+ v.selected=1;assert(begin_edit(STY_EX_COPY_FILE));edit_response=STY_F_DENIED;
+ assert(edit_confirm()&&transfer_id&&!transfer_step()&&transfer_step()&&conflict_choices());
+ conflict_calls=edit_submissions;
+ assert(pointer(400,260)&&!edit.op&&edit.skipped&&edit_submissions==conflict_calls&&render());
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

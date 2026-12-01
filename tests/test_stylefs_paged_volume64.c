@@ -172,9 +172,9 @@ static void cross30(void){
  assert(po64_snapshot(&z29.objects,&sz)==PO64_OK&&po64_child_at(&z29.objects,sz,1,1,&checkrow)==PO64_END);
  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
  puts("EXPLORER13130 CROSS VOLUME PASS: readonly source, equal IDs, cancel, both detach boundaries, independent cold bytes");
- /* Scoped queued clipboard transfer through the same admission/receipt
-  * path as the real application. Both volumes explicitly editable. */
- assert(pv64_mount(&a29,&b,ga,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ /* Scoped queued clipboard transfer with a read-only source and an
+  * explicitly editable destination. Mark COPY grants no source write. */
+ assert(pv64_mount(&a29,&b,ga,8,&geom,false,&w,nodes,128,current,0,128)==PO64_OK);
  assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,128,runs29,prior29,128)==PO64_OK);
  pr_init(&proc30);ws_init(&win30);
  assert(usr_init(&users30,&proc30,&win30)==USR_OK);
@@ -183,11 +183,13 @@ static void cross30(void){
  struct pr_admission spec={PR_NATIVE_USER,0,16,65536,4096,"Explorer"};
  assert(pr_admit(&proc30,&spec,&pid)==PR_OK&&usr_bind(&users30,session,pid,16)==USR_OK);
  assert(ex111_open(&q30.scope,&a29.objects,&users30,pid,16,65536,1)==PO64_OK);
- assert(ex117_bind_volume(&q30,&a29,0)==PO64_OK);
- assert(ex119_allow_edit(&q30.scope,pid,16,65536)==PO64_OK);
+ assert(ex117_bind_volume(&q30,&a29,previous)==PO64_OK);
+ assert(ex119_allow_edit(&q30.scope,pid,16,65536)==PO64_DENIED);
  assert(ex131_admit_volume(&q30,&z29,0,1,true)==PO64_OK);
  uint8_t packet[STY_EX_EDIT_BYTES],receipt[STY_EX_RECEIPT_BYTES],progress[STY_EX_PROGRESS_BYTES];
  uint64_t request=0;struct sty_ex_receipt loc={q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_MARK_MOVE,0,loc,0,2,1,(const uint8_t *)"a",1));
+ assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_DENIED);
  assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_MARK_COPY,0,loc,0,2,1,(const uint8_t *)"a",1));
  assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30));
  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&q30.cross_clip.active);
@@ -199,9 +201,8 @@ static void cross30(void){
  assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30));
  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_DENIED&&q30.cross_clip.active);
  assert(writes==wa&&second_writes==wz);
- assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,0,2,1,(const uint8_t *)"n",1));
- assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK);
- assert(ex131_pause(&q30,pid,16,65536,request,true)==PO64_OK);
+ assert(sty_ex_edit_encode_paused(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,0,2,1,(const uint8_t *)"n",1));
+ assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&q30.paused);
  assert(ex112_pump(&q30)&&q30.cross.active);
  assert(ex131_progress(&q30,pid,16,65536,request,progress,sizeof progress)==PO64_OK);
  struct sty_ex_progress decoded;
@@ -251,9 +252,8 @@ static void cross30(void){
   assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK);
   loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
   const uint8_t name=(uint8_t)(pass==0?'t':pass==1?'u':'v');
-  assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,1,3,0,&name,1));
-  assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK);
-  assert(ex131_pause(&q30,pid,16,65536,request,true)==PO64_OK);
+  assert(sty_ex_edit_encode_paused(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,1,3,0,&name,1));
+  assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&q30.paused);
   assert(ex112_pump(&q30)&&q30.tree.active&&q30.tree.total==4&&q30.tree.bytes_total==8193);
   assert(ex131_progress(&q30,pid,16,65536,request,progress,sizeof progress)==PO64_OK);
   assert(sty_ex_progress_decode(progress,sizeof progress,&decoded)&&decoded.total==4&&decoded.done==1&&!decoded.bytes_done);
@@ -383,6 +383,16 @@ static void multi29(void){
  assert(pv64_mount(&a29,&b,reconnect,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
  assert(ex112_submit(&q29,pid,16,65536,EX131_VOLUME_SELECT_OP,0,&id)==PO64_OK&&ex112_pump(&q29));
  assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_STALE&&q29.scope.fs==&z29.objects);
+ /* Explicit supervisor re-admission creates a new slot, not a restored
+  * old ticket. Fresh policy may differ from the original edit grant. */
+ assert(ex131_admit_volume(&q29,&a29,0,1,false)==PO64_OK&&q29.volume_count==3);
+ assert(ex131_admit_volume(&q29,&a29,0,1,true)==PO64_DENIED);
+ assert(ex112_submit(&q29,pid,16,65536,EX131_VOLUME_SELECT_OP,0,&id)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_STALE);
+ assert(ex112_submit(&q29,pid,16,65536,EX131_VOLUME_SELECT_OP,2,&id)==PO64_OK&&ex112_pump(&q29));
+ assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_OK&&q29.scope.fs==&a29.objects&&!q29.scope.edit_allowed);
+ assert(ex111_row(&q29.scope,pid,16,65536,0,&row)==PO64_OK&&row.entry.key.name[0]=='a');
+ assert(ex119_edit(&q29.scope,pid,16,65536,EX119_FILE,0,0,0,0,(const uint8_t *)"x",1)==PO64_DENIED);
  assert(po64_snapshot(&a29.objects,&sa)==PO64_OK);
  assert(po64_child_at(&a29.objects,sa,1,0,&row)==PO64_OK&&row.entry.key.name[0]=='a');
  assert(po64_child_at(&a29.objects,sa,1,1,&row)==PO64_END);

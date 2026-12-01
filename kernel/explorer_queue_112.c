@@ -67,7 +67,10 @@ enum po64_status ex131_admit_volume(struct ex112_queue *q,struct pv64_volume *v,
  if(!v->attached||!v->objects.active||!v->block||
     v->block!=q->volumes[0].volume->block||(v->objects.writable?!!scratch:!scratch)||
     !separate(q,sizeof *q,v,sizeof *v))return PO64_INVALID;
- for(unsigned i=0;i<q->volume_count;++i)if(q->volumes[i].volume==v)return PO64_DENIED;
+ /* A reattached device requires a new supervisor admission and a fresh
+  * slot. Keep old slots stale even when the pv64_volume object is reused. */
+ for(unsigned i=0;i<q->volume_count;++i)if(q->volumes[i].volume==v&&
+    (slot_present(&q->volumes[i])||q->volumes[i].generation==v->generation))return PO64_DENIED;
  struct ex111_scope trial={0};
  enum po64_status rc=ex111_open(&trial,&v->objects,q->scope.users,o.pid,o.handle,o.root,root);
  if(rc!=PO64_OK)return rc;
@@ -118,12 +121,16 @@ enum po64_status ex112_submit(struct ex112_queue *q,uint32_t p,uint64_t h,uint64
 }
 enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,const uint8_t *packet,size_t n,uint64_t *id){
  if(!q||!packet||n!=EX120_EDIT_BYTES||!id)return PO64_INVALID;
- if(!authorized(q,p,h,r)||!q->scope.edit_allowed)return PO64_DENIED;
+ if(!authorized(q,p,h,r))return PO64_DENIED;
  if(!external(q,packet,n)||!external(q,id,sizeof *id)||!separate(packet,n,id,sizeof *id))return PO64_INVALID;
  if(q->state)return PO64_BUSY;
- unsigned op=(unsigned)get(packet+4,4),ancestor=(unsigned)get(packet+8,4),len=(unsigned)get(packet+12,4);
+ unsigned version=(unsigned)get(packet,4),op=(unsigned)get(packet+4,4),ancestor=(unsigned)get(packet+8,4),len=(unsigned)get(packet+12,4);
  uint64_t ordinal=get(packet+40,8),object=get(packet+48,8),revision=get(packet+56,8);
- if(get(packet,4)!=1||op<1||op>EX131_CROSS_PASTE||len>SD64_NAME)return PO64_INVALID;
+ if((version!=1&&version!=2)||op<1||op>EX131_CROSS_PASTE||len>SD64_NAME)return PO64_INVALID;
+ if(!q->scope.edit_allowed&&op!=EX131_MARK_COPY)return PO64_DENIED;
+ const bool copy=op==EX131_COPY_FILE||op==EX131_CROSS_PASTE||
+  (op==EX131_PASTE&&q->scope.clip_op==EX131_MARK_COPY);
+ if(version==2&&!copy)return PO64_INVALID;
  if(get(packet+16,8)!=q->scope.snapshot.mount||get(packet+24,8)!=q->scope.snapshot.sequence||
     get(packet+32,8)!=q->scope.dirs[q->scope.depth-1])return PO64_STALE;
  if(op<=2?(ordinal||object||revision):object<2)return PO64_INVALID;
@@ -139,6 +146,7 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  for(unsigned i=0;i<EX120_EDIT_BYTES;++i)q->edit[i]=packet[i];
  q->cross_request=op==EX131_CROSS_PASTE;
  q->file_request=q->cross_request||op==EX131_COPY_FILE||(op==EX131_PASTE&&revision&&q->scope.clip_op==EX131_MARK_COPY);
+ q->paused=version==2;q->pause_seen=false;
  q->id=++q->serial;q->op=5;q->state=1;*id=q->id;return PO64_OK;
 }
 static enum po64_status cross_start(struct ex112_queue *q,const uint8_t *p,unsigned len){

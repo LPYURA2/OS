@@ -49,7 +49,8 @@ enum po64_status ex112_submit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,un
 /* Supervisor binds exact mounted volume after successful scoped admission. */
 enum po64_status ex117_bind_volume(struct ex112_queue *,struct pv64_volume *,struct sfs64_run *);
 /* Supervisor only: append an independently mounted volume and approved root
- * to this exact live session. No new block grants or auto-discovery. */
+ * to this exact live session. A fresh generation may be appended after
+ * detach; the old slot is never rebound. No raw discovery or new grants. */
 enum po64_status ex131_admit_volume(struct ex112_queue *,struct pv64_volume *,struct sfs64_run *,uint64_t,bool);
 /* Submit copies exact validated command. No I/O or retained user address.
  * Operation 5 is edit; operation 6 is refresh via ordinary submit. */

@@ -100,7 +100,9 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
  if(op<EX119_FILE||op>EX131_PASTE)return PO64_INVALID;
  enum po64_status rc=check(s,pid,handle,root);
  if(rc!=PO64_OK)return rc;
- if(!s->edit_allowed||!s->fs->writable||!s->fs->pair.id_floor)return PO64_DENIED;
+ /* A COPY mark only captures an exact visible row; it never grants
+  * write access. All mutations and CUT still require the edit grant. */
+ if(op!=EX131_MARK_COPY&&(!s->edit_allowed||!s->fs->writable||!s->fs->pair.id_floor))return PO64_DENIED;
  bool create=op==EX119_FILE||op==EX119_DIRECTORY;
  bool remove=op==EX119_DELETE;
  bool move=op==EX119_MOVE_UP;

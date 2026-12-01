@@ -462,7 +462,8 @@ static bool render(void){
   rect(196,157,420,32,t->body);
   struct sty_text_run *r=line(204,165,402,t->fg,t->body);
   r->count=edit.len?clipped(r,0,edit.name,edit.len):literal(r,0,"Введите имя");
-  if(edit.notice&&edit.result==STY_F_DENIED)label(196,205,420,t->accent,t->panel,"Имя занято — другое имя / Esc");
+  if(conflict_choices())label(196,205,420,t->accent,t->panel,"Имя занято — выберите действие");
+  else if(edit.notice&&edit.result==STY_F_DENIED)label(196,205,420,t->accent,t->panel,"Имя занято — другое имя / Esc");
   else if(edit.op==STY_EX_MOVE_UP){
    struct sty_text_run *dest=line(196,205,420,t->fg,t->panel);
    dest->count=literal(dest,0,"В: ");
@@ -470,8 +471,9 @@ static bool render(void){
    else dest->count=literal(dest,dest->count,"корень доступного каталога");
   }else label(196,205,420,t->fg,t->panel,edit.op==STY_EX_DELETE?"Удаление требует подтверждения":copy_transfer()?"Enter: начать / Ctrl+Enter: с паузой":"Enter: подтвердить / Esc: отменить");
   rect(196,250,176,32,t->selection);rect(380,250,176,32,t->body);
-  label(204,258,160,t->fg,t->selection,"Подтвердить");
-  label(388,258,160,t->fg,t->body,"Отмена");
+  label(204,258,160,t->fg,t->selection,conflict_choices()?"Сохранить оба":"Подтвердить");
+  label(388,258,160,t->fg,t->body,conflict_choices()?"Пропустить":"Отмена");
+  if(conflict_choices())label(196,299,420,t->fg,t->panel,"Enter: новое имя / Esc: пропустить");
  }else if(v.properties&&v.status==STY_F_OK&&v.count){
   const struct sty_explorer_row *a=&v.rows[v.selected];
   label(188,112,434,t->fg,t->body,"Свойства");
@@ -566,6 +568,10 @@ static bool key(uint32_t code, uint32_t modifiers)
     if(code==0x1f&&modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT))return sort_open();
     if(code==0x21&&modifiers==STY_MOD_CTRL)return search_open();
     if(edit.op){
+        if(conflict_choices()&&!modifiers){
+            if(code==0x1c)return conflict_keep_both();
+            if(code==0x01)return conflict_skip();
+        }
         if(code==0x1c&&modifiers==STY_MOD_CTRL)return edit_confirm_mode(true);
         if(modifiers)return false;
         if(code==0x01){edit_cancel();return true;}
@@ -672,8 +678,8 @@ static bool pointer(int32_t x,int32_t y){
  }
  if(edit.op){
   if(y>=250&&y<282){
-   if(x>=196&&x<372)return edit_confirm();
-   if(x>=380&&x<556){edit_cancel();return true;}
+   if(x>=196&&x<372)return conflict_choices()?conflict_keep_both():edit_confirm();
+   if(x>=380&&x<556){if(conflict_choices())return conflict_skip();edit_cancel();return true;}
   }
   return false;
  }

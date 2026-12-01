@@ -80,6 +80,14 @@ static inline bool sty_ex_edit_encode(uint8_t *p,size_t n,unsigned op,unsigned a
  for(unsigned i=0;i<len;++i)p[64+i]=copy[i];
  return true;
 }
+/* Version 2 means start paused atomically with admission. For PASTE the
+ * broker additionally checks that the current ticket is COPY, not CUT. */
+static inline bool sty_ex_edit_encode_paused(uint8_t *p,size_t n,unsigned op,unsigned ancestor,
+ struct sty_ex_receipt at,uint64_t ordinal,uint64_t object,uint64_t revision,const uint8_t *name,unsigned len){
+ if(op!=STY_EX_COPY_FILE&&op!=STY_EX_PASTE&&op!=STY_EX_CROSS_PASTE)return false;
+ if(!sty_ex_edit_encode(p,n,op,ancestor,at,ordinal,object,revision,name,len))return false;
+ sty_put32(p,2);return true;
+}
 static inline bool sty_ex_receipt_decode(const uint8_t *p,size_t n,struct sty_ex_receipt *out){
  if(!p||!out||n!=STY_EX_RECEIPT_BYTES)return false;
  struct sty_ex_receipt v={sty_ex_le64(p),sty_ex_le64(p+8),sty_ex_le64(p+16)};
