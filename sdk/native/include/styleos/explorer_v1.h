@@ -122,6 +122,8 @@ static inline struct sty_reply sty_ex_edit_submit(const uint8_t *p,size_t n){
  if(!p||n!=STY_EX_EDIT_BYTES)return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(0x145u,0,(uintptr_t)p,n);
 }
+/* Keep a scoped read-only search worker runnable on empty input. */
+static inline struct sty_reply sty_ex_search_poll(bool on){return sty_call(0x14cu,0,0,on?1:0);}
 static inline struct sty_reply sty_ex_refresh(void){return sty_call(0x146u,0,0,0);}
 enum { STY_EX_PROGRESS_BYTES=40 };
 struct sty_ex_progress {uint32_t done,total;uint64_t bytes_done,bytes_total,sequence;};

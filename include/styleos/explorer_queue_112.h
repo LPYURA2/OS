@@ -44,6 +44,7 @@ struct ex112_queue {
  bool cross_request,replace_request;
  bool file_request,file_staged,file_cancel;
  bool paused,pause_seen; /* queue-owned, not durable */
+ bool search_poll; /* authenticated read-only application worker */
 };
 enum po64_status ex112_submit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,unsigned,uint64_t,uint64_t *);
 /* Supervisor binds exact mounted volume after successful scoped admission. */
@@ -59,6 +60,7 @@ bool ex112_pump(struct ex112_queue *);
 enum po64_status ex112_take(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
 /* True only for the exact live owner of an outstanding directory paste,
  * including its unconsumed terminal receipt. No I/O or state change. */
+enum po64_status ex135_search_poll(struct ex112_queue *,uint32_t,uint64_t,uint64_t,bool);
 bool ex131_poll_input(const struct ex112_queue *,uint32_t,uint64_t,uint64_t);
 enum { EX131_PROGRESS_BYTES=40 };
 enum po64_status ex131_progress(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);

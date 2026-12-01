@@ -161,6 +161,12 @@ static void refresh(void)
 enum { PIN_MAX=3 };
 static struct pin {uint64_t mount,root;unsigned depth;struct path_entry path[DEPTH];} pins[PIN_MAX];
 static bool quick,actions;
+static void search_scope_changed(void){
+ /* Search may switch the underlying broker scope while Computer stays
+  * visible. Require explicit selection before ordinary navigation. */
+ v.scope_uncertain=true;clipboard=(struct edit_dialog){0};
+ for(unsigned j=0;j<PIN_MAX;++j)pins[j].depth=0;
+}
 /* Slots are kernel-admitted, never guessed physical drive names. A
  * successful different-volume switch preserves only a copy ticket.
  * Ordinary path/shortcut/move tickets never cross a scope boundary. */
@@ -344,7 +350,7 @@ static const char *status(void){
  if(context_menu)return "Контекстное меню / Esc: закрыть";
  if(actions)return "1–9: действие / Esc: закрыть";
  if(quick)return "Закрепления до закрытия приложения";
- if(search.active)return search.sort?"Сортировка текущей папки":"Поиск: только текущая папка";
+ if(search.active)return search.sort?"Сортировка текущей папки":search.global?"Поиск по доступным томам":"Поиск: только текущая папка";
  if(edit.notice&&edit.result!=STY_F_OK)return edit_status();
  if(clipboard.op)return clipboard.op==STY_EX_MARK_MOVE?"Выбран для переноса: Ctrl+V":"Выбран для копирования: Ctrl+V";
  if(edit.notice)return edit_status();
@@ -411,7 +417,7 @@ static bool render(void){
   }
  }else if(search.active){
   rect(184,110,446,248,t->panel);
-  label(196,116,420,t->fg,t->panel,search.sort?"Сортировка текущей папки":"Поиск в текущей папке");
+  label(196,116,420,t->fg,t->panel,search.sort?"Сортировка текущей папки":search.global?"Поиск по компьютеру":"Поиск в текущей папке");
   rect(196,140,420,28,t->body);
   struct sty_text_run *q=line(204,146,402,t->fg,t->body);
   q->count=search.sort?literal(q,0,search.sort==1?"Имя (N) / Размер (S) / Реверс (R)":"Размер (S) / Имя (N) / Реверс (R)"):search.len?clipped(q,0,search.query,search.len):literal(q,0,"Введите имя");
@@ -421,12 +427,16 @@ static bool render(void){
    if(i==search.selected)rect(196,178+i*24,420,22,bg);
    struct sty_text_run *r=line(198,180+i*24,314,t->fg,bg);
    r->count=clipped(r,0,a->name,a->name_bytes);
-   label(516,180+i*24,106,t->fg,bg,a->kind==2?"Папка":"Файл");
+   if(search.global){
+    r=line(516,180+i*24,106,t->fg,bg);
+    r->count=decimal(r,literal(r,0,a->kind==2?"Папка / ":"Файл / "),search.hits[i].slot+1);
+   }else label(516,180+i*24,106,t->fg,bg,a->kind==2?"Папка":"Файл");
   }
   label(196,304,420,t->fg,t->panel,search.more&&!search.running?"Enter: показать / PgDn: далее":search.complete&&search.count?"Enter: показать / Esc: закрыть":search.sort?"Esc: закрыть":"Enter: искать / Esc: закрыть");
   struct sty_text_run *r=line(196,330,420,t->accent,t->panel);
   if(search.status!=STY_F_OK)r->count=literal(r,0,search.status==STY_F_STALE?"Данные изменились — Esc, F5":"Поиск прерван: ошибка чтения");
   else if(search.running)r->count=literal(r,0,"Поиск...");
+  else if(search.global&&search.unavailable)r->count=decimal(r,literal(r,0,"Недоступных томов: "),search.unavailable);
   else if(search.complete&&!search.count)r->count=literal(r,0,"Ничего не найдено");
   else if(search.complete||search.more){r->count=decimal(r,literal(r,0,"Проверено объектов: "),search.checked);}
   else r->count=literal(r,0,"Поиск по имени");
@@ -682,7 +692,7 @@ static bool pointer(int32_t x,int32_t y){
  }
  if(search.active){
   if(x>=196&&x<616&&y>=178&&y<178+SEARCH_ROWS*24)return search_locate((unsigned)(y-178)/24);
-  if(x>=196&&x<616&&y>=300&&y<326)return search_start(true);
+  if(x>=196&&x<616&&y>=300&&y<326)return search_start(search.more);
   return false;
  }
  if(edit.op){

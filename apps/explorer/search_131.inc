@@ -1,14 +1,22 @@
-/* Scoped, read-only search of the current directory. Each worker step
- * consumes one real page, never a fabricated result or raw disk access.
- * The view remains unchanged, and results cannot be used as edit authority. */
+/* Scoped read-only search. Local mode keeps its current directory;
+ * Computer mode walks only admitted volume roots. Each worker step
+ * consumes one real page or navigation boundary. Cached paths are not grants. */
 enum { SEARCH_MAX=255,SEARCH_ROWS=5 };
+struct search_edge {uint64_t ordinal,id;};
+struct search_hit {struct sty_ex_receipt root;unsigned slot,depth;struct search_edge edges[DEPTH];};
+static void search_scope_changed(void);
 static struct search_view {
  struct sty_ex_receipt at;
  struct sty_explorer_row rows[SEARCH_ROWS];
  uint64_t cursor,checked,status,ordinals[SEARCH_ROWS],bound_ordinal;
  struct sty_explorer_row bound;
  unsigned len,count,selected,sort;
- bool active,running,complete,more,bounded,reverse;
+ bool active,running,complete,more,bounded,reverse,global,opened,poll;
+ unsigned scan_slot,scan_depth,unavailable;
+ struct sty_ex_receipt scan_root;
+ uint64_t cursors[DEPTH+1];
+ struct search_edge edges[DEPTH];
+ struct search_hit hits[SEARCH_ROWS];
  uint8_t query[SEARCH_MAX];
 } search;
 static struct sty_explorer_row search_page[STY_EX_PAGE_ROWS];
@@ -38,11 +46,15 @@ static bool search_match(const uint8_t *name,size_t n,const uint8_t *q,size_t m)
  }
  return false;
 }
-static void search_close(void){search=(struct search_view){0};}
+static void search_stop(void){
+ if(search.poll){(void)sty_ex_search_poll(false);search.poll=false;}
+ search.running=false;
+}
+static void search_close(void){search_stop();search=(struct search_view){0};}
 static bool search_open(void){
- if(edit.op||search.active||v.computer||v.status!=STY_F_OK||
-    !v.location.mount||!v.location.sequence||!v.location.directory)return false;
- search=(struct search_view){.at=v.location,.active=true};return true;
+ if(edit.op||search.active||v.status!=STY_F_OK||
+    (v.computer?!v.disk_count:(!v.location.mount||!v.location.sequence||!v.location.directory)))return false;
+ search=(struct search_view){.at=v.location,.active=true,.global=v.computer};return true;
 }
 static bool search_text(const uint8_t *p,size_t n){
  if(!search.active||search.sort||search.running||!n||n>sizeof search.query-search.len)return false;
@@ -93,14 +105,76 @@ static bool search_start(bool next){
   if(next){search.bound=search.rows[search.count-1];search.bound_ordinal=search.ordinals[search.count-1];}
   search.cursor=search.checked=0;
  }else if(!next){search.cursor=0;search.checked=0;}
+ if(search.global&&!next){
+  search.scan_slot=search.scan_depth=search.unavailable=0;search.opened=false;
+  search.checked=0;search_scope_changed();
+ }
+ const uint64_t rc=sty_ex_search_poll(true).status;
+ if(rc!=STY_F_OK){search.status=rc;search.count=0;search.complete=search.more=false;return true;}
+ search.poll=true;
  search.count=search.selected=0;search.complete=search.more=false;search.status=STY_F_OK;search.running=true;
  return true;
 }
 static void search_error(uint64_t status){
- search.status=status;search.count=0;search.running=search.complete=search.more=false;
+ search_stop();search.status=status;search.count=0;search.complete=search.more=false;
+}
+static bool global_step(void){
+ if(!search.opened){
+  if(search.scan_slot>=v.disk_count){search_stop();search.complete=true;return true;}
+  unsigned slot=search.scan_slot;
+  if(v.disk_status[slot]!=STY_F_OK){++search.unavailable;++search.scan_slot;return true;}
+  uint64_t rc=request(STY_EX_VOLUME_SELECT,slot,STY_EX_RECEIPT_BYTES);
+  if(rc!=STY_F_OK){search_error(rc);return true;}
+  if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&search.scan_root)){
+   search_error(STY_F_CORRUPT);return true;
+  }
+  if(search.scan_root.mount!=v.disks[slot].mount||search.scan_root.sequence!=v.disks[slot].sequence){
+   search_error(STY_F_STALE);return true;
+  }
+  search.opened=true;search.scan_depth=0;search.cursors[0]=0;return true;
+ }
+ const unsigned depth=search.scan_depth;
+ uint64_t *cursor=&search.cursors[depth];
+ struct sty_ex_receipt expected=search.scan_root,at;
+ if(depth)expected.directory=search.edges[depth-1].id;
+ unsigned count;
+ uint64_t rc=request(STY_EX_PAGE,*cursor,STY_EX_PAGE_BYTES);
+ if(rc!=STY_F_OK){search_error(rc);return true;}
+ if(!sty_ex_page_decode(wire,sizeof wire,&at,search_page,STY_EX_PAGE_ROWS,&count)){
+  search_error(STY_F_CORRUPT);return true;
+ }
+ if(!search_same(at,expected)){search_error(STY_F_STALE);return true;}
+ for(unsigned i=0;i<count;++i){
+  const struct sty_explorer_row *row=&search_page[i];
+  bool match=search_match(row->name,row->name_bytes,search.query,search.len);
+  if(match&&search.count==SEARCH_ROWS){search.more=true;search_stop();return true;}
+  if(*cursor==UINT64_MAX||search.checked==UINT64_MAX){search_error(STY_F_FULL);return true;}
+  uint64_t ordinal=(*cursor)++;++search.checked;
+  if(match){
+   unsigned j=search.count++;
+   search.rows[j]=*row;search.ordinals[j]=ordinal;
+   search.hits[j]=(struct search_hit){.root=search.scan_root,.slot=search.scan_slot,.depth=depth};
+   for(unsigned k=0;k<depth;++k)search.hits[j].edges[k]=search.edges[k];
+  }
+  if(row->kind==2){
+   if(depth==DEPTH){search_error(STY_F_FULL);return true;}
+   for(unsigned k=0;k<depth;++k)if(search.edges[k].id==row->id){search_error(STY_F_CORRUPT);return true;}
+   if(row->id==search.scan_root.directory){search_error(STY_F_CORRUPT);return true;}
+   rc=request(STY_EX_ENTER,ordinal,0);
+   if(rc!=STY_F_OK){search_error(rc);return true;}
+   search.edges[depth]=(struct search_edge){ordinal,row->id};
+   search.cursors[++search.scan_depth]=0;return true;
+  }
+ }
+ if(count<STY_EX_PAGE_ROWS){
+  if(depth){rc=request(STY_EX_UP,0,0);if(rc!=STY_F_OK){search_error(rc);return true;}--search.scan_depth;}
+  else{search.opened=false;++search.scan_slot;}
+ }
+ return true;
 }
 static bool search_step(void){
  if(!search.active||!search.running)return false;
+ if(search.global)return global_step();
  uint64_t s=request(STY_EX_PAGE,search.cursor,STY_EX_PAGE_BYTES);
  struct sty_ex_receipt at;unsigned count;
  if(s!=STY_F_OK){search_error(s);return true;}
@@ -116,22 +190,55 @@ static bool search_step(void){
    search_insert(&search_page[i],search.cursor++);++search.checked;continue;
   }
   bool match=search_match(search_page[i].name,search_page[i].name_bytes,search.query,search.len);
-  if(match&&search.count==SEARCH_ROWS){search.more=true;search.running=false;return true;}
+  if(match&&search.count==SEARCH_ROWS){search.more=true;search_stop();return true;}
   if(search.cursor==UINT64_MAX||search.checked==UINT64_MAX){search_error(STY_F_FULL);return true;}
   ++search.cursor;++search.checked;
   if(match){search.ordinals[search.count]=search.cursor-1;search.rows[search.count++]=search_page[i];}
  }
- if(count<STY_EX_PAGE_ROWS){search.running=false;search.complete=true;}
+ if(count<STY_EX_PAGE_ROWS){search_stop();search.complete=true;}
  return true;
 }
 static bool sort_open(void){
- if(!search_open())return false;
+ if(v.computer||!search_open())return false;
  search.sort=1;return search_start(false);
 }
 /* Resolve a result against the real current listing again. No result ordinal
  * or cached metadata is used for mutation or directory entry. */
+static bool global_locate(unsigned i){
+ const struct search_hit *hit=&search.hits[i];
+ struct sty_ex_receipt at;
+ uint64_t rc=request(STY_EX_VOLUME_SELECT,hit->slot,STY_EX_RECEIPT_BYTES);
+ if(rc!=STY_F_OK)goto fail;
+ if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&at)){rc=STY_F_CORRUPT;goto fail;}
+ if(!search_same(at,hit->root)){rc=STY_F_STALE;goto fail;}
+ v.depth=v.trail=0;v.root_id=at.directory;v.properties=false;
+ for(unsigned j=0;j<hit->depth;++j){
+  const struct search_edge *e=&hit->edges[j];struct sty_explorer_row row;
+  rc=request(STY_EX_ROW,e->ordinal,STY_EXPLORER_ROW_BYTES);
+  if(rc!=STY_F_OK)goto fail;
+  if(!sty_explorer_decode(wire,STY_EXPLORER_ROW_BYTES,&row)||row.kind!=2||row.id!=e->id){rc=STY_F_STALE;goto fail;}
+  rc=request(STY_EX_ENTER,e->ordinal,0);if(rc!=STY_F_OK)goto fail;
+  struct path_entry *p=&v.path[v.depth++];
+  p->ordinal=e->ordinal;p->id=e->id;p->len=row.name_bytes;
+  for(unsigned k=0;k<row.name_bytes;++k)p->name[k]=row.name[k];
+  at.directory=e->id;
+ }
+ v.trail=v.depth;v.first=search.ordinals[i]/ROWS*ROWS;
+ v.active_volume=hit->slot;v.computer=false;v.location=at;load();
+ unsigned pos=(unsigned)(search.ordinals[i]-v.first);
+ const struct sty_explorer_row *a=&search.rows[i];
+ if(v.status!=STY_F_OK||!search_same(v.location,at)||pos>=v.count||
+    v.rows[pos].id!=a->id||v.rows[pos].revision!=a->revision||v.rows[pos].kind!=a->kind||
+    v.rows[pos].name_bytes!=a->name_bytes){rc=STY_F_STALE;goto fail;}
+ for(unsigned k=0;k<a->name_bytes;++k)if(v.rows[pos].name[k]!=a->name[k]){rc=STY_F_STALE;goto fail;}
+ v.selected=pos;v.scope_uncertain=false;search_close();return true;
+fail:
+ v.computer=true;v.scope_uncertain=true;v.depth=v.trail=v.count=0;
+ edit.result=rc;edit.notice=true;search_close();return true;
+}
 static bool search_locate(unsigned i){
  if(search.running||(!search.complete&&!search.more)||i>=search.count)return false;
+ if(search.global)return global_locate(i);
  const struct sty_explorer_row *a=&search.rows[i];
  uint64_t ordinal=search.ordinals[i],first=ordinal/ROWS*ROWS;
  v.first=first;v.properties=false;load();

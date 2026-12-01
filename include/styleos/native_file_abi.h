@@ -55,4 +55,5 @@
 #define EX131_CANCEL UINT64_C(0x149) /* request ID, zero address/size */
 #define EX131_PAUSE UINT64_C(0x14a) /* request ID, zero address, RDX=1 pause / 0 resume */
 #define EX131_VOLUME_SELECT UINT64_C(0x14b) /* admitted slot -> request; TAKE 24-byte receipt */
+#define EX135_SEARCH_POLL UINT64_C(0x14c) /* exact Explorer owner, RBX=RCX=0, RDX=0/1 */
 #endif

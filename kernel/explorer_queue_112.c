@@ -39,7 +39,7 @@ void ex112_discard(struct ex112_queue *q){
   (void)stop_file(q);
   if(q->file.writer.active||q->cross.active)return;
  }
- q->cross_clip.active=false;
+ q->cross_clip.active=false;q->search_poll=false;
  clear(q);ex111_close(&q->scope);q->volume=0;q->volume_ro_scratch=0;
  for(unsigned i=0;i<EX115_VOLUME_MAX;++i)q->volumes[i]=(struct ex131_volume_slot){0};
  q->volume_count=q->volume_selected=0;
@@ -124,6 +124,7 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  if(!authorized(q,p,h,r))return PO64_DENIED;
  if(!external(q,packet,n)||!external(q,id,sizeof *id)||!separate(packet,n,id,sizeof *id))return PO64_INVALID;
  if(q->state)return PO64_BUSY;
+ if(q->search_poll)return PO64_DENIED;
  unsigned version=(unsigned)get(packet,4),op=(unsigned)get(packet+4,4),ancestor=(unsigned)get(packet+8,4),len=(unsigned)get(packet+12,4);
  uint64_t ordinal=get(packet+40,8),object=get(packet+48,8),revision=get(packet+56,8);
  if((version<1||version>4)||op<1||op>EX131_CROSS_PASTE||len>SD64_NAME)return PO64_INVALID;
@@ -325,7 +326,13 @@ enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t
  }else if(rc==PO64_OK&&expected)for(size_t i=0;i<expected;++i)out[i]=q->wire[i];
  clear(q);return rc;
 }
+enum po64_status ex135_search_poll(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,bool on){
+ if(!authorized(q,p,h,r))return PO64_DENIED;
+ if(q->state)return PO64_BUSY;
+ q->search_poll=on;return PO64_OK;
+}
 bool ex131_poll_input(const struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r){
+ if(q&&q->search_poll&&ex111_authorized(&q->scope,p,h,r))return true;
  return q&&q->id&&q->op==5&&(q->state==1||q->state==2)&&q->scope.edit_allowed&&
   (q->file_request||(get(q->edit+4,4)==EX131_PASTE&&!get(q->edit+56,8)))&&ex111_authorized(&q->scope,p,h,r)&&
   (q->state==2||!q->paused||!q->pause_seen);

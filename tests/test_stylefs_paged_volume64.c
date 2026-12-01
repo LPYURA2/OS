@@ -184,6 +184,10 @@ static void cross30(void){
  assert(pr_admit(&proc30,&spec,&pid)==PR_OK&&usr_bind(&users30,session,pid,16)==USR_OK);
  assert(ex111_open(&q30.scope,&a29.objects,&users30,pid,16,65536,1)==PO64_OK);
  assert(ex117_bind_volume(&q30,&a29,previous)==PO64_OK);
+ assert(ex135_search_poll(&q30,pid,17,65536,true)==PO64_DENIED);
+ assert(ex135_search_poll(&q30,pid,16,65536,true)==PO64_OK&&ex131_poll_input(&q30,pid,16,65536));
+ assert(!ex131_poll_input(&q30,pid,17,65536));
+ assert(ex135_search_poll(&q30,pid,16,65536,false)==PO64_OK&&!ex131_poll_input(&q30,pid,16,65536));
  assert(ex119_allow_edit(&q30.scope,pid,16,65536)==PO64_DENIED);
  assert(ex131_admit_volume(&q30,&z29,0,1,true)==PO64_OK);
  uint8_t packet[STY_EX_EDIT_BYTES],receipt[STY_EX_RECEIPT_BYTES],progress[STY_EX_PROGRESS_BYTES];
