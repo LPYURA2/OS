@@ -391,6 +391,25 @@ int main(void){
  edit_response=0;
  assert(edit_confirm()&&transfer_id&&sty_le32(last_edit)==3&&!transfer_step()&&transfer_step()&&!transfer_id);
  assert(edit_submissions==conflict_calls+1&&edit.result==STY_F_OK);
+ /* Quick access survives volume switches and read-only Computer search.
+  * Same local folder IDs must not conflate distinct mounted volumes. */
+ for(unsigned i=0;i<PIN_MAX;++i)pins[i].depth=0;
+ tree_mock=multi_mock=true;child_file=true;computer();assert(open_volume(0));
+ assert(key(0x1c,0)&&pin_toggle()&&pins[0].slot==0&&pins[0].mount==1);
+ computer();assert(open_volume(1)&&pins[0].depth);
+ assert(key(0x1c,0)&&pin_toggle()&&pins[1].slot==1&&pins[1].mount==2);
+ assert(pin_open(0)&&v.active_volume==0&&v.location.mount==1&&v.depth==1);
+ assert(pin_open(1)&&v.active_volume==1&&v.location.mount==2&&v.depth==1);
+ computer();assert(search_open()&&search_text((const uint8_t *)"b",1)&&search_start(false));
+ while(search.running)assert(search_step());
+ search_close();assert(v.scope_uncertain&&pins[0].depth&&pins[1].depth);
+ assert(pin_open(0)&&v.active_volume==0&&v.depth==1&&!v.scope_uncertain);
+ detached_mock=true;computer();assert(pin_open(0)&&v.computer&&v.scope_uncertain&&edit.result==STY_F_STALE);
+ assert(pins[0].depth&&pins[1].depth&&pin_open(1)&&v.active_volume==1&&v.depth==1);
+ detached_mock=false;
+ /* Reusing a slot with a different mount cannot reopen the old pin. */
+ pins[0].mount=99;assert(pin_open(0)&&v.computer&&v.scope_uncertain&&edit.result==STY_F_STALE);
+ assert(pins[0].depth&&pin_remove(0)&&!pins[0].depth);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

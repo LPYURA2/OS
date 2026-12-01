@@ -179,24 +179,23 @@ static struct folder_label current_folder(void){
  * Reopen through admitted root and exact ID/name checks at every level.
  * If a directory changed position, refuse instead of opening a substitute. */
 enum { PIN_MAX=3 };
-static struct pin {uint64_t mount,root;unsigned depth;struct path_entry path[DEPTH];} pins[PIN_MAX];
+static struct pin {uint64_t mount,root;unsigned slot,depth;struct path_entry path[DEPTH];} pins[PIN_MAX];
 static bool quick,actions;
 static void search_scope_changed(void){
  /* Search may switch the underlying broker scope while Computer stays
   * visible. Require explicit selection before ordinary navigation. */
  v.scope_uncertain=true;clipboard=(struct edit_dialog){0};
- for(unsigned j=0;j<PIN_MAX;++j)pins[j].depth=0;
 }
 /* Slots are kernel-admitted, never guessed physical drive names. A
  * successful different-volume switch preserves only a copy ticket.
- * Ordinary path/shortcut/move tickets never cross a scope boundary. */
+ * Ordinary path and move tickets never cross a scope boundary.
+ * Quick access retains metadata only, not a grant. */
 static bool open_volume(unsigned i){
  if(!v.computer||i>=v.disk_count||v.disk_status[i]!=STY_F_OK)return false;
  uint64_t rc=request(STY_EX_VOLUME_SELECT,i,STY_EX_RECEIPT_BYTES);
  struct sty_ex_receipt receipt;
  v.depth=v.trail=0;v.first=0;v.properties=false;v.root_id=0;
  if(clipboard.op!=STY_EX_MARK_COPY||clipboard.slot==i)clipboard=(struct edit_dialog){0};
- for(unsigned j=0;j<PIN_MAX;++j)pins[j].depth=0;
  if(rc!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)){
   clipboard=(struct edit_dialog){0};v.scope_uncertain=true;load();edit.result=rc==STY_F_OK?STY_F_CORRUPT:rc;edit.notice=true;return true;
  }
@@ -207,13 +206,13 @@ static bool pin_toggle(void){
  unsigned slot=PIN_MAX;
  for(unsigned i=0;i<PIN_MAX;++i){
   if(!pins[i].depth){if(slot==PIN_MAX)slot=i;continue;}
-  if(pins[i].mount==v.location.mount&&pins[i].root==v.root_id&&
+  if(pins[i].slot==v.active_volume&&pins[i].mount==v.location.mount&&pins[i].root==v.root_id&&
      pins[i].path[pins[i].depth-1].id==v.location.directory){
    pins[i].depth=0;return true;
   }
  }
  if(slot==PIN_MAX)return false;
- struct pin *p=&pins[slot];p->mount=v.location.mount;p->root=v.root_id;p->depth=v.depth;
+ struct pin *p=&pins[slot];p->mount=v.location.mount;p->root=v.root_id;p->slot=v.active_volume;p->depth=v.depth;
  for(unsigned j=0;j<v.depth;++j)p->path[j]=v.path[j];
  return true;
 }
@@ -244,13 +243,30 @@ static bool pin_resolve(struct path_entry *entry){
   (void)sty_yield();
  }
 }
+static bool pin_unavailable(void){
+ /* Do not navigate an unintended root or advertise a successful opening.
+  * The stale shortcut remains removable, even after media loss. */
+ v.computer=true;v.scope_uncertain=true;v.depth=v.trail=0;v.first=0;
+ clipboard=(struct edit_dialog){0};load();
+ edit.result=STY_F_STALE;edit.notice=true;return true;
+}
 static bool pin_open(unsigned i){
- if(i>=PIN_MAX||!pins[i].depth||v.status!=STY_F_OK)return false;
+ if(i>=PIN_MAX||!pins[i].depth)return false;
  const struct pin *p=&pins[i];
- root();quick=false;
- if(v.status!=STY_F_OK)return true;
- if(v.depth||v.location.mount!=p->mount||v.location.directory!=p->root){
-  v.status=STY_F_STALE;v.count=0;return true;
+ quick=false;
+ if(v.computer||v.scope_uncertain||v.active_volume!=p->slot||v.location.mount!=p->mount){
+  computer();
+  if(p->slot>=v.disk_count||v.disk_status[p->slot]!=STY_F_OK||v.disks[p->slot].mount!=p->mount)
+   return pin_unavailable();
+  if(!open_volume(p->slot)||v.computer||v.status!=STY_F_OK||v.location.mount!=p->mount||
+     v.location.directory!=p->root)return pin_unavailable();
+ }else{
+  if(v.status!=STY_F_OK)return true;
+  root();
+  if(v.status!=STY_F_OK)return true;
+  if(v.depth||v.location.mount!=p->mount||v.location.directory!=p->root){
+   v.status=STY_F_STALE;v.count=0;return true;
+  }
  }
  for(unsigned j=0;j<p->depth;++j)v.path[j]=p->path[j];
  v.trail=p->depth;
@@ -417,7 +433,9 @@ static bool render(void){
    const struct pin *p=&pins[i];
    struct sty_text_run *r=line(188,150+i*48,330,t->fg,t->body);
    r->count=decimal(r,0,i+1);r->count=literal(r,r->count,". ");
-   if(p->depth){const struct path_entry *a=&p->path[p->depth-1];r->count=clipped(r,r->count,a->name,a->len);}
+   if(p->depth){const struct path_entry *a=&p->path[p->depth-1];
+    r->count=decimal(r,literal(r,r->count,"Том "),p->slot+1);
+    r->count=clipped(r,literal(r,r->count," / "),a->name,a->len);}
    else r->count=literal(r,r->count,"Свободно");
    if(p->depth)label(526,150+i*48,104,t->accent,t->body,"Убрать");
   }
