@@ -387,7 +387,7 @@ static bool writer_span(struct pp98_writer *r,const void *p,size_t n){
   sep(p,n,r->work,sizeof *r->work)&&sep(p,n,r->nodes,r->node_cap*sizeof *r->nodes)&&
   sep(p,n,r->current,r->run_cap*sizeof *r->current);
 }
-enum pp64_status pp98_step(struct pp98_writer *r,pp64_source source,void *ctx,bool *done){
+static enum pp64_status writer_step(struct pp98_writer *r,pp64_source source,void *ctx,bool *done,unsigned sectors){
  if(!r||!r->active||r->busy||!writer_span(r,done,sizeof *done)||
     (r->file.bytes&&!source))return PP64_INVALID;
  r->busy=true;enum pp64_status rc=PP64_OK;
@@ -397,7 +397,7 @@ enum pp64_status pp98_step(struct pp98_writer *r,pp64_source source,void *ctx,bo
     !sfs64_map_decode(r->work->manifest,r->map_bytes,r->layout.data_sectors,r->layout.data_start,&map)||
     map.file.id!=r->file.id||map.file.revision!=r->file.revision||
     map.file.bytes!=r->file.bytes||r->offset>r->file.bytes){rc=PP64_CORRUPT;goto end;}
- for(unsigned budget=0;budget<PP96_STEP_SECTORS&&r->offset<r->file.bytes;++budget){
+ for(unsigned budget=0;budget<sectors&&r->offset<r->file.bytes;++budget){
   uint64_t left=r->file.bytes-r->offset,local=0;
   size_t wanted=left>sizeof part?sizeof part:(size_t)left,take=0,written=0;
   struct sfs_extent64 extent;
@@ -417,6 +417,9 @@ end:
  r->busy=false;
  if(rc!=PP64_OK){pp96_wipe(r,sizeof *r);return rc;}
  *done=r->offset==r->file.bytes;return PP64_OK;
+}
+enum pp64_status pp98_step(struct pp98_writer *r,pp64_source source,void *ctx,bool *done){
+ return writer_step(r,source,ctx,done,PP96_STEP_SECTORS);
 }
 enum pp64_status pp130_read_staged(struct pp98_writer *r,pp64_sink sink,void *ctx){
  if(!r||!r->active||r->busy||!sink||r->offset!=r->file.bytes)return PP64_INVALID;
@@ -628,7 +631,8 @@ enum pp64_status pp131_copy_step(struct pp131_copy *c,bool *done){
  struct copy48 src={.b=c->writer.block,.l=&c->writer.layout,.seen=c->writer.offset,
   .sum=c->writer.crc,.error=PP64_OK};
  if(!copy131_map(c,&src.map)){(void)pp131_copy_cancel(c);return PP64_CORRUPT;}
- enum pp64_status rc=pp98_step(&c->writer,copy48_source,&src,done);
+ const unsigned budget=c->writer.file.bytes>=PP131_LARGE_FILE_BYTES?PP131_LARGE_STEP_SECTORS:PP96_STEP_SECTORS;
+ enum pp64_status rc=writer_step(&c->writer,copy48_source,&src,done,budget);
  if(rc!=PP64_OK&&!c->writer.active){
   pp96_wipe(c,sizeof *c);
   if(rc==PP64_CANCELLED&&src.error!=PP64_OK)return src.error;

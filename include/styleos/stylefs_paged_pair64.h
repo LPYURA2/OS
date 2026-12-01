@@ -154,8 +154,11 @@ enum pp64_status pp130_copy_fenced(struct bs_service *,const struct pp64_layout 
  uint64_t expected,struct sfs64_inventory hold,const struct sd64_key *,uint64_t,uint64_t,uint64_t,
  const struct sd64_key *,uint64_t,struct pp64_pair *);
  /* Exclusive trusted copy cursor; no competing writer, remount or workspace reuse.
- * Begin/commit metadata are synchronous. Step stages and verifies <=8 sectors.
+ * Begin/commit metadata are synchronous. Small files keep the eight-sector
+ * step; large files (>=1 MiB) use a bounded 64-sector step. Each sector
+ * still has its original flush/readback contract; no backend batching.
  * The new destination is published only on successful full CRC and commit. */
+enum { PP131_LARGE_STEP_SECTORS=64, PP131_LARGE_FILE_BYTES=1024*1024 };
 struct pp131_copy {
  struct pp98_writer writer;
  size_t source_bytes;

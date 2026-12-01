@@ -689,7 +689,7 @@ static enum po64_status tree_begin(struct po64_service *s,struct po64_snapshot s
  rc=edit_lookup(s,dest,&id,&kind);
  if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
  const size_t count=(size_t)s->work->pair.dir.count;
- unsigned total=1,dest_depth=0;uint64_t bytes=0;
+ unsigned total=1,dest_depth=0;uint64_t bytes=0,needed_sectors=0;
  for(uint64_t parent=dest->parent;parent!=1;){
   const struct dc64_node *n=node(s->nodes,count,parent);
   if(!n||++dest_depth>=DC64_PATH_MAX)return PO64_FULL;
@@ -714,11 +714,23 @@ static enum po64_status tree_begin(struct po64_service *s,struct po64_snapshot s
      &s->work->pair.inode.root,item.id,&s->work->pair.iw,&file);
    if(ir!=IP64_OK){clear(s);return ir==IP64_IO?PO64_IO:PO64_CORRUPT;}
    if(file.bytes>UINT64_MAX-bytes||(!streamed&&file.bytes>PO131_TREE_BYTES-bytes))return PO64_FULL;
-   bytes+=file.bytes;
+   const uint64_t sectors=sfs64_sectors(file.bytes);
+   if(sectors>UINT64_MAX-needed_sectors)return PO64_FULL;
+   needed_sectors+=sectors;bytes+=file.bytes;
   }
  }
  if(total>s->node_cap-count||total>UINT64_MAX-s->pair.id_floor||
     (uint64_t)total+1>UINT64_MAX-snap.sequence)return PO64_FULL;
+ /* An exact current+retained+held inventory is a conservative lower
+  * bound on available data sectors. Reject an obviously impossible tree
+  * before creating a staging name. This is not a reservation or a proof
+  * that all later per-file extent/metadata allocations will fit. */
+ if(streamed&&needed_sectors){
+  struct sfs64_space space;
+  rc=po116_space(s,snap,0,&space);
+  if(rc!=PO64_OK)return rc;
+  if(needed_sectors>space.free_sectors)return PO64_FULL;
+ }
  const uint64_t first=s->pair.id_floor+1;
  struct sd64_key stage={.parent=dest->parent,.length=30,.name=".style-copy-"};
  static const uint8_t hex[]="0123456789abcdef";

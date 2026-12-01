@@ -21,6 +21,7 @@ static struct dc64_node nodes[128];
 static struct sfs64_run current[128],previous[128];
 static struct pp64_pair pair;
 static unsigned writes,fail,reads;
+static unsigned flushes27;
 static bool rd(void *c,uint64_t n,uint8_t *p){(void)c;if(n>=N)return false;++reads;memcpy(p,disk[n],512);return true;}
 static bool wr(void *c,uint64_t n,const uint8_t *p){(void)c;assert(n<N);if(++writes==fail)return false;memcpy(disk[n],p,512);return true;}
 static bool fl(void *c){(void)c;memcpy(durable,disk,sizeof disk);return true;}
@@ -944,7 +945,7 @@ enum { D27=2+64*8,I27=2+64*8,F27=8192,N27=2+D27+I27+F27 };
 static uint8_t disk27[N27][512],durable27[N27][512];
 static bool rd27(void *c,uint64_t n,uint8_t *p){(void)c;if(n>=N27)return false;++reads;memcpy(p,disk27[n],512);return true;}
 static bool wr27(void *c,uint64_t n,const uint8_t *p){(void)c;assert(n<N27);if(++writes==fail)return false;memcpy(disk27[n],p,512);return true;}
-static bool fl27(void *c){(void)c;memcpy(durable27,disk27,sizeof disk27);return true;}
+static bool fl27(void *c){(void)c;++flushes27;memcpy(durable27,disk27,sizeof disk27);return true;}
 static void attach27(void){
  memset(&b,0,sizeof b);uint64_t g;
  struct bs_backend be={0,1,N27,true,false,rd27,wr27,fl27};assert(bs_attach(&b,&be,&g)==BS_OK);
@@ -987,16 +988,17 @@ static void tree13127(void){
  while(job.active){
   bool active=file.writer.active,was_staged=staged;
   uint64_t offset=file.writer.offset,seq=job.at.sequence;
-  before=writes;unsigned rd0=reads;
+  before=writes;unsigned rd0=reads,fl0=flushes27;
   assert(po131_tree_stream_step(&service,&job,&file,&staged)==PO64_OK);
   if(active&&!was_staged&&file.writer.file.bytes){
-   assert(file.writer.offset>offset&&file.writer.offset-offset<=4096);
-   assert(writes-before<=8&&reads-rd0<=16&&job.at.sequence==seq);
+   assert(file.writer.offset>offset&&file.writer.offset-offset<=32768);
+   assert(writes-before<=64&&reads-rd0<=128&&job.at.sequence==seq);
+   assert(flushes27-fl0==writes-before); /* ATA-compatible per-sector flush */
    ++payload_steps;
   }
   assert(job.at.sequence>=seq&&job.at.sequence-seq<=1);
  }
- assert(payload_steps==257&&job.done==19&&job.bytes_done==bytes&&job.at.sequence==first_seq+19);
+ assert(payload_steps==33&&job.done==19&&job.bytes_done==bytes&&job.at.sequence==first_seq+19);
  assert(!service.busy&&!file.writer.active&&!staged);
  assert(po64_unmount(&service)==PO64_OK);
  memcpy(disk27,durable27,sizeof disk27);attach27();
@@ -1015,7 +1017,31 @@ static void tree13127(void){
  assert(po64_grant(&service,101,&large,3,1,&grant)==PO64_OK);
  p.seen=0;assert(po64_read(&service,101,grant,sink,&p)==PO64_OK&&p.seen==bytes);
  assert(po64_unmount(&service)==PO64_OK);
- puts("STYLEFS 13127 STREAM TREE PASS: 19 objects, 1048593 bytes, 257 bounded payload steps, cold source and clone");
+ puts("STYLEFS 13128 STREAM TREE PASS: 19 objects, 1048593 bytes, 33 bounded payload steps, per-sector flush, cold source and clone");
+ /* A third large file leaves less than a full tree copy available.
+  * Capacity preflight must not create even the temporary directory. */
+ assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ struct sd64_key filler=key('f');
+ const uint64_t filler_bytes=UINT64_C(1048576)+4096;
+ p=(struct pattern){17,UINT64_MAX,0};
+ assert(po64_create_file(&service,snap,&filler,filler_bytes,source,&p,&created)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ struct sd64_key refused=key('r');
+ struct po131_tree refused_job={0};
+ before=writes;uint64_t floor=service.pair.id_floor;
+ assert(po131_tree_stream_begin(&service,snap,&original,&refused,&refused_job)==PO64_FULL);
+ assert(writes==before&&!refused_job.active&&service.pair.id_floor==floor&&service.pair.sequence==snap.sequence);
+ assert(po64_unmount(&service)==PO64_OK);
+ memcpy(disk27,durable27,sizeof disk27);attach27();
+ assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(po64_child_at(&service,snap,1,0,&row)==PO64_OK&&row.entry.target==dest_id);
+ assert(po64_child_at(&service,snap,1,1,&row)==PO64_OK&&row.entry.target==floor);
+ assert(po64_child_at(&service,snap,1,2,&row)==PO64_OK&&row.entry.target==2);
+ assert(po64_child_at(&service,snap,1,3,&row)==PO64_END);
+ assert(po64_unmount(&service)==PO64_OK);
+ puts("STYLEFS 13128 TREE SPACE PASS: insufficient rounded capacity refused before any write, cold namespace intact");
 }
 static void copy13122(void){
  memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);writes=fail=0;attach();
