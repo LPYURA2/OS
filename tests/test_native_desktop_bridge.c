@@ -86,6 +86,12 @@ int main(void)
     assert(nwc_receive(&ipc,p1,16,65536,w1,&ev)==NWC_OK&&ev.kind==NWC_POINTER&&!ev.down&&ev.bytes[0]==250&&ev.bytes[3]==255&&ev.bytes[4]==248);
     assert(nwc_receive(&ipc,p1,16,65536,w1,&ev)==NWC_OK&&ev.kind==NWC_KEY&&ev.code==0x1e&&ev.modifiers==1);
     assert(nwc_receive(&ipc,p1,16,65536,w1,&ev)==NWC_EMPTY);
+    assert(!ndb_route_secondary(&ipc,&input,800,540,799,539,0,true));
+    assert(!ndb_route_secondary(&ipc,&input,800,540,700,500,0,false));
+    assert(ndb_route_secondary(&ipc,&input,800,540,799,539,0,false));
+    assert(input.focus==w1&&!input.capture);
+    assert(nwc_receive(&ipc,p1,16,65536,w1,&ev)==NWC_OK&&ev.kind==NWC_POINTER&&ev.code==2&&!ev.down&&ev.bytes[0]==3);
+    assert(nwc_receive(&ipc,p1,16,65536,w1,&ev)==NWC_EMPTY);
     assert(ndb_route_key(&ipc,&input,800,540,0x30,0,false));
     assert(ndb_route_key(&ipc,&input,800,540,0x30,0,false));
     assert(ndb_route_key(&ipc,&input,800,540,0x30,0,false));

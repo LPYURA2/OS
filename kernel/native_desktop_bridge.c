@@ -315,6 +315,20 @@ bool ndb_route_pointer(struct nwc_service *ipc,struct ndb_input *input,int width
     if(released)input->capture=0;
     return true;
 }
+bool ndb_route_secondary(struct nwc_service *ipc,struct ndb_input *input,int width,int height,int x,int y,uint32_t modifiers,bool blocked){
+ if(!input||blocked||input->capture)return false;
+ uint32_t id=ndb_hit_top(ipc,width,height,input->raised,x,y);
+ if(!id)return false;
+ const struct ws_window *w=ws_find(ipc->windows,id);
+ if(w){
+  int64_t rx=(int64_t)x-w->bounds.x,ry=(int64_t)y-w->bounds.y;
+  if(rx>=INT32_MIN&&rx<=INT32_MAX&&ry>=INT32_MIN&&ry<=INT32_MAX){
+   input->focus=input->raised=id;
+   (void)nwc_send_pointer(ipc,id,(int32_t)rx,(int32_t)ry,2u,modifiers);
+  }
+ }
+ return true;
+}
 bool ndb_route_keyboard(struct nwc_service *ipc,struct ndb_input *input,int width,int height,
                     uint32_t key,uint32_t modifiers,bool blocked,uint32_t cp)
 {

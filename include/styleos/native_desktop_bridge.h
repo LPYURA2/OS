@@ -44,6 +44,8 @@ uint32_t ndb_hit(const struct nwc_service *,int width,int height,int x,int y);
 bool ndb_route_pointer(struct nwc_service *,struct ndb_input *,int width,int height,
                         int x,int y,uint32_t buttons,uint32_t modifiers,
                         bool pressed,bool released,bool blocked);
+/* Secondary press is a discrete event, never a primary drag/capture. */
+bool ndb_route_secondary(struct nwc_service *,struct ndb_input *,int,int,int,int,uint32_t,bool);
 bool ndb_route_key(struct nwc_service *,struct ndb_input *,int width,int height,
                     uint32_t key,uint32_t modifiers,bool blocked);
 bool ndb_route_keyboard(struct nwc_service *,struct ndb_input *,int,int,uint32_t,uint32_t,bool,uint32_t);

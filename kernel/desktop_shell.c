@@ -83,7 +83,7 @@ static struct ndb_input native_input;
 static bool native_drag_armed;
 static int native_press_x,native_press_y;
 static struct ndb_task_panel native_panel;
-static bool native_panel_press;
+static bool native_panel_press,native_secondary_down;
 static struct nwc_task native_drag_source,native_drag_hover;
 static struct desk_box native_hover_drawn;
 static void native_drag_cancel(void)
@@ -1753,6 +1753,11 @@ static bool mouse(const struct desk_event *event)
     my = clamp(my + event->dy, 0, height - 1);
     bool down = (event->buttons & 1) != 0;
     bool pressed = down && !mouse_down;
+#ifdef STYLEOS_OWNED_SHELL_865
+    const bool secondary=(event->buttons&2u)!=0;
+    const bool secondary_press=secondary&&!native_secondary_down;
+    native_secondary_down=secondary;
+#endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
     if(update_visible||update_capture){
         if(pressed&&update_visible){
@@ -1791,6 +1796,9 @@ static bool mouse(const struct desk_event *event)
             mouse_down=down;current_file_click.id=-1;last_file_click.at=0;
             return false;
         }
+    }
+    if(secondary_press&&!down&&!mouse_down&&!source&&ndb_route_secondary((struct nwc_service *)nwc_global(),&native_input,width,work_area().h,mx,my,event->modifiers,blocked)){
+        native_drag_cancel();current_file_click.id=-1;last_file_click.at=0;return false;
     }
     if(pressed){native_drag_cancel();native_press_x=mx;native_press_y=my;}
     if(blocked)native_drag_cancel();

@@ -483,6 +483,27 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
                             require(sum(v["op"]==0x141 and v["status"]==0 for v in calls)==2 and sum(v["op"]==0x142 and v["status"]==0 for v in calls)==2 and any(v["op"]==0x144 and v["status"]==0 for v in calls),"real scoped navigation and volume requests")
                             (folder/"explorer-125.json").write_text(json.dumps({"pid":pid_num,"calls":calls,"text":[v for _,v in records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))]},indent=2)+"\n")
+                            # Actual right-button press, no primary capture and no disk mutation.
+                            before_context=refresh_stats()
+                            old=len(records(complete_lines(uart.read_bytes()),text_marker,text_keys))
+                            ev=events(complete_lines(uart.read_bytes()))
+                            d.x,d.y=ev[-1]["x"],ev[-1]["y"]
+                            d.move(290,265)
+                            d.call("input-send-event",events=[{"type":"btn","data":{"button":"right","down":True}}])
+                            time.sleep(.1)
+                            d.call("input-send-event",events=[{"type":"btn","data":{"button":"right","down":False}}])
+                            deadline=time.monotonic()+20
+                            while time.monotonic()<deadline:
+                                log=complete_lines(uart.read_bytes())
+                                frames=records(log,text_marker,text_keys)[old:]
+                                if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0:break
+                                time.sleep(.05)
+                            else:raise RuntimeError("actual right button menu missing")
+                            d.screen("explorer-13113-context")
+                            require(len(frames)==1,"right press repeated")
+                            require(not checked_key("esc",True),"context dismissal issued filesystem call")
+                            require(refresh_stats()["wr_bytes"]==before_context["wr_bytes"],"context menu changed volume")
+                            print("EXPLORER13113 actual secondary button menu PASS",flush=True)
                             print("EXPLORER125 independent application root rows and composed window PASS",flush=True)
                             if explorer_edit131:
                                 require([v for _,v in records(lines,b"STYLEOS EXPLORER131 EDIT GRANT",("pid",))]==[{"pid":pid_num}],"exact explicit mutation grant")

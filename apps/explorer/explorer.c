@@ -200,9 +200,11 @@ static bool pin_open(unsigned i){
 }
 
 /* Action palette shares the real controller, not a second file API. */
+static bool context_menu;
+static unsigned context_x,context_y;
 static bool actions_open(void){
  if(v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick)return false;
- actions=true;return true;
+ context_menu=false;actions=true;return true;
 }
 static bool action(unsigned i){
  if(!actions||i>8)return false;
@@ -219,6 +221,29 @@ static bool action(unsigned i){
  case 8:(void)begin_edit(STY_EX_COPY_FILE);break;
  }
  return true;
+}
+static bool context_action(unsigned i){
+ if(!context_menu||i>7)return false;
+ context_menu=false;
+ switch(i){
+ case 0:if(v.selected<v.count&&v.rows[v.selected].kind==2)change_directory(false);break;
+ case 1:(void)mark_file(false);break;
+ case 2:(void)mark_file(true);break;
+ case 3:(void)begin_paste();break;
+ case 4:(void)begin_edit(STY_EX_RENAME);break;
+ case 5:(void)begin_edit(STY_EX_DELETE);break;
+ case 6:properties();break;
+ case 7:(void)begin_edit(STY_EX_NEW_DIR);break;
+ }
+ return true;
+}
+static bool secondary_pointer(int32_t x,int32_t y){
+ if(x<184||x>=630||y<110||y>=370||v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick)return false;
+ unsigned i=y>=144?(unsigned)(y-144)/32:ROWS;
+ if(i<v.count)v.selected=i;
+ context_x=(unsigned)x>398?398:(unsigned)x;
+ context_y=(unsigned)y>148?148:(unsigned)y;
+ actions=false;context_menu=true;return true;
 }
 static unsigned utf(struct sty_text_run *r,unsigned at,const uint8_t *p,size_t n,unsigned limit){
  while(n&&at<limit&&at<STY_TEXT_GLYPHS){
@@ -278,6 +303,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
  return at;
 }
 static const char *status(void){
+ if(context_menu)return "Контекстное меню / Esc: закрыть";
  if(actions)return "1–9: действие / Esc: закрыть";
  if(quick)return "Закрепления до закрытия приложения";
  if(search.active)return search.sort?"Сортировка текущей папки":"Поиск: только текущая папка";
@@ -327,6 +353,16 @@ static bool render(void){
    if(p->depth)label(526,150+i*48,104,t->accent,t->body,"Убрать");
   }
   label(188,310,434,t->fg,t->body,"Ctrl+D: закрепить текущую папку");
+ }else if(context_menu){
+  rect(context_x,context_y,232,216,t->panel);
+  label(context_x+8,context_y+2,216,t->accent,t->panel,"Действия");
+  static const char *names[]={"Открыть папку","Копировать","Вырезать","Вставить","Переименовать","Удалить","Свойства","Создать папку"};
+  bool selected=v.selected<v.count;
+  bool file=selected&&v.rows[v.selected].kind==1;
+  for(unsigned i=0;i<8;++i){
+   bool enabled=i==0?(selected&&!file):i==1||i==2?file:i==3?clipboard.op!=0:i==7?true:selected;
+   label(context_x+8,context_y+24+i*24,216,enabled?t->fg:t->accent,t->panel,names[i]);
+  }
  }else if(actions){
   rect(184,110,446,248,t->panel);
   label(196,116,420,t->fg,t->panel,"Действия с файлами");
@@ -429,6 +465,10 @@ static bool render(void){
 }
 static bool key(uint32_t code, uint32_t modifiers)
 {
+    if(context_menu){
+        if(!modifiers&&code==0x01){context_menu=false;return true;}
+        return false;
+    }
     if(actions){
         if(!modifiers&&code==0x01){actions=false;return true;}
         if(!modifiers&&code>=0x02&&code<=0x0a)return action(code-0x02);
@@ -525,6 +565,10 @@ static bool text_event(const struct sty_event *ev){
 }
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
+ if(context_menu){
+  if(x>=(int32_t)context_x&&x<(int32_t)(context_x+232)&&y>=(int32_t)(context_y+24)&&y<(int32_t)(context_y+216))return context_action((unsigned)(y-context_y-24)/24);
+  context_menu=false;return true;
+ }
  if(actions){
   if(x>=184&&x<630&&y>=140&&y<356)return action((unsigned)(y-140)/24);
   actions=false;return true;
@@ -576,13 +620,14 @@ void explorer_main(void){
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
    if(ev.kind==STY_KEY&&ev.down){
-    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
+    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
     if(key(ev.code,ev.modifiers))break;
    }
    if(ev.kind==STY_TEXT&&text_event(&ev))break;
-   if(ev.kind==STY_POINTER&&ev.down){
+   if(ev.kind==STY_POINTER&&(ev.down||ev.code==2u)){
+
     int32_t x=(int32_t)sty_le32(ev.bytes),y=(int32_t)sty_le32(ev.bytes+4);
-    if(pointer(x,y))break;
+    if(ev.down?pointer(x,y):secondary_pointer(x,y))break;
    }
   }
  }

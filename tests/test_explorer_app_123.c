@@ -232,6 +232,12 @@ int main(void){
  assert(key(0x01,0)&&clipboard.op==STY_EX_MARK_COPY);
  assert(key(0x2f,STY_MOD_CTRL)&&key(0x1c,0)&&!clipboard.op&&edit.result==STY_F_OK);
  assert(sty_le32(last_edit+4)==STY_EX_PASTE&&sty_ex_le64(last_edit+48)==3);
+ assert(secondary_pointer(620,175)&&context_menu&&v.selected==0&&render());
+ assert(context_x==398&&context_y==148);
+ assert(key(0x01,0)&&!context_menu);
+ assert(secondary_pointer(250,177)&&v.selected==1&&context_menu);
+ assert(pointer(260,148+24+24+5)&&!context_menu&&clipboard.op==STY_EX_MARK_COPY);
+ assert(secondary_pointer(250,177)&&pointer(10,10)&&!context_menu);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;
