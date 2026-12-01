@@ -643,15 +643,18 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                     checked_key("ret",True)
                                     def edit_key(key,label):
                                         old=complete_lines(uart.read_bytes())
-                                        old_frames=len(records(old,text_marker,text_keys))
                                         d.key(key)
                                         deadline=time.monotonic()+40
                                         while time.monotonic()<deadline and proc.poll() is None:
                                             log=complete_lines(uart.read_bytes())
-                                            frames=records(log,text_marker,text_keys)[old_frames:]
-                                            if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0:
+                                            tail=log[len(old):]
+                                            frames=records(tail,text_marker,text_keys)
+                                            parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                            # A frame alone does not delimit an input transaction.
+                                            # Require the owner to park AFTER the fresh frame.
+                                            if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0 and any(i>frames[-1][0] and v["pid"]==pid_num for i,v in parks):
                                                 d.screen(label)
-                                                return [v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                                return [v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
                                             time.sleep(.05)
                                         raise RuntimeError("no mutation frame: "+label)
                                     def commit(label):
@@ -715,7 +718,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                             actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
                                             frames=records(log,text_marker,text_keys)[old_frames:]
                                             parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
-                                            if actual==wanted and frames and any(v["pid"]==pid_num for _,v in parks):break
+                                            if actual==wanted and frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0 and any(i>frames[-1][0] and v["pid"]==pid_num for i,v in parks):break
                                             time.sleep(.025)
                                         else:raise RuntimeError("single file transfer receipt: "+repr(actual))
                                         d.screen(label)
@@ -799,7 +802,8 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                             progress_seen=True
                                         actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
                                         frames=records(log,text_marker,text_keys)[old_frames:]
-                                        if actual==[(0x145,0),(0x14a,0),(0x14a,0),(0x143,0),(0x147,0),(0x143,0)] and frames and frames[-1][1]["bytes"]==12+20*280:break
+                                        parks=records(log,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                        if actual==[(0x145,0),(0x14a,0),(0x14a,0),(0x143,0),(0x147,0),(0x143,0)] and frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0 and frames[-1][1]["bytes"]==12+20*280 and any(i>frames[-1][0] and v["pid"]==pid_num for i,v in parks):break
                                         time.sleep(.025)
                                     else:raise RuntimeError("tree transfer final receipt/frame: "+repr(actual))
                                     require(progress_seen and len(frames)>=2,"real transfer progress query and frames")
