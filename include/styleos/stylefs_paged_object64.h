@@ -136,4 +136,11 @@ enum po64_status po64_change_directory(struct po64_service *,struct po64_snapsho
  * ID. Supervisor authorizes both paths. No implicit file-token authority. */
 enum po64_status po64_copy_file(struct po64_service *,struct po64_snapshot,
  const struct po64_row *,const struct sd64_key *,uint64_t new_id);
+/* Bounded synchronous tree copy. Source is never modified. Build a distinct
+ * staging directory; publish requested name only after all child commits.
+ * Failure after staging returns UNCERTAIN; recover/refresh, never auto-retry.
+ * Larger trees require the future resumable transfer service. */
+enum { PO131_TREE_MAX=16, PO131_TREE_BYTES=1024*1024 };
+enum po64_status po131_copy_tree(struct po64_service *,struct po64_snapshot,
+ const struct po64_row *,const struct sd64_key *);
 #endif

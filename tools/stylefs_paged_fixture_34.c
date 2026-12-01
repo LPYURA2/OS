@@ -105,7 +105,7 @@ int main(int argc,char **argv){
   struct sd64_key k={.parent=3,.length=1,.name={'z'}};
   uint64_t id=0;uint8_t kind=0;struct sfs64_file file;
   ok=!strcmp(argv[3],"verified")&&pp64_mount(&b,&l,&w.pair,nodes,32,runs,32,&pair)==PP64_OK&&
-   pair.sequence==(check_copy?15u:10u)&&pair.id_floor==(check_copy?10u:8u)&&
+   pair.sequence==(check_copy?21u:10u)&&pair.id_floor==(check_copy?15u:8u)&&
    sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==8&&kind==SD64_FILE&&
    ip64_stat(&b,1,l.inode,&w.pair.inode.root,id,&w.pair.iw,&file)==IP64_OK&&file.bytes==0&&file.revision==1;
   k.name[0]='y';
@@ -129,6 +129,19 @@ int main(int argc,char **argv){
     ip64_stat(&b,1,l.inode,&w.pair.inode.root,id,&w.pair.iw,&file)==IP64_OK&&file.bytes==sizeof text43-1&&file.revision==1&&
     pp64_get(&b,&l,&w,nodes,32,runs,32,pair.sequence,&k,10,1,sink131,&seen)==PP64_OK&&seen==sizeof text43-1;
    k=(struct sd64_key){.parent=1,.length=5,.name="x.txt"};
+   if(ok)ok=sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_MISSING;
+   k=(struct sd64_key){.parent=5,.length=1,.name="d"};
+   if(ok)ok=sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==11&&kind==SD64_DIRECTORY;
+   const char *names[]={"x.txt","z","zx","zz"};
+   for(unsigned j=0;ok&&j<4;++j){
+    k=(struct sd64_key){.parent=11,.length=(uint8_t)strlen(names[j])};
+    memcpy(k.name,names[j],k.length);
+    ok=sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_OK&&id==12+j&&kind==SD64_FILE&&
+      ip64_stat(&b,1,l.inode,&w.pair.inode.root,id,&w.pair.iw,&file)==IP64_OK&&file.revision==1&&file.bytes==(j==1?0:sizeof text43-1);
+    seen=0;
+    if(ok&&j!=1)ok=pp64_get(&b,&l,&w,nodes,32,runs,32,pair.sequence,&k,id,1,sink131,&seen)==PP64_OK&&seen==sizeof text43-1;
+   }
+   k=(struct sd64_key){.parent=5,.length=28,.name=".style-copy-000000000000000b"};
    if(ok)ok=sd64_lookup(&b,1,l.dir,&w.pair.dir.root,&k,w.pair.dw.page,&id,&kind)==SD64_MISSING;
   }
  }else if(ok&&check_stream){

@@ -245,7 +245,7 @@ int main(void){
  assert(context_action(5)&&!edit.op&&edit_submissions==context_calls);
  assert(secondary_pointer(250,350)&&context_action(7)&&edit.op==STY_EX_NEW_DIR);
  assert(key(0x01,0)&&!edit.op);
- assert(!mark_file(false));
+ assert(mark_file(false)&&clipboard.op==STY_EX_MARK_COPY&&clipboard.revision==0);
  assert(mark_file(true)&&clipboard.op==STY_EX_MARK_MOVE&&clipboard.revision==0);
  assert(sty_le32(last_edit+4)==STY_EX_MARK_MOVE);
  assert(begin_paste()&&edit.op==STY_EX_PASTE&&edit.revision==0);

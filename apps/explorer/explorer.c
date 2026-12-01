@@ -362,7 +362,7 @@ static bool render(void){
   bool selected=context_selected&&v.selected<v.count;
   bool file=selected&&v.rows[v.selected].kind==1;
   for(unsigned i=0;i<8;++i){
-   bool enabled=i==0?(selected&&!file):i==1?file:i==2?selected:i==3?clipboard.op!=0:i==7?true:selected;
+   bool enabled=i==0?(selected&&!file):i==1||i==2?selected:i==3?clipboard.op!=0:i==7?true:selected;
    label(context_x+8,context_y+24+i*24,216,enabled?t->fg:t->accent,t->panel,names[i]);
   }
  }else if(actions){

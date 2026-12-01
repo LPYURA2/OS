@@ -602,6 +602,97 @@ enum po64_status po64_copy_file(struct po64_service *s,struct po64_snapshot snap
  return edit_finish(s,pr,&next);
 }
 
+/* One bounded serialized operation. Preflight the validated graph before
+ * any write; source and destination trees must be disjoint. A staging name
+ * is deliberately visible as incomplete, never disguised as the final name. */
+enum po64_status po131_copy_tree(struct po64_service *s,struct po64_snapshot snap,
+ const struct po64_row *old,const struct sd64_key *dest){
+ enum po64_status rc=edit_ready(s,snap);
+ if(rc!=PO64_OK)return rc;
+ if(!span(s,old,sizeof *old)||!span(s,dest,sizeof *dest)||!s->pair.id_floor||
+    old->entry.kind!=SD64_DIRECTORY||old->entry.target<=1||old->revision||old->bytes||
+    !sd64_key_valid(&old->entry.key)||!sd64_key_valid(dest))return PO64_INVALID;
+ if(!scope_parent(s,old->entry.key.parent)||!edit_parent(s,dest->parent)||
+    directory_cycle(s,dest->parent,old->entry.target))return PO64_DENIED;
+ uint64_t id=0;uint8_t kind=0;
+ rc=edit_lookup(s,&old->entry.key,&id,&kind);
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+ if(id!=old->entry.target||kind!=SD64_DIRECTORY)return PO64_STALE;
+ rc=edit_lookup(s,dest,&id,&kind);
+ if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ const size_t count=(size_t)s->work->pair.dir.count;
+ unsigned total=1,dest_depth=0;uint64_t bytes=0;
+ for(uint64_t parent=dest->parent;parent!=1;){
+  const struct dc64_node *n=node(s->nodes,count,parent);
+  if(!n||++dest_depth>=DC64_PATH_MAX)return PO64_FULL;
+  parent=n->parent;
+ }
+ for(size_t i=0;i<count;++i){
+  const struct dc64_node item=s->nodes[i];
+  if(item.id==old->entry.target)continue;
+  unsigned relative=1;uint64_t parent=item.parent;
+  while(parent!=1&&parent!=old->entry.target&&relative<=DC64_PATH_MAX){
+   const struct dc64_node *n=node(s->nodes,count,parent);
+   if(!n)return PO64_CORRUPT;
+   parent=n->parent;++relative;
+  }
+  if(parent!=old->entry.target)continue;
+  if(++total>PO131_TREE_MAX||dest_depth+1+relative>DC64_PATH_MAX)return PO64_FULL;
+  if(item.kind==SD64_FILE){
+   struct sfs64_file file;
+   enum ip64_status ir=ip64_stat(s->block,s->layout.owner,s->layout.inode,
+     &s->work->pair.inode.root,item.id,&s->work->pair.iw,&file);
+   if(ir!=IP64_OK){clear(s);return ir==IP64_IO?PO64_IO:PO64_CORRUPT;}
+   if(file.bytes>PO131_TREE_BYTES-bytes)return PO64_FULL;
+   bytes+=file.bytes;
+  }
+ }
+ if(total>s->node_cap-count||total>UINT64_MAX-s->pair.id_floor||
+    (uint64_t)total+1>UINT64_MAX-snap.sequence)return PO64_FULL;
+ const uint64_t first=s->pair.id_floor+1;
+ struct sd64_key stage={.parent=dest->parent,.length=30,.name=".style-copy-"};
+ static const uint8_t hex[]="0123456789abcdef";
+ /* 12 ASCII prefix + 16 hex digits = 28; no NUL inside the key. */
+ stage.length=28;
+ for(unsigned i=0;i<16;++i)stage.name[12+i]=hex[(first>>(60-4*i))&15u];
+ /* If user explicitly asks for this very name, do not expose incomplete
+  * output at requested destination. */
+ if(stage.length==dest->length){
+  unsigned i=0;while(i<stage.length&&stage.name[i]==dest->name[i])++i;
+  if(i==stage.length)return PO64_DENIED;
+ }
+ rc=edit_lookup(s,&stage,&id,&kind);
+ if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ rc=po64_mkdir(s,snap,&stage,0);
+ if(rc!=PO64_OK)return rc;
+ snap.sequence=s->pair.sequence;
+ struct walk {uint64_t source,target,ordinal;} stack[PO131_TREE_MAX];
+ unsigned depth=1,done=1;
+ stack[0]=(struct walk){old->entry.target,first,0};
+ while(depth){
+  struct walk *p=&stack[depth-1];
+  struct po64_row row;
+  rc=po64_child_at(s,snap,p->source,p->ordinal,&row);
+  if(rc==PO64_END){--depth;continue;}
+  if(rc!=PO64_OK||done>=total||p->ordinal==UINT64_MAX)return PO64_UNCERTAIN;
+  ++p->ordinal;
+  struct sd64_key next=row.entry.key;next.parent=p->target;
+  const uint64_t new_id=s->pair.id_floor+1;
+  if(row.entry.kind==SD64_DIRECTORY){
+   if(depth>=PO131_TREE_MAX)return PO64_UNCERTAIN;
+   rc=po64_mkdir(s,snap,&next,0);
+   if(rc==PO64_OK)stack[depth++]=(struct walk){row.entry.target,new_id,0};
+  }else if(row.entry.kind==SD64_FILE)rc=po64_copy_file(s,snap,&row,&next,0);
+  else return PO64_UNCERTAIN;
+  if(rc!=PO64_OK)return PO64_UNCERTAIN;
+  snap.sequence=s->pair.sequence;++done;
+ }
+ if(done!=total)return PO64_UNCERTAIN;
+ struct po64_row staged={.entry={stage,first,SD64_DIRECTORY}};
+ rc=po64_change_directory(s,snap,&staged,dest);
+ return rc==PO64_OK?PO64_OK:PO64_UNCERTAIN;
+}
+
 enum po64_status po116_space(struct po64_service *s,struct po64_snapshot snap,
  struct sfs64_run *readonly_scratch,struct sfs64_space *out){
  if(!s||!snap.mount||!snap.sequence)return PO64_INVALID;

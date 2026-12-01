@@ -605,6 +605,13 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 edit_key("backspace","explorer-13114-clear-temp-name")
                                 edit_key("d","explorer-13114-restore-name")
                                 commit("explorer-13114-directory-restored")
+                                edit_key("down","explorer-13115-select-d")
+                                mark("ctrl-c","explorer-13115-copy-tree")
+                                edit_key("down","explorer-13115-reselect-d")
+                                edit_key("down","explorer-13115-select-e")
+                                edit_key("ret","explorer-13115-enter-e")
+                                edit_key("ctrl-v","explorer-13115-paste-tree")
+                                commit("explorer-13115-tree-copied")
                                 lines=complete_lines(uart.read_bytes())
                                 print("EXPLORER131 actual UI create rename cancel delete recreate PASS",flush=True)
                         if file_probe92:
