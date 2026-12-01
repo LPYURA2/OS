@@ -10,7 +10,7 @@ static struct edit_dialog {
 static uint8_t edit_wire[STY_EX_EDIT_BYTES];
 static uint64_t transfer_id;
 static struct sty_ex_progress transfer_progress;
-static bool transfer_cancelling;
+static bool transfer_cancelling,transfer_paused;
 static uint8_t progress_wire[STY_EX_PROGRESS_BYTES];
 static bool begin_edit(unsigned op){
  if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||
@@ -109,7 +109,7 @@ static bool transfer_step(void){
  if(transfer_sample())return true;
  uint64_t result=sty_explorer_take(transfer_id,wire,STY_EX_RECEIPT_BYTES).status;
  if(result==STY_F_BUSY)return false;
- transfer_id=0;transfer_cancelling=false;transfer_progress=(struct sty_ex_progress){0};
+ transfer_id=0;transfer_cancelling=transfer_paused=false;transfer_progress=(struct sty_ex_progress){0};
  return edit_finish(result,true);
 }
 static bool transfer_cancel(void){
@@ -119,8 +119,15 @@ static bool transfer_cancel(void){
  /* END means the final receipt won the race; never claim cancellation. */
  return transfer_step();
 }
-static bool edit_confirm(void){
- if(!edit.op)return false;
+static bool transfer_pause(void){
+ if(!transfer_id||transfer_cancelling)return false;
+ uint64_t status=sty_ex_pause(transfer_id,!transfer_paused).status;
+ if(status==STY_F_OK){transfer_paused=!transfer_paused;(void)transfer_sample();return true;}
+ return transfer_step();
+}
+static bool directory_paste(void){return edit.op==STY_EX_PASTE&&clipboard.op==STY_EX_MARK_COPY&&!edit.revision;}
+static bool edit_confirm_mode(bool paused){
+ if(!edit.op||(paused&&!directory_paste()))return false;
  const bool remove=edit.op==STY_EX_DELETE;
  if(!sty_ex_edit_encode(edit_wire,sizeof edit_wire,edit.op,edit.ancestor,edit.at,
     edit.ordinal,edit.id,edit.revision,remove?0:edit.name,remove?0:edit.len)){
@@ -130,8 +137,9 @@ static bool edit_confirm(void){
  bool admitted=q.status==STY_F_OK&&q.value;
  uint64_t result=q.status;
  for(unsigned i=0;i<sizeof edit_wire;++i)edit_wire[i]=0;
- if(admitted&&edit.op==STY_EX_PASTE&&clipboard.op==STY_EX_MARK_COPY&&!edit.revision){
-  transfer_id=q.value;transfer_progress=(struct sty_ex_progress){0};transfer_cancelling=false;
+ if(admitted&&directory_paste()){
+  transfer_id=q.value;transfer_progress=(struct sty_ex_progress){0};transfer_cancelling=transfer_paused=false;
+  if(paused)return transfer_pause();
   (void)transfer_sample();return true;
  }
  if(result==STY_F_OK){
@@ -144,6 +152,7 @@ static bool edit_confirm(void){
  return edit_finish(result,admitted);
 }
 
+static bool edit_confirm(void){return edit_confirm_mode(false);}
 static bool mark_file(bool move){
  if(!begin_edit(move?STY_EX_MARK_MOVE:STY_EX_MARK_COPY))return false;
  clipboard=(struct edit_dialog){0};return edit_confirm();

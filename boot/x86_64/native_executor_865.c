@@ -226,7 +226,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
   fld848("root",ticket->child_root);fld848("op",op);fld848("reply",reply);arch_putc('\n');
  }
  const uint64_t operation=pending860.gpr[0];
- if(kind==RT865_SYSCALL&&operation>=NF91_READ&&operation<=EX131_CANCEL){
+ if(kind==RT865_SYSCALL&&operation>=NF91_READ&&operation<=EX131_PAUSE){
   const struct pr_entry *caller=pr_find(runtime860->dispatcher.registry,ticket->pid);
   struct rt862_bank_slot *slot=&bank862.slots[id];
   if(!caller||caller->state!=PR_READY||caller->scheduler_handle!=ticket->handle||
@@ -253,7 +253,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
 #endif
   slot->context.gpr[0]=status;slot->context.gpr[3]=value;
 #if defined(STYLEOS_FILE_PROBE_92) || defined(STYLEOS_EXPLORER_PROBE_121) || defined(STYLEOS_EXPLORER_APP_125)
-  if(operation>=EX113_ROW&&operation<=EX131_CANCEL){
+  if(operation>=EX113_ROW&&operation<=EX131_PAUSE){
    arch_puts("STYLEOS EXPLORER114 CALL");fld848("pid",ticket->pid);fld848("op",operation);
    fld848("status",status);fld848("value",value);arch_putc('\n');
   }
@@ -381,7 +381,8 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
     /* A directory transfer must observe progress and consume its terminal
      * receipt even without keyboard/mouse events. Preserve the EMPTY return
      * and ordinary yield, but do not park this exact outstanding owner.
-     * Hidden/locked ports retain the existing visibility wait policy. */
+     * Hidden/locked ports retain the existing visibility wait policy.
+     * An observed paused boundary may park again. */
     bool transfer_poll=false;
 #ifdef STYLEOS_LIVE_VOLUME_39
     if(pixel==NWC_EMPTY)transfer_poll=s131_explorer_poll_input(ticket->pid,ticket->handle,ticket->child_root);
@@ -671,7 +672,16 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
   if(!p||p->state!=PR_WAITING)fail848("70-wait-identity");
   const enum nwc_wait_condition condition=nwc_wait_condition((struct nwc_service *)nwc_global(),
                                          s->pid,s->handle,s->root,input_wait70[j].window);
-  if(condition==NWC_WAIT_EMPTY||condition==NWC_WAIT_BLOCKED)continue;
+  if(condition==NWC_WAIT_BLOCKED)continue;
+  if(condition==NWC_WAIT_EMPTY){
+#ifdef STYLEOS_LIVE_VOLUME_39
+   /* A paused Explorer may park after observing the boundary. Wake it if
+    * its exact outstanding receipt becomes terminal without new input. */
+   if(!s131_explorer_poll_input(s->pid,s->handle,s->root))continue;
+#else
+   continue;
+#endif
+  }
   if(rt865_bank_wait_state(&bank862,runtime860,bank862.safe,j,s->pid,s->handle,s->root,false)!=PS_OK)
    fail848("70-input-wake");
   input_wait70[j].generation=0;input_wait70[j].window=0;

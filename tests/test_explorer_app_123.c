@@ -8,7 +8,7 @@ static uint64_t serial;
 static bool fail_row,allow_edit,bad_receipt,common_names,reverse_names,changed_receipt;
 static unsigned edits,edit_submissions;
 static uint64_t edit_response;
-static bool transfer_mock_cancel;
+static bool transfer_mock_cancel,transfer_mock_pause;
 static uint8_t last_edit[STY_EX_EDIT_BYTES];
 static void put_row(uint8_t *p,unsigned i){
  if(shift_folder)i=i==8?0:i==0?8:i;
@@ -32,6 +32,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  if(operation==0x148){
   assert(arg==serial&&length==40);memset(p,0,length);p[0]=1;p[4]=1;p[8]=3;p[24]=12;p[32]=2;return (struct sty_reply){0,0};
  }
+ if(operation==0x14a){assert(arg==serial&&!address&&length<=1);transfer_mock_pause=length!=0;return (struct sty_reply){0,0};}
  if(operation==0x149){assert(arg==serial&&!address&&!length);transfer_mock_cancel=true;edit_response=STY_F_CANCELLED;return (struct sty_reply){0,0};}
  if(operation==0x143){
   assert(arg==serial);
@@ -259,9 +260,12 @@ int main(void){
  assert(mark_file(false)&&clipboard.op==STY_EX_MARK_COPY&&clipboard.revision==0);
  assert(begin_paste()&&edit_confirm()&&transfer_id&&transfer_progress.total==3&&render());
  assert(!key(0x1c,0)&&!text_event(&ru));
+ assert(key(0x42,0)&&transfer_paused&&transfer_mock_pause&&render());
+ assert(pointer(400,310)&&!transfer_paused&&!transfer_mock_pause&&render());
+ assert(key(0x42,0)&&transfer_paused&&transfer_mock_pause);
  assert(key(0x01,0)&&transfer_mock_cancel&&transfer_cancelling&&render());
  assert(!transfer_step()&&transfer_id);
- assert(transfer_step()&&!transfer_id&&edit.result==STY_F_CANCELLED&&!clipboard.op);
+ assert(transfer_step()&&!transfer_id&&!transfer_paused&&edit.result==STY_F_CANCELLED&&!clipboard.op);
  edit_response=0;
  assert(mark_file(true)&&clipboard.op==STY_EX_MARK_MOVE&&clipboard.revision==0);
  assert(sty_le32(last_edit+4)==STY_EX_MARK_MOVE);

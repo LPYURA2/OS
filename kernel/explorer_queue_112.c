@@ -18,6 +18,7 @@ static void clear(struct ex112_queue *q){
   for(unsigned i=0;i<PO64_PAGE_MAX;++i)q->rows[i]=(struct po64_row){0};
  }
  po131_tree_abandon(&q->tree);
+ q->paused=q->pause_seen=false;
  q->count=0;
  q->state=0;q->id=0;q->op=0;q->ordinal=0;q->result=PO64_INVALID;
  for(unsigned i=0;i<EX112_WIRE_BYTES;++i)q->wire[i]=0;
@@ -86,8 +87,14 @@ bool ex112_pump(struct ex112_queue *q){
   const uint8_t *p=q->edit;
   unsigned len=(unsigned)get(p+12,4);
   if(q->tree.active){
-   rc=po131_tree_step(q->scope.fs,&q->tree);
-   if(rc==PO64_OK)q->scope.snapshot=q->tree.at;
+   if(q->paused){
+    if(po64_snapshot_available(q->scope.fs,q->tree.at))return false;
+    po131_tree_abandon(&q->tree);q->scope.clip_op=0;q->scope.clip=(struct po64_row){0};
+    rc=PO64_UNCERTAIN;
+   }else{
+    rc=po131_tree_step(q->scope.fs,&q->tree);
+    if(rc==PO64_OK)q->scope.snapshot=q->tree.at;
+   }
   }else rc=ex131_edit_start(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
    get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,&q->tree);
   if(rc==PO64_OK&&q->tree.active)return true;
@@ -103,6 +110,7 @@ bool ex112_pump(struct ex112_queue *q){
   put(q->wire,q->scope.snapshot.mount,8);put(q->wire+8,q->scope.snapshot.sequence,8);
   put(q->wire+16,q->scope.dirs[q->scope.depth-1],8);
  }
+ q->paused=q->pause_seen=false;
  q->result=rc;q->state=2;return true;
 }
 enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id,uint8_t *out,size_t n){
@@ -138,7 +146,8 @@ enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t
 }
 bool ex131_poll_input(const struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r){
  return q&&q->id&&q->op==5&&(q->state==1||q->state==2)&&q->scope.edit_allowed&&
-  get(q->edit+4,4)==EX131_PASTE&&!get(q->edit+56,8)&&ex111_authorized(&q->scope,p,h,r);
+  get(q->edit+4,4)==EX131_PASTE&&!get(q->edit+56,8)&&ex111_authorized(&q->scope,p,h,r)&&
+  (q->state==2||!q->paused||!q->pause_seen);
 }
 /* No disk I/O, no consumption of the terminal receipt. */
 enum po64_status ex131_progress(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id,uint8_t *out,size_t n){
@@ -152,6 +161,8 @@ enum po64_status ex131_progress(struct ex112_queue *q,uint32_t p,uint64_t h,uint
  put(out,1,4);put(out+4,q->tree.done,4);put(out+8,q->tree.total,4);
  put(out+16,q->tree.bytes_done,8);put(out+24,q->tree.bytes_total,8);
  put(out+32,q->tree.at.sequence,8);
+ /* The authenticated owner has sampled the staged boundary and may park. */
+ if(q->paused)q->pause_seen=true;
  return PO64_OK;
 }
 enum po64_status ex131_cancel(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id){
@@ -164,6 +175,19 @@ enum po64_status ex131_cancel(struct ex112_queue *q,uint32_t p,uint64_t h,uint64
   * Cancellation never deletes data or consumes an already completed result. */
  po131_tree_abandon(&q->tree);
  q->scope.clip_op=0;q->scope.clip=(struct po64_row){0};
+ q->paused=q->pause_seen=false;
  q->state=2;q->result=PO64_CANCELLED;
  return PO64_OK;
+}
+/* Serialized with the supervisor pump. A pause before begin permits only
+ * preflight and creation of the distinct staging directory, then freezes.
+ * Resuming never retries or rebases an expired snapshot. */
+enum po64_status ex131_pause(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id,bool pause){
+ if(!q||!id)return PO64_INVALID;
+ if(!authorized(q,p,h,r)||q->id!=id||q->op!=5||!q->scope.edit_allowed)return PO64_DENIED;
+ if(q->state==2)return PO64_END;
+ if(q->state!=1||get(q->edit+4,4)!=EX131_PASTE||(!q->tree.active&&
+    (q->scope.clip_op!=EX131_MARK_COPY||q->scope.clip.entry.kind!=SD64_DIRECTORY)))return PO64_DENIED;
+ if(q->tree.active&&!po64_snapshot_available(q->scope.fs,q->tree.at))return PO64_STALE;
+ q->paused=pause;q->pause_seen=false;return PO64_OK;
 }

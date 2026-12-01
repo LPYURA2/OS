@@ -115,6 +115,10 @@ static inline struct sty_reply sty_ex_cancel(uint64_t id){
  if(!id)return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(0x149u,id,0,0);
 }
+static inline struct sty_reply sty_ex_pause(uint64_t id,bool pause){
+ if(!id)return (struct sty_reply){STY_F_INVALID,0};
+ return sty_call(0x14au,id,0,pause?1:0);
+}
 static inline bool sty_ex_progress_decode(const uint8_t *p,size_t n,struct sty_ex_progress *out){
  if(!p||!out||n!=STY_EX_PROGRESS_BYTES||sty_le32(p)!=1||sty_le32(p+12))return false;
  struct sty_ex_progress v={sty_le32(p+4),sty_le32(p+8),sty_ex_le64(p+16),sty_ex_le64(p+24),sty_ex_le64(p+32)};

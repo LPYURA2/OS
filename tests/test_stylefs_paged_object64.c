@@ -1526,10 +1526,23 @@ int main(void){
   assert(!ex131_poll_input(&queue,owner,32,131072));
   assert(ex120_submit_edit(&queue,owner,32,131072,packet,sizeof packet,&request_id)==PO64_OK);
   assert(ex131_poll_input(&queue,owner,32,131072));
+  assert(ex131_pause(&queue,owner,33,131072,request_id,true)==PO64_DENIED);
+  assert(ex131_pause(&queue,owner,32,131072,request_id+1,true)==PO64_DENIED);
   if(pass){
+   if(pass==2)assert(ex131_pause(&queue,owner,32,131072,request_id,true)==PO64_OK);
    assert(ex112_pump(&queue)&&queue.tree.active);
    stages[pass-1]=queue.tree.stage;stage_ids[pass-1]=queue.tree.first;
-   if(pass==2)assert(ex112_pump(&queue)&&queue.tree.active&&queue.tree.done==2&&queue.tree.bytes_done==513);
+   if(pass==2){
+    unsigned frozen_w=writes,frozen_r=reads;
+    for(unsigned i=0;i<20;++i)assert(!ex112_pump(&queue));
+    assert(writes==frozen_w&&reads==frozen_r&&queue.tree.done==1);
+    assert(ex131_progress(&queue,owner,32,131072,request_id,progress,sizeof progress)==PO64_OK);
+    assert(!ex131_poll_input(&queue,owner,32,131072));
+    assert(ex131_pause(&queue,owner,32,131072,request_id,false)==PO64_OK);
+    assert(ex131_poll_input(&queue,owner,32,131072));
+    assert(ex112_pump(&queue)&&queue.tree.active&&queue.tree.done==2&&queue.tree.bytes_done==513);
+   }
+   assert(ex131_pause(&queue,owner,32,131072,request_id,true)==PO64_OK);
    assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_BUSY);
    assert(ex131_poll_input(&queue,owner,32,131072));
   }
@@ -1544,10 +1557,14 @@ int main(void){
   if(pass){
    struct sty_ex_progress decoded;
    assert(sty_ex_progress_decode(progress,sizeof progress,&decoded)&&decoded.done==pass&&decoded.total==4&&decoded.bytes_done==(pass==2?513u:0u)&&decoded.bytes_total==1028);
+   assert(!ex131_poll_input(&queue,owner,32,131072));
+   for(unsigned i=0;i<20;++i)assert(!ex112_pump(&queue));
+   assert(writes==w0&&reads==r0);
   }
   assert(ex131_cancel(&queue,owner,33,131072,request_id)==PO64_DENIED);
   assert(ex131_cancel(&queue,owner,32,131072,request_id)==PO64_OK);
   assert(ex131_cancel(&queue,owner,32,131072,request_id)==PO64_END);
+  assert(ex131_pause(&queue,owner,32,131072,request_id,false)==PO64_END);
   assert(ex131_poll_input(&queue,owner,32,131072));
   for(unsigned j=0;j<20;++j)assert(!ex112_pump(&queue));
   assert(writes==w0&&reads==r0);

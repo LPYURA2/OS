@@ -461,8 +461,9 @@ bool s131_explorer_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
 uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
  uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value){
  *value=0;
- if(op>=EX113_ROW&&op<=EX131_CANCEL){
+ if(op>=EX113_ROW&&op<=EX131_PAUSE){
   struct ex112_queue *q=&s34_work.explorer;
+  if(op==EX131_PAUSE){if(address||size>1)return PO64_INVALID;return ex131_pause(q,pid,handle,root,token,size!=0);}
   if(op==EX131_CANCEL){if(address||size)return PO64_INVALID;return ex131_cancel(q,pid,handle,root,token);}
   if(op==EX131_PROGRESS){
    if(!address||size!=EX131_PROGRESS_BYTES)return PO64_INVALID;

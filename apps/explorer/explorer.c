@@ -416,9 +416,11 @@ static bool render(void){
    unsigned fill=(unsigned)((uint64_t)420*transfer_progress.done/transfer_progress.total);
    if(fill)rect(196,238,fill,12,t->accent);
   }
-  label(196,265,420,t->accent,t->panel,transfer_cancelling?"Отмена запрошена":transfer_progress.total&&transfer_progress.done==transfer_progress.total?"Завершение записи...":"Копирование...");
+  label(196,265,420,t->accent,t->panel,transfer_cancelling?"Отмена запрошена":transfer_paused?(transfer_progress.total?"Пауза":"Подготовка к паузе..."):transfer_progress.total&&transfer_progress.done==transfer_progress.total?"Завершение записи...":"Копирование...");
   rect(196,294,176,32,t->body);
   label(204,302,160,t->fg,t->body,"Отмена");
+  rect(380,294,236,32,t->body);
+  label(388,302,220,t->fg,t->body,transfer_paused?"Продолжить (F8)":"Пауза (F8)");
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
   label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_PASTE?"Вставить в текущую папку":"Удалить объект?");
@@ -431,7 +433,7 @@ static bool render(void){
    dest->count=literal(dest,0,"В: ");
    if(edit.ancestor){const struct path_entry *p=&v.path[edit.ancestor-1];dest->count=clipped(dest,dest->count,p->name,p->len);}
    else dest->count=literal(dest,dest->count,"корень доступного каталога");
-  }else label(196,205,420,t->fg,t->panel,edit.op==STY_EX_DELETE?"Удаление требует подтверждения":"Enter: подтвердить / Esc: отменить");
+  }else label(196,205,420,t->fg,t->panel,edit.op==STY_EX_DELETE?"Удаление требует подтверждения":directory_paste()?"Enter: начать / Ctrl+Enter: с паузой":"Enter: подтвердить / Esc: отменить");
   rect(196,250,176,32,t->selection);rect(380,250,176,32,t->body);
   label(204,258,160,t->fg,t->selection,"Подтвердить");
   label(388,258,160,t->fg,t->body,"Отмена");
@@ -492,7 +494,7 @@ static bool render(void){
 }
 static bool key(uint32_t code, uint32_t modifiers)
 {
-    if(transfer_id)return !modifiers&&code==0x01&&transfer_cancel();
+    if(transfer_id)return !modifiers&&(code==0x01?transfer_cancel():code==0x42&&transfer_pause());
     if(context_menu){
         if(!modifiers&&code==0x01){context_menu=false;return true;}
         return false;
@@ -515,6 +517,7 @@ static bool key(uint32_t code, uint32_t modifiers)
     if(code==0x1f&&modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT))return sort_open();
     if(code==0x21&&modifiers==STY_MOD_CTRL)return search_open();
     if(edit.op){
+        if(code==0x1c&&modifiers==STY_MOD_CTRL)return edit_confirm_mode(true);
         if(modifiers)return false;
         if(code==0x01){edit_cancel();return true;}
         if(code==0x1c)return edit_confirm();
@@ -593,7 +596,7 @@ static bool text_event(const struct sty_event *ev){
 }
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
- if(transfer_id)return x>=196&&x<372&&y>=294&&y<326&&transfer_cancel();
+ if(transfer_id)return y>=294&&y<326&&(x>=196&&x<372?transfer_cancel():x>=380&&x<616&&transfer_pause());
  if(context_menu){
   if(x>=(int32_t)context_x&&x<(int32_t)(context_x+232)&&y>=(int32_t)(context_y+24)&&y<(int32_t)(context_y+216))return context_action((unsigned)(y-context_y-24)/24);
   context_menu=false;return true;

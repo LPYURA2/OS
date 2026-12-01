@@ -19,6 +19,7 @@ struct ex112_queue {
  struct po64_row rows[PO64_PAGE_MAX];
  size_t count;
  struct po131_tree tree;
+ bool paused,pause_seen; /* queue-owned, not durable */
 };
 enum po64_status ex112_submit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,unsigned,uint64_t,uint64_t *);
 /* Supervisor binds exact mounted volume after successful scoped admission. */
@@ -34,5 +35,6 @@ bool ex131_poll_input(const struct ex112_queue *,uint32_t,uint64_t,uint64_t);
 enum { EX131_PROGRESS_BYTES=40 };
 enum po64_status ex131_progress(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
 enum po64_status ex131_cancel(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t);
+enum po64_status ex131_pause(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,bool);
 void ex112_discard(struct ex112_queue *); /* trusted process retirement; retains serial */
 #endif
