@@ -41,3 +41,5 @@ Keep the original 75 guest test unchanged by default; add separate --capacity-13
 
 ## 131.13 — real right-click context commands
 131.12 all seven workflows PASS including cross-directory copy/cut/paste and cold boot. Add discrete right press routing to top visible native window without primary capture/drag, blocked by shell menu or active primary gesture. Explorer context panel provides open folder, copy/cut/paste, rename, delete, properties, new folder via existing controllers; bounds clamped, Esc/outside dismiss. Host bridge and app tests plus actual QMP right-button guest test, single new frame and no writes. No change to existing file authorization, no production integration. Context layout still not final mockup; folder recursive copy and persistent pins pending. CI pending.
+
+131.13 follow-up: blank-space context only enables Paste and New folder; object-specific commands never use old selection. Secondary button bit masked out of primary capture packets to avoid false context on a two-button primary release. Retain all previous tests.

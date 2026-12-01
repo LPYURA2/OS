@@ -200,7 +200,7 @@ static bool pin_open(unsigned i){
 }
 
 /* Action palette shares the real controller, not a second file API. */
-static bool context_menu;
+static bool context_menu,context_selected;
 static unsigned context_x,context_y;
 static bool actions_open(void){
  if(v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick)return false;
@@ -225,6 +225,7 @@ static bool action(unsigned i){
 static bool context_action(unsigned i){
  if(!context_menu||i>7)return false;
  context_menu=false;
+ if(!context_selected&&i!=3&&i!=7)return true;
  switch(i){
  case 0:if(v.selected<v.count&&v.rows[v.selected].kind==2)change_directory(false);break;
  case 1:(void)mark_file(false);break;
@@ -240,7 +241,8 @@ static bool context_action(unsigned i){
 static bool secondary_pointer(int32_t x,int32_t y){
  if(x<184||x>=630||y<110||y>=370||v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick)return false;
  unsigned i=y>=144?(unsigned)(y-144)/32:ROWS;
- if(i<v.count)v.selected=i;
+ context_selected=i<v.count;
+ if(context_selected)v.selected=i;
  context_x=(unsigned)x>398?398:(unsigned)x;
  context_y=(unsigned)y>148?148:(unsigned)y;
  actions=false;context_menu=true;return true;
@@ -357,7 +359,7 @@ static bool render(void){
   rect(context_x,context_y,232,216,t->panel);
   label(context_x+8,context_y+2,216,t->accent,t->panel,"Действия");
   static const char *names[]={"Открыть папку","Копировать","Вырезать","Вставить","Переименовать","Удалить","Свойства","Создать папку"};
-  bool selected=v.selected<v.count;
+  bool selected=context_selected&&v.selected<v.count;
   bool file=selected&&v.rows[v.selected].kind==1;
   for(unsigned i=0;i<8;++i){
    bool enabled=i==0?(selected&&!file):i==1||i==2?file:i==3?clipboard.op!=0:i==7?true:selected;

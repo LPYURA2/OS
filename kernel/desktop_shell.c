@@ -1803,7 +1803,7 @@ static bool mouse(const struct desk_event *event)
     if(pressed){native_drag_cancel();native_press_x=mx;native_press_y=my;}
     if(blocked)native_drag_cancel();
     if(ndb_route_pointer((struct nwc_service *)nwc_global(),&native_input,
-                         width,work_area().h,mx,my,event->buttons,event->modifiers,
+                         width,work_area().h,mx,my,event->buttons&~2u,event->modifiers,
                          pressed,released,blocked)){
         if(pressed&&!blocked&&native_input.capture&&
            ndb_task_get(nwc_global(),native_input.capture,&native_drag_source)&&

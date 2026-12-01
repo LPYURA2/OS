@@ -238,6 +238,13 @@ int main(void){
  assert(secondary_pointer(250,177)&&v.selected==1&&context_menu);
  assert(pointer(260,148+24+24+5)&&!context_menu&&clipboard.op==STY_EX_MARK_COPY);
  assert(secondary_pointer(250,177)&&pointer(10,10)&&!context_menu);
+ /* Blank space must not act on the earlier selected object. */
+ v.count=1;v.selected=0;
+ assert(secondary_pointer(250,350)&&context_menu&&!context_selected);
+ unsigned context_calls=edit_submissions;
+ assert(context_action(5)&&!edit.op&&edit_submissions==context_calls);
+ assert(secondary_pointer(250,350)&&context_action(7)&&edit.op==STY_EX_NEW_DIR);
+ assert(key(0x01,0)&&!edit.op);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;
