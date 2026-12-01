@@ -482,8 +482,14 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             else:raise RuntimeError("Explorer child view")
                             shot=d.screen("explorer-126-child")
                             if explorer_cold131:
-                                for y in (229,261,293,325):
-                                    require(shot.contains_color(268,y,234,20,bytes.fromhex("f3f0e9")),"cold boot visible file row")
+                                # TEXT-CALL acknowledges the buffer, not the
+                                # compositor's completion of the pixel copy.
+                                deadline=time.monotonic()+10
+                                while not all(shot.contains_color(268,y,234,20,bytes.fromhex("f3f0e9")) for y in (229,261,293,325)):
+                                    require(time.monotonic()<deadline,"cold boot visible file row")
+                                    time.sleep(.05)
+                                    shot=d.screen("explorer-126-child")
+                                print("EXPLORER13123 cold four composed rows PASS",flush=True)
                             click_explorer(92,125,23,"explorer-126-back")
                             click_explorer(138,125,child_runs,"explorer-126-forward")
                             click_explorer(260,160,18,"explorer-126-properties")

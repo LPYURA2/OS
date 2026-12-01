@@ -20,6 +20,7 @@ struct po64_service {
  struct po64_handle handles[PO64_HANDLES];
  struct pp96_reader *reader;
  struct pp98_writer *writer;
+ struct pp131_copy *copy;
  /* Private immutable copy for this mount. No mutation while mounted. */
  uint64_t namespace_root; /* 0 = trusted unrestricted fixed-layout mount */
  size_t hold_count;
@@ -136,6 +137,14 @@ enum po64_status po64_change_directory(struct po64_service *,struct po64_snapsho
  * ID. Supervisor authorizes both paths. No implicit file-token authority. */
 enum po64_status po64_copy_file(struct po64_service *,struct po64_snapshot,
  const struct po64_row *,const struct sd64_key *,uint64_t new_id);
+/* Exclusive trusted copy cursor. Exact scoped source/destination and snapshot.
+ * Only the registered cursor can advance/commit/cancel; supervisor only.
+ * Cancellation revalidates the selected root, so may perform disk I/O. */
+enum po64_status po131_file_begin(struct po64_service *,struct po64_snapshot,
+ const struct po64_row *,const struct sd64_key *,struct pp131_copy *);
+enum po64_status po131_file_step(struct po64_service *,struct pp131_copy *,bool *);
+enum po64_status po131_file_commit(struct po64_service *,struct pp131_copy *);
+enum po64_status po131_file_cancel(struct po64_service *,struct pp131_copy *);
 /* Bounded synchronous tree copy. Source is never modified. Build a distinct
  * staging directory; publish requested name only after all child commits.
  * Failure after staging returns UNCERTAIN; recover/refresh, never auto-retry.

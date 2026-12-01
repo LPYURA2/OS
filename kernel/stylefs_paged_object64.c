@@ -18,7 +18,7 @@ static void forget(struct po64_service *s){
  for(unsigned i=0;i<PO64_HANDLES;i++)s->handles[i]=(struct po64_handle){0};
 }
 static void clear(struct po64_service *s){
- forget(s);s->reader=0;s->writer=0;s->active=false;s->hold_count=0;s->namespace_root=0;
+ forget(s);s->reader=0;s->writer=0;s->copy=0;s->active=false;s->hold_count=0;s->namespace_root=0;
  for(unsigned i=0;i<PO130_HOLD_RUNS;i++)s->held[i]=(struct sfs64_run){0};
 }
 static struct sfs64_inventory hold(const struct po64_service *s){
@@ -571,18 +571,18 @@ enum po64_status po64_change_directory(struct po64_service *s,struct po64_snapsh
  return edit_finish(s,pr,&next);
 }
 
-enum po64_status po64_copy_file(struct po64_service *s,struct po64_snapshot snap,
- const struct po64_row *old,const struct sd64_key *dest,uint64_t new_id){
+static enum po64_status copy_admit(struct po64_service *s,struct po64_snapshot snap,
+ const struct po64_row *old,const struct sd64_key *dest,uint64_t *new_id){
  enum po64_status rc=edit_ready(s,snap);
  if(rc!=PO64_OK)return rc;
  if(!span(s,old,sizeof *old)||!span(s,dest,sizeof *dest)||
     old->entry.kind!=SD64_FILE||old->entry.target<=1||!old->revision||
     !sd64_key_valid(&old->entry.key)||!sd64_key_valid(dest))return PO64_INVALID;
- rc=edit_id(s,&new_id);if(rc!=PO64_OK)return rc;
+ rc=edit_id(s,new_id);if(rc!=PO64_OK)return rc;
  if(!edit_parent(s,dest->parent))return PO64_DENIED;
  if(s->work->pair.dir.count>=s->node_cap)return PO64_FULL;
  for(size_t i=0;i<(size_t)s->work->pair.dir.count;i++)
-  if(s->nodes[i].id==new_id)return PO64_DENIED;
+  if(s->nodes[i].id==*new_id)return PO64_DENIED;
  if(!scope_parent(s,old->entry.key.parent))return PO64_DENIED;
  uint64_t id=0;uint8_t kind=0;
  rc=edit_lookup(s,&old->entry.key,&id,&kind);
@@ -595,11 +595,78 @@ enum po64_status po64_copy_file(struct po64_service *s,struct po64_snapshot snap
  if(file.revision!=old->revision||file.bytes!=old->bytes)return PO64_STALE;
  rc=edit_lookup(s,dest,&id,&kind);
  if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ return PO64_OK;
+}
+enum po64_status po64_copy_file(struct po64_service *s,struct po64_snapshot snap,
+ const struct po64_row *old,const struct sd64_key *dest,uint64_t new_id){
+ enum po64_status rc=copy_admit(s,snap,old,dest,&new_id);if(rc!=PO64_OK)return rc;
  struct sd64_key src=old->entry.key,dst=*dest;struct pp64_pair next;
  s->busy=true;
  enum pp64_status pr=pp130_copy_fenced(s->block,&s->layout,s->work,s->nodes,s->node_cap,
   s->runs,s->previous,s->run_cap,snap.sequence,hold(s),&src,old->entry.target,old->revision,old->bytes,&dst,new_id,&next);
  return edit_finish(s,pr,&next);
+}
+
+enum po64_status po131_file_begin(struct po64_service *s,struct po64_snapshot snap,
+ const struct po64_row *old,const struct sd64_key *dest,struct pp131_copy *c){
+ if(!s||!c)return PO64_INVALID;
+ if(s->busy)return PO64_BUSY;
+ if(!s->active)return PO64_STALE;
+ if(!span(s,c,sizeof *c)||!sep(c,sizeof *c,old,sizeof *old)||!sep(c,sizeof *c,dest,sizeof *dest)||
+    c->writer.active||c->writer.busy)return PO64_INVALID;
+ if(!s->pair.id_floor)return PO64_DENIED;
+ uint64_t id=0;
+ enum po64_status rc=copy_admit(s,snap,old,dest,&id);
+ if(rc!=PO64_OK)return rc;
+ struct sd64_key src=old->entry.key,dst=*dest;
+ s->busy=true;
+ rc=status(pp131_copy_begin_fenced(c,s->block,&s->layout,s->work,s->nodes,s->node_cap,s->runs,s->previous,
+    s->run_cap,snap.sequence,hold(s),&src,old->entry.target,old->revision,old->bytes,&dst,id));
+ if(rc!=PO64_OK){s->busy=false;clear(s);return rc;}
+ s->copy=c;return PO64_OK;
+}
+static enum po64_status copy_end(struct po64_service *s,enum po64_status rc){
+ s->copy=0;s->busy=false;
+ if(rc==PO64_CANCELLED){
+  enum po64_status check=live(s);return check==PO64_OK?rc:check;
+ }
+ if(rc!=PO64_OK)clear(s);
+ return rc;
+}
+static bool copy_owned(const struct po64_service *s,const struct pp131_copy *c){
+ return s&&c&&s->active&&s->busy&&s->copy==c&&c->writer.active;
+}
+enum po64_status po131_file_step(struct po64_service *s,struct pp131_copy *c,bool *done){
+ if(!s||!c||!done)return PO64_INVALID;
+ if(!copy_owned(s,c))return PO64_DENIED;
+ if(c->writer.busy)return PO64_BUSY;
+ if(!span(s,done,sizeof *done)||!sep(c,sizeof *c,done,sizeof *done))return PO64_INVALID;
+ if(!po64_snapshot_available(s,(struct po64_snapshot){s->mount_id,s->pair.sequence})){
+  (void)pp131_copy_cancel(c);return copy_end(s,PO64_STALE);
+ }
+ enum po64_status rc=status(pp131_copy_step(c,done));
+ return c->writer.active?rc:copy_end(s,rc);
+}
+enum po64_status po131_file_commit(struct po64_service *s,struct pp131_copy *c){
+ if(!s||!c)return PO64_INVALID;
+ if(!copy_owned(s,c))return PO64_DENIED;
+ if(c->writer.busy)return PO64_BUSY;
+ if(c->writer.offset!=c->writer.file.bytes)return PO64_INVALID;
+ if(!po64_snapshot_available(s,(struct po64_snapshot){s->mount_id,s->pair.sequence})){
+  (void)pp131_copy_cancel(c);return copy_end(s,PO64_STALE);
+ }
+ struct pp64_pair next;
+ enum po64_status rc=status(pp131_copy_commit(c,&next));
+ if(c->writer.active)return rc;
+ if(rc==PO64_OK){s->pair=next;forget(s);}
+ return copy_end(s,rc);
+}
+enum po64_status po131_file_cancel(struct po64_service *s,struct pp131_copy *c){
+ if(!s||!c)return PO64_INVALID;
+ if(!copy_owned(s,c))return PO64_DENIED;
+ if(c->writer.busy)return PO64_BUSY;
+ enum po64_status rc=status(pp131_copy_cancel(c));
+ return c->writer.active?rc:copy_end(s,rc);
 }
 
 /* One bounded serialized operation. Preflight the validated graph before
