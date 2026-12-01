@@ -470,14 +470,18 @@ static bool render(void){
    if(edit.ancestor){const struct path_entry *p=&v.path[edit.ancestor-1];dest->count=clipped(dest,dest->count,p->name,p->len);}
    else dest->count=literal(dest,dest->count,"корень доступного каталога");
   }else label(196,205,420,t->fg,t->panel,edit.replace?"Старые данные будут заменены":edit.op==STY_EX_DELETE?"Удаление требует подтверждения":copy_transfer()?"Enter: начать / Ctrl+Enter: с паузой":"Enter: подтвердить / Esc: отменить");
-  rect(196,250,176,32,t->selection);rect(380,250,176,32,t->body);
-  label(204,258,160,t->fg,t->selection,conflict_choices()?"Сохранить оба":"Подтвердить");
-  label(388,258,160,t->fg,t->body,conflict_choices()?"Пропустить":"Отмена");
   if(conflict_replace_available()){
-   rect(560,250,56,32,t->body);
-   label(564,258,52,t->fg,t->body,"Зам.");
+   rect(196,250,144,32,t->selection);rect(348,250,132,32,t->body);rect(488,250,128,32,t->body);
+   label(204,258,128,t->fg,t->selection,"Сохранить оба");
+   label(356,258,116,t->fg,t->body,"Пропустить");
+   label(496,258,112,t->fg,t->body,"Заменить");
    label(196,299,420,t->fg,t->panel,"Ctrl+R: заменить / Enter: оба / Esc: пропустить");
-  }else if(conflict_choices())label(196,299,420,t->fg,t->panel,"Enter: новое имя / Esc: пропустить");
+  }else{
+   rect(196,250,176,32,t->selection);rect(380,250,176,32,t->body);
+   label(204,258,160,t->fg,t->selection,conflict_choices()?"Сохранить оба":"Подтвердить");
+   label(388,258,160,t->fg,t->body,conflict_choices()?"Пропустить":"Отмена");
+   if(conflict_choices())label(196,299,420,t->fg,t->panel,"Enter: новое имя / Esc: пропустить");
+  }
  }else if(v.properties&&v.status==STY_F_OK&&v.count){
   const struct sty_explorer_row *a=&v.rows[v.selected];
   label(188,112,434,t->fg,t->body,"Свойства");
@@ -683,7 +687,12 @@ static bool pointer(int32_t x,int32_t y){
  }
  if(edit.op){
   if(y>=250&&y<282){
-   if(x>=560&&x<616&&conflict_replace_available())return conflict_replace();
+   if(conflict_replace_available()){
+    if(x>=196&&x<340)return conflict_keep_both();
+    if(x>=348&&x<480)return conflict_skip();
+    if(x>=488&&x<616)return conflict_replace();
+    return false;
+   }
    if(x>=196&&x<372)return conflict_choices()?conflict_keep_both():edit_confirm();
    if(x>=380&&x<556){if(conflict_choices())return conflict_skip();edit_cancel();return true;}
   }

@@ -333,6 +333,14 @@ int main(void){
  assert(edit_confirm()&&transfer_id&&!transfer_step()&&transfer_step()&&conflict_choices());
  conflict_calls=edit_submissions;
  assert(pointer(400,260)&&!edit.op&&edit.skipped&&edit_submissions==conflict_calls&&render());
+ v.selected=1;assert(begin_edit(STY_EX_COPY_FILE));
+ assert(edit_confirm()&&transfer_id&&!transfer_step()&&transfer_step()&&conflict_replace_available());
+ conflict_calls=edit_submissions;
+ assert(key(0x13,STY_MOD_CTRL)&&edit.replace&&!edit.notice&&render());
+ assert(edit_submissions==conflict_calls);
+ edit_response=0;
+ assert(edit_confirm()&&transfer_id&&sty_le32(last_edit)==3&&!transfer_step()&&transfer_step()&&!transfer_id);
+ assert(edit_submissions==conflict_calls+1&&edit.result==STY_F_OK);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

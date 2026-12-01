@@ -31,6 +31,7 @@ jobs:
             grep -F 'EXPLORER13130 CROSS VOLUME PASS' "build/explorer-117/$cc.log"
             grep -F 'EXPLORER13131 CROSS QUEUE PASS' "build/explorer-117/$cc.log"
             grep -F 'EXPLORER13132 CROSS TREE PASS' "build/explorer-117/$cc.log"
+            grep -F 'EXPLORER13133 REPLACE PASS' "build/explorer-117/$cc.log"
           done
       - uses: actions/upload-artifact@v4
         if: always()
