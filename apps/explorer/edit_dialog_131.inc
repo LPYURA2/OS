@@ -6,6 +6,7 @@ static struct edit_dialog {
  unsigned op,len,ancestor,slot,conflict_kind;
  bool notice,partial_tree,skipped,replace;
  uint8_t name[255];
+ struct folder_label folder;
 } edit,clipboard;
 static uint8_t edit_wire[STY_EX_EDIT_BYTES];
 static uint64_t transfer_id;
@@ -19,7 +20,7 @@ static bool begin_edit(unsigned op){
  bool create=op<=STY_EX_NEW_DIR;
  if(!create&&(v.selected>=v.count||v.first>UINT64_MAX-v.selected))return false;
  if(op==STY_EX_COPY_FILE&&v.rows[v.selected].kind!=1)return false;
- edit=(struct edit_dialog){.at=v.location,.op=op,.slot=v.active_volume};
+ edit=(struct edit_dialog){.at=v.location,.op=op,.slot=v.active_volume,.folder=current_folder()};
  if(!create){
   const struct sty_explorer_row *r=&v.rows[v.selected];
   edit.ordinal=v.first+v.selected;edit.id=r->id;edit.revision=r->revision;

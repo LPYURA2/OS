@@ -527,7 +527,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 dual_key("tab","search133-computer",listing)
                                 dual_key("ctrl-f","search135-open",[])
                                 for i,k in enumerate("txt"):dual_key(k,"search135-query-"+str(i),[])
-                                scan=dual_key("ret","search135-three-results",expected_runs=21)
+                                scan=dual_key("ret","search135-three-results",expected_runs=24)
                                 require(scan[0]==(0x14c,0) and scan[-1]==(0x14c,0) and scan.count((0x14c,0))==2,"search worker on/off")
                                 require(scan.count((0x14b,0))==2 and scan.count((0x141,0))==4 and scan.count((0x142,0))==4 and all(status==0 for _,status in scan),"search traverses both admitted roots")
                                 dual_key("down","search135-second-hit",[])
@@ -582,15 +582,15 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                     print("EXPLORER13123 cold four composed rows PASS",flush=True)
                                 click_explorer(92,125,23,"explorer-126-back")
                                 click_explorer(138,125,child_runs,"explorer-126-forward")
-                                click_explorer(260,160,18,"explorer-126-properties")
+                                click_explorer(260,160,19,"explorer-126-properties")
                                 saved=d.screen("explorer-127-before-restart")
                                 d.key("f10");wait_prefix(b"STYLEOS DESKTOP SHELL RESTART")
                                 click_explorer(260,160,child_runs,"explorer-127-after-restart-close")
-                                click_explorer(260,160,18,"explorer-127-after-restart-properties")
+                                click_explorer(260,160,19,"explorer-127-after-restart-properties")
                                 deadline=time.monotonic()+10
                                 while time.monotonic()<deadline:
                                     frame=d.screen("explorer-127-after-restart")
-                                    if all(frame.pixels[(y*frame.w+267)*3:(y*frame.w+660)*3]==saved.pixels[(y*saved.w+267)*3:(y*saved.w+660)*3] for y in range(219,370)):break
+                                    if all(frame.pixels[(y*frame.w+267)*3:(y*frame.w+660)*3]==saved.pixels[(y*saved.w+267)*3:(y*saved.w+660)*3] for y in range(219,435)):break
                                     time.sleep(.05)
                                 else:raise RuntimeError("file properties changed across F10")
                                 click_explorer(260,160,child_runs,"explorer-126-properties-close")

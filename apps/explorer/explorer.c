@@ -153,6 +153,26 @@ static void refresh(void)
   v.selected=i;v.properties=show_properties;break;
  }
 }
+/* Bounded display-only folder label. Exact navigation identity is stored
+ * separately. Truncate only at UTF-8 boundaries and explicitly mark it. */
+struct folder_label {unsigned len;uint8_t name[64];};
+static struct folder_label folder_label(const uint8_t *name,unsigned len){
+ struct folder_label f={0};
+ while(f.len<len){
+  uint32_t cp;size_t n;
+  if(!sty_utf8_next(name+f.len,len-f.len,&cp,&n)||n>sizeof f.name-f.len||
+     (f.len+n<len&&sizeof f.name-f.len-n<3))break;
+  for(size_t i=0;i<n;++i)f.name[f.len+i]=name[f.len+i];
+  f.len+=(unsigned)n;
+ }
+ if(f.len<len&&sizeof f.name-f.len>=3){f.name[f.len++]=0xe2;f.name[f.len++]=0x80;f.name[f.len++]=0xa6;}
+ return f;
+}
+static struct folder_label current_folder(void){
+ if(!v.depth)return (struct folder_label){0};
+ const struct path_entry *p=&v.path[v.depth-1];
+ return folder_label(p->name,p->len);
+}
 #include "edit_dialog_131.inc"
 #include "search_131.inc"
 /* Session quick access. A shortcut is metadata, never a capability.
@@ -337,6 +357,11 @@ static unsigned clipped(struct sty_text_run *r,unsigned at,const uint8_t *p,size
  if(n&&at<STY_TEXT_GLYPHS&&width<=r->width&&ellipsis<=r->width-width)r->cp[at++]=0x2026;
  return at;
 }
+static unsigned location_label(struct sty_text_run *r,unsigned at,unsigned slot,const struct folder_label *f){
+ at=decimal(r,literal(r,at,"Том "),slot+1);
+ if(!f->len)return literal(r,at," / корень");
+ return clipped(r,literal(r,at," / "),f->name,f->len);
+}
 static unsigned breadcrumb(struct sty_text_run *r){
  unsigned at=literal(r,0,"StyleFS");
  if(quick)return literal(r,0,"Быстрый доступ");
@@ -425,11 +450,12 @@ static bool render(void){
    const struct sty_explorer_row *a=&search.rows[i];
    uint32_t bg=i==search.selected?t->selection:t->panel;
    if(i==search.selected)rect(196,178+i*24,420,22,bg);
-   struct sty_text_run *r=line(198,180+i*24,314,t->fg,bg);
+   struct sty_text_run *r=line(198,180+i*24,search.global?180:314,t->fg,bg);
    r->count=clipped(r,0,a->name,a->name_bytes);
    if(search.global){
-    r=line(516,180+i*24,106,t->fg,bg);
-    r->count=decimal(r,literal(r,0,a->kind==2?"Папка / ":"Файл / "),search.hits[i].slot+1);
+    r=line(382,180+i*24,164,t->fg,bg);
+    r->count=location_label(r,0,search.hits[i].slot,&search.hits[i].folder);
+    label(550,180+i*24,72,t->fg,bg,a->kind==2?"Папка":"Файл");
    }else label(516,180+i*24,106,t->fg,bg,a->kind==2?"Папка":"Файл");
   }
   label(196,304,420,t->fg,t->panel,search.more&&!search.running?"Enter: показать / PgDn: далее":search.complete&&search.count?"Enter: показать / Esc: закрыть":search.sort?"Esc: закрыть":"Enter: искать / Esc: закрыть");
@@ -445,21 +471,26 @@ static bool render(void){
   label(196,122,420,t->fg,t->panel,directory_paste()?"Копирование папки":"Копирование файла");
   struct sty_text_run *r=line(196,150,420,t->fg,t->panel);
   r->count=clipped(r,0,edit.name,edit.len);
-  r=line(196,180,420,t->fg,t->panel);
+  r=line(196,174,204,t->fg,t->panel);
+  r->count=location_label(r,literal(r,0,"Из: "),edit.slot,&edit.folder);
+  struct folder_label dest=current_folder();
+  r=line(408,174,208,t->fg,t->panel);
+  r->count=location_label(r,literal(r,0,"В: "),v.active_volume,&dest);
+  r=line(196,198,420,t->fg,t->panel);
   if(transfer_progress.total){
    r->count=decimal(r,literal(r,0,"Объекты: "),transfer_progress.done);
    r->count=decimal(r,literal(r,r->count," / "),transfer_progress.total);
   }else r->count=literal(r,0,"Подготовка...");
-  r=line(196,208,420,t->fg,t->panel);
+  r=line(196,220,420,t->fg,t->panel);
   if(transfer_progress.total){
    r->count=decimal(r,literal(r,0,"Байт: "),transfer_progress.bytes_done);
    r->count=decimal(r,literal(r,r->count," / "),transfer_progress.bytes_total);
   }else r->count=literal(r,0,"Ожидание данных службы");
-  rect(196,238,420,12,t->body);
+  rect(196,244,420,12,t->body);
   if(transfer_progress.total){
    unsigned fill=transfer_progress.bytes_total?transfer_fill(transfer_progress.bytes_done,transfer_progress.bytes_total,420):
       transfer_fill(transfer_progress.done,transfer_progress.total,420);
-   if(fill)rect(196,238,fill,12,t->accent);
+   if(fill)rect(196,244,fill,12,t->accent);
   }
   label(196,265,420,t->accent,t->panel,transfer_cancelling?"Отмена запрошена":transfer_paused?(transfer_progress.total?"Пауза":"Подготовка к паузе..."):transfer_progress.total&&transfer_progress.bytes_done==transfer_progress.bytes_total&&(!directory_paste()||transfer_progress.done==transfer_progress.total)?"Завершение записи...":"Копирование...");
   rect(196,294,176,32,t->body);
@@ -506,6 +537,9 @@ static bool render(void){
   r=line(188,272,434,t->fg,t->body);
   r->count=a->kind==1?decimal(r,literal(r,0,"Ревизия: "),a->revision):literal(r,0,"Ревизия: —");
   label(188,304,434,t->accent,t->body,"Даты: недоступны в SDK");
+  struct folder_label folder=current_folder();
+  r=line(188,336,434,t->fg,t->body);
+  r->count=location_label(r,literal(r,0,"Папка: "),v.active_volume,&folder);
  }else if(v.computer&&v.disk_count>1){
   for(unsigned i=0;i<v.disk_count;++i){
    unsigned y=112+i*62;uint32_t bg=i==v.disk_cursor?t->selection:t->body;

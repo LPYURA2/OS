@@ -3,7 +3,7 @@
  * consumes one real page or navigation boundary. Cached paths are not grants. */
 enum { SEARCH_MAX=255,SEARCH_ROWS=5 };
 struct search_edge {uint64_t ordinal,id;};
-struct search_hit {struct sty_ex_receipt root;unsigned slot,depth;struct search_edge edges[DEPTH];};
+struct search_hit {struct sty_ex_receipt root;unsigned slot,depth;struct search_edge edges[DEPTH];struct folder_label folder;};
 static void search_scope_changed(void);
 static struct search_view {
  struct sty_ex_receipt at;
@@ -17,6 +17,7 @@ static struct search_view {
  uint64_t cursors[DEPTH+1];
  struct search_edge edges[DEPTH];
  struct search_hit hits[SEARCH_ROWS];
+ struct folder_label folders[DEPTH];
  uint8_t query[SEARCH_MAX];
 } search;
 static struct sty_explorer_row search_page[STY_EX_PAGE_ROWS];
@@ -155,6 +156,7 @@ static bool global_step(void){
    search.rows[j]=*row;search.ordinals[j]=ordinal;
    search.hits[j]=(struct search_hit){.root=search.scan_root,.slot=search.scan_slot,.depth=depth};
    for(unsigned k=0;k<depth;++k)search.hits[j].edges[k]=search.edges[k];
+   if(depth)search.hits[j].folder=search.folders[depth-1];
   }
   if(row->kind==2){
    if(depth==DEPTH){search_error(STY_F_FULL);return true;}
@@ -163,6 +165,7 @@ static bool global_step(void){
    rc=request(STY_EX_ENTER,ordinal,0);
    if(rc!=STY_F_OK){search_error(rc);return true;}
    search.edges[depth]=(struct search_edge){ordinal,row->id};
+   search.folders[depth]=folder_label(row->name,row->name_bytes);
    search.cursors[++search.scan_depth]=0;return true;
   }
  }

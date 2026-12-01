@@ -81,7 +81,17 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  if(operation==STY_TEXT_LAYER){assert(length<=STY_TEXT_WIRE_MAX&&sty_le32(p+8)<=STY_TEXT_RUNS);return (struct sty_reply){0,2};}
  assert(operation==STY_YIELD);return (struct sty_reply){0,0};
 }
+static bool has_text(const char *s){
+ struct sty_text_run expected={0};
+ expected.count=literal(&expected,0,s);
+ for(unsigned i=0;i<nt;++i)
+  if(runs[i].count==expected.count&&!memcmp(runs[i].cp,expected.cp,expected.count*sizeof expected.cp[0]))return true;
+ return false;
+}
 int main(void){
+ uint8_t longname[66];for(unsigned i=0;i<66;i+=2){longname[i]=0xd0;longname[i+1]=0x90;}
+ struct folder_label shortened=folder_label(longname,sizeof longname);
+ assert(shortened.len==63&&shortened.name[60]==0xe2&&shortened.name[61]==0x80&&shortened.name[62]==0xa6);
  assert(!v.warm&&palettes[0].body==STY_THEME_WINDOW&&palettes[0].panel==STY_THEME_PANEL&&
   palettes[0].bar==STY_THEME_BUTTON&&palettes[0].selection==STY_THEME_SELECTION&&
   palettes[0].fg==STY_THEME_TEXT&&palettes[0].accent==STY_THEME_ACCENT);
@@ -95,7 +105,7 @@ int main(void){
  assert(key(0x3f,0)&&v.depth==1&&v.status==STY_F_OK&&v.location.directory==2);
  assert(pointer(110,45)&&!v.depth&&v.count==ROWS);
  assert(pointer(190,177)&&v.selected==1);
- assert(pointer(180,80)&&v.properties&&render());
+ assert(pointer(180,80)&&v.properties&&render()&&has_text("Папка: Том 1 / корень"));
  assert(pointer(180,80)&&!v.properties);
  v.selected=0;
  for(unsigned i=0;i<ROWS;++i)key(0x150,0);
@@ -123,6 +133,7 @@ int main(void){
  assert(key(0x0f,0)&&v.computer&&open_volume(0)&&v.active_volume==0&&clipboard.op==STY_EX_MARK_COPY);
  assert(begin_paste()&&edit.op==STY_EX_CROSS_PASTE&&edit_confirm()&&transfer_id);
  assert(sty_le32(last_edit+4)==STY_EX_CROSS_PASTE);
+ assert(render()&&has_text("Из: Том 2 / корень")&&has_text("В: Том 1 / корень"));
  assert(!transfer_step()&&transfer_id);
  assert(transfer_step()&&!transfer_id&&!clipboard.op&&edit.result==STY_F_OK);
  allow_edit=false;edit_submissions=0;edits=0;
@@ -215,6 +226,8 @@ int main(void){
  assert(!poll_mock&&search.complete&&search.count==4&&search.checked==24&&render());
  assert(search.hits[0].slot==0&&search.hits[0].depth==1&&search.hits[1].depth==0);
  assert(search.hits[2].slot==1&&search.hits[2].depth==1&&search.rows[2].id==40);
+ assert(search.hits[0].folder.len==1&&search.hits[0].folder.name[0]=='a'&&!search.hits[1].folder.len);
+ assert(has_text("Том 1 / a")&&has_text("Том 2 / a")&&has_text("Том 1 / корень"));
  assert(search_locate(2)&&!search.active&&!v.computer&&!v.scope_uncertain&&v.active_volume==1&&v.depth==1&&v.rows[v.selected].id==40);
  computer();assert(search_open()&&search_text((const uint8_t *)"b",1)&&search_start(false));
  while(search.running)assert(search_step());
