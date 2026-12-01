@@ -490,6 +490,11 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 mark=[(0x145,0),(0x143,0),(0x147,0),(0x143,0)]
                                 listing=[(0x144,0),(0x143,0)]*2
                                 select=[(0x14b,0),(0x143,0),(0x147,0),(0x143,0)]
+                                # Launch may leave the native window without keyboard
+                                # focus until a real primary pointer action, as in the
+                                # existing one-device guest test. Select d then a.
+                                click_explorer(290,265,23,"dual-focus-d")
+                                click_explorer(290,233,23,"dual-focus-a")
                                 # Select a on master, then switch to peer root.
                                 dual_key("ctrl-c","dual-mark-file",mark)
                                 dual_key("tab","dual-computer",listing)
@@ -957,7 +962,9 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
             d.ready.close()
             if proc.poll() is None:
                 proc.kill(); proc.wait()
-    return {"receipt":receipt,"written_bytes":written,"sectors":n,"peer_written_bytes":peer_written}
+    result={"receipt":receipt,"written_bytes":written,"sectors":n}
+    if dual_raw is not None:result["peer_written_bytes"]=peer_written
+    return result
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--output",type=Path,required=True)
