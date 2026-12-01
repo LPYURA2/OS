@@ -394,6 +394,29 @@ static bool render(void){
   else if(search.complete&&!search.count)r->count=literal(r,0,"Ничего не найдено");
   else if(search.complete||search.more){r->count=decimal(r,literal(r,0,"Проверено объектов: "),search.checked);}
   else r->count=literal(r,0,"Поиск по имени");
+ }else if(transfer_id){
+  rect(184,110,446,248,t->panel);
+  label(196,122,420,t->fg,t->panel,"Копирование папки");
+  struct sty_text_run *r=line(196,150,420,t->fg,t->panel);
+  r->count=clipped(r,0,edit.name,edit.len);
+  r=line(196,180,420,t->fg,t->panel);
+  if(transfer_progress.total){
+   r->count=decimal(r,literal(r,0,"Объекты: "),transfer_progress.done);
+   r->count=decimal(r,literal(r,r->count," / "),transfer_progress.total);
+  }else r->count=literal(r,0,"Подготовка...");
+  r=line(196,208,420,t->fg,t->panel);
+  if(transfer_progress.total){
+   r->count=decimal(r,literal(r,0,"Байт: "),transfer_progress.bytes_done);
+   r->count=decimal(r,literal(r,r->count," / "),transfer_progress.bytes_total);
+  }else r->count=literal(r,0,"Ожидание данных службы");
+  rect(196,238,420,12,t->body);
+  if(transfer_progress.total){
+   unsigned fill=(unsigned)((uint64_t)420*transfer_progress.done/transfer_progress.total);
+   if(fill)rect(196,238,fill,12,t->accent);
+  }
+  label(196,265,420,t->accent,t->panel,transfer_cancelling?"Отмена запрошена":transfer_progress.total&&transfer_progress.done==transfer_progress.total?"Завершение записи...":"Копирование...");
+  rect(196,294,176,32,t->body);
+  label(204,302,160,t->fg,t->body,"Отмена");
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
   label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_PASTE?"Вставить в текущую папку":"Удалить объект?");
@@ -467,6 +490,7 @@ static bool render(void){
 }
 static bool key(uint32_t code, uint32_t modifiers)
 {
+    if(transfer_id)return !modifiers&&code==0x01&&transfer_cancel();
     if(context_menu){
         if(!modifiers&&code==0x01){context_menu=false;return true;}
         return false;
@@ -560,13 +584,14 @@ static bool key(uint32_t code, uint32_t modifiers)
  * In an actual text field insert once; elsewhere interpret the key as
  * a command (sort/menu digits) without accidentally inserting it. */
 static bool text_event(const struct sty_event *ev){
- if(ev->modifiers&(STY_MOD_CTRL|STY_MOD_ALT))return false;
+ if(transfer_id||ev->modifiers&(STY_MOD_CTRL|STY_MOD_ALT))return false;
  if(search.active&&!search.sort)return search_text(ev->bytes,ev->size);
  if(edit.op)return edit_text(ev->bytes,ev->size);
  return ev->code&&key(ev->code,ev->modifiers);
 }
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
+ if(transfer_id)return x>=196&&x<372&&y>=294&&y<326&&transfer_cancel();
  if(context_menu){
   if(x>=(int32_t)context_x&&x<(int32_t)(context_x+232)&&y>=(int32_t)(context_y+24)&&y<(int32_t)(context_y+216))return context_action((unsigned)(y-context_y-24)/24);
   context_menu=false;return true;
@@ -617,7 +642,7 @@ void explorer_main(void){
   if(!render())return;
   for(;;){
    uint64_t s=sty_window_input(0,input,sizeof input);
-   if(s==STY_EMPTY){if(search_step())break;(void)sty_yield();continue;}
+   if(s==STY_EMPTY){if(transfer_step()||search_step())break;(void)sty_yield();continue;}
    if(s!=STY_OK)return;
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;

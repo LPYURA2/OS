@@ -136,3 +136,30 @@ enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t
  }else if(rc==PO64_OK&&expected)for(size_t i=0;i<expected;++i)out[i]=q->wire[i];
  clear(q);return rc;
 }
+/* No disk I/O, no consumption of the terminal receipt. */
+enum po64_status ex131_progress(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id,uint8_t *out,size_t n){
+ if(!q||!id||!out||n!=EX131_PROGRESS_BYTES)return PO64_INVALID;
+ if(!authorized(q,p,h,r)||q->id!=id||q->op!=5||!q->scope.edit_allowed)return PO64_DENIED;
+ if(!external(q,out,n))return PO64_INVALID;
+ if(q->state==2)return PO64_END;
+ if(!q->tree.active)return PO64_BUSY;
+ if(!po64_snapshot_available(q->scope.fs,q->tree.at))return PO64_STALE;
+ for(size_t i=0;i<n;++i)out[i]=0;
+ put(out,1,4);put(out+4,q->tree.done,4);put(out+8,q->tree.total,4);
+ put(out+16,q->tree.bytes_done,8);put(out+24,q->tree.bytes_total,8);
+ put(out+32,q->tree.at.sequence,8);
+ return PO64_OK;
+}
+enum po64_status ex131_cancel(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id){
+ if(!q||!id)return PO64_INVALID;
+ if(!authorized(q,p,h,r)||q->id!=id||q->op!=5||!q->scope.edit_allowed)return PO64_DENIED;
+ if(q->state==2)return PO64_END;
+ if(q->state!=1||get(q->edit+4,4)!=EX131_PASTE||(!q->tree.active&&
+    (q->scope.clip_op!=EX131_MARK_COPY||q->scope.clip.entry.kind!=SD64_DIRECTORY)))return PO64_DENIED;
+ /* Completed durable steps remain in the explicitly incomplete directory.
+  * Cancellation never deletes data or consumes an already completed result. */
+ po131_tree_abandon(&q->tree);
+ q->scope.clip_op=0;q->scope.clip=(struct po64_row){0};
+ q->state=2;q->result=PO64_CANCELLED;
+ return PO64_OK;
+}

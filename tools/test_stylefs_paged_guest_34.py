@@ -611,7 +611,25 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 edit_key("down","explorer-13115-select-e")
                                 edit_key("ret","explorer-13115-enter-e")
                                 edit_key("ctrl-v","explorer-13115-paste-tree")
-                                commit("explorer-13115-tree-copied")
+                                old=complete_lines(uart.read_bytes())
+                                old_frames=len(records(old,text_marker,text_keys))
+                                d.key("ret")
+                                deadline=time.monotonic()+60
+                                progress_seen=False
+                                while time.monotonic()<deadline and proc.poll() is None:
+                                    log=complete_lines(uart.read_bytes())
+                                    calls=[v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                    if any(v["op"]==0x148 and v["status"]==0 for v in calls) and not progress_seen:
+                                        d.screen("explorer-13117-progress")
+                                        progress_seen=True
+                                    actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
+                                    frames=records(log,text_marker,text_keys)[old_frames:]
+                                    if actual==[(0x145,0),(0x143,0),(0x147,0),(0x143,0)] and frames and frames[-1][1]["bytes"]==12+20*280:break
+                                    time.sleep(.025)
+                                else:raise RuntimeError("tree transfer final receipt/frame: "+repr(actual))
+                                require(progress_seen and len(frames)>=2,"real transfer progress query and frames")
+                                d.screen("explorer-13115-tree-copied")
+                                print("EXPLORER13117 real progress protocol PASS",flush=True)
                                 lines=complete_lines(uart.read_bytes())
                                 print("EXPLORER131 actual UI create rename cancel delete recreate PASS",flush=True)
                         if file_probe92:

@@ -51,4 +51,6 @@
 #define EX120_EDIT UINT64_C(0x145) /* private 320-byte input, RBX=0 */
 #define EX127_PAGE UINT64_C(0x147) /* first ordinal, TAKE 32-byte header + seven rows */
 #define EX120_REFRESH UINT64_C(0x146) /* all args zero; TAKE 24-byte receipt */
+#define EX131_PROGRESS UINT64_C(0x148) /* request ID, private 40-byte output */
+#define EX131_CANCEL UINT64_C(0x149) /* request ID, zero address/size */
 #endif

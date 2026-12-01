@@ -1503,6 +1503,50 @@ int main(void){
  assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&job.stage,w.pair.dw.page,&absent,&kind)==SD64_OK&&absent==job.first&&kind==SD64_DIRECTORY);
  po131_tree_abandon(&job);
  assert(!job.active&&!job.service);
+#ifdef STYLEOS_EXPLORER_120_TEST
+ /* Exact live request owner; cancellation before and after staging, no
+  * disk I/O in progress/cancel; final take remains single-use. */
+ struct ex112_queue queue={0};
+ uint32_t owner=0;
+ for(unsigned i=0;i<PR_MAX_PROCESSES;++i)
+  if(users.owners[i].session_id==2)owner=users.owners[i].pid;
+ assert(owner&&usr_select(&users,2)==USR_OK);
+ assert(ex111_open(&queue.scope,&service,&users,owner,32,131072,1)==PO64_OK);
+ assert(ex119_allow_edit(&queue.scope,owner,32,131072)==PO64_OK);
+ uint64_t ordinal=0;
+ do{assert(ex111_row(&queue.scope,owner,32,131072,ordinal,&row)==PO64_OK);if(row.entry.target==root_id)break;++ordinal;}while(ordinal<128);
+ assert(row.entry.target==root_id&&row.entry.kind==SD64_DIRECTORY);
+ uint8_t packet[STY_EX_EDIT_BYTES],progress[STY_EX_PROGRESS_BYTES],result[STY_EX_RECEIPT_BYTES];
+ for(unsigned pass=0;pass<2;++pass){
+  assert(ex119_edit(&queue.scope,owner,32,131072,EX131_MARK_COPY,ordinal,root_id,0,0,(const uint8_t *)"m",1)==PO64_OK);
+  struct sty_ex_receipt loc={queue.scope.snapshot.mount,queue.scope.snapshot.sequence,1};
+  assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_PASTE,0,loc,ordinal,root_id,0,(const uint8_t *)"l",1));
+  uint64_t request_id;
+  assert(ex120_submit_edit(&queue,owner,32,131072,packet,sizeof packet,&request_id)==PO64_OK);
+  if(pass){
+   assert(ex112_pump(&queue)&&queue.tree.active);
+   assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_BUSY);
+  }
+  unsigned w0=writes,r0=reads;
+  assert(ex131_progress(&queue,owner,33,131072,request_id,progress,sizeof progress)==PO64_DENIED);
+  assert(ex131_progress(&queue,owner,32,131072,request_id+1,progress,sizeof progress)==PO64_DENIED);
+  assert(ex131_progress(&queue,owner,32,131072,request_id,progress,sizeof progress)==(pass?PO64_OK:PO64_BUSY));
+  if(pass){
+   struct sty_ex_progress decoded;
+   assert(sty_ex_progress_decode(progress,sizeof progress,&decoded)&&decoded.done==1&&decoded.total==4&&decoded.bytes_done==0&&decoded.bytes_total==1028);
+  }
+  assert(ex131_cancel(&queue,owner,33,131072,request_id)==PO64_DENIED);
+  assert(ex131_cancel(&queue,owner,32,131072,request_id)==PO64_OK);
+  assert(ex131_cancel(&queue,owner,32,131072,request_id)==PO64_END);
+  assert(!ex112_pump(&queue)&&writes==w0&&reads==r0);
+  assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_CANCELLED);
+  assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_DENIED);
+ }
+ ex112_discard(&queue);
+ struct sd64_key unfinished=key('l');
+ assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&unfinished,w.pair.dw.page,&absent,&kind)==SD64_MISSING);
+ puts("EXPLORER13117 live owner progress and cancellation PASS");
+#endif
  assert(po64_unmount(&service)==PO64_OK);
  puts("STYLEFS 131 BOUNDED TREE COPY PASS");
  }

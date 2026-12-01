@@ -28,5 +28,8 @@ enum po64_status ex117_bind_volume(struct ex112_queue *,struct pv64_volume *,str
 enum po64_status ex120_submit_edit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,const uint8_t *,size_t,uint64_t *);
 bool ex112_pump(struct ex112_queue *);
 enum po64_status ex112_take(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
+enum { EX131_PROGRESS_BYTES=40 };
+enum po64_status ex131_progress(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
+enum po64_status ex131_cancel(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t);
 void ex112_discard(struct ex112_queue *); /* trusted process retirement; retains serial */
 #endif

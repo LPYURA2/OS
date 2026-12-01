@@ -8,6 +8,10 @@ static struct edit_dialog {
  uint8_t name[255];
 } edit,clipboard;
 static uint8_t edit_wire[STY_EX_EDIT_BYTES];
+static uint64_t transfer_id;
+static struct sty_ex_progress transfer_progress;
+static bool transfer_cancelling;
+static uint8_t progress_wire[STY_EX_PROGRESS_BYTES];
 static bool begin_edit(unsigned op){
  if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||
     op<STY_EX_NEW_FILE||op>STY_EX_MARK_MOVE||(op==STY_EX_MOVE_UP&&!v.depth)||
@@ -70,6 +74,51 @@ static bool edit_conflict(void){
  }
 }
 static void edit_cancel(void){edit=(struct edit_dialog){0};}
+static bool edit_finish(uint64_t result,bool admitted){
+ if(result==STY_F_OK){
+  struct sty_ex_receipt receipt;
+  if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)||
+     receipt.mount!=edit.at.mount||receipt.directory!=edit.at.directory||
+     receipt.sequence<edit.at.sequence)result=STY_F_UNCERTAIN;
+  else v.location=receipt;
+ }
+ /* No automatic retry. A transaction receipt is not a fresh listing. */
+ if(admitted&&result==STY_F_DENIED&&edit_conflict()){
+  edit.result=result;edit.notice=true;return true;
+ }
+ if(result==STY_F_OK){
+  if(edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)clipboard=edit;
+  else clipboard=(struct edit_dialog){0};
+ }else if(result==STY_F_STALE||result==STY_F_UNCERTAIN||result==STY_F_CANCELLED)clipboard=(struct edit_dialog){0};
+ edit=(struct edit_dialog){.result=result,.notice=true};
+ if(result==STY_F_OK)v.first=0;
+ load();return true;
+}
+static bool transfer_sample(void){
+ struct sty_reply q=sty_ex_progress(transfer_id,progress_wire,sizeof progress_wire);
+ struct sty_ex_progress p;
+ if(q.status!=STY_F_OK||!sty_ex_progress_decode(progress_wire,sizeof progress_wire,&p)||
+    p.sequence<edit.at.sequence||p.sequence<transfer_progress.sequence||
+    p.done<transfer_progress.done||p.bytes_done<transfer_progress.bytes_done||
+    (transfer_progress.total&&(p.total!=transfer_progress.total||p.bytes_total!=transfer_progress.bytes_total)))return false;
+ bool changed=p.sequence!=transfer_progress.sequence||p.done!=transfer_progress.done;
+ transfer_progress=p;return changed;
+}
+static bool transfer_step(void){
+ if(!transfer_id)return false;
+ if(transfer_sample())return true;
+ uint64_t result=sty_explorer_take(transfer_id,wire,STY_EX_RECEIPT_BYTES).status;
+ if(result==STY_F_BUSY)return false;
+ transfer_id=0;transfer_cancelling=false;transfer_progress=(struct sty_ex_progress){0};
+ return edit_finish(result,true);
+}
+static bool transfer_cancel(void){
+ if(!transfer_id||transfer_cancelling)return false;
+ uint64_t status=sty_ex_cancel(transfer_id).status;
+ if(status==STY_F_OK){transfer_cancelling=true;return true;}
+ /* END means the final receipt won the race; never claim cancellation. */
+ return transfer_step();
+}
 static bool edit_confirm(void){
  if(!edit.op)return false;
  const bool remove=edit.op==STY_EX_DELETE;
@@ -80,35 +129,21 @@ static bool edit_confirm(void){
  struct sty_reply q=sty_ex_edit_submit(edit_wire,sizeof edit_wire);
  bool admitted=q.status==STY_F_OK&&q.value;
  uint64_t result=q.status;
+ for(unsigned i=0;i<sizeof edit_wire;++i)edit_wire[i]=0;
+ if(admitted&&edit.op==STY_EX_PASTE&&clipboard.op==STY_EX_MARK_COPY&&!edit.revision){
+  transfer_id=q.value;transfer_progress=(struct sty_ex_progress){0};transfer_cancelling=false;
+  (void)transfer_sample();return true;
+ }
  if(result==STY_F_OK){
   if(!q.value)result=STY_F_UNCERTAIN;
-  else{
-   do{
-    result=sty_explorer_take(q.value,wire,STY_EX_RECEIPT_BYTES).status;
-    if(result==STY_F_BUSY)(void)sty_yield();
-   }while(result==STY_F_BUSY);
-   if(result==STY_F_OK){
-    struct sty_ex_receipt receipt;
-    if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)||
-       receipt.mount!=edit.at.mount||receipt.directory!=edit.at.directory||
-       receipt.sequence<edit.at.sequence)result=STY_F_UNCERTAIN;
-    else v.location=receipt;
-   }
-  }
+  else do{
+   result=sty_explorer_take(q.value,wire,STY_EX_RECEIPT_BYTES).status;
+   if(result==STY_F_BUSY)(void)sty_yield();
+  }while(result==STY_F_BUSY);
  }
- /* No automatic retry. A transaction receipt is not a fresh listing. */
- for(unsigned i=0;i<sizeof edit_wire;++i)edit_wire[i]=0;
- if(admitted&&result==STY_F_DENIED&&edit_conflict()){
-  edit.result=result;edit.notice=true;return true;
- }
- if(result==STY_F_OK){
-  if(edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)clipboard=edit;
-  else clipboard=(struct edit_dialog){0};
- }else if(result==STY_F_STALE||result==STY_F_UNCERTAIN)clipboard=(struct edit_dialog){0};
- edit=(struct edit_dialog){.result=result,.notice=true};
- if(result==STY_F_OK)v.first=0;
- load();return true;
+ return edit_finish(result,admitted);
 }
+
 static bool mark_file(bool move){
  if(!begin_edit(move?STY_EX_MARK_MOVE:STY_EX_MARK_COPY))return false;
  clipboard=(struct edit_dialog){0};return edit_confirm();
@@ -123,7 +158,7 @@ static const char *edit_status(void){
  case STY_F_UNCERTAIN:return "Не завершено — проверить том (F5)";
  case STY_F_BUSY:return "Служба занята";
  case STY_F_IO:return "Ошибка дисковой операции";
- case STY_F_CANCELLED:return "Операция отменена";
+ case STY_F_CANCELLED:return "Отменено; проверьте временную папку";
  default:return "Операция не выполнена";
  }
 }
