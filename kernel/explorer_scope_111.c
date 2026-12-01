@@ -119,7 +119,7 @@ enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,u
   rc=ex111_row(s,pid,handle,root,ordinal,&row);
   if(rc!=PO64_OK)return rc;
   if(row.entry.target!=expected_id||row.revision!=expected_revision)return PO64_STALE;
-  if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
+  if(row.entry.kind!=SD64_FILE&&(row.entry.kind!=SD64_DIRECTORY||op!=EX131_MARK_MOVE))return PO64_DENIED;
   if(row.entry.key.length!=name_bytes)return PO64_STALE;
   for(size_t i=0;i<name_bytes;++i)if(row.entry.key.name[i]!=name[i])return PO64_STALE;
   s->clip=row;s->clip_at=s->snapshot;s->clip_ordinal=ordinal;s->clip_op=op;
@@ -131,11 +131,15 @@ enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,u
   struct po64_row row;
   rc=po64_child_at(s->fs,s->snapshot,s->clip.entry.key.parent,ordinal,&row);
   if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
-  if(row.entry.target!=expected_id||row.revision!=expected_revision||row.entry.kind!=SD64_FILE||
+  if(row.entry.target!=expected_id||row.revision!=expected_revision||row.entry.kind!=s->clip.entry.kind||
      row.bytes!=s->clip.bytes||row.entry.key.length!=s->clip.entry.key.length)return PO64_STALE;
   for(unsigned i=0;i<row.entry.key.length;++i)if(row.entry.key.name[i]!=s->clip.entry.key.name[i])return PO64_STALE;
-  rc=s->clip_op==EX131_MARK_COPY?po64_copy_file(s->fs,s->snapshot,&row,&dest,0):
+  if(row.entry.kind==SD64_DIRECTORY){
+   if(s->clip_op!=EX131_MARK_MOVE)return PO64_DENIED;
+   rc=po64_change_directory(s->fs,s->snapshot,&row,&dest);
+  }else if(row.entry.kind==SD64_FILE)rc=s->clip_op==EX131_MARK_COPY?po64_copy_file(s->fs,s->snapshot,&row,&dest,0):
      po64_change_file(s->fs,s->snapshot,&row,&dest);
+  else return PO64_CORRUPT;
  }else if(create){
   rc=op==EX119_FILE?po64_create_empty(s->fs,s->snapshot,&dest,0):
      po64_mkdir(s->fs,s->snapshot,&dest,0);

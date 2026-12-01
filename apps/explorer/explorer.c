@@ -362,7 +362,7 @@ static bool render(void){
   bool selected=context_selected&&v.selected<v.count;
   bool file=selected&&v.rows[v.selected].kind==1;
   for(unsigned i=0;i<8;++i){
-   bool enabled=i==0?(selected&&!file):i==1||i==2?file:i==3?clipboard.op!=0:i==7?true:selected;
+   bool enabled=i==0?(selected&&!file):i==1?file:i==2?selected:i==3?clipboard.op!=0:i==7?true:selected;
    label(context_x+8,context_y+24+i*24,216,enabled?t->fg:t->accent,t->panel,names[i]);
   }
  }else if(actions){
@@ -396,7 +396,7 @@ static bool render(void){
   else r->count=literal(r,0,"Поиск по имени");
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
-  label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_PASTE?"Вставить файл в текущую папку":"Удалить объект?");
+  label(196,122,420,t->fg,t->panel,edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_PASTE?"Вставить в текущую папку":"Удалить объект?");
   rect(196,157,420,32,t->body);
   struct sty_text_run *r=line(204,165,402,t->fg,t->body);
   r->count=edit.len?clipped(r,0,edit.name,edit.len):literal(r,0,"Введите имя");

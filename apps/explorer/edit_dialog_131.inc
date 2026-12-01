@@ -14,7 +14,7 @@ static bool begin_edit(unsigned op){
     !v.location.mount||!v.location.sequence||!v.location.directory)return false;
  bool create=op<=STY_EX_NEW_DIR;
  if(!create&&(v.selected>=v.count||v.first>UINT64_MAX-v.selected))return false;
- if(op>=STY_EX_COPY_FILE&&v.rows[v.selected].kind!=1)return false;
+ if((op==STY_EX_COPY_FILE||op==STY_EX_MARK_COPY)&&v.rows[v.selected].kind!=1)return false;
  edit=(struct edit_dialog){.at=v.location,.op=op};
  if(!create){
   const struct sty_explorer_row *r=&v.rows[v.selected];

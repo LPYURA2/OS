@@ -488,7 +488,9 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             old=len(records(complete_lines(uart.read_bytes()),text_marker,text_keys))
                             ev=events(complete_lines(uart.read_bytes()))
                             d.x,d.y=ev[-1]["x"],ev[-1]["y"]
-                            d.move(290,265)
+                            # Select a, not the later edit target d. The following
+                            # left-click must still prove a real selection change.
+                            d.move(290,233)
                             d.call("input-send-event",events=[{"type":"btn","data":{"button":"right","down":True}}])
                             time.sleep(.1)
                             d.call("input-send-event",events=[{"type":"btn","data":{"button":"right","down":False}}])
@@ -576,6 +578,33 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 edit_key("z","explorer-13112-move-name-1")
                                 edit_key("x","explorer-13112-move-name-2")
                                 commit("explorer-13112-moved-child")
+                                # Move populated directory d, first proving self-cycle refusal.
+                                edit_key("backspace","explorer-13114-root")
+                                edit_key("down","explorer-13114-select-d")
+                                mark("ctrl-x","explorer-13114-cut-directory")
+                                edit_key("down","explorer-13114-reselect-d")
+                                edit_key("ret","explorer-13114-enter-source")
+                                edit_key("ctrl-v","explorer-13114-cycle-dialog")
+                                before_cycle=refresh_stats()
+                                calls=edit_key("ret","explorer-13114-cycle-refused")
+                                actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
+                                require(actual==[(0x145,0),(0x143,2),(0x147,0),(0x143,0),(0x147,0),(0x143,0)],"directory cycle refusal: "+repr(actual))
+                                require(refresh_stats()["wr_bytes"]==before_cycle["wr_bytes"],"cycle wrote data")
+                                edit_key("backspace","explorer-13114-parent")
+                                edit_key("down","explorer-13114-select-d-again")
+                                edit_key("down","explorer-13114-select-e")
+                                edit_key("ret","explorer-13114-enter-e")
+                                edit_key("ctrl-v","explorer-13114-paste-directory")
+                                edit_key("backspace","explorer-13114-clear-directory-name")
+                                edit_key("0","explorer-13114-new-directory-name")
+                                commit("explorer-13114-directory-in-e")
+                                # First row now 0, containing all original children.
+                                mark("ctrl-x","explorer-13114-cut-directory-back")
+                                edit_key("backspace","explorer-13114-root-again")
+                                edit_key("ctrl-v","explorer-13114-paste-back")
+                                edit_key("backspace","explorer-13114-clear-temp-name")
+                                edit_key("d","explorer-13114-restore-name")
+                                commit("explorer-13114-directory-restored")
                                 lines=complete_lines(uart.read_bytes())
                                 print("EXPLORER131 actual UI create rename cancel delete recreate PASS",flush=True)
                         if file_probe92:

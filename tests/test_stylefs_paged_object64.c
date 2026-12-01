@@ -1308,7 +1308,12 @@ int main(void){
   assert(writes==old_writes);
   assert(ex119_edit(&scope,peer,32,131072,EX119_DIRECTORY,0,0,0,0,(const uint8_t *)"z",1)==PO64_OK);
   assert(ex111_row(&scope,peer,32,131072,3,&item)==PO64_OK&&item.entry.target==6);
+  old_writes=writes;
+  assert(ex119_edit(&scope,peer,32,131072,EX131_MARK_COPY,3,6,0,0,(const uint8_t *)"z",1)==PO64_DENIED);
+  assert(ex119_edit(&scope,peer,32,131072,EX131_MARK_MOVE,3,6,0,0,(const uint8_t *)"z",1)==PO64_OK);
   assert(ex111_enter(&scope,peer,32,131072,3)==PO64_OK);
+  assert(ex119_edit(&scope,peer,32,131072,EX131_PASTE,3,6,0,0,(const uint8_t *)"self",4)==PO64_DENIED);
+  assert(writes==old_writes);
   assert(ex119_edit(&scope,peer,32,131072,EX119_FILE,0,0,0,0,(const uint8_t *)"p",1)==PO64_OK);
   assert(ex111_row(&scope,peer,32,131072,0,&item)==PO64_OK&&item.entry.target==7&&item.revision==1);
   old_writes=writes;
