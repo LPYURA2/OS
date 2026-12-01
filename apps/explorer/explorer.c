@@ -16,7 +16,7 @@ struct view {
  unsigned disk_count,disk_cursor;
  uint64_t first,status,root_id;
  unsigned count,selected,depth;
- bool more,computer,warm,properties;
+ bool more,computer,warm,properties,scope_uncertain;
  unsigned trail;
  struct path_entry path[DEPTH];
 };
@@ -107,7 +107,7 @@ static void forward(void){
  ++v.depth;v.first=0;load();
 }
 static void root(void){
- if(v.computer){v.computer=false;load();}
+ if(v.computer){if(v.scope_uncertain)return;v.computer=false;load();}
  v.properties=false;
  while(v.depth&&v.status==STY_F_OK)change_directory(true);
 }
@@ -169,12 +169,12 @@ static bool open_volume(unsigned i){
  uint64_t rc=request(STY_EX_VOLUME_SELECT,i,STY_EX_RECEIPT_BYTES);
  struct sty_ex_receipt receipt;
  v.depth=v.trail=0;v.first=0;v.properties=false;v.root_id=0;
- clipboard=(struct clip_ticket){0};
+ clipboard=(struct edit_dialog){0};
  for(unsigned j=0;j<PIN_MAX;++j)pins[j].depth=0;
  if(rc!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)){
-  load();edit.result=rc==STY_F_OK?STY_F_CORRUPT:rc;edit.notice=true;return true;
+  v.scope_uncertain=true;load();edit.result=rc==STY_F_OK?STY_F_CORRUPT:rc;edit.notice=true;return true;
  }
- v.location=receipt;v.computer=false;load();return true;
+ v.location=receipt;v.scope_uncertain=false;v.computer=false;load();return true;
 }
 static bool pin_toggle(void){
  if(v.computer||v.properties||v.status!=STY_F_OK||!v.depth||!v.root_id)return false;
@@ -603,7 +603,7 @@ static bool key(uint32_t code, uint32_t modifiers)
         return true;
     }
     if (code == 0x0f) {
-        if (v.computer) { v.computer = false; load(); }
+        if (v.computer) { if(v.scope_uncertain)return false;v.computer = false; load(); }
         else computer();
         return true;
     }

@@ -3,7 +3,7 @@
 #include <string.h>
 #include "../apps/explorer/explorer.c"
 static unsigned op,ordinal,dir,phase;
-static bool shift_folder,child_file,multi_mock,detached_mock;
+static bool shift_folder,child_file,multi_mock,detached_mock,select_fail_mock;
 static uint64_t serial;
 static bool fail_row,allow_edit,bad_receipt,common_names,reverse_names,changed_receipt;
 static unsigned edits,edit_submissions;
@@ -49,7 +49,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   if(op==0x141){dir=1;return (struct sty_reply){0,0};}
   if(op==0x142){dir=0;return (struct sty_reply){0,0};}
   if(op==0x146){dir=0;assert(length==24);memset(p,0,24);p[0]=p[8]=p[16]=1;return (struct sty_reply){0,0};}
-  if(op==0x14b){assert(length==24);dir=0;memset(p,0,24);p[0]=p[8]=p[16]=1;return (struct sty_reply){0,0};}
+  if(op==0x14b){assert(length==24);if(select_fail_mock)return (struct sty_reply){STY_F_STALE,0};dir=0;memset(p,0,24);p[0]=p[8]=p[16]=1;return (struct sty_reply){0,0};}
   if(op==0x144){assert(length==64);
    if(ordinal>=(multi_mock?2u:1u))return (struct sty_reply){STY_F_END,0};
    if(detached_mock&&!ordinal)return (struct sty_reply){STY_F_STALE,0};
@@ -107,7 +107,11 @@ int main(void){
  assert(key(0x150,0)&&key(0x1c,0)&&!v.computer&&v.depth==0&&render());
  detached_mock=false;
  assert(key(0x0f,0)&&v.computer&&v.disk_count==2&&render());
- assert(pointer(200,190)&&!v.computer&&v.depth==0&&render());
+ select_fail_mock=true;
+ assert(pointer(200,190)&&v.computer&&v.scope_uncertain&&!key(0x0f,0));
+ assert(pointer(20,120)&&v.computer);
+ select_fail_mock=false;
+ assert(pointer(200,190)&&!v.computer&&!v.scope_uncertain&&v.depth==0&&render());
  multi_mock=false;
  fail_row=true;load();assert(v.status==STY_F_STALE&&!v.count&&render());
  fail_row=false;key(0x3f,0);assert(v.status==0&&v.count==ROWS&&render());
