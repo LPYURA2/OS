@@ -11,6 +11,9 @@ struct view {
  struct sty_explorer_row rows[STY_EX_PAGE_ROWS];
  struct sty_ex_receipt location;
  struct sty_explorer_volume volume;
+ struct sty_explorer_volume disks[STY_EXPLORER_VOLUME_MAX];
+ uint64_t disk_status[STY_EXPLORER_VOLUME_MAX];
+ unsigned disk_count,disk_cursor;
  uint64_t first,status,root_id;
  unsigned count,selected,depth;
  bool more,computer,warm,properties;
@@ -41,8 +44,23 @@ static uint64_t request(unsigned op,uint64_t ordinal,size_t n){
 static void load(void){
  v.count=0;v.selected=0;v.more=false;
  if(v.computer){
-  v.status=request(STY_EX_VOLUME,0,STY_EXPLORER_VOLUME_BYTES);
-  if(v.status==STY_F_OK&&!sty_explorer_volume_decode(wire,STY_EXPLORER_VOLUME_BYTES,&v.volume))v.status=STY_F_CORRUPT;
+  v.disk_count=0;v.disk_cursor=0;v.status=STY_F_END;
+  unsigned limit=STY_EXPLORER_VOLUME_MAX;
+  for(unsigned i=0;i<limit;++i){
+   uint64_t rc=request(STY_EX_VOLUME,i,STY_EXPLORER_VOLUME_BYTES);
+   if(rc==STY_F_END)break;
+   /* A rejected session is not a catalog of inaccessible disks. */
+   if(rc==STY_F_DENIED){v.status=rc;v.disk_count=0;return;}
+   struct sty_explorer_volume info={0};
+   if(rc==STY_F_OK){
+    if(!sty_explorer_volume_decode(wire,STY_EXPLORER_VOLUME_BYTES,&info)||info.slot!=i||
+       (i&&info.slots<=i)){rc=STY_F_CORRUPT;}
+    else limit=info.slots;
+   }
+   v.disks[i]=info;v.disk_status[i]=rc;v.disk_count=i+1;
+   if(rc==STY_F_OK&&v.status!=STY_F_OK){v.status=STY_F_OK;v.disk_cursor=i;v.volume=info;}
+   else if(v.status!=STY_F_OK)v.status=rc;
+  }
   return;
  }
  v.status=request(STY_EX_PAGE,v.first,STY_EX_PAGE_BYTES);
@@ -106,6 +124,7 @@ static void refresh(void)
  const unsigned old_depth=v.depth;
  const uint64_t old_first=v.first;
  load();
+ if(v.computer)return;
  if(v.status==STY_F_STALE){
   struct sty_reply q=sty_ex_refresh();
   if(q.status!=STY_F_OK||!q.value){
@@ -142,6 +161,21 @@ static void refresh(void)
 enum { PIN_MAX=3 };
 static struct pin {uint64_t mount,root;unsigned depth;struct path_entry path[DEPTH];} pins[PIN_MAX];
 static bool quick,actions;
+/* Slots are kernel-admitted, never guessed physical drive names. Any
+ * attempted scope change clears session shortcuts/clipboard and path.
+ * Equal local object IDs on different volumes are not interchangeable. */
+static bool open_volume(unsigned i){
+ if(!v.computer||i>=v.disk_count||v.disk_status[i]!=STY_F_OK)return false;
+ uint64_t rc=request(STY_EX_VOLUME_SELECT,i,STY_EX_RECEIPT_BYTES);
+ struct sty_ex_receipt receipt;
+ v.depth=v.trail=0;v.first=0;v.properties=false;v.root_id=0;
+ clipboard=(struct clip_ticket){0};
+ for(unsigned j=0;j<PIN_MAX;++j)pins[j].depth=0;
+ if(rc!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)){
+  load();edit.result=rc==STY_F_OK?STY_F_CORRUPT:rc;edit.notice=true;return true;
+ }
+ v.location=receipt;v.computer=false;load();return true;
+}
 static bool pin_toggle(void){
  if(v.computer||v.properties||v.status!=STY_F_OK||!v.depth||!v.root_id)return false;
  unsigned slot=PIN_MAX;
@@ -315,7 +349,7 @@ static const char *status(void){
  if(clipboard.op)return clipboard.op==STY_EX_MARK_MOVE?"Выбран для переноса: Ctrl+V":"Выбран для копирования: Ctrl+V";
  if(edit.notice)return edit_status();
  switch(v.status){
- case STY_F_OK:return v.properties?"Свойства выбранного объекта":v.computer?"Сведения о томе":v.count?"Enter: открыть  /  Backspace: вверх":"Пустая папка";
+ case STY_F_OK:return v.properties?"Свойства выбранного объекта":v.computer?(v.disk_count>1?"Enter: открыть выбранный том":"Сведения о томе"):v.count?"Enter: открыть  /  Backspace: вверх":"Пустая папка";
  case STY_F_DENIED:return "Нет разрешения";
  case STY_F_STALE:return "Данные изменились — F5";
  case STY_F_END:return "Нет доступного тома";
@@ -452,6 +486,20 @@ static bool render(void){
   r=line(188,272,434,t->fg,t->body);
   r->count=a->kind==1?decimal(r,literal(r,0,"Ревизия: "),a->revision):literal(r,0,"Ревизия: —");
   label(188,304,434,t->accent,t->body,"Даты: недоступны в SDK");
+ }else if(v.computer&&v.disk_count>1){
+  for(unsigned i=0;i<v.disk_count;++i){
+   unsigned y=112+i*62;uint32_t bg=i==v.disk_cursor?t->selection:t->body;
+   if(i==v.disk_cursor)rect(184,y,446,60,bg);
+   struct sty_text_run *r=line(188,y+5,434,t->fg,bg);
+   r->count=decimal(r,literal(r,0,"Том "),i+1);
+   if(v.disk_status[i]==STY_F_OK){
+    r->count=literal(r,r->count,": ");r->count=decimal(r,r->count,v.disks[i].volume_bytes);
+    r->count=literal(r,r->count," Б");
+    r=line(188,y+31,434,t->fg,bg);
+    r->count=decimal(r,literal(r,0,"Свободно: "),v.disks[i].free_bytes);
+    r->count=literal(r,r->count,v.disks[i].writable?" Б":" Б / чтение");
+   }else label(188,y+31,434,t->accent,bg,v.disk_status[i]==STY_F_STALE?"Подключение недействительно":"Том недоступен");
+  }
  }else if(v.computer&&v.status==STY_F_OK){
   struct sty_text_run *r=line(188,120,434,t->fg,t->body);
   r->count=decimal(r,literal(r,0,"Том: "),v.volume.volume_bytes);
@@ -559,7 +607,13 @@ static bool key(uint32_t code, uint32_t modifiers)
         else computer();
         return true;
     }
-    if (v.computer || v.properties || v.status != STY_F_OK) return false;
+    if(v.computer){
+        if(code==0x1c)return open_volume(v.disk_cursor);
+        if(code==0x150||code==0x50){if(v.disk_cursor+1>=v.disk_count)return false;++v.disk_cursor;return true;}
+        if(code==0x148||code==0x48){if(!v.disk_cursor)return false;--v.disk_cursor;return true;}
+        return false;
+    }
+    if (v.properties || v.status != STY_F_OK) return false;
     switch (code) {
     case 0x1c:
         if (v.depth == DEPTH || v.selected >= v.count || v.rows[v.selected].kind != 2) return false;
@@ -636,6 +690,13 @@ static bool pointer(int32_t x,int32_t y){
  if(y<32&&x>=340)return actions_open();
  if(y<32&&x>=120){quick=true;return true;}
  if(x<174&&y>=112&&y<176){if(y<144)root();else computer();return true;}
+ if(v.computer&&x>=184&&x<630&&y>=112&&y<360){
+  unsigned i=v.disk_count==1?0:(unsigned)(y-112)/62;
+  if(i>=v.disk_count)return false;
+  v.disk_cursor=i;
+  if(v.disk_status[i]==STY_F_OK)return open_volume(i);
+  return true;
+ }
  if(!v.computer&&!v.properties&&v.status==STY_F_OK&&x>=184&&x<630&&y>=144&&y<144+ROWS*32){
   unsigned i=(unsigned)(y-144)/32;
   if(i<v.count&&v.selected!=i){v.selected=i;return true;}

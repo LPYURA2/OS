@@ -78,7 +78,13 @@ static enum po64_status volume_wire(struct ex112_queue *q,uint64_t at){
  const struct ex131_volume_slot *a=&q->volumes[at];
  if(!slot_present(a))return PO64_STALE;
  struct po64_snapshot snap={a->mount,a->volume->objects.pair.sequence};
- return ex117_volume_wire(a->volume,snap,a->scratch,q->wire,EX117_VOLUME_BYTES);
+ enum po64_status rc=ex117_volume_wire(a->volume,snap,a->scratch,q->wire,EX117_VOLUME_BYTES);
+ /* Version 1 remains byte-for-byte identical for the single-volume case.
+  * Version 2 supplies stable slot/count; detached entries never shift. */
+ if(rc==PO64_OK&&q->volume_count>1){
+  put(q->wire,2,4);put(q->wire+56,q->volume_count,4);put(q->wire+60,at,4);
+ }
+ return rc;
 }
 static enum po64_status volume_select(struct ex112_queue *q,uint64_t at){
  if(at>=q->volume_count)return PO64_END;

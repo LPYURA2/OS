@@ -128,7 +128,7 @@ static void multi29(void){
  for(unsigned i=0;i<2;++i){
   assert(ex112_submit(&q29,pid,16,65536,4,i,&id)==PO64_OK&&ex112_pump(&q29));
   assert(ex112_take(&q29,pid,16,65536,id,wire,sizeof wire)==PO64_OK);
-  struct sty_explorer_volume info;assert(sty_explorer_volume_decode(wire,sizeof wire,&info)&&info.volume_bytes==(uint64_t)N*512);
+  struct sty_explorer_volume info;assert(sty_explorer_volume_decode(wire,sizeof wire,&info)&&info.volume_bytes==(uint64_t)N*512&&info.slots==2&&info.slot==i);
  }
  assert(ex112_submit(&q29,pid,16,65536,4,2,&id)==PO64_OK&&ex112_pump(&q29));
  assert(ex112_take(&q29,pid,16,65536,id,wire,sizeof wire)==PO64_END);

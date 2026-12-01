@@ -35,13 +35,16 @@ static inline bool sty_explorer_decode(const uint8_t *p,size_t n,struct sty_expl
  for(unsigned i=0;i<256;++i){if(i>=r.name_bytes&&p[40+i])return false;r.name[i]=p[40+i];}
  *out=r;return true;
 }
-enum { STY_EXPLORER_VOLUME_BYTES=64 };
-struct sty_explorer_volume {uint64_t mount,sequence,volume_bytes,visible_block_bytes,free_bytes,largest_run_bytes;bool writable;};
+enum { STY_EXPLORER_VOLUME_BYTES=64, STY_EXPLORER_VOLUME_MAX=4 };
+struct sty_explorer_volume {uint64_t mount,sequence,volume_bytes,visible_block_bytes,free_bytes,largest_run_bytes;bool writable;unsigned slots,slot;};
 static inline bool sty_explorer_volume_decode(const uint8_t *p,size_t n,struct sty_explorer_volume *out){
- if(!p||!out||n!=STY_EXPLORER_VOLUME_BYTES||sty_le32(p)!=1||sty_le32(p+4)>1||sty_ex_le64(p+56))return false;
+ if(!p||!out||n!=STY_EXPLORER_VOLUME_BYTES||sty_le32(p+4)>1)return false;
+ unsigned version=sty_le32(p),slots=sty_le32(p+56),slot=sty_le32(p+60);
+ if(version==1){if(slots||slot)return false;slots=1;}
+ else if(version!=2||slots<2||slots>STY_EXPLORER_VOLUME_MAX||slot>=slots)return false;
  struct sty_explorer_volume v={.mount=sty_ex_le64(p+8),.sequence=sty_ex_le64(p+16),
  .volume_bytes=sty_ex_le64(p+24),.visible_block_bytes=sty_ex_le64(p+32),
- .free_bytes=sty_ex_le64(p+40),.largest_run_bytes=sty_ex_le64(p+48),.writable=sty_le32(p+4)==1};
+ .free_bytes=sty_ex_le64(p+40),.largest_run_bytes=sty_ex_le64(p+48),.writable=sty_le32(p+4)==1,.slots=slots,.slot=slot};
  if(!v.mount||!v.sequence||!v.volume_bytes||v.volume_bytes>v.visible_block_bytes||v.free_bytes>v.volume_bytes||
     v.largest_run_bytes>v.free_bytes||((v.volume_bytes|v.visible_block_bytes|v.free_bytes|v.largest_run_bytes)&511u))return false;
  *out=v;return true;

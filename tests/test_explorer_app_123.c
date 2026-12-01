@@ -3,7 +3,7 @@
 #include <string.h>
 #include "../apps/explorer/explorer.c"
 static unsigned op,ordinal,dir,phase;
-static bool shift_folder,child_file;
+static bool shift_folder,child_file,multi_mock,detached_mock;
 static uint64_t serial;
 static bool fail_row,allow_edit,bad_receipt,common_names,reverse_names,changed_receipt;
 static unsigned edits,edit_submissions;
@@ -27,7 +27,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   if(!allow_edit)return (struct sty_reply){STY_F_DENIED,0};
   op=0x145;phase=0;return (struct sty_reply){0,++serial};
  }
- if(operation==0x140||operation==0x141||operation==0x142||operation==0x144||operation==0x146||operation==0x147){
+ if(operation==0x140||operation==0x141||operation==0x142||operation==0x144||operation==0x14b||operation==0x146||operation==0x147){
   op=(unsigned)operation;ordinal=(unsigned)arg;phase=0;return (struct sty_reply){0,++serial};
  }
  if(operation==0x148){
@@ -49,7 +49,12 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   if(op==0x141){dir=1;return (struct sty_reply){0,0};}
   if(op==0x142){dir=0;return (struct sty_reply){0,0};}
   if(op==0x146){dir=0;assert(length==24);memset(p,0,24);p[0]=p[8]=p[16]=1;return (struct sty_reply){0,0};}
-  if(op==0x144){assert(length==64);memset(p,0,64);p[0]=p[8]=p[16]=1;
+  if(op==0x14b){assert(length==24);dir=0;memset(p,0,24);p[0]=p[8]=p[16]=1;return (struct sty_reply){0,0};}
+  if(op==0x144){assert(length==64);
+   if(ordinal>=(multi_mock?2u:1u))return (struct sty_reply){STY_F_END,0};
+   if(detached_mock&&!ordinal)return (struct sty_reply){STY_F_STALE,0};
+   memset(p,0,64);p[0]=p[8]=p[16]=1;
+   if(multi_mock){p[0]=2;p[56]=2;p[60]=(uint8_t)ordinal;}
    sty_ex_put64(p+24,UINT64_C(1099511627776));sty_ex_put64(p+32,UINT64_C(1099511627776));sty_ex_put64(p+40,512);sty_ex_put64(p+48,512);return (struct sty_reply){0,0};}
   if(op==0x147){
    assert(length==STY_EX_PAGE_BYTES);
@@ -96,6 +101,14 @@ int main(void){
  key(0x0f,0);assert(v.computer&&v.volume.volume_bytes==UINT64_C(1099511627776)&&render());
  assert(!key(0x40,0)&&!v.warm);assert(pointer(326,80)&&v.warm&&render());
  assert(pointer(326,80)&&!v.warm&&render());key(0x0f,0);assert(!v.computer);
+ multi_mock=true;detached_mock=true;
+ assert(key(0x0f,0)&&v.computer&&v.disk_count==2&&v.disk_status[0]==STY_F_STALE&&v.disk_status[1]==STY_F_OK&&v.disk_cursor==1&&render());
+ assert(key(0x148,0)&&v.disk_cursor==0&&!key(0x1c,0));
+ assert(key(0x150,0)&&key(0x1c,0)&&!v.computer&&v.depth==0&&render());
+ detached_mock=false;
+ assert(key(0x0f,0)&&v.computer&&v.disk_count==2&&render());
+ assert(pointer(200,190)&&!v.computer&&v.depth==0&&render());
+ multi_mock=false;
  fail_row=true;load();assert(v.status==STY_F_STALE&&!v.count&&render());
  fail_row=false;key(0x3f,0);assert(v.status==0&&v.count==ROWS&&render());
  /* User-side controller only: no kernel grants simulated as product proof. */
