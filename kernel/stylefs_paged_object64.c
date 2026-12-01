@@ -605,11 +605,12 @@ enum po64_status po64_copy_file(struct po64_service *s,struct po64_snapshot snap
 /* One bounded serialized operation. Preflight the validated graph before
  * any write; source and destination trees must be disjoint. A staging name
  * is deliberately visible as incomplete, never disguised as the final name. */
-enum po64_status po131_copy_tree(struct po64_service *s,struct po64_snapshot snap,
- const struct po64_row *old,const struct sd64_key *dest){
+enum po64_status po131_tree_begin(struct po64_service *s,struct po64_snapshot snap,
+ const struct po64_row *old,const struct sd64_key *dest,struct po131_tree *job){
  enum po64_status rc=edit_ready(s,snap);
  if(rc!=PO64_OK)return rc;
- if(!span(s,old,sizeof *old)||!span(s,dest,sizeof *dest)||!s->pair.id_floor||
+ if(!span(s,job,sizeof *job)||job->active||!sep(job,sizeof *job,old,sizeof *old)||
+    !sep(job,sizeof *job,dest,sizeof *dest)||!span(s,old,sizeof *old)||!span(s,dest,sizeof *dest)||!s->pair.id_floor||
     old->entry.kind!=SD64_DIRECTORY||old->entry.target<=1||old->revision||old->bytes||
     !sd64_key_valid(&old->entry.key)||!sd64_key_valid(dest))return PO64_INVALID;
  if(!scope_parent(s,old->entry.key.parent)||!edit_parent(s,dest->parent)||
@@ -666,31 +667,59 @@ enum po64_status po131_copy_tree(struct po64_service *s,struct po64_snapshot sna
  rc=po64_mkdir(s,snap,&stage,0);
  if(rc!=PO64_OK)return rc;
  snap.sequence=s->pair.sequence;
- struct walk {uint64_t source,target,ordinal;} stack[PO131_TREE_MAX];
- unsigned depth=1,done=1;
- stack[0]=(struct walk){old->entry.target,first,0};
- while(depth){
-  struct walk *p=&stack[depth-1];
+ *job=(struct po131_tree){.service=s,.at=snap,.stage=stage,.destination=*dest,
+  .first=first,.bytes_total=bytes,.depth=1,.total=total,.done=1,.active=true};
+ job->stack[0]=(struct po131_walk){old->entry.target,first,0};
+ return PO64_OK;
+}
+void po131_tree_abandon(struct po131_tree *job){
+ if(job)*job=(struct po131_tree){0};
+}
+static enum po64_status tree_failed(struct po131_tree *job){
+ job->active=false;return PO64_UNCERTAIN;
+}
+enum po64_status po131_tree_step(struct po64_service *s,struct po131_tree *job){
+ if(!s||!span(s,job,sizeof *job)||!job->active||job->service!=s)return PO64_INVALID;
+ if(!job->total||job->done>job->total||job->depth>PO131_TREE_MAX||
+    job->bytes_done>job->bytes_total)return tree_failed(job);
+ enum po64_status rc=edit_ready(s,job->at);
+ if(rc==PO64_BUSY)return rc;
+ if(rc!=PO64_OK)return tree_failed(job);
+ if(job->depth){
+  struct po131_walk *p=&job->stack[job->depth-1];
   struct po64_row row;
-  rc=po64_child_at(s,snap,p->source,p->ordinal,&row);
-  if(rc==PO64_END){--depth;continue;}
-  if(rc!=PO64_OK||done>=total||p->ordinal==UINT64_MAX)return PO64_UNCERTAIN;
-  ++p->ordinal;
+  rc=po64_child_at(s,job->at,p->source,p->ordinal,&row);
+  if(rc==PO64_END){--job->depth;return PO64_OK;}
+  if(rc!=PO64_OK||job->done>=job->total||p->ordinal==UINT64_MAX)return tree_failed(job);
   struct sd64_key next=row.entry.key;next.parent=p->target;
   const uint64_t new_id=s->pair.id_floor+1;
   if(row.entry.kind==SD64_DIRECTORY){
-   if(depth>=PO131_TREE_MAX)return PO64_UNCERTAIN;
-   rc=po64_mkdir(s,snap,&next,0);
-   if(rc==PO64_OK)stack[depth++]=(struct walk){row.entry.target,new_id,0};
-  }else if(row.entry.kind==SD64_FILE)rc=po64_copy_file(s,snap,&row,&next,0);
-  else return PO64_UNCERTAIN;
-  if(rc!=PO64_OK)return PO64_UNCERTAIN;
-  snap.sequence=s->pair.sequence;++done;
+   if(job->depth>=PO131_TREE_MAX)return tree_failed(job);
+   rc=po64_mkdir(s,job->at,&next,0);
+   if(rc==PO64_OK)job->stack[job->depth++]=(struct po131_walk){row.entry.target,new_id,0};
+  }else if(row.entry.kind==SD64_FILE){
+   if(row.bytes>job->bytes_total-job->bytes_done)return tree_failed(job);
+   rc=po64_copy_file(s,job->at,&row,&next,0);
+   if(rc==PO64_OK)job->bytes_done+=row.bytes;
+  }else return tree_failed(job);
+  if(rc!=PO64_OK)return tree_failed(job);
+  ++p->ordinal;job->at.sequence=s->pair.sequence;++job->done;
+  return PO64_OK;
  }
- if(done!=total)return PO64_UNCERTAIN;
- struct po64_row staged={.entry={stage,first,SD64_DIRECTORY}};
- rc=po64_change_directory(s,snap,&staged,dest);
- return rc==PO64_OK?PO64_OK:PO64_UNCERTAIN;
+ if(job->done!=job->total||job->bytes_done!=job->bytes_total)return tree_failed(job);
+ struct po64_row staged={.entry={job->stage,job->first,SD64_DIRECTORY}};
+ rc=po64_change_directory(s,job->at,&staged,&job->destination);
+ if(rc!=PO64_OK)return tree_failed(job);
+ job->at.sequence=s->pair.sequence;job->active=false;
+ return PO64_OK;
+}
+/* Retain the trusted synchronous API for existing host clients. */
+enum po64_status po131_copy_tree(struct po64_service *s,struct po64_snapshot snap,
+ const struct po64_row *old,const struct sd64_key *dest){
+ struct po131_tree job={0};
+ enum po64_status rc=po131_tree_begin(s,snap,old,dest,&job);
+ while(rc==PO64_OK&&job.active)rc=po131_tree_step(s,&job);
+ return rc;
 }
 
 enum po64_status po116_space(struct po64_service *s,struct po64_snapshot snap,

@@ -17,6 +17,7 @@ static void clear(struct ex112_queue *q){
  if(q->op==EX127_PAGE_OP){
   for(unsigned i=0;i<PO64_PAGE_MAX;++i)q->rows[i]=(struct po64_row){0};
  }
+ po131_tree_abandon(&q->tree);
  q->count=0;
  q->state=0;q->id=0;q->op=0;q->ordinal=0;q->result=PO64_INVALID;
  for(unsigned i=0;i<EX112_WIRE_BYTES;++i)q->wire[i]=0;
@@ -74,15 +75,22 @@ bool ex112_pump(struct ex112_queue *q){
  if(q->op==1)rc=ex111_row(&q->scope,o.pid,o.handle,o.root,q->ordinal,&row);
  else if(q->op==2)rc=ex111_enter(&q->scope,o.pid,o.handle,o.root,q->ordinal);
  else if(q->op==3)rc=ex111_up(&q->scope,o.pid,o.handle,o.root);
- else if(!authorized(q,o.pid,o.handle,o.root))rc=PO64_DENIED;
+ else if(!authorized(q,o.pid,o.handle,o.root)){
+  rc=q->tree.active?PO64_UNCERTAIN:PO64_DENIED;
+  po131_tree_abandon(&q->tree);
+ }
  else if(q->op==EX127_PAGE_OP){
   const struct ex111_scope *s=&q->scope;
   rc=po64_children(s->fs,s->snapshot,s->dirs[s->depth-1],q->ordinal,q->rows,PO64_PAGE_MAX,&q->count);
  }else if(q->op==5){
   const uint8_t *p=q->edit;
   unsigned len=(unsigned)get(p+12,4);
-  rc=ex119_edit(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
-   get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len);
+  if(q->tree.active){
+   rc=po131_tree_step(q->scope.fs,&q->tree);
+   if(rc==PO64_OK)q->scope.snapshot=q->tree.at;
+  }else rc=ex131_edit_start(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
+   get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,&q->tree);
+  if(rc==PO64_OK&&q->tree.active)return true;
  }else if(q->op==6)rc=ex119_refresh(&q->scope,o.pid,o.handle,o.root);
  else if(q->ordinal)rc=PO64_END; /* only one explicitly authorized mounted volume */
  else rc=ex117_volume_wire(q->volume,q->scope.snapshot,q->volume_ro_scratch,q->wire,EX117_VOLUME_BYTES);

@@ -18,6 +18,7 @@ struct ex112_queue {
  uint8_t edit[EX120_EDIT_BYTES];
  struct po64_row rows[PO64_PAGE_MAX];
  size_t count;
+ struct po131_tree tree;
 };
 enum po64_status ex112_submit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,unsigned,uint64_t,uint64_t *);
 /* Supervisor binds exact mounted volume after successful scoped admission. */

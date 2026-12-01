@@ -1468,7 +1468,20 @@ int main(void){
  struct sd64_key inside={.parent=sub_id,.length=1,.name={'r'}};
  assert(po131_copy_tree(&service,snap,&original,&inside)==PO64_DENIED&&writes==before);
  uint64_t copy_id=service.pair.id_floor+1,seq=snap.sequence;
- assert(po131_copy_tree(&service,snap,&original,&target)==PO64_OK);
+ struct po131_tree job={0};
+ assert(po131_tree_begin(&service,snap,&original,&target,&job)==PO64_OK);
+ assert(job.active&&job.done==1&&job.total==4&&job.bytes_done==0&&job.bytes_total==1028&&job.at.sequence==seq+1);
+ assert(po131_tree_begin(&service,job.at,&original,&target,&job)==PO64_INVALID);
+ uint64_t absent=0;uint8_t kind=0;
+ while(job.active){
+  assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&target,w.pair.dw.page,&absent,&kind)==SD64_MISSING);
+  uint64_t step_seq=job.at.sequence;unsigned step_done=job.done;
+  assert(po131_tree_step(&service,&job)==PO64_OK);
+  assert(job.at.sequence>=step_seq&&job.at.sequence-step_seq<=1&&job.done>=step_done&&job.done-step_done<=1);
+  assert(job.bytes_done<=job.bytes_total);
+ }
+ assert(job.done==4&&job.bytes_done==1028);
+ assert(po131_tree_step(&service,&job)==PO64_INVALID);
  assert(po64_snapshot(&service,&snap)==PO64_OK&&snap.sequence==seq+5&&service.pair.id_floor==copy_id+3);
  assert(po64_unmount(&service)==PO64_OK);reopen();
  assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
@@ -1477,6 +1490,19 @@ int main(void){
  assert(po64_child_at(&service,snap,copy_id,1,&row)==PO64_OK&&row.entry.target==copy_id+2&&row.entry.kind==SD64_DIRECTORY);
  assert(po64_child_at(&service,snap,copy_id+2,0,&row)==PO64_OK&&row.entry.target==copy_id+3&&row.bytes==515&&row.revision==1);
  assert(po64_child_at(&service,snap,sub_id,0,&row)==PO64_OK&&row.entry.target==sub_id+1&&row.bytes==515);
+ /* A foreign namespace commit invalidates the cursor; never finish the
+  * named copy from an old snapshot or automatically overwrite anything. */
+ struct sd64_key interrupted=key('j'),other=key('i');
+ po131_tree_abandon(&job);
+ assert(po131_tree_begin(&service,snap,&original,&interrupted,&job)==PO64_OK&&job.active);
+ assert(po131_tree_step(&service,&job)==PO64_OK&&job.done==2&&job.bytes_done==513);
+ assert(po64_create_empty(&service,job.at,&other,0)==PO64_OK);
+ before=writes;
+ assert(po131_tree_step(&service,&job)==PO64_UNCERTAIN&&!job.active&&writes==before);
+ assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&interrupted,w.pair.dw.page,&absent,&kind)==SD64_MISSING);
+ assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&job.stage,w.pair.dw.page,&absent,&kind)==SD64_OK&&absent==job.first&&kind==SD64_DIRECTORY);
+ po131_tree_abandon(&job);
+ assert(!job.active&&!job.service);
  assert(po64_unmount(&service)==PO64_OK);
  puts("STYLEFS 131 BOUNDED TREE COPY PASS");
  }

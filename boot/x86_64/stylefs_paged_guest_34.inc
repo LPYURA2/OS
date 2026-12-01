@@ -372,7 +372,7 @@ void s90_native_file_pump(void){
 #else
    struct sd64_key k=s34_key(1,'a');
    uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
-   if(s34_work.explorer.op==5&&s34_work.explorer.state==2&&s34_work.explorer.result==PO64_OK){
+   if(s34_work.explorer.op==5&&((s34_work.explorer.state==2&&s34_work.explorer.result==PO64_OK)||s34_work.explorer.tree.active)){
     /* Namespace commit is independent of old shell rows/diagnostic file.
      * A missing diagnostic object is not a reason to unmount valid data. */
     s34_work.token=0;

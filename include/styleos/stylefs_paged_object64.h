@@ -141,6 +141,24 @@ enum po64_status po64_copy_file(struct po64_service *,struct po64_snapshot,
  * Failure after staging returns UNCERTAIN; recover/refresh, never auto-retry.
  * Larger trees require the future resumable transfer service. */
 enum { PO131_TREE_MAX=16, PO131_TREE_BYTES=1024*1024 };
+/* Trusted cursor, zero-init before begin. Between steps the snapshot is
+ * exact; unrelated writes invalidate the job. No user pointer retained.
+ * Each successful step commits at most one object or the final rename.
+ * Progress counts durably staged objects/bytes, NOT final publication. */
+struct po131_walk {uint64_t source,target,ordinal;};
+struct po131_tree {
+ struct po64_service *service;
+ struct po64_snapshot at;
+ struct sd64_key stage,destination;
+ struct po131_walk stack[PO131_TREE_MAX];
+ uint64_t first,bytes_total,bytes_done;
+ unsigned depth,total,done;
+ bool active;
+};
+enum po64_status po131_tree_begin(struct po64_service *,struct po64_snapshot,
+ const struct po64_row *,const struct sd64_key *,struct po131_tree *);
+enum po64_status po131_tree_step(struct po64_service *,struct po131_tree *);
+void po131_tree_abandon(struct po131_tree *); /* leaves incomplete staging, never final */
 enum po64_status po131_copy_tree(struct po64_service *,struct po64_snapshot,
  const struct po64_row *,const struct sd64_key *);
 #endif

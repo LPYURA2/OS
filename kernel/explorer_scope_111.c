@@ -94,9 +94,9 @@ enum po64_status ex119_refresh(struct ex111_scope *s,uint32_t pid,uint64_t handl
  for(unsigned i=1;i<EX111_DEPTH;++i)s->dirs[i]=0;
  s->depth=1;return PO64_OK;
 }
-enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
+enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
- unsigned ancestor,const uint8_t *name,size_t name_bytes){
+ unsigned ancestor,const uint8_t *name,size_t name_bytes,struct po131_tree *job){
  if(op<EX119_FILE||op>EX131_PASTE)return PO64_INVALID;
  enum po64_status rc=check(s,pid,handle,root);
  if(rc!=PO64_OK)return rc;
@@ -135,7 +135,7 @@ enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,u
      row.bytes!=s->clip.bytes||row.entry.key.length!=s->clip.entry.key.length)return PO64_STALE;
   for(unsigned i=0;i<row.entry.key.length;++i)if(row.entry.key.name[i]!=s->clip.entry.key.name[i])return PO64_STALE;
   if(row.entry.kind==SD64_DIRECTORY){
-   rc=s->clip_op==EX131_MARK_COPY?po131_copy_tree(s->fs,s->snapshot,&row,&dest):
+   rc=s->clip_op==EX131_MARK_COPY?(job?po131_tree_begin(s->fs,s->snapshot,&row,&dest,job):po131_copy_tree(s->fs,s->snapshot,&row,&dest)):
       po64_change_directory(s->fs,s->snapshot,&row,&dest);
   }else if(row.entry.kind==SD64_FILE)rc=s->clip_op==EX131_MARK_COPY?po64_copy_file(s->fs,s->snapshot,&row,&dest,0):
      po64_change_file(s->fs,s->snapshot,&row,&dest);
@@ -160,4 +160,9 @@ enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,u
   * No extra I/O that could turn a durable success into an apparent failure. */
  if(rc==PO64_OK){s->snapshot.sequence=s->fs->pair.sequence;s->clip_op=0;s->clip=(struct po64_row){0};}
  return rc;
+}
+enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
+ unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
+ unsigned ancestor,const uint8_t *name,size_t name_bytes){
+ return ex131_edit_start(s,pid,handle,root,op,ordinal,expected_id,expected_revision,ancestor,name,name_bytes,0);
 }
