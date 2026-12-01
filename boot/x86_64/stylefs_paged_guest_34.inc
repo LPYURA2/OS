@@ -360,8 +360,14 @@ void s90_native_file_pump(void){
 #ifdef STYLEOS_LIVE_VOLUME_44
   uint64_t sequence=q->files->fs->pair.sequence;
 #endif
-  (void)nf102_pump(&s34_work.native_streams);
-  if(!q->files->fs->busy)(void)ex112_pump(&s34_work.explorer);
+  /* The Explorer cursor exclusively owns the object workspace until
+   * commit/cancel. It must still be pumped while the volume is busy. */
+  if(q->files->fs->copy==&s34_work.explorer.file)
+   (void)ex112_pump(&s34_work.explorer);
+  else{
+   (void)nf102_pump(&s34_work.native_streams);
+   if(!q->files->fs->busy)(void)ex112_pump(&s34_work.explorer);
+  }
 #ifdef STYLEOS_LIVE_VOLUME_44
   /* All old capabilities and Explorer rows expire after a native save.
    * Rebuild the trusted shell view, without changing the app's durable

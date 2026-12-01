@@ -1702,6 +1702,61 @@ int main(void){
  assert(po64_read(&service,101,source_grant,sink,&source_verify)==PO64_OK&&source_verify.seen==513);
  assert(po64_revoke(&service,101,source_grant)==PO64_OK);
  puts("EXPLORER13119 cancellation before begin, after stage and after file; cold partial and source bytes PASS");
+ /* Actual deferred single-file copy, exact scope and retirement.
+  * The existing 513-byte w is an independent nonempty source. */
+ assert(ex111_open(&queue.scope,&service,&users,owner,32,131072,1)==PO64_OK);
+ assert(ex119_allow_edit(&queue.scope,owner,32,131072)==PO64_OK);
+ uint64_t file_ordinal=0;
+ do{assert(ex111_row(&queue.scope,owner,32,131072,file_ordinal,&row)==PO64_OK);
+  if(row.entry.target==next129)break;
+  ++file_ordinal;
+ }while(file_ordinal<128);
+ assert(row.entry.target==next129&&row.bytes==513&&row.revision==1);
+ struct sty_ex_receipt loc={queue.scope.snapshot.mount,queue.scope.snapshot.sequence,1};
+ const struct sd64_key file_dest={.parent=1,.length=9,.name="copy13124"};
+ uint64_t copy_req=0,new_file_id=service.pair.id_floor+1;
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_COPY_FILE,0,loc,file_ordinal,row.entry.target,row.revision,file_dest.name,file_dest.length));
+ for(unsigned pass=0;pass<3;++pass){
+  unsigned w0=writes,r0=reads;
+  assert(ex120_submit_edit(&queue,owner,32,131072,packet,sizeof packet,&copy_req)==PO64_OK);
+  assert(ex131_pause(&queue,owner,32,131072,copy_req,true)==PO64_OK);
+  assert(writes==w0&&reads==r0);
+  assert(ex112_pump(&queue)&&queue.file.writer.active&&service.busy);
+  assert(ex131_progress(&queue,owner,32,131072,copy_req,progress,sizeof progress)==PO64_OK);
+  struct sty_ex_progress decoded;
+  assert(sty_ex_progress_decode(progress,sizeof progress,&decoded)&&decoded.total==1&&!decoded.done&&!decoded.bytes_done&&decoded.bytes_total==513);
+  w0=writes;r0=reads;
+  assert(!ex112_pump(&queue)&&writes==w0&&reads==r0);
+  assert(!ex131_poll_input(&queue,owner,32,131072));
+  assert(ex131_pause(&queue,owner,32,131072,copy_req,false)==PO64_OK);
+  assert(ex112_pump(&queue)&&queue.file_staged&&queue.file.writer.offset==513);
+  assert(ex112_take(&queue,owner,32,131072,copy_req,result,sizeof result)==PO64_BUSY);
+  assert(ex131_progress(&queue,owner,32,131072,copy_req,progress,sizeof progress)==PO64_OK);
+  assert(sty_ex_progress_decode(progress,sizeof progress,&decoded)&&decoded.bytes_done==513&&!decoded.done);
+  if(!pass){
+   w0=writes;r0=reads;
+   assert(ex131_cancel(&queue,owner,33,131072,copy_req)==PO64_DENIED);
+   assert(ex131_cancel(&queue,owner,32,131072,copy_req)==PO64_OK);
+   assert(writes==w0&&reads==r0&&service.busy);
+   assert(ex112_pump(&queue)&&!service.busy);
+   assert(ex112_take(&queue,owner,32,131072,copy_req,result,sizeof result)==PO64_CANCELLED);
+  }else if(pass==1){
+   ex112_discard(&queue);assert(!service.busy&&!service.copy&&!queue.scope.active);
+   assert(ex111_open(&queue.scope,&service,&users,owner,32,131072,1)==PO64_OK);
+   assert(ex119_allow_edit(&queue.scope,owner,32,131072)==PO64_OK);
+  }else{
+   assert(ex112_pump(&queue)&&!service.busy);
+   assert(ex112_take(&queue,owner,32,131072,copy_req,result,sizeof result)==PO64_OK);
+  }
+  assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&file_dest,w.pair.dw.page,&absent,&kind)==(pass==2?SD64_OK:SD64_MISSING));
+ }
+ ex112_discard(&queue);
+ assert(po64_unmount(&service)==PO64_OK);reopen();
+ assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ uint64_t copied_grant=0;struct pattern copied_verify={91,UINT64_MAX,0};
+ assert(po64_grant(&service,101,&file_dest,new_file_id,1,&copied_grant)==PO64_OK);
+ assert(po64_read(&service,101,copied_grant,sink,&copied_verify)==PO64_OK&&copied_verify.seen==513);
+ puts("EXPLORER13124 queued file copy, pause, deferred cancel, retirement, cold bytes PASS");
 #endif
  assert(po64_unmount(&service)==PO64_OK);
  puts("STYLEFS 131 BOUNDED TREE COPY PASS");

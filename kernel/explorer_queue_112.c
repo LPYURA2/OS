@@ -19,12 +19,27 @@ static void clear(struct ex112_queue *q){
  }
  po131_tree_abandon(&q->tree);
  q->paused=q->pause_seen=false;
+ q->file_request=q->file_staged=q->file_cancel=false;
  q->count=0;
  q->state=0;q->id=0;q->op=0;q->ordinal=0;q->result=PO64_INVALID;
  for(unsigned i=0;i<EX112_WIRE_BYTES;++i)q->wire[i]=0;
  for(unsigned i=0;i<EX120_EDIT_BYTES;++i)q->edit[i]=0;
 }
-void ex112_discard(struct ex112_queue *q){if(q){clear(q);ex111_close(&q->scope);q->volume=0;q->volume_ro_scratch=0;}}
+/* Only safe supervisor retirement, never a user trap. */
+static enum po64_status stop_file(struct ex112_queue *q){
+ if(!q->file.writer.active)return PO64_CANCELLED;
+ struct po64_service *fs=q->scope.fs;
+ if(fs&&fs->copy==&q->file)return po131_file_cancel(fs,&q->file);
+ return pp131_copy_cancel(&q->file)==PP64_CANCELLED?PO64_UNCERTAIN:PO64_BUSY;
+}
+void ex112_discard(struct ex112_queue *q){
+ if(!q)return;
+ if(q->file.writer.active){
+  (void)stop_file(q);
+  if(q->file.writer.active)return;
+ }
+ clear(q);ex111_close(&q->scope);q->volume=0;q->volume_ro_scratch=0;
+}
 enum po64_status ex117_bind_volume(struct ex112_queue *q,struct pv64_volume *v,struct sfs64_run *scratch){
  if(!q||!v||!q->scope.active||q->scope.fs!=&v->objects||q->state||q->volume||
     !v->attached||!v->objects.active||(v->objects.writable?!!scratch:!scratch))return PO64_INVALID;
@@ -61,6 +76,7 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  }
  if(q->serial==UINT64_MAX)return PO64_FULL;
  for(unsigned i=0;i<EX120_EDIT_BYTES;++i)q->edit[i]=packet[i];
+ q->file_request=op==EX131_COPY_FILE||(op==EX131_PASTE&&revision&&q->scope.clip_op==EX131_MARK_COPY);
  q->id=++q->serial;q->op=5;q->state=1;*id=q->id;return PO64_OK;
 }
 static void encode_row(uint8_t *wire,const struct po64_row *row){
@@ -78,6 +94,11 @@ bool ex112_pump(struct ex112_queue *q){
  else if(q->op==3)rc=ex111_up(&q->scope,o.pid,o.handle,o.root);
  else if(!authorized(q,o.pid,o.handle,o.root)){
   rc=q->tree.active?PO64_UNCERTAIN:PO64_DENIED;
+  if(q->file.writer.active){
+   enum po64_status stopped=stop_file(q);
+   if(q->file.writer.active)return false;
+   if(stopped!=PO64_CANCELLED)rc=stopped;
+  }
   po131_tree_abandon(&q->tree);
  }
  else if(q->op==EX127_PAGE_OP){
@@ -86,7 +107,17 @@ bool ex112_pump(struct ex112_queue *q){
  }else if(q->op==5){
   const uint8_t *p=q->edit;
   unsigned len=(unsigned)get(p+12,4);
-  if(q->tree.active){
+  if(q->file.writer.active){
+   if(q->file_cancel||!po64_snapshot_available(q->scope.fs,q->scope.snapshot)){
+    rc=stop_file(q);
+    if(q->file.writer.active)return false;
+    q->scope.clip_op=0;q->scope.clip=(struct po64_row){0};
+   }else if(q->paused)return false;
+   else if(q->file_staged){
+    rc=po131_file_commit(q->scope.fs,&q->file);
+    if(rc==PO64_OK)q->scope.snapshot.sequence=q->scope.fs->pair.sequence;
+   }else rc=po131_file_step(q->scope.fs,&q->file,&q->file_staged);
+  }else if(q->tree.active){
    if(q->paused){
     if(po64_snapshot_available(q->scope.fs,q->tree.at))return false;
     po131_tree_abandon(&q->tree);q->scope.clip_op=0;q->scope.clip=(struct po64_row){0};
@@ -96,8 +127,8 @@ bool ex112_pump(struct ex112_queue *q){
     if(rc==PO64_OK)q->scope.snapshot=q->tree.at;
    }
   }else rc=ex131_edit_start(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
-   get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,&q->tree);
-  if(rc==PO64_OK&&q->tree.active)return true;
+   get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,&q->tree,&q->file);
+  if(rc==PO64_OK&&(q->tree.active||q->file.writer.active))return true;
  }else if(q->op==6)rc=ex119_refresh(&q->scope,o.pid,o.handle,o.root);
  else if(q->ordinal)rc=PO64_END; /* only one explicitly authorized mounted volume */
  else rc=ex117_volume_wire(q->volume,q->scope.snapshot,q->volume_ro_scratch,q->wire,EX117_VOLUME_BYTES);
@@ -146,7 +177,7 @@ enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t
 }
 bool ex131_poll_input(const struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r){
  return q&&q->id&&q->op==5&&(q->state==1||q->state==2)&&q->scope.edit_allowed&&
-  get(q->edit+4,4)==EX131_PASTE&&!get(q->edit+56,8)&&ex111_authorized(&q->scope,p,h,r)&&
+  (q->file_request||(get(q->edit+4,4)==EX131_PASTE&&!get(q->edit+56,8)))&&ex111_authorized(&q->scope,p,h,r)&&
   (q->state==2||!q->paused||!q->pause_seen);
 }
 /* No disk I/O, no consumption of the terminal receipt. */
@@ -155,6 +186,15 @@ enum po64_status ex131_progress(struct ex112_queue *q,uint32_t p,uint64_t h,uint
  if(!authorized(q,p,h,r)||q->id!=id||q->op!=5||!q->scope.edit_allowed)return PO64_DENIED;
  if(!external(q,out,n))return PO64_INVALID;
  if(q->state==2)return PO64_END;
+ if(q->file.writer.active){
+  if(!po64_snapshot_available(q->scope.fs,q->scope.snapshot))return PO64_STALE;
+  for(size_t i=0;i<n;++i)out[i]=0;
+  put(out,1,4);put(out+8,1,4);
+  put(out+16,q->file.writer.offset,8);put(out+24,q->file.writer.file.bytes,8);
+  put(out+32,q->scope.snapshot.sequence,8);
+  if(q->paused)q->pause_seen=true;
+  return PO64_OK;
+ }
  if(!q->tree.active)return PO64_BUSY;
  if(!po64_snapshot_available(q->scope.fs,q->tree.at))return PO64_STALE;
  for(size_t i=0;i<n;++i)out[i]=0;
@@ -169,6 +209,13 @@ enum po64_status ex131_cancel(struct ex112_queue *q,uint32_t p,uint64_t h,uint64
  if(!q||!id)return PO64_INVALID;
  if(!authorized(q,p,h,r)||q->id!=id||q->op!=5||!q->scope.edit_allowed)return PO64_DENIED;
  if(q->state==2)return PO64_END;
+ if(q->state!=1)return PO64_DENIED;
+ if(q->file_request){
+  if(q->file.writer.active){q->file_cancel=true;q->paused=q->pause_seen=false;return PO64_OK;}
+  q->scope.clip_op=0;q->scope.clip=(struct po64_row){0};
+  q->paused=q->pause_seen=false;q->state=2;q->result=PO64_CANCELLED;
+  return PO64_OK;
+ }
  if(q->state!=1||get(q->edit+4,4)!=EX131_PASTE||(!q->tree.active&&
     (q->scope.clip_op!=EX131_MARK_COPY||q->scope.clip.entry.kind!=SD64_DIRECTORY)))return PO64_DENIED;
  /* Completed durable steps remain in the explicitly incomplete directory.
@@ -186,6 +233,12 @@ enum po64_status ex131_pause(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_
  if(!q||!id)return PO64_INVALID;
  if(!authorized(q,p,h,r)||q->id!=id||q->op!=5||!q->scope.edit_allowed)return PO64_DENIED;
  if(q->state==2)return PO64_END;
+ if(q->state!=1)return PO64_DENIED;
+ if(q->file_request){
+  if(q->file_cancel)return PO64_END;
+  if(q->file.writer.active&&!po64_snapshot_available(q->scope.fs,q->scope.snapshot))return PO64_STALE;
+  q->paused=pause;q->pause_seen=false;return PO64_OK;
+ }
  if(q->state!=1||get(q->edit+4,4)!=EX131_PASTE||(!q->tree.active&&
     (q->scope.clip_op!=EX131_MARK_COPY||q->scope.clip.entry.kind!=SD64_DIRECTORY)))return PO64_DENIED;
  if(q->tree.active&&!po64_snapshot_available(q->scope.fs,q->tree.at))return PO64_STALE;
