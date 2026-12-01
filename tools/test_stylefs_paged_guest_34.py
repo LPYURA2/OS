@@ -709,7 +709,6 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                         return old,old_frames,frozen["wr_bytes"]
                                     def finish_file_transfer(key,label,wanted):
                                         old=complete_lines(uart.read_bytes())
-                                        old_frames=len(records(old,text_marker,text_keys))
                                         d.key(key)
                                         deadline=time.monotonic()+40
                                         while time.monotonic()<deadline and proc.poll() is None:
@@ -717,7 +716,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                             tail=log[len(old):]
                                             calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
                                             actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
-                                            frames=records(log,text_marker,text_keys)[old_frames:]
+                                            frames=records(tail,text_marker,text_keys)
                                             parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
                                             if actual==wanted and frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0 and any(i>frames[-1][0] and v["pid"]==pid_num for i,v in parks):break
                                             time.sleep(.025)

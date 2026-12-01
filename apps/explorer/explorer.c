@@ -522,8 +522,9 @@ static bool render(void){
    struct sty_text_run *percent=line(512,122,104,t->accent,t->panel);
    unsigned value=transfer_progress.bytes_total?transfer_fill(transfer_progress.bytes_done,transfer_progress.bytes_total,100):
        transfer_fill(transfer_progress.done,transfer_progress.total,100);
-   /* All payload staged is not the final durable receipt. */
-   percent->count=literal(percent,decimal(percent,0,value==100?99:value),"%");
+   /* The percentage describes staged bytes/objects, not commit success.
+    * The separate status line still requires the final durable receipt. */
+   percent->count=literal(percent,decimal(percent,0,value),"%");
   }
   struct sty_text_run *r=line(196,150,420,t->fg,t->panel);
   r->count=clipped(r,0,edit.name,edit.len);
