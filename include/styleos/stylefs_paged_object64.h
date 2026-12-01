@@ -171,8 +171,8 @@ enum { PO131_TREE_MAX=16, PO131_TREE_BYTES=1024*1024 };
  * Progress counts durably staged objects/bytes, NOT final publication. */
 struct po131_walk {uint64_t source,target,ordinal;};
 struct po131_tree {
- struct po64_service *service;
- struct po64_snapshot at;
+ struct po64_service *service,*source;
+ struct po64_snapshot at,from;
  struct sd64_key stage,destination;
  struct po131_walk stack[DC64_PATH_MAX];
  uint64_t first,bytes_total,bytes_done;
@@ -189,6 +189,12 @@ enum po64_status po131_tree_step(struct po64_service *,struct po131_tree *);
 /* Streamed variant borrows a separate, zero-initialized file cursor and
  * staged flag. Cancel active file at supervisor boundary before abandon. */
 enum po64_status po131_tree_stream_step(struct po64_service *,struct po131_tree *,struct pp131_copy *,bool *);
+/* Cross-volume tree shares the staging/preflight machinery. Source
+ * snapshot stays fixed; destination advances only at durable commits.
+ * Caller must cancel an active child before abandoning the tree. */
+enum po64_status po131_cross_tree_begin(struct po64_service *,struct po64_snapshot,
+ const struct po64_row *,struct po64_service *,struct po64_snapshot,const struct sd64_key *,struct po131_tree *);
+enum po64_status po131_cross_tree_step(struct po131_tree *,struct po131_cross *,bool *);
 void po131_tree_abandon(struct po131_tree *); /* leaves incomplete staging, never final */
 enum po64_status po131_copy_tree(struct po64_service *,struct po64_snapshot,
  const struct po64_row *,const struct sd64_key *);

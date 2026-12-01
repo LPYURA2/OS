@@ -162,14 +162,14 @@ enum { PIN_MAX=3 };
 static struct pin {uint64_t mount,root;unsigned depth;struct path_entry path[DEPTH];} pins[PIN_MAX];
 static bool quick,actions;
 /* Slots are kernel-admitted, never guessed physical drive names. A
- * successful different-volume switch preserves only a file-copy ticket.
+ * successful different-volume switch preserves only a copy ticket.
  * Ordinary path/shortcut/move tickets never cross a scope boundary. */
 static bool open_volume(unsigned i){
  if(!v.computer||i>=v.disk_count||v.disk_status[i]!=STY_F_OK)return false;
  uint64_t rc=request(STY_EX_VOLUME_SELECT,i,STY_EX_RECEIPT_BYTES);
  struct sty_ex_receipt receipt;
  v.depth=v.trail=0;v.first=0;v.properties=false;v.root_id=0;
- if(clipboard.op!=STY_EX_MARK_COPY||!clipboard.revision||clipboard.slot==i)clipboard=(struct edit_dialog){0};
+ if(clipboard.op!=STY_EX_MARK_COPY||clipboard.slot==i)clipboard=(struct edit_dialog){0};
  for(unsigned j=0;j<PIN_MAX;++j)pins[j].depth=0;
  if(rc!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)){
   clipboard=(struct edit_dialog){0};v.scope_uncertain=true;load();edit.result=rc==STY_F_OK?STY_F_CORRUPT:rc;edit.notice=true;return true;

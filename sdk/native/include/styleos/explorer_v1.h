@@ -68,7 +68,7 @@ static inline void sty_ex_put64(uint8_t *p,uint64_t v){
 }
 static inline bool sty_ex_edit_encode(uint8_t *p,size_t n,unsigned op,unsigned ancestor,
  struct sty_ex_receipt at,uint64_t ordinal,uint64_t object,uint64_t revision,const uint8_t *name,unsigned len){
- if(!p||n!=STY_EX_EDIT_BYTES||!at.mount||!at.sequence||!at.directory||op<1||op>STY_EX_CROSS_PASTE||(op==STY_EX_CROSS_PASTE&&!revision)||
+ if(!p||n!=STY_EX_EDIT_BYTES||!at.mount||!at.sequence||!at.directory||op<1||op>STY_EX_CROSS_PASTE||
     (op<=2?(ordinal||object||revision):object<2)||(op!=5&&ancestor)||
     (op==4?(name||len):(!name||!sty_ex_name(name,len))))return false;
  /* Copy name before clearing packet to support a source inside output. */

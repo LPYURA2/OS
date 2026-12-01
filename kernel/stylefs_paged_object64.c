@@ -777,34 +777,43 @@ enum po64_status po131_cross_cancel(struct po131_cross *j){
  * any write; source and destination trees must be disjoint. A staging name
  * is deliberately visible as incomplete, never disguised as the final name. */
 static enum po64_status tree_begin(struct po64_service *s,struct po64_snapshot snap,
- const struct po64_row *old,const struct sd64_key *dest,struct po131_tree *job,bool streamed){
+ const struct po64_row *old,const struct sd64_key *dest,struct po131_tree *job,bool streamed,
+ struct po64_service *a,struct po64_snapshot from){
  enum po64_status rc=edit_ready(s,snap);
  if(rc!=PO64_OK)return rc;
  if(!span(s,job,sizeof *job)||job->active||!sep(job,sizeof *job,old,sizeof *old)||
     !sep(job,sizeof *job,dest,sizeof *dest)||!span(s,old,sizeof *old)||!span(s,dest,sizeof *dest)||!s->pair.id_floor||
     old->entry.kind!=SD64_DIRECTORY||old->entry.target<=1||old->revision||old->bytes||
     !sd64_key_valid(&old->entry.key)||!sd64_key_valid(dest))return PO64_INVALID;
- if(!scope_parent(s,old->entry.key.parent)||!edit_parent(s,dest->parent)||
-    directory_cycle(s,dest->parent,old->entry.target))return PO64_DENIED;
+ if(!a)return PO64_INVALID;
+ if(a!=s){
+  if(a->busy)return PO64_BUSY;
+  if(!a->active||!po64_snapshot_available(a,from))return PO64_STALE;
+  if(!streamed||!cross_independent(a,s)||!span(a,job,sizeof *job)||
+     !span(a,old,sizeof *old)||!span(a,dest,sizeof *dest))return PO64_INVALID;
+  rc=live(a);if(rc!=PO64_OK)return rc;
+ }
+ if(!scope_parent(a,old->entry.key.parent)||!edit_parent(s,dest->parent)||
+    (a==s&&directory_cycle(s,dest->parent,old->entry.target)))return PO64_DENIED;
  uint64_t id=0;uint8_t kind=0;
- rc=edit_lookup(s,&old->entry.key,&id,&kind);
+ rc=edit_lookup(a,&old->entry.key,&id,&kind);
  if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
  if(id!=old->entry.target||kind!=SD64_DIRECTORY)return PO64_STALE;
  rc=edit_lookup(s,dest,&id,&kind);
  if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
- const size_t count=(size_t)s->work->pair.dir.count;
+ const size_t count=(size_t)a->work->pair.dir.count,dest_count=(size_t)s->work->pair.dir.count;
  unsigned total=1,dest_depth=0;uint64_t bytes=0,needed_sectors=0;
  for(uint64_t parent=dest->parent;parent!=1;){
-  const struct dc64_node *n=node(s->nodes,count,parent);
+  const struct dc64_node *n=node(s->nodes,dest_count,parent);
   if(!n||++dest_depth>=DC64_PATH_MAX)return PO64_FULL;
   parent=n->parent;
  }
  for(size_t i=0;i<count;++i){
-  const struct dc64_node item=s->nodes[i];
+  const struct dc64_node item=a->nodes[i];
   if(item.id==old->entry.target)continue;
   unsigned relative=1;uint64_t parent=item.parent;
   while(parent!=1&&parent!=old->entry.target&&relative<=DC64_PATH_MAX){
-   const struct dc64_node *n=node(s->nodes,count,parent);
+   const struct dc64_node *n=node(a->nodes,count,parent);
    if(!n)return PO64_CORRUPT;
    parent=n->parent;++relative;
   }
@@ -814,16 +823,16 @@ static enum po64_status tree_begin(struct po64_service *s,struct po64_snapshot s
   if(!streamed&&total>PO131_TREE_MAX)return PO64_FULL;
   if(item.kind==SD64_FILE){
    struct sfs64_file file;
-   enum ip64_status ir=ip64_stat(s->block,s->layout.owner,s->layout.inode,
-     &s->work->pair.inode.root,item.id,&s->work->pair.iw,&file);
-   if(ir!=IP64_OK){clear(s);return ir==IP64_IO?PO64_IO:PO64_CORRUPT;}
+   enum ip64_status ir=ip64_stat(a->block,a->layout.owner,a->layout.inode,
+     &a->work->pair.inode.root,item.id,&a->work->pair.iw,&file);
+   if(ir!=IP64_OK){clear(a);return ir==IP64_IO?PO64_IO:PO64_CORRUPT;}
    if(file.bytes>UINT64_MAX-bytes||(!streamed&&file.bytes>PO131_TREE_BYTES-bytes))return PO64_FULL;
    const uint64_t sectors=sfs64_sectors(file.bytes);
    if(sectors>UINT64_MAX-needed_sectors)return PO64_FULL;
    needed_sectors+=sectors;bytes+=file.bytes;
   }
  }
- if(total>s->node_cap-count||total>UINT64_MAX-s->pair.id_floor||
+ if(dest_count>s->node_cap||total>s->node_cap-dest_count||total>UINT64_MAX-s->pair.id_floor||
     (uint64_t)total+1>UINT64_MAX-snap.sequence)return PO64_FULL;
  /* An exact current+retained+held inventory is a conservative lower
   * bound on available data sectors. Reject an obviously impossible tree
@@ -852,18 +861,18 @@ static enum po64_status tree_begin(struct po64_service *s,struct po64_snapshot s
  rc=po64_mkdir(s,snap,&stage,0);
  if(rc!=PO64_OK)return rc;
  snap.sequence=s->pair.sequence;
- *job=(struct po131_tree){.service=s,.at=snap,.stage=stage,.destination=*dest,
+ *job=(struct po131_tree){.service=s,.source=a,.at=snap,.from=from,.stage=stage,.destination=*dest,
   .first=first,.bytes_total=bytes,.depth=1,.total=total,.done=1,.active=true,.streamed=streamed};
  job->stack[0]=(struct po131_walk){old->entry.target,first,0};
  return PO64_OK;
 }
 enum po64_status po131_tree_begin(struct po64_service *s,struct po64_snapshot snap,
  const struct po64_row *old,const struct sd64_key *dest,struct po131_tree *job){
- return tree_begin(s,snap,old,dest,job,false);
+ return tree_begin(s,snap,old,dest,job,false,s,snap);
 }
 enum po64_status po131_tree_stream_begin(struct po64_service *s,struct po64_snapshot snap,
  const struct po64_row *old,const struct sd64_key *dest,struct po131_tree *job){
- return tree_begin(s,snap,old,dest,job,true);
+ return tree_begin(s,snap,old,dest,job,true,s,snap);
 }
 void po131_tree_abandon(struct po131_tree *job){
  if(job)*job=(struct po131_tree){0};
@@ -873,7 +882,7 @@ static enum po64_status tree_failed(struct po131_tree *job){
 }
 static enum po64_status tree_step(struct po64_service *s,struct po131_tree *job,struct pp131_copy *file,bool *staged){
  if(!s||!span(s,job,sizeof *job)||!job->active||job->service!=s)return PO64_INVALID;
- if(job->streamed!=(file!=0))return PO64_INVALID;
+ if(job->source!=s||job->streamed!=(file!=0))return PO64_INVALID;
  if(!job->total||job->done>job->total||job->depth>DC64_PATH_MAX||
     job->bytes_done>job->bytes_total)return tree_failed(job);
  if(file){
@@ -942,6 +951,66 @@ enum po64_status po131_tree_step(struct po64_service *s,struct po131_tree *job){
 enum po64_status po131_tree_stream_step(struct po64_service *s,struct po131_tree *job,struct pp131_copy *file,bool *staged){
  if(!file||!staged)return PO64_INVALID;
  return tree_step(s,job,file,staged);
+}
+enum po64_status po131_cross_tree_begin(struct po64_service *a,struct po64_snapshot from,
+ const struct po64_row *old,struct po64_service *b,struct po64_snapshot to,
+ const struct sd64_key *dest,struct po131_tree *job){
+ if(!a||!b||a==b)return PO64_INVALID;
+ return tree_begin(b,to,old,dest,job,true,a,from);
+}
+enum po64_status po131_cross_tree_step(struct po131_tree *job,struct po131_cross *child,bool *staged){
+ if(!job||!child||!staged||!job->active||!job->streamed||!job->source||!job->service||
+    job->source==job->service)return PO64_INVALID;
+ struct po64_service *a=job->source,*b=job->service;
+ if(!span(a,job,sizeof *job)||!span(b,job,sizeof *job)||
+    !span(a,child,sizeof *child)||!span(b,child,sizeof *child)||
+    !span(a,staged,sizeof *staged)||!span(b,staged,sizeof *staged)||
+    !sep(job,sizeof *job,child,sizeof *child)||!sep(job,sizeof *job,staged,sizeof *staged)||
+    !sep(child,sizeof *child,staged,sizeof *staged))return PO64_INVALID;
+ if(!job->total||job->done>job->total||job->depth>DC64_PATH_MAX||
+    job->bytes_done>job->bytes_total)return PO64_INVALID;
+ if(child->active){
+  if(child->source!=a||child->destination!=b||!job->depth||job->done>=job->total||
+     child->from.mount!=job->from.mount||child->from.sequence!=job->from.sequence||
+     child->to.mount!=job->at.mount||child->to.sequence!=job->at.sequence||
+     child->file.writer.file.bytes>job->bytes_total-job->bytes_done||
+     job->stack[job->depth-1].ordinal==UINT64_MAX)return PO64_INVALID;
+  const uint64_t bytes=child->file.writer.file.bytes;
+  enum po64_status rc=*staged?po131_cross_commit(child):po131_cross_step(child,staged);
+  if(rc==PO64_BUSY)return rc;
+  if(rc!=PO64_OK){if(child->active)(void)po131_cross_cancel(child);*staged=false;return tree_failed(job);}
+  if(child->active)return PO64_OK;
+  *staged=false;++job->stack[job->depth-1].ordinal;
+  ++job->done;job->bytes_done+=bytes;job->at.sequence=b->pair.sequence;return PO64_OK;
+ }
+ if(*staged)return PO64_INVALID;
+ if(!po64_snapshot_available(a,job->from)||!po64_snapshot_available(b,job->at))return tree_failed(job);
+ if(a->busy||b->busy)return PO64_BUSY;
+ enum po64_status rc=live(a);if(rc!=PO64_OK)return tree_failed(job);
+ rc=edit_ready(b,job->at);if(rc!=PO64_OK)return tree_failed(job);
+ if(job->depth){
+  struct po131_walk *p=&job->stack[job->depth-1];
+  struct po64_row row;
+  rc=po64_child_at(a,job->from,p->source,p->ordinal,&row);
+  if(rc==PO64_END){--job->depth;return PO64_OK;}
+  if(rc!=PO64_OK||job->done>=job->total||p->ordinal==UINT64_MAX)return tree_failed(job);
+  struct sd64_key next=row.entry.key;next.parent=p->target;
+  if(row.entry.kind==SD64_DIRECTORY){
+   if(job->depth>=DC64_PATH_MAX)return tree_failed(job);
+   uint64_t id=b->pair.id_floor+1;
+   rc=po64_mkdir(b,job->at,&next,0);if(rc!=PO64_OK)return tree_failed(job);
+   job->stack[job->depth++]=(struct po131_walk){row.entry.target,id,0};
+   ++p->ordinal;++job->done;job->at.sequence=b->pair.sequence;return PO64_OK;
+  }
+  if(row.entry.kind!=SD64_FILE||row.bytes>job->bytes_total-job->bytes_done)return tree_failed(job);
+  rc=po131_cross_begin(child,a,job->from,&row,b,job->at,&next);
+  return rc==PO64_OK||rc==PO64_BUSY?rc:tree_failed(job);
+ }
+ if(job->done!=job->total||job->bytes_done!=job->bytes_total)return tree_failed(job);
+ struct po64_row staged_dir={.entry={job->stage,job->first,SD64_DIRECTORY}};
+ rc=po64_change_directory(b,job->at,&staged_dir,&job->destination);
+ if(rc!=PO64_OK)return tree_failed(job);
+ job->at.sequence=b->pair.sequence;job->active=false;return PO64_OK;
 }
 /* Retain the trusted synchronous API for existing host clients. */
 enum po64_status po131_copy_tree(struct po64_service *s,struct po64_snapshot snap,
