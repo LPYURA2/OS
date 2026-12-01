@@ -315,7 +315,9 @@ static void cross30(void){
  struct po64_row visible[PO64_PAGE_MAX];size_t visible_count=0;
  assert(po134_visible_children(&z29.objects,sz,1,0,visible,PO64_PAGE_MAX,&visible_count)==PO64_OK);
  assert(visible_count==3&&visible[0].entry.target==2&&visible[1].entry.target==3&&visible[2].entry.target==copied_root);
- assert(po134_visible_child(&z29.objects,sz,1,1,&checkrow)==PO64_OK&&checkrow.entry.target==3);
+ for(unsigned i=0;i<visible_count;++i){
+  assert(po134_visible_child(&z29.objects,sz,1,i,&checkrow)==PO64_OK&&checkrow.entry.target==visible[i].entry.target);
+ }
  assert(po134_visible_child(&z29.objects,sz,1,3,&checkrow)==PO64_END);
  assert(ex111_open(&q30.scope,&z29.objects,&users30,pid,16,65536,1)==PO64_OK);
  assert(ex117_bind_volume(&q30,&z29,prior29)==PO64_OK);
@@ -327,6 +329,8 @@ static void cross30(void){
  assert(ex111_enter(&q30.scope,pid,16,65536,0)==PO64_DENIED); /* visible c, not raw staging directory */
  assert(ex111_enter(&q30.scope,pid,16,65536,2)==PO64_OK&&q30.scope.dirs[1]==copied_root);
  assert(ex111_up(&q30.scope,pid,16,65536)==PO64_OK);
+ assert(po134_stage_name(&partial_stage)&&po134_stage_name(&detached_stage));
+ struct sd64_key ordinary=partial_stage;ordinary.name[27]='g';assert(!po134_stage_name(&ordinary));
  ex112_discard(&q30);
  puts("EXPLORER13134 HIDDEN STAGING PASS: raw cold evidence retained, visible page and navigation exclude incomplete roots");
  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
@@ -408,7 +412,34 @@ static void cross30(void){
  p.seen=0;assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==8193);
  assert(po64_grant(&z29.objects,101,&wkey,oldw.entry.target,2,&token)==PO64_OK);
  p.seen=0;assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==8193);
+ /* Test a nested staging root and the reserved-name mutation gate after
+  * the independent replacement cold checks, retaining all prior gates. */
+ assert(pv64_close(&z29)==PO64_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,128,runs29,prior29,128)==PO64_OK);
+ assert(ex111_open(&q30.scope,&z29.objects,&users30,pid,16,65536,1)==PO64_OK);
+ assert(ex119_allow_edit(&q30.scope,pid,16,65536)==PO64_OK);
+ loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_NEW_DIR,0,loc,0,0,0,partial_stage.name,partial_stage.length));
+ wz=second_writes;
+ assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_DENIED&&second_writes==wz);
+ assert(ex119_edit(&q30.scope,pid,16,65536,EX119_DIRECTORY,0,0,0,0,partial_stage.name,partial_stage.length)==PO64_DENIED&&second_writes==wz);
+ ex112_discard(&q30);
+ assert(po64_snapshot(&z29.objects,&sz)==PO64_OK);
+ struct po64_row trow;
+ ordinal=0;do{assert(po134_visible_child(&z29.objects,sz,1,ordinal,&trow)==PO64_OK);if(trow.entry.target==copied_root)break;++ordinal;}while(ordinal<128);
+ assert(trow.entry.target==copied_root);
+ struct sd64_key nested={.parent=copied_root,.length=28,.name=".style-copy-"};
+ uint64_t nested_id=z29.objects.pair.id_floor+1;static const char hex[]="0123456789abcdef";
+ for(unsigned i=0;i<16;++i)nested.name[12+i]=(uint8_t)hex[(nested_id>>(60-4*i))&15u];
+ assert(po64_mkdir(&z29.objects,sz,&nested,0)==PO64_OK);
+ assert(po64_snapshot(&z29.objects,&sz)==PO64_OK);
+ struct po131_tree refused={0};
+ wz=second_writes;
+ assert(po131_tree_stream_begin(&z29.objects,sz,&trow,&missing,&refused)==PO64_DENIED&&!refused.active&&second_writes==wz);
+ assert(po134_visible_children(&z29.objects,sz,copied_root,0,visible,PO64_PAGE_MAX,&visible_count)==PO64_OK&&visible_count==2);
+ assert(po64_child_at(&z29.objects,sz,copied_root,0,&checkrow)==PO64_OK&&checkrow.entry.target==nested_id);
  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
+ puts("EXPLORER13134 RESERVED STAGING PASS: exact names blocked, nested incomplete copy refused without writes");
  puts("EXPLORER13133 REPLACE PASS: exact target, cross/local queue, cancel old bytes, stable ID, new revision, cold data");
 }
 static void multi29(void){

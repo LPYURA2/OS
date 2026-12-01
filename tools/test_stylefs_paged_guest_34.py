@@ -796,12 +796,14 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                         calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
                                         actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
                                         parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
-                                        if actual==[(0x149,0),(0x143,8),(0x147,0),(0x143,0)] and any(v["pid"]==pid_num for _,v in parks):break
+                                        frames=records(tail,text_marker,text_keys)
+                                        if actual==[(0x149,0),(0x143,8),(0x147,0),(0x143,0)] and any(v["pid"]==pid_num for _,v in parks) and frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0 and frames[-1][1]["bytes"]==12+20*280:break
                                         time.sleep(.025)
                                     else:raise RuntimeError("real cancel terminal receipt: "+repr(actual))
                                     require(refresh_stats()["wr_bytes"]==frozen_writes,"cancel/reload wrote to disk")
                                     d.screen("explorer-13120-cancelled")
                                     print("EXPLORER13120 staged cancellation and no further writes PASS",flush=True)
+                                    print("EXPLORER13134 actual UI excludes incomplete stage; exact two ordinary rows PASS",flush=True)
                                     lines=complete_lines(uart.read_bytes())
                                     print("EXPLORER131 actual UI create rename cancel delete recreate PASS",flush=True)
                         if file_probe92:

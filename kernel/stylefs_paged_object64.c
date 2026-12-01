@@ -337,10 +337,14 @@ bool po64_snapshot_available(const struct po64_service *s,struct po64_snapshot s
  return true;
 }
 
-static bool stage_id(const struct sd64_key *key,uint64_t *id){
+static bool stage_prefix(const struct sd64_key *key){
  static const uint8_t prefix[]=".style-copy-";
- if(!key||key->length!=28)return false;
+ if(!key||key->length<12)return false;
  for(unsigned i=0;i<12;++i)if(key->name[i]!=prefix[i])return false;
+ return true;
+}
+static bool stage_id(const struct sd64_key *key,uint64_t *id){
+ if(!stage_prefix(key)||key->length!=28)return false;
  uint64_t n=0;
  for(unsigned i=12;i<28;++i){
   uint8_t c=key->name[i];
@@ -382,12 +386,28 @@ static enum po64_status children(struct po64_service *s,struct po64_snapshot sna
  }
  size_t n=0;
  if(first<count-lo){
-  uint64_t index=lo+(visible?0:first),skip=visible?first:0;
+  uint64_t index=lo+first;
+  /* Only names in the contiguous reserved-prefix range can shift
+   * ordinals. Binary search that range, then compensate exact hidden
+   * rows before the requested offset. No scan of every skipped file. */
+  if(visible&&first){
+   struct sd64_key prefix={.parent=parent,.length=12,.name=".style-copy-"};
+   uint64_t left=lo,right=index;
+   while(left<right){
+    uint64_t m=left+(right-left)/2;
+    rc=row_read(s,m,&e);if(rc!=PO64_OK)return rc;
+    if(sd64_compare(&e.key,&prefix)<0)left=m+1;else right=m;
+   }
+   for(uint64_t j=left;j<index;++j){
+    rc=row_read(s,j,&e);if(rc!=PO64_OK)return rc;
+    if(e.key.parent!=parent||!stage_prefix(&e.key))break;
+    if(stage_record(&e)&&index<count)++index;
+   }
+  }
   while(n<capacity&&index<count){
    rc=row_read(s,index++,&e);if(rc!=PO64_OK)return rc;
    if(e.key.parent!=parent)break;
    if(visible&&stage_record(&e))continue;
-   if(skip){--skip;continue;}
    struct po64_row row={.entry=e};
    if(e.kind==SD64_FILE){
     struct sfs64_file f;
