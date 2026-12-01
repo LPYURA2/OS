@@ -1513,11 +1513,12 @@ int main(void){
  assert(owner&&usr_select(&users,2)==USR_OK);
  assert(ex111_open(&queue.scope,&service,&users,owner,32,131072,1)==PO64_OK);
  assert(ex119_allow_edit(&queue.scope,owner,32,131072)==PO64_OK);
- uint64_t ordinal=0;
- do{assert(ex111_row(&queue.scope,owner,32,131072,ordinal,&row)==PO64_OK);if(row.entry.target==root_id)break;++ordinal;}while(ordinal<128);
- assert(row.entry.target==root_id&&row.entry.kind==SD64_DIRECTORY);
+ struct sd64_key stages[2]={0};uint64_t stage_ids[2]={0};
  uint8_t packet[STY_EX_EDIT_BYTES],progress[STY_EX_PROGRESS_BYTES],result[STY_EX_RECEIPT_BYTES];
- for(unsigned pass=0;pass<2;++pass){
+ for(unsigned pass=0;pass<3;++pass){
+  uint64_t ordinal=0;
+  do{assert(ex111_row(&queue.scope,owner,32,131072,ordinal,&row)==PO64_OK);if(row.entry.target==root_id)break;++ordinal;}while(ordinal<128);
+  assert(row.entry.target==root_id&&row.entry.kind==SD64_DIRECTORY);
   assert(ex119_edit(&queue.scope,owner,32,131072,EX131_MARK_COPY,ordinal,root_id,0,0,(const uint8_t *)"m",1)==PO64_OK);
   struct sty_ex_receipt loc={queue.scope.snapshot.mount,queue.scope.snapshot.sequence,1};
   assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_PASTE,0,loc,ordinal,root_id,0,(const uint8_t *)"l",1));
@@ -1527,6 +1528,8 @@ int main(void){
   assert(ex131_poll_input(&queue,owner,32,131072));
   if(pass){
    assert(ex112_pump(&queue)&&queue.tree.active);
+   stages[pass-1]=queue.tree.stage;stage_ids[pass-1]=queue.tree.first;
+   if(pass==2)assert(ex112_pump(&queue)&&queue.tree.active&&queue.tree.done==2&&queue.tree.bytes_done==513);
    assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_BUSY);
    assert(ex131_poll_input(&queue,owner,32,131072));
   }
@@ -1540,13 +1543,14 @@ int main(void){
   assert(ex131_progress(&queue,owner,32,131072,request_id,progress,sizeof progress)==(pass?PO64_OK:PO64_BUSY));
   if(pass){
    struct sty_ex_progress decoded;
-   assert(sty_ex_progress_decode(progress,sizeof progress,&decoded)&&decoded.done==1&&decoded.total==4&&decoded.bytes_done==0&&decoded.bytes_total==1028);
+   assert(sty_ex_progress_decode(progress,sizeof progress,&decoded)&&decoded.done==pass&&decoded.total==4&&decoded.bytes_done==(pass==2?513u:0u)&&decoded.bytes_total==1028);
   }
   assert(ex131_cancel(&queue,owner,33,131072,request_id)==PO64_DENIED);
   assert(ex131_cancel(&queue,owner,32,131072,request_id)==PO64_OK);
   assert(ex131_cancel(&queue,owner,32,131072,request_id)==PO64_END);
   assert(ex131_poll_input(&queue,owner,32,131072));
-  assert(!ex112_pump(&queue)&&writes==w0&&reads==r0);
+  for(unsigned j=0;j<20;++j)assert(!ex112_pump(&queue));
+  assert(writes==w0&&reads==r0);
   assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_CANCELLED);
   assert(!ex131_poll_input(&queue,owner,32,131072));
   assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_DENIED);
@@ -1554,7 +1558,31 @@ int main(void){
  ex112_discard(&queue);
  struct sd64_key unfinished=key('l');
  assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&unfinished,w.pair.dw.page,&absent,&kind)==SD64_MISSING);
- puts("EXPLORER13117 live owner progress and cancellation PASS");
+ /* Independent cold reopen: the final name is absent; the first stage is
+  * empty and the second contains only its durably completed file. */
+ assert(po64_unmount(&service)==PO64_OK);reopen();
+ assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&unfinished,w.pair.dw.page,&absent,&kind)==SD64_MISSING);
+ for(unsigned j=0;j<2;++j){
+  assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&stages[j],w.pair.dw.page,&absent,&kind)==SD64_OK&&absent==stage_ids[j]&&kind==SD64_DIRECTORY);
+  if(!j)assert(po64_child_at(&service,snap,stage_ids[j],0,&row)==PO64_END);
+  else{
+   assert(po64_child_at(&service,snap,stage_ids[j],0,&row)==PO64_OK&&row.entry.target==stage_ids[j]+1&&row.bytes==513&&row.revision==1);
+   assert(po64_child_at(&service,snap,stage_ids[j],1,&row)==PO64_END);
+   struct sd64_key staged_child={.parent=stage_ids[j],.length=1,.name={'f'}};
+   uint64_t grant=0;struct pattern verify={71,UINT64_MAX,0};
+   assert(po64_grant(&service,101,&staged_child,stage_ids[j]+1,1,&grant)==PO64_OK);
+   assert(po64_read(&service,101,grant,sink,&verify)==PO64_OK&&verify.seen==513);
+   assert(po64_revoke(&service,101,grant)==PO64_OK);
+  }
+ }
+ assert(po64_child_at(&service,snap,root_id,0,&row)==PO64_OK&&row.entry.target==root_id+1&&row.bytes==513&&row.revision==1);
+ uint64_t source_grant=0;struct pattern source_verify={71,UINT64_MAX,0};
+ assert(po64_grant(&service,101,&child,root_id+1,1,&source_grant)==PO64_OK);
+ assert(po64_read(&service,101,source_grant,sink,&source_verify)==PO64_OK&&source_verify.seen==513);
+ assert(po64_revoke(&service,101,source_grant)==PO64_OK);
+ puts("EXPLORER13119 cancellation before begin, after stage and after file; cold partial and source bytes PASS");
 #endif
  assert(po64_unmount(&service)==PO64_OK);
  puts("STYLEFS 131 BOUNDED TREE COPY PASS");

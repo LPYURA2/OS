@@ -24,7 +24,9 @@ static struct sty_text_run runs[STY_TEXT_RUNS];
 struct theme {uint32_t body,panel,bar,selection,fg,accent;};
 static const struct theme palettes[]={
  {STY_THEME_WINDOW,STY_THEME_PANEL,STY_THEME_BUTTON,STY_THEME_SELECTION,STY_THEME_TEXT,STY_THEME_ACCENT},
- {0x46423d,0x312e2a,0x282521,0x61584d,0xede5d8,0xe4bd83}
+ /* Alternate only: flat RGB samples from approved PDF pages 2, 4 and 16.
+  * Keep the system theme above as the zero-initialized default. */
+ {0x494541,0x302d2a,0x312e2b,0x63584d,0xf4efe8,0xe8b77c}
 };
 static uint64_t request(unsigned op,uint64_t ordinal,size_t n){
  struct sty_reply q=sty_explorer_submit(op,ordinal);

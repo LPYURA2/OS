@@ -440,6 +440,20 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 require(len(frames)==int(expect_frame),"unexpected frames after "+key)
                                 if frames:require(frames[0][1]["pid"]==pid_num and frames[0][1]["status"]==0,"frame owner")
                                 return [v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value"))]
+                            # Same real root, two app-local palettes, no filesystem writes or requests.
+                            before_theme=refresh_stats()
+                            before_theme_calls=len(records(complete_lines(uart.read_bytes()),b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")))
+                            click_explorer(410,160,23,"explorer-13119-alternate")
+                            shot=d.screen("explorer-13119-alternate-verified")
+                            shot.check(700,420,"494541");shot.check(90,285,"302d2a")
+                            for y in (229,261,293):
+                                require(shot.contains_color(268,y,234,20,bytes.fromhex("f4efe8")),"alternate theme visible real row")
+                            click_explorer(410,160,23,"explorer-13119-system")
+                            shot=d.screen("explorer-13119-system-verified")
+                            shot.check(700,420,"171f2c");shot.check(90,285,"101822")
+                            require(refresh_stats()["wr_bytes"]==before_theme["wr_bytes"],"theme wrote data")
+                            require(len(records(complete_lines(uart.read_bytes()),b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")))==before_theme_calls,"theme triggered file request")
+                            print("EXPLORER13119 both actual local palettes PASS",flush=True)
                             click_explorer(290,265,23,"explorer-126-selected")
                             before_refresh=refresh_stats()
                             refreshed=checked_key("f5",True)

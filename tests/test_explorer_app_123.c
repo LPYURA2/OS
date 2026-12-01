@@ -69,6 +69,11 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  assert(operation==STY_YIELD);return (struct sty_reply){0,0};
 }
 int main(void){
+ assert(!v.warm&&palettes[0].body==STY_THEME_WINDOW&&palettes[0].panel==STY_THEME_PANEL&&
+  palettes[0].bar==STY_THEME_BUTTON&&palettes[0].selection==STY_THEME_SELECTION&&
+  palettes[0].fg==STY_THEME_TEXT&&palettes[0].accent==STY_THEME_ACCENT);
+ assert(palettes[1].body==0x494541&&palettes[1].panel==0x302d2a&&palettes[1].bar==0x312e2b&&
+  palettes[1].selection==0x63584d&&palettes[1].fg==0xf4efe8&&palettes[1].accent==0xe8b77c);
  load();assert(v.count==ROWS&&v.more&&v.rows[0].kind==2&&render()&&nt==32);
  key(0x1c,0);assert(v.depth==1&&v.trail==1&&!v.count&&v.status==0&&render());
  assert(v.path[0].id==2&&v.path[0].name[0]=='a');
@@ -85,7 +90,8 @@ int main(void){
  assert(key(0x148,0)&&v.first==0&&v.count==ROWS&&v.selected==ROWS-1);
  assert(!key(0x1e,0)&&!key(0x3f,STY_MOD_CTRL));
  key(0x0f,0);assert(v.computer&&v.volume.volume_bytes==UINT64_C(1099511627776)&&render());
- assert(!key(0x40,0)&&!v.warm);assert(pointer(326,80)&&v.warm&&render());key(0x0f,0);assert(!v.computer);
+ assert(!key(0x40,0)&&!v.warm);assert(pointer(326,80)&&v.warm&&render());
+ assert(pointer(326,80)&&!v.warm&&render());key(0x0f,0);assert(!v.computer);
  fail_row=true;load();assert(v.status==STY_F_STALE&&!v.count&&render());
  fail_row=false;key(0x3f,0);assert(v.status==0&&v.count==ROWS&&render());
  /* User-side controller only: no kernel grants simulated as product proof. */
