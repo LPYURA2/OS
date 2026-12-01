@@ -98,14 +98,17 @@ int main(void){
  assert(palettes[1].body==0x494541&&palettes[1].panel==0x302d2a&&palettes[1].bar==0x312e2b&&
   palettes[1].selection==0x63584d&&palettes[1].fg==0xf4efe8&&palettes[1].accent==0xe8b77c);
  load();assert(v.count==ROWS&&v.more&&v.rows[0].kind==2&&render()&&nt==32);
- key(0x1c,0);assert(v.depth==1&&v.trail==1&&!v.count&&v.status==0&&render());
+ key(0x1c,0);assert(v.depth==1&&v.trail==1&&!v.count&&v.status==0&&render()&&has_text("Пустая папка"));
  assert(v.path[0].id==2&&v.path[0].name[0]=='a');
  assert(pointer(12,45)&&!v.depth&&v.count==ROWS);
  assert(pointer(54,45)&&v.depth==1&&!v.count&&render());
  assert(key(0x3f,0)&&v.depth==1&&v.status==STY_F_OK&&v.location.directory==2);
  assert(pointer(110,45)&&!v.depth&&v.count==ROWS);
  assert(pointer(190,177)&&v.selected==1);
- assert(pointer(180,80)&&v.properties&&render()&&has_text("Папка: Том 1 / корень"));
+ assert(pointer(180,80)&&v.properties&&render()&&has_text("Папка: Том 1 / корень")&&nt==26);
+ unsigned old_serial=serial;
+ assert(pointer(200,145)&&v.selected==0&&render()&&has_text("Тип: папка"));
+ assert(pointer(200,177)&&v.selected==1&&render()&&has_text("Тип: файл")&&serial==old_serial);
  assert(pointer(180,80)&&!v.properties);
  v.selected=0;
  for(unsigned i=0;i<ROWS;++i)key(0x150,0);
@@ -320,7 +323,7 @@ int main(void){
  assert(sty_le32(last_edit)==2);
  assert(key(0x19,STY_MOD_CTRL)&&!transfer_paused);
  file_mock_bytes=UINT64_MAX/2;
- assert(transfer_step()&&transfer_id&&transfer_progress.bytes_done==file_mock_bytes&&render());
+ assert(transfer_step()&&transfer_id&&transfer_progress.bytes_done==file_mock_bytes&&render()&&has_text("49%"));
  assert(transfer_fill(file_mock_bytes,UINT64_MAX,420)==209);
  assert(transfer_fill(UINT64_MAX,UINT64_MAX,420)==420&&transfer_fill(1,3,420)==140);
  assert(!transfer_step()&&transfer_id);

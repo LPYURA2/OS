@@ -595,11 +595,12 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                     print("EXPLORER13123 cold four composed rows PASS",flush=True)
                                 click_explorer(92,125,23,"explorer-126-back")
                                 click_explorer(138,125,child_runs,"explorer-126-forward")
-                                click_explorer(260,160,19,"explorer-126-properties")
+                                property_runs=20+(child_runs-14)//3
+                                click_explorer(260,160,property_runs,"explorer-126-properties")
                                 saved=d.screen("explorer-127-before-restart")
                                 d.key("f10");wait_prefix(b"STYLEOS DESKTOP SHELL RESTART")
                                 click_explorer(260,160,child_runs,"explorer-127-after-restart-close")
-                                click_explorer(260,160,19,"explorer-127-after-restart-properties")
+                                click_explorer(260,160,property_runs,"explorer-127-after-restart-properties")
                                 deadline=time.monotonic()+10
                                 while time.monotonic()<deadline:
                                     frame=d.screen("explorer-127-after-restart")

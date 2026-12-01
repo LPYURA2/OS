@@ -517,7 +517,14 @@ static bool render(void){
   else r->count=literal(r,0,"Поиск по имени");
  }else if(transfer_id){
   rect(184,110,446,248,t->panel);
-  label(196,122,420,t->fg,t->panel,directory_paste()?"Копирование папки":"Копирование файла");
+  label(196,122,310,t->fg,t->panel,directory_paste()?"Копирование папки":"Копирование файла");
+  if(transfer_progress.total){
+   struct sty_text_run *percent=line(512,122,104,t->accent,t->panel);
+   unsigned value=transfer_progress.bytes_total?transfer_fill(transfer_progress.bytes_done,transfer_progress.bytes_total,100):
+       transfer_fill(transfer_progress.done,transfer_progress.total,100);
+   /* All payload staged is not the final durable receipt. */
+   percent->count=literal(percent,decimal(percent,0,value==100?99:value),"%");
+  }
   struct sty_text_run *r=line(196,150,420,t->fg,t->panel);
   r->count=clipped(r,0,edit.name,edit.len);
   r=line(196,174,204,t->fg,t->panel);
@@ -572,22 +579,33 @@ static bool render(void){
    label(388,258,160,t->fg,t->body,conflict_choices()?"Пропустить":"Отмена");
    if(conflict_choices())label(196,299,420,t->fg,t->panel,"Enter: новое имя / Esc: пропустить");
   }
- }else if(v.properties&&v.status==STY_F_OK&&v.count){
+ }else if(v.properties&&v.status==STY_F_OK&&v.count&&v.selected<v.count){
+  /* Keep the actual directory visible beside the selected object's details.
+   * Compact names only in the left pane; the original row stays authoritative. */
+  rect(184,110,184,28,t->bar);
+  rect(184,144+v.selected*32,184,30,t->selection);
+  rect(378,110,252,248,t->panel);
+  label(188,114,176,t->fg,t->bar,"Имя");
+  for(unsigned i=0;i<v.count;++i){
+   const struct sty_explorer_row *row=&v.rows[i];
+   struct sty_text_run *name=line(188,149+i*32,176,t->fg,i==v.selected?t->selection:t->body);
+   name->count=clipped(name,0,row->name,row->name_bytes);
+  }
   const struct sty_explorer_row *a=&v.rows[v.selected];
-  label(188,112,434,t->fg,t->body,"Свойства");
-  struct sty_text_run *r=line(188,144,434,t->fg,t->body);
+  label(386,116,232,t->fg,t->panel,"Свойства");
+  struct sty_text_run *r=line(386,144,232,t->fg,t->panel);
   r->count=clipped(r,literal(r,0,"Имя: "),a->name,a->name_bytes);
-  label(188,176,434,t->fg,t->body,a->kind==2?"Тип: папка":"Тип: файл");
-  r=line(188,208,434,t->fg,t->body);
+  label(386,176,232,t->fg,t->panel,a->kind==2?"Тип: папка":"Тип: файл");
+  r=line(386,208,232,t->fg,t->panel);
   r->count=literal(r,0,"Размер: ");
-  if(a->kind==1){r->count=decimal(r,r->count,a->bytes);r->count=literal(r,r->count," байт");}
+  if(a->kind==1){r->count=decimal(r,r->count,a->bytes);r->count=literal(r,r->count," Б");}
   else r->count=literal(r,r->count,"—");
-  r=line(188,240,434,t->fg,t->body);r->count=decimal(r,literal(r,0,"ID: "),a->id);
-  r=line(188,272,434,t->fg,t->body);
+  r=line(386,240,232,t->fg,t->panel);r->count=decimal(r,literal(r,0,"ID: "),a->id);
+  r=line(386,272,232,t->fg,t->panel);
   r->count=a->kind==1?decimal(r,literal(r,0,"Ревизия: "),a->revision):literal(r,0,"Ревизия: —");
-  label(188,304,434,t->accent,t->body,"Даты: недоступны в SDK");
+  label(386,304,232,t->accent,t->panel,"Даты: недоступны в SDK");
   struct folder_label folder=current_folder();
-  r=line(188,336,434,t->fg,t->body);
+  r=line(386,332,232,t->fg,t->panel);
   r->count=location_label(r,literal(r,0,"Папка: "),v.active_volume,&folder);
  }else if(v.computer&&v.disk_count>1){
   for(unsigned i=0;i<v.disk_count;++i){
@@ -601,6 +619,9 @@ static bool render(void){
     r=line(188,y+31,434,t->fg,bg);
     r->count=decimal(r,literal(r,0,"Свободно: "),v.disks[i].free_bytes);
     r->count=literal(r,r->count,v.disks[i].writable?" Б":" Б / чтение");
+    rect(188,y+53,420,4,t->bar);
+    unsigned used=transfer_fill(v.disks[i].volume_bytes-v.disks[i].free_bytes,v.disks[i].volume_bytes,420);
+    if(used)rect(188,y+53,used,4,t->accent);
    }else label(188,y+31,434,t->accent,bg,v.disk_status[i]==STY_F_STALE?"Подключение недействительно":"Том недоступен");
   }
  }else if(v.computer&&v.status==STY_F_OK){
@@ -612,8 +633,7 @@ static bool render(void){
   r->count=literal(r,r->count," байт");
   label(188,188,434,t->accent,t->body,v.volume.writable?"Том допускает запись":"Том только для чтения");
   rect(188,222,420,8,t->panel);
-  uint64_t scale=v.volume.volume_bytes/420+1;
-  unsigned fill=(unsigned)(v.volume.free_bytes/scale);
+  unsigned fill=transfer_fill(v.volume.volume_bytes-v.volume.free_bytes,v.volume.volume_bytes,420);
   if(fill)rect(188,222,fill,8,t->accent);
  }else if(!v.computer&&v.tiles){
   label(188,114,434,t->fg,t->body,"Плитки / Ctrl+L: список");
@@ -632,6 +652,7 @@ static bool render(void){
   label(188,114,234,t->fg,t->bar,"Имя");
   label(426,114,72,t->fg,t->bar,"Тип");
   label(502,114,126,t->fg,t->bar,"Размер");
+  if(v.status==STY_F_OK&&!v.count)label(188,150,434,t->fg,t->body,"Пустая папка");
   if(v.status==STY_F_OK)for(unsigned i=0;i<v.count;++i){
    const struct sty_explorer_row *a=&v.rows[i];
    unsigned y=149+i*32;
@@ -837,6 +858,11 @@ static bool pointer(int32_t x,int32_t y){
   v.disk_cursor=i;
   if(v.disk_status[i]==STY_F_OK)return open_volume(i);
   return true;
+ }
+ if(!v.computer&&v.properties&&v.status==STY_F_OK&&x>=184&&x<368&&y>=144){
+  unsigned i=(unsigned)(y-144)/32;
+  if(i<v.count&&v.selected!=i){v.selected=i;return true;}
+  return false;
  }
  if(!v.computer&&!v.properties&&v.status==STY_F_OK){
   unsigned i=row_at(x,y);
