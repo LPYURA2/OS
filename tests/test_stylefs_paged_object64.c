@@ -1642,7 +1642,12 @@ int main(void){
     assert(!ex131_poll_input(&queue,owner,32,131072));
     assert(ex131_pause(&queue,owner,32,131072,request_id,false)==PO64_OK);
     assert(ex131_poll_input(&queue,owner,32,131072));
-    assert(ex112_pump(&queue)&&queue.tree.active&&queue.tree.done==2&&queue.tree.bytes_done==513);
+    assert(ex112_pump(&queue)&&queue.tree.active&&queue.file.writer.active&&service.busy&&queue.tree.done==1);
+    assert(ex112_pump(&queue)&&queue.file_staged&&queue.file.writer.offset==513&&queue.tree.done==1);
+    struct sty_ex_progress mid;
+    assert(ex131_progress(&queue,owner,32,131072,request_id,progress,sizeof progress)==PO64_OK);
+    assert(sty_ex_progress_decode(progress,sizeof progress,&mid)&&mid.done==1&&mid.total==4&&mid.bytes_done==513&&mid.bytes_total==1028);
+    assert(ex112_pump(&queue)&&queue.tree.active&&!service.busy&&queue.tree.done==2&&queue.tree.bytes_done==513);
    }
    assert(ex131_pause(&queue,owner,32,131072,request_id,true)==PO64_OK);
    assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_BUSY);
@@ -1702,6 +1707,53 @@ int main(void){
  assert(po64_read(&service,101,source_grant,sink,&source_verify)==PO64_OK&&source_verify.seen==513);
  assert(po64_revoke(&service,101,source_grant)==PO64_OK);
  puts("EXPLORER13119 cancellation before begin, after stage and after file; cold partial and source bytes PASS");
+ /* Cancel an active nested file after staging its bytes but before commit.
+  * A separate retirement pass exercises the exact same exclusive cursor. */
+ assert(ex111_open(&queue.scope,&service,&users,owner,32,131072,1)==PO64_OK);
+ assert(ex119_allow_edit(&queue.scope,owner,32,131072)==PO64_OK);
+ struct sd64_key nested_stages[2];uint64_t nested_ids[2];
+ for(unsigned pass=0;pass<2;++pass){
+  uint64_t ordinal=0;
+  do{assert(ex111_row(&queue.scope,owner,32,131072,ordinal,&row)==PO64_OK);if(row.entry.target==root_id)break;++ordinal;}while(ordinal<128);
+  assert(row.entry.target==root_id);
+  assert(ex119_edit(&queue.scope,owner,32,131072,EX131_MARK_COPY,ordinal,root_id,0,0,(const uint8_t *)"m",1)==PO64_OK);
+  struct sty_ex_receipt loc={queue.scope.snapshot.mount,queue.scope.snapshot.sequence,1};
+  assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_PASTE,0,loc,ordinal,root_id,0,(const uint8_t *)"l",1));
+  uint64_t request_id=0;
+  assert(ex120_submit_edit(&queue,owner,32,131072,packet,sizeof packet,&request_id)==PO64_OK);
+  assert(ex112_pump(&queue)&&queue.tree.active);
+  nested_stages[pass]=queue.tree.stage;nested_ids[pass]=queue.tree.first;
+  assert(ex112_pump(&queue)&&queue.file.writer.active&&service.copy==&queue.file);
+  assert(ex112_pump(&queue)&&queue.file_staged&&queue.file.writer.offset==513);
+  unsigned w0=writes,r0=reads;
+  assert(ex131_pause(&queue,owner,32,131072,request_id,true)==PO64_OK);
+  for(unsigned i=0;i<20;++i)assert(!ex112_pump(&queue));
+  assert(writes==w0&&reads==r0);
+  if(!pass){
+   assert(ex131_cancel(&queue,owner,32,131072,request_id)==PO64_OK&&service.busy);
+   assert(ex131_cancel(&queue,owner,32,131072,request_id)==PO64_END);
+   assert(writes==w0&&reads==r0);
+   assert(ex112_pump(&queue)&&!service.busy&&!queue.tree.active&&!queue.file.writer.active);
+   assert(ex112_take(&queue,owner,32,131072,request_id,result,sizeof result)==PO64_CANCELLED);
+  }else{
+   ex112_discard(&queue);assert(!service.busy&&!service.copy&&!queue.scope.active);
+  }
+  assert(writes==w0);
+ }
+ ex112_discard(&queue);
+ assert(po64_unmount(&service)==PO64_OK);reopen();
+ assert(po64_mount_rw(&service,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ for(unsigned pass=0;pass<2;++pass){
+  assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&nested_stages[pass],w.pair.dw.page,&absent,&kind)==SD64_OK&&absent==nested_ids[pass]);
+  assert(po64_child_at(&service,snap,nested_ids[pass],0,&row)==PO64_END);
+ }
+ assert(sd64_lookup(&b,7,l.dir,&w.pair.dir.root,&unfinished,w.pair.dw.page,&absent,&kind)==SD64_MISSING);
+ assert(po64_grant(&service,101,&child,root_id+1,1,&source_grant)==PO64_OK);
+ source_verify=(struct pattern){71,UINT64_MAX,0};
+ assert(po64_read(&service,101,source_grant,sink,&source_verify)==PO64_OK&&source_verify.seen==513);
+ assert(po64_revoke(&service,101,source_grant)==PO64_OK);
+ puts("EXPLORER13126 nested file streamed progress, paused cancel, retirement, cold absence and source PASS");
  /* Actual deferred single-file copy, exact scope and retirement.
   * The existing 513-byte w is an independent nonempty source. */
  assert(ex111_open(&queue.scope,&service,&users,owner,32,131072,1)==PO64_OK);

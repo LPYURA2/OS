@@ -745,10 +745,34 @@ void po131_tree_abandon(struct po131_tree *job){
 static enum po64_status tree_failed(struct po131_tree *job){
  job->active=false;return PO64_UNCERTAIN;
 }
-enum po64_status po131_tree_step(struct po64_service *s,struct po131_tree *job){
+static enum po64_status tree_step(struct po64_service *s,struct po131_tree *job,struct pp131_copy *file,bool *staged){
  if(!s||!span(s,job,sizeof *job)||!job->active||job->service!=s)return PO64_INVALID;
  if(!job->total||job->done>job->total||job->depth>PO131_TREE_MAX||
     job->bytes_done>job->bytes_total)return tree_failed(job);
+ if(file){
+  if(!span(s,file,sizeof *file)||!span(s,staged,sizeof *staged)||
+     !sep(job,sizeof *job,file,sizeof *file)||!sep(job,sizeof *job,staged,sizeof *staged)||
+     !sep(file,sizeof *file,staged,sizeof *staged))return PO64_INVALID;
+  if(file->writer.active){
+   if(s->copy!=file||!job->depth||job->done>=job->total||
+      job->at.mount!=s->mount_id||job->at.sequence!=s->pair.sequence||
+      file->writer.file.bytes>job->bytes_total-job->bytes_done||
+      job->stack[job->depth-1].ordinal==UINT64_MAX)return PO64_INVALID;
+   const uint64_t bytes=file->writer.file.bytes;
+   enum po64_status pr=*staged?po131_file_commit(s,file):po131_file_step(s,file,staged);
+   if(pr==PO64_BUSY)return pr;
+   if(pr!=PO64_OK){
+    if(file->writer.active)(void)po131_file_cancel(s,file);
+    *staged=false;return tree_failed(job);
+   }
+   if(file->writer.active)return PO64_OK;
+   *staged=false;
+   ++job->stack[job->depth-1].ordinal;
+   job->bytes_done+=bytes;++job->done;job->at.sequence=s->pair.sequence;
+   return PO64_OK;
+  }
+  if(*staged)return PO64_INVALID;
+ }
  enum po64_status rc=edit_ready(s,job->at);
  if(rc==PO64_BUSY)return rc;
  if(rc!=PO64_OK)return tree_failed(job);
@@ -766,8 +790,13 @@ enum po64_status po131_tree_step(struct po64_service *s,struct po131_tree *job){
    if(rc==PO64_OK)job->stack[job->depth++]=(struct po131_walk){row.entry.target,new_id,0};
   }else if(row.entry.kind==SD64_FILE){
    if(row.bytes>job->bytes_total-job->bytes_done)return tree_failed(job);
-   rc=po64_copy_file(s,job->at,&row,&next,0);
-   if(rc==PO64_OK)job->bytes_done+=row.bytes;
+   if(file){
+    rc=po131_file_begin(s,job->at,&row,&next,file);
+    if(rc==PO64_OK)return PO64_OK;
+   }else{
+    rc=po64_copy_file(s,job->at,&row,&next,0);
+    if(rc==PO64_OK)job->bytes_done+=row.bytes;
+   }
   }else return tree_failed(job);
   if(rc!=PO64_OK)return tree_failed(job);
   ++p->ordinal;job->at.sequence=s->pair.sequence;++job->done;
@@ -779,6 +808,13 @@ enum po64_status po131_tree_step(struct po64_service *s,struct po131_tree *job){
  if(rc!=PO64_OK)return tree_failed(job);
  job->at.sequence=s->pair.sequence;job->active=false;
  return PO64_OK;
+}
+enum po64_status po131_tree_step(struct po64_service *s,struct po131_tree *job){
+ return tree_step(s,job,0,0);
+}
+enum po64_status po131_tree_stream_step(struct po64_service *s,struct po131_tree *job,struct pp131_copy *file,bool *staged){
+ if(!file||!staged)return PO64_INVALID;
+ return tree_step(s,job,file,staged);
 }
 /* Retain the trusted synchronous API for existing host clients. */
 enum po64_status po131_copy_tree(struct po64_service *s,struct po64_snapshot snap,

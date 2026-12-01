@@ -167,6 +167,9 @@ struct po131_tree {
 enum po64_status po131_tree_begin(struct po64_service *,struct po64_snapshot,
  const struct po64_row *,const struct sd64_key *,struct po131_tree *);
 enum po64_status po131_tree_step(struct po64_service *,struct po131_tree *);
+/* Streamed variant borrows a separate, zero-initialized file cursor and
+ * staged flag. Cancel active file at supervisor boundary before abandon. */
+enum po64_status po131_tree_stream_step(struct po64_service *,struct po131_tree *,struct pp131_copy *,bool *);
 void po131_tree_abandon(struct po131_tree *); /* leaves incomplete staging, never final */
 enum po64_status po131_copy_tree(struct po64_service *,struct po64_snapshot,
  const struct po64_row *,const struct sd64_key *);
