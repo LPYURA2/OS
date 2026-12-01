@@ -124,3 +124,5 @@ Owner approved consolidating related work into larger functional blocks, without
 
 ## 131.33 — actual dual-device QEMU profile candidate
 131.32.2 CI 5 SUCCESS, two cancelled (guest app and Native Apps/Deep Drop), not accepted. Add isolated --explorer-dual-133 profile: same attested PIIX3 secondary channel, explicit distinct slave serial/tag, existing safe-root/PCI/DMA guards, independent static volume workspace. No unknown-device probing, hotplug or general installed-system grant. Existing default master and single-drive verification unchanged. Host ATA model verifies explicit slave selection for IDENTIFY/read/write/flush, wrong identity refusal. Prepare actual two-device application UI transfer with independent cold host checks. CI pending.
+
+131.33.1: actual dual-device QEMU gate in separate job (old read/write/cold jobs unchanged). Explicit distinct slave backend and qtree/PCI/path/geometry checks, QMP write and flush deltas per device, real UI mark/select/paste file a->q and directory d->t, independent cold host CRC/byte/ID verification and untouched source/low-sector sentinels. No general production disk admission yet. CI pending.

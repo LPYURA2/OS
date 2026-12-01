@@ -41,3 +41,27 @@ jobs:
             build/explorer-125/
             !build/explorer-125/**/*.raw
           if-no-files-found: warn
+  explorer-dual-133:
+    if: github.ref_name == 'feature/styleos-explorer-131'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install guest tools
+        run: |
+          set -euo pipefail
+          opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${opts[@]}" update
+          sudo apt-get "${opts[@]}" install -y clang lld qemu-system-x86 qemu-utils ovmf dosfstools mtools xorriso
+      - name: Actual two-device Explorer transfer
+        run: python3 tools/test_explorer_app_125_guest.py --dual-133 --output build/explorer-dual-133
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: explorer-dual-133
+          path: |
+            build/explorer-dual-133/edit/
+            build/explorer-dual-133/results.json
+          if-no-files-found: warn

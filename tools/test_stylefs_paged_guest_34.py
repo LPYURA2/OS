@@ -78,7 +78,7 @@ def build(folder, n):
             "-DSTYLEOS_PAGED_GUEST_34=1" in manifest["flags"] and
             "kernel/ata_runtime_48.c" in manifest["sources"],"profile proof")
     return folder/"x86_64/StyleOS-owned-shell-865.iso"
-def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, save44=False, cold44=False, namespace46=None, tea69=None, tea_stop_only=False, native_file88=False, file_probe92=False, file_probe94=False, file_probe103=False, cold103=False, install107=False, installed107=False, explorer_probe121=False, explorer_app125_pages=0, explorer_edit131=False, explorer_cold131=False):
+def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, save44=False, cold44=False, namespace46=None, tea69=None, tea_stop_only=False, native_file88=False, file_probe92=False, file_probe94=False, file_probe103=False, cold103=False, install107=False, installed107=False, explorer_probe121=False, explorer_app125_pages=0, explorer_edit131=False, explorer_cold131=False, dual_raw=None):
     folder.mkdir()
     uart = folder/"debug.log"; nvram = folder/"OVMF_VARS.fd"
     shutil.copyfile(fw[1], nvram)
@@ -91,6 +91,12 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
            "-blockdev", json.dumps({"driver":"file","filename":str(raw),"node-name":"s18-file"}),
            "-blockdev", json.dumps({"driver":"raw","file":"s18-file","node-name":"s18-disk"}),
            "-device", f"ide-hd,id={DEVICE},bus={CONTROLLER}.1,unit=0,drive=s18-disk,serial={serial}"]
+    peer="s133-peer"
+    if dual_raw is not None:
+        require(explorer_app125_pages and not explorer_edit131 and not explorer_cold131,"separate dual acceptance")
+        cmd += ["-blockdev",json.dumps({"driver":"file","filename":str(dual_raw),"node-name":"s133-file"}),
+                "-blockdev",json.dumps({"driver":"raw","file":"s133-file","node-name":"s133-disk"}),
+                "-device",f"ide-hd,id={peer},bus={CONTROLLER}.1,unit=1,drive=s133-disk,serial=STYLEOS-SFS50-PEER"]
     (folder/"command.json").write_text(json.dumps(cmd, indent=2))
     with (folder/"qemu.log").open("wb") as err:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
@@ -112,7 +118,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                 devices = [x for bus in o["pci"] if bus["bus"]==0 for x in bus["devices"]]
                 ide = [x for x in devices if x.get("qdev_id")==CONTROLLER]
                 require(len(ide)==1 and controller_identity(ide[0]), "wrong controller")
-                tree_device(o["qtree"]); verify_legacy_io(o["mtree"])
+                tree_device(o["qtree"],peer if dual_raw is not None else None); verify_legacy_io(o["mtree"])
                 blocks = [x for x in o["blocks"] if x.get("qdev") in (DEVICE,"/machine/peripheral/"+DEVICE)]
                 require(len(blocks)==1, "wrong attachment")
                 ins = blocks[0]["inserted"]
@@ -123,8 +129,23 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                         "wrong backing path")
                 stats = [x["stats"] for x in o["stats"] if x.get("qdev") in (DEVICE,"/machine/peripheral/"+DEVICE)]
                 require(len(stats)==1, "wrong stats")
+                if dual_raw is not None:
+                    attached=[x for x in o["blocks"] if x.get("qdev") in (peer,"/machine/peripheral/"+peer)]
+                    require(len(attached)==1,"peer attachment")
+                    i=attached[0]["inserted"]
+                    require(i["node-name"]=="s133-disk" and i["image"]["virtual-size"]==n*512 and i["drv"]=="raw" and not i["ro"],"peer geometry")
+                    pnodes=[x for x in o["nodes"] if x.get("node-name") in ("s133-file","s133-disk")]
+                    require(len(pnodes)==2 and all(x.get("file")==str(dual_raw) and not x.get("ro") and x.get("image",{}).get("virtual-size")==n*512 for x in pnodes),"peer backing path")
+                    require(raw.resolve()!=dual_raw.resolve(),"distinct backing paths")
+                    for x in o["nodes"]:
+                        if x.get("file")==str(dual_raw):require(x.get("node-name") in ("s133-file","s133-disk"),"peer alias")
+                        if x.get("file")==str(raw):require(x.get("node-name") in ("s18-file","s18-disk"),"master alias")
+                    pst=[x["stats"] for x in o["stats"] if x.get("qdev") in (peer,"/machine/peripheral/"+peer)]
+                    require(len(pst)==1,"peer stats")
+                    o["peer_stats"]=pst[0]
+                    (folder/(label+".json")).write_text(json.dumps(o,indent=2))
                 return o,stats[0]
-            _, disk_stats_before = snapshot("prelaunch")
+            pre,disk_stats_before = snapshot("prelaunch")
             d.call("cont")
             deadline = time.monotonic()+180
             while time.monotonic()<deadline and proc.poll() is None:
@@ -447,164 +468,13 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 require(len(frames)==int(expect_frame),"unexpected frames after "+key)
                                 if frames:require(frames[0][1]["pid"]==pid_num and frames[0][1]["status"]==0,"frame owner")
                                 return [v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value"))]
-                            # Same real root, two app-local palettes, no filesystem writes or requests.
-                            before_theme=refresh_stats()
-                            before_theme_calls=len(records(complete_lines(uart.read_bytes()),b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")))
-                            click_explorer(410,160,23,"explorer-13119-alternate")
-                            shot=d.screen("explorer-13119-alternate-verified")
-                            shot.check(700,420,"494541");shot.check(90,285,"302d2a")
-                            for y in (229,261,293):
-                                require(shot.contains_color(268,y,234,20,bytes.fromhex("f4efe8")),"alternate theme visible real row")
-                            click_explorer(410,160,23,"explorer-13119-system")
-                            shot=d.screen("explorer-13119-system-verified")
-                            shot.check(700,420,"171f2c");shot.check(90,285,"101822")
-                            require(refresh_stats()["wr_bytes"]==before_theme["wr_bytes"],"theme wrote data")
-                            require(len(records(complete_lines(uart.read_bytes()),b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")))==before_theme_calls,"theme triggered file request")
-                            print("EXPLORER13119 both actual local palettes PASS",flush=True)
-                            click_explorer(290,265,23,"explorer-126-selected")
-                            before_refresh=refresh_stats()
-                            refreshed=checked_key("f5",True)
-                            after_refresh=refresh_stats()
-                            reads=after_refresh["rd_operations"]-before_refresh["rd_operations"]
-                            require(0<reads<716 and before_refresh["wr_bytes"]==after_refresh["wr_bytes"],"bounded refresh I/O")
-                            require([(v["op"],v["status"]) for v in refreshed if v["status"]!=4]==[(0x147,0),(0x143,0)],"F5 routed to Explorer")
-                            require(not checked_key("a",False),"unassigned key triggered a filesystem request")
-                            (folder/"refresh-127.json").write_text(json.dumps({"reads":reads,"bytes":after_refresh["rd_bytes"]-before_refresh["rd_bytes"],"writes":after_refresh["wr_bytes"]-before_refresh["wr_bytes"],"unhandled_frames":0})+"\n")
-                            # Root: a, d, e. Select d and enter; then back,
-                            # forward, properties on x.txt, and actual volume.
-                            d.key("ret")
-                            wait_prefix(b"STYLEOS NATIVE TEXT-CALL ",3)
-                            deadline=time.monotonic()+40
-                            while time.monotonic()<deadline:
-                                rows=records(complete_lines(uart.read_bytes()),b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))
-                                if rows and rows[-1][1]["pid"]==pid_num and rows[-1][1]["bytes"]==12+child_runs*280 and rows[-1][1]["status"]==0:break
-                                time.sleep(.05)
-                            else:raise RuntimeError("Explorer child view")
-                            shot=d.screen("explorer-126-child")
-                            if explorer_cold131:
-                                # TEXT-CALL acknowledges the buffer, not the
-                                # compositor's completion of the pixel copy.
-                                deadline=time.monotonic()+10
-                                while not all(shot.contains_color(268,y,234,20,bytes.fromhex("f3f0e9")) for y in (229,261,293,325)):
-                                    require(time.monotonic()<deadline,"cold boot visible file row")
-                                    time.sleep(.05)
-                                    shot=d.screen("explorer-126-child")
-                                print("EXPLORER13123 cold four composed rows PASS",flush=True)
-                            click_explorer(92,125,23,"explorer-126-back")
-                            click_explorer(138,125,child_runs,"explorer-126-forward")
-                            click_explorer(260,160,18,"explorer-126-properties")
-                            saved=d.screen("explorer-127-before-restart")
-                            d.key("f10");wait_prefix(b"STYLEOS DESKTOP SHELL RESTART")
-                            click_explorer(260,160,child_runs,"explorer-127-after-restart-close")
-                            click_explorer(260,160,18,"explorer-127-after-restart-properties")
-                            deadline=time.monotonic()+10
-                            while time.monotonic()<deadline:
-                                frame=d.screen("explorer-127-after-restart")
-                                if all(frame.pixels[(y*frame.w+267)*3:(y*frame.w+660)*3]==saved.pixels[(y*saved.w+267)*3:(y*saved.w+660)*3] for y in range(219,370)):break
-                                time.sleep(.05)
-                            else:raise RuntimeError("file properties changed across F10")
-                            click_explorer(260,160,child_runs,"explorer-126-properties-close")
-                            click_explorer(95,235,14,"explorer-126-volume")
-                            click_explorer(95,205,23,"explorer-126-root")
-                            lines=complete_lines(uart.read_bytes())
-                            calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
-                            require(sum(v["op"]==0x141 and v["status"]==0 for v in calls)==2 and sum(v["op"]==0x142 and v["status"]==0 for v in calls)==2 and any(v["op"]==0x144 and v["status"]==0 for v in calls),"real scoped navigation and volume requests")
-                            (folder/"explorer-125.json").write_text(json.dumps({"pid":pid_num,"calls":calls,"text":[v for _,v in records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))]},indent=2)+"\n")
-                            # Actual right-button press, no primary capture and no disk mutation.
-                            before_context=refresh_stats()
-                            old=len(records(complete_lines(uart.read_bytes()),text_marker,text_keys))
-                            ev=events(complete_lines(uart.read_bytes()))
-                            d.x,d.y=ev[-1]["x"],ev[-1]["y"]
-                            # Select a, not the later edit target d. The following
-                            # left-click must still prove a real selection change.
-                            d.move(290,233)
-                            d.call("input-send-event",events=[{"type":"btn","data":{"button":"right","down":True}}])
-                            time.sleep(.1)
-                            d.call("input-send-event",events=[{"type":"btn","data":{"button":"right","down":False}}])
-                            deadline=time.monotonic()+20
-                            while time.monotonic()<deadline:
-                                log=complete_lines(uart.read_bytes())
-                                frames=records(log,text_marker,text_keys)[old:]
-                                if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0:break
-                                time.sleep(.05)
-                            else:raise RuntimeError("actual right button menu missing")
-                            d.screen("explorer-13113-context")
-                            require(len(frames)==1,"right press repeated")
-                            require(not checked_key("esc",True),"context dismissal issued filesystem call")
-                            require(refresh_stats()["wr_bytes"]==before_context["wr_bytes"],"context menu changed volume")
-                            print("EXPLORER13113 actual secondary button menu PASS",flush=True)
-                            print("EXPLORER125 independent application root rows and composed window PASS",flush=True)
-                            if explorer_edit131:
-                                require([v for _,v in records(lines,b"STYLEOS EXPLORER131 EDIT GRANT",("pid",))]==[{"pid":pid_num}],"exact explicit mutation grant")
-                                click_explorer(290,265,23,"explorer-131-select-d")
-                                checked_key("ret",True)
-                                def edit_key(key,label):
+                            if dual_raw is not None:
+                                require(len(records(lines,b"STYLEOS EXPLORER133 PEER MOUNT",("generation","sectors","sequence")))==1,"actual peer mount receipt")
+                                def dual_key(key,label,wanted=None):
                                     old=complete_lines(uart.read_bytes())
                                     old_frames=len(records(old,text_marker,text_keys))
                                     d.key(key)
-                                    deadline=time.monotonic()+40
-                                    while time.monotonic()<deadline and proc.poll() is None:
-                                        log=complete_lines(uart.read_bytes())
-                                        frames=records(log,text_marker,text_keys)[old_frames:]
-                                        if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0:
-                                            d.screen(label)
-                                            return [v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
-                                        time.sleep(.05)
-                                    raise RuntimeError("no mutation frame: "+label)
-                                def commit(label):
-                                    calls=edit_key("ret",label)
-                                    actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
-                                    require(actual==[(0x145,0),(0x143,0),(0x147,0),(0x143,0)],"exact durable edit and reload: "+repr(actual))
-                                edit_key("ctrl-n","explorer-131-create-dialog")
-                                edit_key("z","explorer-131-create-name")
-                                commit("explorer-131-created")
-                                edit_key("down","explorer-131-select-z")
-                                edit_key("f2","explorer-131-rename-dialog")
-                                edit_key("backspace","explorer-131-clear-name")
-                                edit_key("y","explorer-131-rename-name")
-                                commit("explorer-131-renamed")
-                                edit_key("down","explorer-131-select-y")
-                                edit_key("delete","explorer-131-delete-dialog")
-                                require(not edit_key("esc","explorer-131-cancel-delete"),"cancel caused I/O")
-                                edit_key("delete","explorer-131-delete-confirm")
-                                commit("explorer-131-deleted")
-                                edit_key("ctrl-n","explorer-131-recreate-dialog")
-                                edit_key("z","explorer-131-recreate-name")
-                                commit("explorer-131-recreated")
-                                # Real collision: a duplicate z must not alter media.
-                                edit_key("ctrl-n","explorer-131-conflict-dialog")
-                                edit_key("z","explorer-131-conflict-name")
-                                before_conflict=refresh_stats()
-                                calls=edit_key("ret","explorer-131-conflict")
-                                actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
-                                require(actual==[(0x145,0),(0x143,2),(0x147,0),(0x143,0)],"exact collision refusal and lookup")
-                                require(refresh_stats()["wr_bytes"]==before_conflict["wr_bytes"],"collision wrote data")
-                                require(not edit_key("esc","explorer-131-conflict-skip"),"skip caused I/O")
-                                def start_paused(label):
-                                    old=complete_lines(uart.read_bytes())
-                                    old_frames=len(records(old,text_marker,text_keys))
-                                    d.key("ctrl-ret")
-                                    deadline=time.monotonic()+40
-                                    while time.monotonic()<deadline and proc.poll() is None:
-                                        log=complete_lines(uart.read_bytes())
-                                        tail=log[len(old):]
-                                        calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
-                                        pairs=[(v["op"],v["status"]) for v in calls]
-                                        parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
-                                        if (0x145,0) in pairs and (0x14a,0) in pairs and (0x148,0) in pairs and any(v["pid"]==pid_num for _,v in parks):break
-                                        time.sleep(.025)
-                                    else:raise RuntimeError("actual staged pause: "+repr(pairs))
-                                    require(not any(v["op"]==0x143 and v["status"]!=4 for v in calls),"paused job completed prematurely")
-                                    frozen=refresh_stats()
-                                    time.sleep(.35)
-                                    require(refresh_stats()["wr_bytes"]==frozen["wr_bytes"],"paused transfer wrote data")
-                                    d.screen(label)
-                                    return old,old_frames,frozen["wr_bytes"]
-                                def finish_file_transfer(key,label,wanted):
-                                    old=complete_lines(uart.read_bytes())
-                                    old_frames=len(records(old,text_marker,text_keys))
-                                    d.key(key)
-                                    deadline=time.monotonic()+40
+                                    deadline=time.monotonic()+60
                                     while time.monotonic()<deadline and proc.poll() is None:
                                         log=complete_lines(uart.read_bytes())
                                         tail=log[len(old):]
@@ -612,126 +482,323 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                         actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
                                         frames=records(log,text_marker,text_keys)[old_frames:]
                                         parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
-                                        if actual==wanted and frames and any(v["pid"]==pid_num for _,v in parks):break
+                                        if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0 and any(v["pid"]==pid_num for _,v in parks) and (wanted is None or actual==wanted):
+                                            d.screen(label)
+                                            return actual
                                         time.sleep(.025)
-                                    else:raise RuntimeError("single file transfer receipt: "+repr(actual))
-                                    d.screen(label)
-                                # The selected x.txt is the original nonempty source.
-                                edit_key("ctrl-shift-c","explorer-131-copy-dialog")
-                                for j in range(5):edit_key("backspace","explorer-131-copy-clear-"+str(j))
-                                edit_key("z","explorer-131-copy-name-1")
-                                edit_key("z","explorer-131-copy-name-2")
-                                _,_,frozen=start_paused("explorer-13125-file-paused")
-                                finish_file_transfer("esc","explorer-13125-file-cancelled",[(0x149,0),(0x143,8),(0x147,0),(0x143,0)])
-                                require(refresh_stats()["wr_bytes"]==frozen,"paused file cancellation wrote data")
-                                # Recreate the same request, proving cancellation did not publish zz.
-                                edit_key("ctrl-shift-c","explorer-13125-file-retry")
-                                for j in range(5):edit_key("backspace","explorer-13125-retry-clear-"+str(j))
-                                edit_key("z","explorer-13125-retry-name-1")
-                                edit_key("z","explorer-13125-retry-name-2")
-                                start_paused("explorer-13125-file-paused-again")
-                                finish_file_transfer("ctrl-p","explorer-131-copied",[(0x14a,0),(0x143,0),(0x147,0),(0x143,0)])
-                                print("EXPLORER13125 actual file pause, cancel and resume PASS",flush=True)
-                                # Clipboard source captured from actual listing, then navigate.
-                                def mark(key,label):
-                                    before=refresh_stats()
-                                    calls=edit_key(key,label)
-                                    require([(v["op"],v["status"]) for v in calls if v["status"]!=4]==[(0x145,0),(0x143,0),(0x147,0),(0x143,0)],"source capture receipt")
-                                    require(refresh_stats()["wr_bytes"]==before["wr_bytes"],"capture changed disk")
-                                mark("ctrl-c","explorer-13112-copy-source")
-                                edit_key("backspace","explorer-13112-root")
-                                edit_key("ctrl-v","explorer-13112-paste-root")
-                                finish_file_transfer("ret","explorer-13112-copied-root",[(0x145,0),(0x143,0),(0x147,0),(0x143,0)])
-                                for j in range(3):edit_key("down","explorer-13112-root-select-"+str(j))
-                                mark("ctrl-x","explorer-13112-cut-source")
-                                edit_key("down","explorer-13112-select-d")
-                                edit_key("ret","explorer-13112-enter-d")
-                                edit_key("ctrl-v","explorer-13112-paste-child")
-                                for j in range(5):edit_key("backspace","explorer-13112-move-clear-"+str(j))
-                                edit_key("z","explorer-13112-move-name-1")
-                                edit_key("x","explorer-13112-move-name-2")
-                                commit("explorer-13112-moved-child")
-                                # Move populated directory d, first proving self-cycle refusal.
-                                edit_key("backspace","explorer-13114-root")
-                                edit_key("down","explorer-13114-select-d")
-                                mark("ctrl-x","explorer-13114-cut-directory")
-                                edit_key("down","explorer-13114-reselect-d")
-                                edit_key("ret","explorer-13114-enter-source")
-                                edit_key("ctrl-v","explorer-13114-cycle-dialog")
-                                before_cycle=refresh_stats()
-                                calls=edit_key("ret","explorer-13114-cycle-refused")
-                                actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
-                                require(actual==[(0x145,0),(0x143,2),(0x147,0),(0x143,0),(0x147,0),(0x143,0)],"directory cycle refusal: "+repr(actual))
-                                require(refresh_stats()["wr_bytes"]==before_cycle["wr_bytes"],"cycle wrote data")
-                                edit_key("backspace","explorer-13114-parent")
-                                edit_key("down","explorer-13114-select-d-again")
-                                edit_key("down","explorer-13114-select-e")
-                                edit_key("ret","explorer-13114-enter-e")
-                                edit_key("ctrl-v","explorer-13114-paste-directory")
-                                edit_key("backspace","explorer-13114-clear-directory-name")
-                                edit_key("0","explorer-13114-new-directory-name")
-                                commit("explorer-13114-directory-in-e")
-                                # First row now 0, containing all original children.
-                                mark("ctrl-x","explorer-13114-cut-directory-back")
-                                edit_key("backspace","explorer-13114-root-again")
-                                edit_key("ctrl-v","explorer-13114-paste-back")
-                                edit_key("backspace","explorer-13114-clear-temp-name")
-                                edit_key("d","explorer-13114-restore-name")
-                                commit("explorer-13114-directory-restored")
-                                edit_key("down","explorer-13115-select-d")
-                                mark("ctrl-c","explorer-13115-copy-tree")
-                                edit_key("down","explorer-13115-reselect-d")
-                                edit_key("down","explorer-13115-select-e")
-                                edit_key("ret","explorer-13115-enter-e")
-                                edit_key("ctrl-v","explorer-13115-paste-tree")
-                                old,old_frames,_=start_paused("explorer-13120-paused")
-                                d.key("ctrl-p")
-                                deadline=time.monotonic()+60
-                                progress_seen=False
-                                while time.monotonic()<deadline and proc.poll() is None:
-                                    log=complete_lines(uart.read_bytes())
-                                    calls=[v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
-                                    if any(v["op"]==0x148 and v["status"]==0 for v in calls) and not progress_seen:
-                                        d.screen("explorer-13117-progress")
-                                        progress_seen=True
-                                    actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
-                                    frames=records(log,text_marker,text_keys)[old_frames:]
-                                    if actual==[(0x145,0),(0x14a,0),(0x14a,0),(0x143,0),(0x147,0),(0x143,0)] and frames and frames[-1][1]["bytes"]==12+20*280:break
-                                    time.sleep(.025)
-                                else:raise RuntimeError("tree transfer final receipt/frame: "+repr(actual))
-                                require(progress_seen and len(frames)>=2,"real transfer progress query and frames")
-                                d.screen("explorer-13115-tree-copied")
-                                print("EXPLORER13117 real progress protocol PASS",flush=True)
-                                print("EXPLORER13120 actual pause and resume PASS",flush=True)
-                                # New independent copy, staged but never published. The
-                                # already verified successful copy and original remain.
-                                edit_key("backspace","explorer-13120-root")
-                                edit_key("down","explorer-13120-select-source")
-                                mark("ctrl-c","explorer-13120-mark-source")
-                                edit_key("down","explorer-13120-select-d")
-                                edit_key("down","explorer-13120-select-e")
-                                edit_key("ret","explorer-13120-enter-e")
-                                edit_key("ctrl-v","explorer-13120-paste")
-                                edit_key("backspace","explorer-13120-clear-name")
-                                edit_key("q","explorer-13120-cancel-name")
-                                _,_,frozen_writes=start_paused("explorer-13120-staged-cancel")
-                                old=complete_lines(uart.read_bytes())
-                                d.key("esc")
-                                deadline=time.monotonic()+40
-                                while time.monotonic()<deadline and proc.poll() is None:
-                                    log=complete_lines(uart.read_bytes())
-                                    tail=log[len(old):]
-                                    calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
-                                    actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
-                                    parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
-                                    if actual==[(0x149,0),(0x143,8),(0x147,0),(0x143,0)] and any(v["pid"]==pid_num for _,v in parks):break
-                                    time.sleep(.025)
-                                else:raise RuntimeError("real cancel terminal receipt: "+repr(actual))
-                                require(refresh_stats()["wr_bytes"]==frozen_writes,"cancel/reload wrote to disk")
-                                d.screen("explorer-13120-cancelled")
-                                print("EXPLORER13120 staged cancellation and no further writes PASS",flush=True)
+                                    raise RuntimeError("dual Explorer "+label+": "+repr(actual))
+                                mark=[(0x145,0),(0x143,0),(0x147,0),(0x143,0)]
+                                listing=[(0x144,0),(0x143,0)]*2
+                                select=[(0x14b,0),(0x143,0),(0x147,0),(0x143,0)]
+                                # Select a on master, then switch to peer root.
+                                dual_key("ctrl-c","dual-mark-file",mark)
+                                dual_key("tab","dual-computer",listing)
+                                dual_key("down","dual-peer-selected",[])
+                                dual_key("ret","dual-peer-open",select)
+                                dual_key("ctrl-v","dual-file-paste",[])
+                                dual_key("backspace","dual-file-clear",[])
+                                dual_key("q","dual-file-name",[])
+                                dual_key("ret","dual-file-complete",mark)
+                                # Switch to master, select d, and copy full tree.
+                                dual_key("tab","dual-back-computer",listing)
+                                dual_key("ret","dual-master-open",select)
+                                dual_key("down","dual-select-d",[])
+                                dual_key("ctrl-c","dual-mark-directory",mark)
+                                dual_key("tab","dual-computer-again",listing)
+                                dual_key("down","dual-peer-again",[])
+                                dual_key("ret","dual-peer-root",select)
+                                dual_key("ctrl-v","dual-tree-paste",[])
+                                dual_key("backspace","dual-tree-clear",[])
+                                dual_key("t","dual-tree-name",[])
+                                dual_key("ret","dual-tree-complete",mark)
                                 lines=complete_lines(uart.read_bytes())
-                                print("EXPLORER131 actual UI create rename cancel delete recreate PASS",flush=True)
+                                print("EXPLORER133 actual two-disk UI file/tree transfer PASS",flush=True)
+                            else:
+                                # Same real root, two app-local palettes, no filesystem writes or requests.
+                                before_theme=refresh_stats()
+                                before_theme_calls=len(records(complete_lines(uart.read_bytes()),b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")))
+                                click_explorer(410,160,23,"explorer-13119-alternate")
+                                shot=d.screen("explorer-13119-alternate-verified")
+                                shot.check(700,420,"494541");shot.check(90,285,"302d2a")
+                                for y in (229,261,293):
+                                    require(shot.contains_color(268,y,234,20,bytes.fromhex("f4efe8")),"alternate theme visible real row")
+                                click_explorer(410,160,23,"explorer-13119-system")
+                                shot=d.screen("explorer-13119-system-verified")
+                                shot.check(700,420,"171f2c");shot.check(90,285,"101822")
+                                require(refresh_stats()["wr_bytes"]==before_theme["wr_bytes"],"theme wrote data")
+                                require(len(records(complete_lines(uart.read_bytes()),b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")))==before_theme_calls,"theme triggered file request")
+                                print("EXPLORER13119 both actual local palettes PASS",flush=True)
+                                click_explorer(290,265,23,"explorer-126-selected")
+                                before_refresh=refresh_stats()
+                                refreshed=checked_key("f5",True)
+                                after_refresh=refresh_stats()
+                                reads=after_refresh["rd_operations"]-before_refresh["rd_operations"]
+                                require(0<reads<716 and before_refresh["wr_bytes"]==after_refresh["wr_bytes"],"bounded refresh I/O")
+                                require([(v["op"],v["status"]) for v in refreshed if v["status"]!=4]==[(0x147,0),(0x143,0)],"F5 routed to Explorer")
+                                require(not checked_key("a",False),"unassigned key triggered a filesystem request")
+                                (folder/"refresh-127.json").write_text(json.dumps({"reads":reads,"bytes":after_refresh["rd_bytes"]-before_refresh["rd_bytes"],"writes":after_refresh["wr_bytes"]-before_refresh["wr_bytes"],"unhandled_frames":0})+"\n")
+                                # Root: a, d, e. Select d and enter; then back,
+                                # forward, properties on x.txt, and actual volume.
+                                d.key("ret")
+                                wait_prefix(b"STYLEOS NATIVE TEXT-CALL ",3)
+                                deadline=time.monotonic()+40
+                                while time.monotonic()<deadline:
+                                    rows=records(complete_lines(uart.read_bytes()),b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))
+                                    if rows and rows[-1][1]["pid"]==pid_num and rows[-1][1]["bytes"]==12+child_runs*280 and rows[-1][1]["status"]==0:break
+                                    time.sleep(.05)
+                                else:raise RuntimeError("Explorer child view")
+                                shot=d.screen("explorer-126-child")
+                                if explorer_cold131:
+                                    # TEXT-CALL acknowledges the buffer, not the
+                                    # compositor's completion of the pixel copy.
+                                    deadline=time.monotonic()+10
+                                    while not all(shot.contains_color(268,y,234,20,bytes.fromhex("f3f0e9")) for y in (229,261,293,325)):
+                                        require(time.monotonic()<deadline,"cold boot visible file row")
+                                        time.sleep(.05)
+                                        shot=d.screen("explorer-126-child")
+                                    print("EXPLORER13123 cold four composed rows PASS",flush=True)
+                                click_explorer(92,125,23,"explorer-126-back")
+                                click_explorer(138,125,child_runs,"explorer-126-forward")
+                                click_explorer(260,160,18,"explorer-126-properties")
+                                saved=d.screen("explorer-127-before-restart")
+                                d.key("f10");wait_prefix(b"STYLEOS DESKTOP SHELL RESTART")
+                                click_explorer(260,160,child_runs,"explorer-127-after-restart-close")
+                                click_explorer(260,160,18,"explorer-127-after-restart-properties")
+                                deadline=time.monotonic()+10
+                                while time.monotonic()<deadline:
+                                    frame=d.screen("explorer-127-after-restart")
+                                    if all(frame.pixels[(y*frame.w+267)*3:(y*frame.w+660)*3]==saved.pixels[(y*saved.w+267)*3:(y*saved.w+660)*3] for y in range(219,370)):break
+                                    time.sleep(.05)
+                                else:raise RuntimeError("file properties changed across F10")
+                                click_explorer(260,160,child_runs,"explorer-126-properties-close")
+                                click_explorer(95,235,14,"explorer-126-volume")
+                                click_explorer(95,205,23,"explorer-126-root")
+                                lines=complete_lines(uart.read_bytes())
+                                calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                require(sum(v["op"]==0x141 and v["status"]==0 for v in calls)==2 and sum(v["op"]==0x142 and v["status"]==0 for v in calls)==2 and any(v["op"]==0x144 and v["status"]==0 for v in calls),"real scoped navigation and volume requests")
+                                (folder/"explorer-125.json").write_text(json.dumps({"pid":pid_num,"calls":calls,"text":[v for _,v in records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))]},indent=2)+"\n")
+                                # Actual right-button press, no primary capture and no disk mutation.
+                                before_context=refresh_stats()
+                                old=len(records(complete_lines(uart.read_bytes()),text_marker,text_keys))
+                                ev=events(complete_lines(uart.read_bytes()))
+                                d.x,d.y=ev[-1]["x"],ev[-1]["y"]
+                                # Select a, not the later edit target d. The following
+                                # left-click must still prove a real selection change.
+                                d.move(290,233)
+                                d.call("input-send-event",events=[{"type":"btn","data":{"button":"right","down":True}}])
+                                time.sleep(.1)
+                                d.call("input-send-event",events=[{"type":"btn","data":{"button":"right","down":False}}])
+                                deadline=time.monotonic()+20
+                                while time.monotonic()<deadline:
+                                    log=complete_lines(uart.read_bytes())
+                                    frames=records(log,text_marker,text_keys)[old:]
+                                    if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0:break
+                                    time.sleep(.05)
+                                else:raise RuntimeError("actual right button menu missing")
+                                d.screen("explorer-13113-context")
+                                require(len(frames)==1,"right press repeated")
+                                require(not checked_key("esc",True),"context dismissal issued filesystem call")
+                                require(refresh_stats()["wr_bytes"]==before_context["wr_bytes"],"context menu changed volume")
+                                print("EXPLORER13113 actual secondary button menu PASS",flush=True)
+                                print("EXPLORER125 independent application root rows and composed window PASS",flush=True)
+                                if explorer_edit131:
+                                    require([v for _,v in records(lines,b"STYLEOS EXPLORER131 EDIT GRANT",("pid",))]==[{"pid":pid_num}],"exact explicit mutation grant")
+                                    click_explorer(290,265,23,"explorer-131-select-d")
+                                    checked_key("ret",True)
+                                    def edit_key(key,label):
+                                        old=complete_lines(uart.read_bytes())
+                                        old_frames=len(records(old,text_marker,text_keys))
+                                        d.key(key)
+                                        deadline=time.monotonic()+40
+                                        while time.monotonic()<deadline and proc.poll() is None:
+                                            log=complete_lines(uart.read_bytes())
+                                            frames=records(log,text_marker,text_keys)[old_frames:]
+                                            if frames and frames[-1][1]["pid"]==pid_num and frames[-1][1]["status"]==0:
+                                                d.screen(label)
+                                                return [v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                            time.sleep(.05)
+                                        raise RuntimeError("no mutation frame: "+label)
+                                    def commit(label):
+                                        calls=edit_key("ret",label)
+                                        actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
+                                        require(actual==[(0x145,0),(0x143,0),(0x147,0),(0x143,0)],"exact durable edit and reload: "+repr(actual))
+                                    edit_key("ctrl-n","explorer-131-create-dialog")
+                                    edit_key("z","explorer-131-create-name")
+                                    commit("explorer-131-created")
+                                    edit_key("down","explorer-131-select-z")
+                                    edit_key("f2","explorer-131-rename-dialog")
+                                    edit_key("backspace","explorer-131-clear-name")
+                                    edit_key("y","explorer-131-rename-name")
+                                    commit("explorer-131-renamed")
+                                    edit_key("down","explorer-131-select-y")
+                                    edit_key("delete","explorer-131-delete-dialog")
+                                    require(not edit_key("esc","explorer-131-cancel-delete"),"cancel caused I/O")
+                                    edit_key("delete","explorer-131-delete-confirm")
+                                    commit("explorer-131-deleted")
+                                    edit_key("ctrl-n","explorer-131-recreate-dialog")
+                                    edit_key("z","explorer-131-recreate-name")
+                                    commit("explorer-131-recreated")
+                                    # Real collision: a duplicate z must not alter media.
+                                    edit_key("ctrl-n","explorer-131-conflict-dialog")
+                                    edit_key("z","explorer-131-conflict-name")
+                                    before_conflict=refresh_stats()
+                                    calls=edit_key("ret","explorer-131-conflict")
+                                    actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
+                                    require(actual==[(0x145,0),(0x143,2),(0x147,0),(0x143,0)],"exact collision refusal and lookup")
+                                    require(refresh_stats()["wr_bytes"]==before_conflict["wr_bytes"],"collision wrote data")
+                                    require(not edit_key("esc","explorer-131-conflict-skip"),"skip caused I/O")
+                                    def start_paused(label):
+                                        old=complete_lines(uart.read_bytes())
+                                        old_frames=len(records(old,text_marker,text_keys))
+                                        d.key("ctrl-ret")
+                                        deadline=time.monotonic()+40
+                                        while time.monotonic()<deadline and proc.poll() is None:
+                                            log=complete_lines(uart.read_bytes())
+                                            tail=log[len(old):]
+                                            calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                            pairs=[(v["op"],v["status"]) for v in calls]
+                                            parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                            if (0x145,0) in pairs and (0x14a,0) in pairs and (0x148,0) in pairs and any(v["pid"]==pid_num for _,v in parks):break
+                                            time.sleep(.025)
+                                        else:raise RuntimeError("actual staged pause: "+repr(pairs))
+                                        require(not any(v["op"]==0x143 and v["status"]!=4 for v in calls),"paused job completed prematurely")
+                                        frozen=refresh_stats()
+                                        time.sleep(.35)
+                                        require(refresh_stats()["wr_bytes"]==frozen["wr_bytes"],"paused transfer wrote data")
+                                        d.screen(label)
+                                        return old,old_frames,frozen["wr_bytes"]
+                                    def finish_file_transfer(key,label,wanted):
+                                        old=complete_lines(uart.read_bytes())
+                                        old_frames=len(records(old,text_marker,text_keys))
+                                        d.key(key)
+                                        deadline=time.monotonic()+40
+                                        while time.monotonic()<deadline and proc.poll() is None:
+                                            log=complete_lines(uart.read_bytes())
+                                            tail=log[len(old):]
+                                            calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                            actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
+                                            frames=records(log,text_marker,text_keys)[old_frames:]
+                                            parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                            if actual==wanted and frames and any(v["pid"]==pid_num for _,v in parks):break
+                                            time.sleep(.025)
+                                        else:raise RuntimeError("single file transfer receipt: "+repr(actual))
+                                        d.screen(label)
+                                    # The selected x.txt is the original nonempty source.
+                                    edit_key("ctrl-shift-c","explorer-131-copy-dialog")
+                                    for j in range(5):edit_key("backspace","explorer-131-copy-clear-"+str(j))
+                                    edit_key("z","explorer-131-copy-name-1")
+                                    edit_key("z","explorer-131-copy-name-2")
+                                    _,_,frozen=start_paused("explorer-13125-file-paused")
+                                    finish_file_transfer("esc","explorer-13125-file-cancelled",[(0x149,0),(0x143,8),(0x147,0),(0x143,0)])
+                                    require(refresh_stats()["wr_bytes"]==frozen,"paused file cancellation wrote data")
+                                    # Recreate the same request, proving cancellation did not publish zz.
+                                    edit_key("ctrl-shift-c","explorer-13125-file-retry")
+                                    for j in range(5):edit_key("backspace","explorer-13125-retry-clear-"+str(j))
+                                    edit_key("z","explorer-13125-retry-name-1")
+                                    edit_key("z","explorer-13125-retry-name-2")
+                                    start_paused("explorer-13125-file-paused-again")
+                                    finish_file_transfer("ctrl-p","explorer-131-copied",[(0x14a,0),(0x143,0),(0x147,0),(0x143,0)])
+                                    print("EXPLORER13125 actual file pause, cancel and resume PASS",flush=True)
+                                    # Clipboard source captured from actual listing, then navigate.
+                                    def mark(key,label):
+                                        before=refresh_stats()
+                                        calls=edit_key(key,label)
+                                        require([(v["op"],v["status"]) for v in calls if v["status"]!=4]==[(0x145,0),(0x143,0),(0x147,0),(0x143,0)],"source capture receipt")
+                                        require(refresh_stats()["wr_bytes"]==before["wr_bytes"],"capture changed disk")
+                                    mark("ctrl-c","explorer-13112-copy-source")
+                                    edit_key("backspace","explorer-13112-root")
+                                    edit_key("ctrl-v","explorer-13112-paste-root")
+                                    finish_file_transfer("ret","explorer-13112-copied-root",[(0x145,0),(0x143,0),(0x147,0),(0x143,0)])
+                                    for j in range(3):edit_key("down","explorer-13112-root-select-"+str(j))
+                                    mark("ctrl-x","explorer-13112-cut-source")
+                                    edit_key("down","explorer-13112-select-d")
+                                    edit_key("ret","explorer-13112-enter-d")
+                                    edit_key("ctrl-v","explorer-13112-paste-child")
+                                    for j in range(5):edit_key("backspace","explorer-13112-move-clear-"+str(j))
+                                    edit_key("z","explorer-13112-move-name-1")
+                                    edit_key("x","explorer-13112-move-name-2")
+                                    commit("explorer-13112-moved-child")
+                                    # Move populated directory d, first proving self-cycle refusal.
+                                    edit_key("backspace","explorer-13114-root")
+                                    edit_key("down","explorer-13114-select-d")
+                                    mark("ctrl-x","explorer-13114-cut-directory")
+                                    edit_key("down","explorer-13114-reselect-d")
+                                    edit_key("ret","explorer-13114-enter-source")
+                                    edit_key("ctrl-v","explorer-13114-cycle-dialog")
+                                    before_cycle=refresh_stats()
+                                    calls=edit_key("ret","explorer-13114-cycle-refused")
+                                    actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
+                                    require(actual==[(0x145,0),(0x143,2),(0x147,0),(0x143,0),(0x147,0),(0x143,0)],"directory cycle refusal: "+repr(actual))
+                                    require(refresh_stats()["wr_bytes"]==before_cycle["wr_bytes"],"cycle wrote data")
+                                    edit_key("backspace","explorer-13114-parent")
+                                    edit_key("down","explorer-13114-select-d-again")
+                                    edit_key("down","explorer-13114-select-e")
+                                    edit_key("ret","explorer-13114-enter-e")
+                                    edit_key("ctrl-v","explorer-13114-paste-directory")
+                                    edit_key("backspace","explorer-13114-clear-directory-name")
+                                    edit_key("0","explorer-13114-new-directory-name")
+                                    commit("explorer-13114-directory-in-e")
+                                    # First row now 0, containing all original children.
+                                    mark("ctrl-x","explorer-13114-cut-directory-back")
+                                    edit_key("backspace","explorer-13114-root-again")
+                                    edit_key("ctrl-v","explorer-13114-paste-back")
+                                    edit_key("backspace","explorer-13114-clear-temp-name")
+                                    edit_key("d","explorer-13114-restore-name")
+                                    commit("explorer-13114-directory-restored")
+                                    edit_key("down","explorer-13115-select-d")
+                                    mark("ctrl-c","explorer-13115-copy-tree")
+                                    edit_key("down","explorer-13115-reselect-d")
+                                    edit_key("down","explorer-13115-select-e")
+                                    edit_key("ret","explorer-13115-enter-e")
+                                    edit_key("ctrl-v","explorer-13115-paste-tree")
+                                    old,old_frames,_=start_paused("explorer-13120-paused")
+                                    d.key("ctrl-p")
+                                    deadline=time.monotonic()+60
+                                    progress_seen=False
+                                    while time.monotonic()<deadline and proc.poll() is None:
+                                        log=complete_lines(uart.read_bytes())
+                                        calls=[v for _,v in records(log[len(old):],b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                        if any(v["op"]==0x148 and v["status"]==0 for v in calls) and not progress_seen:
+                                            d.screen("explorer-13117-progress")
+                                            progress_seen=True
+                                        actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
+                                        frames=records(log,text_marker,text_keys)[old_frames:]
+                                        if actual==[(0x145,0),(0x14a,0),(0x14a,0),(0x143,0),(0x147,0),(0x143,0)] and frames and frames[-1][1]["bytes"]==12+20*280:break
+                                        time.sleep(.025)
+                                    else:raise RuntimeError("tree transfer final receipt/frame: "+repr(actual))
+                                    require(progress_seen and len(frames)>=2,"real transfer progress query and frames")
+                                    d.screen("explorer-13115-tree-copied")
+                                    print("EXPLORER13117 real progress protocol PASS",flush=True)
+                                    print("EXPLORER13120 actual pause and resume PASS",flush=True)
+                                    # New independent copy, staged but never published. The
+                                    # already verified successful copy and original remain.
+                                    edit_key("backspace","explorer-13120-root")
+                                    edit_key("down","explorer-13120-select-source")
+                                    mark("ctrl-c","explorer-13120-mark-source")
+                                    edit_key("down","explorer-13120-select-d")
+                                    edit_key("down","explorer-13120-select-e")
+                                    edit_key("ret","explorer-13120-enter-e")
+                                    edit_key("ctrl-v","explorer-13120-paste")
+                                    edit_key("backspace","explorer-13120-clear-name")
+                                    edit_key("q","explorer-13120-cancel-name")
+                                    _,_,frozen_writes=start_paused("explorer-13120-staged-cancel")
+                                    old=complete_lines(uart.read_bytes())
+                                    d.key("esc")
+                                    deadline=time.monotonic()+40
+                                    while time.monotonic()<deadline and proc.poll() is None:
+                                        log=complete_lines(uart.read_bytes())
+                                        tail=log[len(old):]
+                                        calls=[v for _,v in records(tail,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
+                                        actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4 and v["op"]!=0x148]
+                                        parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                        if actual==[(0x149,0),(0x143,8),(0x147,0),(0x143,0)] and any(v["pid"]==pid_num for _,v in parks):break
+                                        time.sleep(.025)
+                                    else:raise RuntimeError("real cancel terminal receipt: "+repr(actual))
+                                    require(refresh_stats()["wr_bytes"]==frozen_writes,"cancel/reload wrote to disk")
+                                    d.screen("explorer-13120-cancelled")
+                                    print("EXPLORER13120 staged cancellation and no further writes PASS",flush=True)
+                                    lines=complete_lines(uart.read_bytes())
+                                    print("EXPLORER131 actual UI create rename cancel delete recreate PASS",flush=True)
                         if file_probe92:
                             calls=records(lines,b"STYLEOS FILE92 CALL",("pid","op","status","value"))
                             calls=[v for _,v in calls if v["pid"]==pid_num]
@@ -856,7 +923,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                         require(not any(x.startswith((b"STYLEOS TEA69 LAUNCHED ",b"STYLEOS NATIVE FRAME ")) for x in rows),"invalid package executed")
             d.call("stop")
             o, final = snapshot("final")
-            verify_ready(o)
+            verify_ready(o,peer if dual_raw is not None else None)
             bar = [x for bus in o["pci"] for x in bus["devices"] if x.get("qdev_id")==CONTROLLER][0]["regions"]
             require(len(bar)==1,"BAR count")
             verify_bar(o["pci"],o["mtree"],bar[0]["address"])
@@ -876,13 +943,21 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                 require(final["flush_operations"]-disk_stats_before["flush_operations"]>=2, "flush evidence")
             for k in ("failed_wr_operations","invalid_wr_operations","failed_flush_operations","invalid_flush_operations"):
                 require(final.get(k,0)==disk_stats_before.get(k,0), k)
+            peer_written=0
+            if dual_raw is not None:
+                p0,p1=pre["peer_stats"],o["peer_stats"]
+                peer_written=p1["wr_bytes"]-p0["wr_bytes"]
+                require(peer_written>0 and p1["flush_operations"]>p0["flush_operations"],"peer durable writes")
+                require(p1["unmap_bytes"]==p0["unmap_bytes"],"peer unmap")
+                for k in ("failed_wr_operations","invalid_wr_operations","failed_flush_operations","invalid_flush_operations"):
+                    require(p1.get(k,0)==p0.get(k,0),"peer "+k)
             d.call("quit")
             require(proc.wait(timeout=20)==0, "QEMU exit")
         finally:
             d.ready.close()
             if proc.poll() is None:
                 proc.kill(); proc.wait()
-    return {"receipt":receipt,"written_bytes":written,"sectors":n}
+    return {"receipt":receipt,"written_bytes":written,"sectors":n,"peer_written_bytes":peer_written}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--output",type=Path,required=True)
