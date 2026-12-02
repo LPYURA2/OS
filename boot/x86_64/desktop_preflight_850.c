@@ -995,7 +995,7 @@ bool s863_request_tasks(void){
  #if (defined(STYLEOS_TEST_FOUR_GUEST_864) || defined(STYLEOS_OWNED_SHELL_865)) && (defined(STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW) || defined(STYLEOS_INTEGRATED_RUNTIME_864))
  /* Reserve sufficient registry serial space before admitting an entire
   * four-context batch. Never begin a workload that can exhaust it mid-flight. */
- accept=accept&&pr_global()->change_serial<=UINT32_MAX-128u;
+ accept=accept&&pr_global()->change_serial<=UINT64_MAX-128u;
 #endif
  if(accept)task_requested863=true;
  arch_puts("STYLEOS S863B REQUEST");field("root",shell_root863);field("completed",task_batches863);
