@@ -42,6 +42,8 @@ bool s844_count(const struct s844_arena *,unsigned *);
  * Call exclusively on the serialized safe root. Exact lease/size retirement. */
 void *s844_session_allocate(struct s844_arena *,size_t bytes);
 bool s844_session_release(struct s844_arena *,void *,size_t bytes);
+/* In-place resize only, exact prior size, no mutation on refusal. */
+bool s844_session_resize(struct s844_arena *,void *,size_t old_bytes,size_t new_bytes);
 bool s844_session_matches(const struct s844_arena *,const void *,size_t bytes);
 bool s844_native_count(const struct s844_arena *,unsigned *);
 #endif
