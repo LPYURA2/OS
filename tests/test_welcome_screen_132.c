@@ -1,0 +1,28 @@
+#include <styleos/desktop_v0.h>
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static void run(unsigned w,unsigned h,unsigned stride,enum desktop_pixel_format f,const char *preview){
+ size_t n=(size_t)stride*h;uint32_t *p=malloc((n+2)*4),*reference=malloc(n*4);assert(p&&reference);
+ for(size_t i=0;i<n+2;i++)p[i]=0xdeadbeef;
+ struct desktop_surface s={(uintptr_t)(p+1),n*4,w,h,stride,f};
+ struct desk_welcome_132 v={.name="Первый",.next=true,.clock=true,.hour=18,.minute=42,.pointer_x=2,.pointer_y=2};
+ assert(desk_welcome_screen_132(&s,&v)==(size_t)w*h);
+ assert(desk_welcome_hit_132(&s,348*w/1024,310*h/768)==DESK_WELCOME_PREVIOUS);
+ assert(desk_welcome_hit_132(&s,677*w/1024,310*h/768)==DESK_WELCOME_NEXT);
+ assert(desk_welcome_hit_132(&s,w/2,442*h/768)==DESK_WELCOME_ENTER);
+ assert(desk_welcome_hit_132(&s,w,0)==DESK_WELCOME_NONE);
+ v.pointer_x=w-1;v.pointer_y=h-1;
+ size_t count=desk_welcome_move_132(&s,&v,2,2);assert(count&&count<=234);
+ memcpy(reference,p+1,n*4);assert(desk_welcome_screen_132(&s,&v)==(size_t)w*h&&!memcmp(reference,p+1,n*4));
+ v.name="Другой пользователь";v.previous=true;v.next=false;v.password=true;
+ assert(desk_welcome_screen_132(&s,&v)==(size_t)w*h&&memcmp(reference,p+1,n*4));
+ v.hour=99;assert(!desk_welcome_screen_132(&s,&v));v.clock=false;
+ v.password=false;assert(desk_welcome_screen_132(&s,&v)==(size_t)w*h);
+ for(unsigned y=0;y<h;y++){for(unsigned x=0;x<w;x++)assert(p[1+(size_t)y*stride+x]!=0xdeadbeef);for(unsigned x=w;x<stride;x++)assert(p[1+(size_t)y*stride+x]==0xdeadbeef);}
+ assert(p[0]==0xdeadbeef&&p[n+1]==0xdeadbeef);
+ if(preview){FILE *o=fopen(preview,"wb");assert(o);fprintf(o,"P6\n%u %u\n255\n",w,h);for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){uint32_t c=p[1+(size_t)y*stride+x];unsigned char b[3]={(unsigned char)(c>>16),(unsigned char)(c>>8),(unsigned char)c};if(f==DESKTOP_RGB_BYTES){unsigned char t=b[0];b[0]=b[2];b[2]=t;}assert(fwrite(b,1,3,o)==3);}assert(!fclose(o));}
+ free(reference);free(p);printf("WELCOME132 %ux%u: selection, hit rectangles, clipped pointer damage=%zu, guards intact PASS\n",w,h,count);
+}
+int main(int argc,char **argv){run(800,600,832,DESKTOP_RGB_BYTES,0);run(1024,768,1024,DESKTOP_BGR_BYTES,argc>1?argv[1]:0);return 0;}
