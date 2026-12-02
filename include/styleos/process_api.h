@@ -7,7 +7,7 @@
  * This is NOT a userspace syscall and none of these pointers may be accepted
  * directly from CPL3. The syscall broker must first copy/validate the request
  * and authenticate the caller's PID and inspect capability in kernel space. */
-enum { PA_VERSION = 1, PA_NAME_BYTES = PR_LABEL_BYTES,
+enum { PA_VERSION = 2, PA_NAME_BYTES = PR_LABEL_BYTES,
        PA_SEARCH_BYTES = PI_MAX_SEARCH, PA_MAX_ROWS = PR_MAX_PROCESSES };
 enum pa_status { PA_OK = 0, PA_BAD_REQUEST, PA_DENIED, PA_TRUNCATED };
 
@@ -26,7 +26,7 @@ struct pa_row {
 };
 struct pa_reply {
     uint32_t version;
-    uint32_t process_serial;
+    uint64_t process_serial;
     uint32_t window_generation;
     uint32_t total, matched, returned;
     uint32_t applications, background, system;
