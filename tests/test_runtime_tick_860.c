@@ -31,7 +31,7 @@ int main(void){
  struct rt860_bounds wrong=b;wrong.ist=b.code;reject(&wrong,&tick);wrong=b;wrong.cs=0x38;reject(&wrong,&tick);wrong=b;wrong.ss=wrong.cs;reject(&wrong,&tick);wrong=b;wrong.stack.start++;reject(&wrong,&tick);
  reject(0,&tick);reject(&b,0);snapshot();assert(dpr_tick_860(&s,&b,&tick,0)==PS_ARGUMENT);unchanged();refused++;
  /* Both exhaustion paths must refuse without updating frame, registry or windows. */
- uint32_t serial=p.change_serial;p.change_serial=UINT32_MAX;reject(&b,&tick);p.change_serial=serial;
+ p.change_serial=UINT32_MAX;uint64_t serial=p.change_serial;p.change_serial=UINT64_MAX;reject(&b,&tick);p.change_serial=serial;
  struct pr_entry *entry=0;for(unsigned i=0;i<PR_MAX_PROCESSES;i++)if(p.processes[i].pid==a)entry=&p.processes[i];assert(entry);entry->cpu_ticks=UINT64_MAX;reject(&b,&tick);entry->cpu_ticks=7;
  snapshot();assert(dpr_tick_860(&s,&b,&tick,&saved)==PS_OK);assert(!memcmp(&saved,&tick.frame,sizeof saved));assert(pr_find(&p,a)->state==PR_READY&&pr_find(&p,a)->cpu_ticks==8&&pr_find(&p,a)->resident_bytes==8192&&p.change_serial==serial+1&&s.dispatcher.current==-1);assert(!memcmp(&w,&oldw,sizeof w));
  reject(&b,&tick);assert(dpr_dispatch(&s,&slot,&pid)==PS_OK&&slot==1&&pid==bpid);reject(&b,&tick);
