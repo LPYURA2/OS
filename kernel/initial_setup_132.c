@@ -124,3 +124,9 @@ enum po64_status os132_boot_inspect(struct pv64_volume *v,struct bs_service *b,u
  if(v->attached||v->objects.active)return PO64_CORRUPT;
  *out=state.phase;return PO64_OK;
 }
+
+uint32_t os132_bound_session(const struct po64_service *fs,const struct usr_runtime *u){
+ if(!fs||!u||!fs->active||!fs->writable||!fs->namespace_root||!fs->namespace_account||!fs->namespace_session)return 0;
+ const struct usr_session *v=usr_find(u,u->selected_session);
+ return v&&v->state==USR_ACTIVE&&fs->namespace_session==v->id&&fs->namespace_account==v->account_id?v->id:0;
+}
