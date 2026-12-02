@@ -17,7 +17,11 @@ enum po64_status ex115_volume_info(struct pv64_volume *,struct ex115_volume_info
 enum po64_status ex115_volume_at(struct bs_service *,struct pv64_volume *const *,size_t,size_t,struct ex115_volume_info *);
 /* Fixed little-endian record: version/flags, mount/sequence, volume bytes,
  * visible block span bytes (NOT necessarily physical disk), free data bytes,
- * largest free run bytes, reserved zero. Exact authorized snapshot. */
+ * largest free run bytes, reserved zero. Exact authorized snapshot.
+ * Capacity and allocator-free bytes describe the WHOLE volume even on a
+ * restricted personal profile mount; no per-user quota or usage inference.
+ * volume_bytes - free_bytes includes metadata and retained/reserved space,
+ * not merely the sum of visible file lengths. */
 enum { EX117_VOLUME_BYTES=64 };
 enum po64_status ex117_volume_wire(struct pv64_volume *,struct po64_snapshot,
  struct sfs64_run *,uint8_t *,size_t);
