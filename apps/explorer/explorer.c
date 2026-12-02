@@ -122,6 +122,7 @@ static void computer(void){
 static void properties(void){
  if(!v.computer&&v.status==STY_F_OK&&v.count&&v.selected<v.count)v.properties=!v.properties;
 }
+static bool pin_resolve(struct path_entry *entry);
 static void refresh(void)
 {
  const bool show_properties=v.properties;
@@ -143,10 +144,14 @@ static void refresh(void)
   if(q.status!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&root_scope)){
    v.status=q.status==STY_F_OK?STY_F_CORRUPT:q.status;return;
   }
-  /* The legacy refresh receipt resets the cursor. Re-enter only the same
-   * admitted IDs and names, never a replacement at the old ordinal. */
-  v.depth=0;v.first=0;v.properties=false;v.status=STY_F_OK;
-  while(v.depth<old_depth&&!v.computer&&v.status==STY_F_OK)forward();
+  /* Re-enter the actual approved root and find the exact ID/name again.
+   * Inserts/deletes before a folder must not break F5 or open a substitute. */
+  if(root_scope.mount!=v.location.mount||root_scope.directory!=v.root_id){v.status=STY_F_STALE;return;}
+  v.location=root_scope;v.depth=0;v.first=0;v.properties=false;v.status=STY_F_OK;
+  while(v.depth<old_depth&&!v.computer&&v.status==STY_F_OK){
+   if(!pin_resolve(&v.path[v.depth]))break;
+   forward();
+  }
   if(v.depth==old_depth)v.first=old_first;
   else {v.trail=v.depth;v.first=0;}
   load();
@@ -184,7 +189,9 @@ static struct folder_label current_folder(void){
  * Reopen through admitted root and exact ID/name checks at every level.
  * If a directory changed position, refuse instead of opening a substitute. */
 enum { PIN_MAX=3 };
-static struct pin {uint64_t mount,root;unsigned slot,depth;struct path_entry path[DEPTH];} pins[PIN_MAX];
+/* Compact durable locator: parent IDs plus exact leaf name. The live path
+ * is reconstructed from authorized rows, never copied from a stale ordinal. */
+static struct pin {uint64_t mount,root,ids[DEPTH];unsigned slot,depth,len;uint8_t name[256];} pins[PIN_MAX];
 static bool quick,actions,quick_known,quick_recent;
 /* Session history is a locator, not a read grant. Stable IDs are local to
  * the admitted mount; record every ancestor and exact viewed revision. */
@@ -297,13 +304,15 @@ static bool pin_toggle(void){
  for(unsigned i=0;i<PIN_MAX;++i){
   if(!pins[i].depth){if(slot==PIN_MAX)slot=i;continue;}
   if(pins[i].slot==v.active_volume&&pins[i].mount==v.location.mount&&pins[i].root==v.root_id&&
-     pins[i].path[pins[i].depth-1].id==v.location.directory){
+     pins[i].ids[pins[i].depth-1]==v.location.directory){
    pins[i].depth=0;state_dirty=true;return true;
   }
  }
  if(slot==PIN_MAX)return false;
- struct pin *p=&pins[slot];p->mount=v.location.mount;p->root=v.root_id;p->slot=v.active_volume;p->depth=v.depth;
- for(unsigned j=0;j<v.depth;++j)p->path[j]=v.path[j];
+ struct pin *p=&pins[slot];*p=(struct pin){.mount=v.location.mount,.root=v.root_id,.slot=v.active_volume,.depth=v.depth};
+ for(unsigned j=0;j<v.depth;++j)p->ids[j]=v.path[j].id;
+ const struct path_entry *last=&v.path[v.depth-1];p->len=last->len;
+ for(unsigned j=0;j<p->len;++j)p->name[j]=last->name[j];
  state_dirty=true;return true;
 }
 static bool pin_remove(unsigned i){
@@ -363,13 +372,14 @@ static bool pin_open(unsigned i){
  if(i>=PIN_MAX||!pins[i].depth)return false;
  struct pin *p=&pins[i];
  if(!reopen_root(p->slot,p->mount,p->root))return true;
- for(unsigned j=0;j<p->depth;++j)v.path[j]=p->path[j];
+ for(unsigned j=0;j<p->depth;++j)v.path[j]=(struct path_entry){.id=p->ids[j]};
+ struct path_entry *leaf=&v.path[p->depth-1];leaf->len=p->len;
+ for(unsigned j=0;j<p->len;++j)leaf->name[j]=p->name[j];
  v.trail=p->depth;
  while(v.depth<v.trail&&v.status==STY_F_OK){
   if(!pin_resolve(&v.path[v.depth])){v.count=0;v.trail=v.depth;break;}
   forward();
  }
- if(v.depth==p->depth&&v.status==STY_F_OK)for(unsigned j=0;j<v.depth;++j)p->path[j]=v.path[j];
  return true;
 }
 
@@ -391,9 +401,8 @@ static void state_encode(uint8_t *p){
   const struct pin *a=&pins[i];
   if(!a->depth||a->slot||a->mount!=state_mount||a->root!=state_root)continue;
   uint8_t *b=p+STATE_HEADER+i*STATE_RECORD;
-  const struct path_entry *last=&a->path[a->depth-1];
-  state_record(b,a->depth,last->len,last->id,0,last->name);
-  for(unsigned j=0;j<a->depth;++j)sty_ex_put64(b+STATE_IDS+8*j,a->path[j].id);
+  state_record(b,a->depth,a->len,a->ids[a->depth-1],0,a->name);
+  for(unsigned j=0;j<a->depth;++j)sty_ex_put64(b+STATE_IDS+8*j,a->ids[j]);
  }
  unsigned used=0;
  for(unsigned i=0;i<recent_count;++i){
@@ -433,9 +442,9 @@ static bool state_decode(const uint8_t *p){
   unsigned depth=sty_le32(b),len=sty_le32(b+4);
   if(i<PIN_MAX){
    struct pin *a=&pins[i];a->mount=state_mount;a->root=state_root;a->depth=depth;
-   for(unsigned j=0;j<depth;++j)a->path[j].id=sty_ex_le64(b+STATE_IDS+8*j);
-   a->path[depth-1].len=len;
-   for(unsigned j=0;j<len;++j)a->path[depth-1].name[j]=b[STATE_NAME+j];
+   for(unsigned j=0;j<depth;++j)a->ids[j]=sty_ex_le64(b+STATE_IDS+8*j);
+   a->len=len;
+   for(unsigned j=0;j<len;++j)a->name[j]=b[STATE_NAME+j];
   }else{
    struct recent_file *a=&recent[recent_count++];
    a->mount=state_mount;a->root=state_root;a->depth=depth;a->len=len;
@@ -1087,9 +1096,9 @@ static bool render(void){
    const struct pin *p=&pins[i];
    struct sty_text_run *r=line(188,150+i*48,330,t->fg,t->body);
    r->count=decimal(r,0,i+1);r->count=literal(r,r->count,". ");
-   if(p->depth){const struct path_entry *a=&p->path[p->depth-1];
+   if(p->depth){
     r->count=decimal(r,literal(r,r->count,"Том "),p->slot+1);
-    r->count=clipped(r,literal(r,r->count," / "),a->name,a->len);}
+    r->count=clipped(r,literal(r,r->count," / "),p->name,p->len);}
    else r->count=literal(r,r->count,"Свободно");
    if(p->depth)label(526,150+i*48,104,t->accent,t->body,"Убрать");
   }
@@ -1574,6 +1583,9 @@ static bool pointer(int32_t x,int32_t y){
 void explorer_main(void){
  load();state_restore();
  for(;;){
+  /* Input may park the process instead of returning EMPTY. Save before
+   * entering that trap, not only after a hypothetical empty poll. */
+  if(!preview.active&&!quick&&!actions&&!context_menu&&!drop_pending)(void)state_store();
   if(!render())return;
   for(;;){
    uint64_t s=sty_window_input(0,input,sizeof input);

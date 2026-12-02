@@ -305,7 +305,7 @@ int main(void){
  search_close();common_names=false;assert(open_volume(0));
  tree_mock=multi_mock=child_file=false;
  v.first=0;load();assert(key(0x1c,0)&&v.depth==1);
- assert(key(0x20,STY_MOD_CTRL)&&pins[0].depth==1&&pins[0].path[0].id==2);
+ assert(key(0x20,STY_MOD_CTRL)&&pins[0].depth==1&&pins[0].ids[0]==2);
  assert(key(0x0e,0)&&!v.depth);
  assert(key(0x10,STY_MOD_CTRL)&&quick&&render());
  assert(pointer(200,155)&&!quick&&v.depth==1&&v.location.directory==2);
@@ -611,8 +611,7 @@ int main(void){
  state_root=1;state_mount=42;
  v.warm=true;v.tiles=true;
  pins[0]=(struct pin){.mount=42,.root=1,.depth=2};
- pins[0].path[0].id=7;pins[0].path[0].len=1;pins[0].path[0].name[0]='a';
- pins[0].path[1].id=8;pins[0].path[1].len=1;pins[0].path[1].name[0]='b';
+ pins[0].ids[0]=7;pins[0].ids[1]=8;pins[0].len=1;pins[0].name[0]='b';
  pins[1]=pins[0];pins[1].slot=1;
  recent_count=2;
  recent[0]=(struct recent_file){.mount=42,.root=1,.id=9,.revision=2,.depth=1,.len=1,.parents={7},.name={'c'}};
@@ -620,14 +619,14 @@ int main(void){
  state_encode(saved_state);
  assert(sty_le32(saved_state+16)==3);
  state_mount=43;v.warm=v.tiles=false;
- assert(state_decode(saved_state)&&v.warm&&v.tiles&&pins[0].mount==43&&pins[0].path[0].id==7&&!pins[0].path[0].len);
- assert(pins[0].path[1].id==8&&pins[0].path[1].name[0]=='b'&&!pins[1].depth);
+ assert(state_decode(saved_state)&&v.warm&&v.tiles&&pins[0].mount==43&&pins[0].ids[0]==7);
+ assert(pins[0].ids[1]==8&&pins[0].name[0]=='b'&&!pins[1].depth);
  assert(recent_count==1&&recent[0].mount==43&&recent[0].id==9&&recent[0].parents[0]==7);
  saved_state[STY_EX_STATE_BYTES-1]=1;v.warm=false;
  assert(!state_decode(saved_state)&&!v.warm&&recent_count==1);
  saved_state[STY_EX_STATE_BYTES-1]=0;
  sty_ex_put64(saved_state+STATE_HEADER+STATE_IDS+8,7);
- assert(!state_decode(saved_state)&&pins[0].path[1].id==8);
+ assert(!state_decode(saved_state)&&pins[0].ids[1]==8);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;
