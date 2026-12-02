@@ -545,6 +545,66 @@ static void cross30(void){
  struct sd64_key move_tree={.parent=1,.length=10,.name="moved-tree"};
  assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po159_lookup(&a29.objects,sa,&srcdir,&checkrow)==PO64_OK);
  uint64_t tree_id=checkrow.entry.target;
+ /* Before success, exercise CUT cancellation and a source-write failure
+  * after the complete destination tree is published. Both must retain
+  * the source tree, including its nonempty file and zero-byte sibling. */
+ const struct sd64_key cancel_tree={.parent=1,.length=11,.name="cancel-tree"};
+ const struct sd64_key fault_tree={.parent=1,.length=10,.name="fault-tree"};
+ for(unsigned pass=0;pass<2;++pass){
+  const struct sd64_key *dst=pass?&fault_tree:&cancel_tree;
+  assert(ex111_open(&q30.scope,&a29.objects,&users30,pid,16,65536,1)==PO64_OK);
+  assert(ex119_allow_edit(&q30.scope,pid,16,65536)==PO64_OK);
+  assert(ex117_bind_volume(&q30,&a29,0)==PO64_OK&&ex131_admit_volume(&q30,&z29,0,1,true)==PO64_OK);
+  ordinal=0;for(;;++ordinal){assert(ex111_row(&q30.scope,pid,16,65536,ordinal,&checkrow)==PO64_OK);if(checkrow.entry.target==tree_id)break;}
+  loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
+  assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_MARK_MOVE,0,loc,ordinal,tree_id,0,srcdir.name,srcdir.length));
+  assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30));
+  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&q30.cross_clip.active);
+  assert(ex112_submit(&q30,pid,16,65536,EX131_VOLUME_SELECT_OP,1,&request)==PO64_OK&&ex112_pump(&q30));
+  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK);
+  loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
+  assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,ordinal,tree_id,0,dst->name,dst->length));
+  wa=writes;assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30)&&q30.tree.active);
+  if(!pass){
+   while(!q30.cross.active){assert(q30.state==1&&q30.tree.active&&ex112_pump(&q30));}
+   assert(ex131_cancel(&q30,pid,16,65536,request)==PO64_OK&&ex112_pump(&q30));
+   assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_CANCELLED&&writes==wa);
+  }else{
+   while(q30.tree.depth){assert(q30.state==1&&q30.tree.active&&writes==wa&&ex112_pump(&q30));}
+   assert(q30.tree.active&&q30.tree.done==q30.tree.total&&!q30.cross.active&&writes==wa);
+   fail=writes+1;
+   assert(ex112_pump(&q30)&&q30.state==2);
+   assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_UNCERTAIN&&writes==fail);
+   fail=0;
+  }
+  ex112_discard(&q30);
+  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK);
+  if(pass)assert(bs_detach(&b,ga)==BS_OK);
+  memcpy(disk,durable,sizeof disk);memcpy(second_disk,second_durable,sizeof second_disk);
+  if(pass)assert(bs_attach(&b,&ba,&ga)==BS_OK);
+  assert(pv64_mount(&a29,&b,ga,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+  assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,runs29,prior29,128)==PO64_OK);
+  assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po159_lookup(&a29.objects,sa,&srcdir,&checkrow)==PO64_OK&&checkrow.entry.target==tree_id);
+  assert(po159_lookup(&a29.objects,sa,&data,&checkrow)==PO64_OK&&checkrow.bytes==8193);
+  assert(po64_grant(&a29.objects,101,&data,checkrow.entry.target,checkrow.revision,&token)==PO64_OK);
+  p=(struct pattern){91,UINT64_MAX,0};assert(po64_read(&a29.objects,101,token,sink,&p)==PO64_OK&&p.seen==8193);
+  assert(po64_revoke(&a29.objects,101,token)==PO64_OK);
+  assert(po159_lookup(&a29.objects,sa,&empty,&checkrow)==PO64_OK&&checkrow.bytes==0);
+  assert(po64_snapshot(&z29.objects,&sz)==PO64_OK);
+  if(!pass)assert(po159_lookup(&z29.objects,sz,dst,&checkrow)==PO64_END);
+  else{
+   assert(po159_lookup(&z29.objects,sz,dst,&checkrow)==PO64_OK&&checkrow.entry.kind==SD64_DIRECTORY);
+   struct sd64_key nested_dst=childdir,empty_dst=empty; nested_dst.parent=empty_dst.parent=checkrow.entry.target;
+   assert(po159_lookup(&z29.objects,sz,&empty_dst,&checkrow)==PO64_OK&&checkrow.bytes==0);
+   assert(po159_lookup(&z29.objects,sz,&nested_dst,&checkrow)==PO64_OK&&checkrow.entry.kind==SD64_DIRECTORY);
+   struct sd64_key file_dst=data;file_dst.parent=checkrow.entry.target;
+   assert(po159_lookup(&z29.objects,sz,&file_dst,&checkrow)==PO64_OK&&checkrow.bytes==8193);
+   assert(po64_grant(&z29.objects,101,&file_dst,checkrow.entry.target,checkrow.revision,&token)==PO64_OK);
+   p=(struct pattern){91,UINT64_MAX,0};assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==8193);
+   assert(po64_revoke(&z29.objects,101,token)==PO64_OK);
+  }
+ }
+ puts("EXPLORER163 CROSS TREE FAILURE PASS: cancel and source-write failure preserve complete source");
  assert(ex111_open(&q30.scope,&a29.objects,&users30,pid,16,65536,1)==PO64_OK);
  assert(ex119_allow_edit(&q30.scope,pid,16,65536)==PO64_OK);
  assert(ex117_bind_volume(&q30,&a29,0)==PO64_OK&&ex131_admit_volume(&q30,&z29,0,1,true)==PO64_OK);
