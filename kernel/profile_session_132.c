@@ -21,7 +21,7 @@ enum po64_status ac132_enter_session(struct po64_service *fs,struct usr_runtime 
  rc=directory(fs,1,"Data",&data);if(rc!=PO64_OK)return rc;
  rc=directory(fs,data,"Users",&users);if(rc!=PO64_OK)return rc;
  uint32_t id=0;bool created=false;
- for(unsigned i=0;i<USR_MAX_SESSIONS;i++){
+ for(size_t i=0;i<u->session_capacity;i++){
   const struct usr_session *s=&u->sessions[i];
   if(s->id&&s->account_id==identity.account_id){
    if(s->state!=USR_LOCKED||id)return PO64_CORRUPT;
