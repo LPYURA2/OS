@@ -286,9 +286,25 @@ static enum po64_status volume_select(struct ex112_queue *q,uint64_t at){
  if(rc!=PO64_OK)return rc;
  bool edit=at==q->volume_selected?q->scope.edit_allowed:a->edit;
  if(edit){rc=ex119_allow_edit(&trial,o.pid,o.handle,o.root);if(rc!=PO64_OK)return rc;}
- /* Ordinary local tickets and navigation are reset. The separately
-  * captured cross-volume ticket remains usable only on another slot. */
- if(q->cross_clip.active&&q->cross_clip.slot==at)q->cross_clip.active=false;
+ /* Navigation is not a mutation. Preserve a same-volume local ticket
+  * only while its exact immutable snapshot and write policy survive.
+  * Returning to the original slot can reconstruct COPY from the
+  * supervisor's captured row, never from client-provided metadata.
+  * CUT cannot be restored across distinct volumes. */
+ if(at==q->volume_selected&&q->scope.clip_op&&
+    q->scope.clip_at.mount==trial.snapshot.mount&&q->scope.clip_at.sequence==trial.snapshot.sequence&&
+    (q->scope.clip_op==EX131_MARK_COPY||(q->scope.clip_op==EX131_MARK_MOVE&&trial.edit_allowed))){
+  trial.clip=q->scope.clip;trial.clip_at=q->scope.clip_at;
+  trial.clip_ordinal=q->scope.clip_ordinal;trial.clip_op=q->scope.clip_op;
+ }
+ if(q->cross_clip.active&&q->cross_clip.slot==at){
+  if(q->cross_clip.at.mount!=trial.snapshot.mount||q->cross_clip.at.sequence!=trial.snapshot.sequence)
+   q->cross_clip.active=false;
+  else if(!trial.clip_op){
+   trial.clip=q->cross_clip.row;trial.clip_at=q->cross_clip.at;
+   trial.clip_ordinal=q->cross_clip.ordinal;trial.clip_op=EX131_MARK_COPY;
+  }
+ }
  q->volumes[q->volume_selected].edit=q->scope.edit_allowed;
  q->scope=trial;q->volume_selected=(unsigned)at;
  q->volume=a->volume;q->volume_ro_scratch=a->scratch;

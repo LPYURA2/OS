@@ -198,8 +198,19 @@ static void cross30(void){
  assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_MARK_COPY,0,loc,0,2,1,(const uint8_t *)"a",1));
  assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30));
  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&q30.cross_clip.active);
+ wa=writes;wz=second_writes;
+ assert(ex112_submit(&q30,pid,16,65536,EX131_VOLUME_SELECT_OP,0,&request)==PO64_OK&&ex112_pump(&q30));
+ assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&q30.scope.clip_op==EX131_MARK_COPY&&q30.cross_clip.active);
+ for(unsigned cycle=0;cycle<2;++cycle){
+  assert(ex112_submit(&q30,pid,16,65536,EX131_VOLUME_SELECT_OP,1,&request)==PO64_OK&&ex112_pump(&q30));
+  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&!q30.scope.clip_op&&q30.cross_clip.active);
+  assert(ex112_submit(&q30,pid,16,65536,EX131_VOLUME_SELECT_OP,0,&request)==PO64_OK&&ex112_pump(&q30));
+  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&q30.scope.clip_op==EX131_MARK_COPY&&q30.scope.clip.entry.target==2&&q30.cross_clip.active);
+ }
+ assert(writes==wa&&second_writes==wz);
  assert(ex112_submit(&q30,pid,16,65536,EX131_VOLUME_SELECT_OP,1,&request)==PO64_OK&&ex112_pump(&q30));
  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&!q30.scope.clip_op&&q30.cross_clip.active);
+ puts("EXPLORER161 CLIPBOARD PASS: same-slot and repeated source return restore exact read-only COPY, zero writes");
  loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
  assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,0,2,1,(const uint8_t *)"c",1));
  wa=writes;wz=second_writes;

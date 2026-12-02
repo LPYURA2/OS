@@ -198,6 +198,13 @@ int main(void){
   * the explicit copy ticket, submit distinct cross paste op. */
  assert(v.active_volume==1);allow_edit=true;v.selected=1;
  assert(mark_file(false)&&clipboard.op==STY_EX_MARK_COPY&&clipboard.slot==1&&clipboard.revision);
+ /* Mock mark receipt advances sequence, unlike the real mark; use the
+  * actual catalog/list receipt for this navigation-only controller test. */
+ clipboard.at=v.location;
+ assert(key(0x0f,0)&&v.computer&&open_volume(1)&&v.active_volume==1&&clipboard.op==STY_EX_MARK_COPY);
+ assert(key(0x0f,0)&&v.computer&&open_volume(0)&&v.active_volume==0&&clipboard.op==STY_EX_MARK_COPY);
+ assert(key(0x0f,0)&&v.computer&&open_volume(1)&&v.active_volume==1&&clipboard.op==STY_EX_MARK_COPY);
+ assert(begin_paste()&&edit.op==STY_EX_PASTE);edit_cancel();
  assert(key(0x0f,0)&&v.computer&&open_volume(0)&&v.active_volume==0&&clipboard.op==STY_EX_MARK_COPY);
  assert(begin_paste()&&edit.op==STY_EX_CROSS_PASTE&&edit_confirm()&&transfer_id);
  assert(sty_le32(last_edit+4)==STY_EX_CROSS_PASTE);

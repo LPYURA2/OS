@@ -334,7 +334,13 @@ static bool open_volume(unsigned i){
  uint64_t rc=select_mount(i,expected_mount);
  struct sty_ex_receipt receipt;
  v.depth=v.trail=0;v.first=0;v.properties=false;v.root_id=0;
- if(clipboard.op!=STY_EX_MARK_COPY||clipboard.slot==i)clipboard=(struct edit_dialog){0};
+ /* Do not discard a valid local clipboard just because the user
+  * browsed Computer. On returning to the source, require its exact
+  * original snapshot; the broker independently enforces this. */
+ if(clipboard.op&&((clipboard.slot!=i&&clipboard.op!=STY_EX_MARK_COPY)||
+    (clipboard.slot==i&&(rc!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)||
+      clipboard.at.mount!=receipt.mount||clipboard.at.sequence!=receipt.sequence))))
+  clipboard=(struct edit_dialog){0};
  if(rc!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)||receipt.mount!=expected_mount){
   clipboard=(struct edit_dialog){0};v.scope_uncertain=true;load();edit.result=rc==STY_F_OK?STY_F_CORRUPT:rc;edit.notice=true;return true;
  }
