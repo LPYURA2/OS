@@ -4,7 +4,7 @@ static struct edit_dialog {
  struct sty_ex_receipt at;
  uint64_t ordinal,id,revision,result;
  unsigned op,len,ancestor,slot,conflict_kind;
- bool notice,partial_tree,skipped,replace,select_all;
+ bool notice,partial_tree,partial_move,skipped,replace,select_all;
  uint8_t name[255];
  struct folder_label folder;
 } edit,clipboard;
@@ -36,7 +36,7 @@ static bool begin_move(bool to_root){
 static bool begin_paste(void){
  if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||!clipboard.op)return false;
  bool cross=clipboard.slot!=v.active_volume;
- if(cross?(clipboard.op!=STY_EX_MARK_COPY):(clipboard.at.mount!=v.location.mount||clipboard.at.sequence!=v.location.sequence)){
+ if(cross?(clipboard.op!=STY_EX_MARK_COPY&&!(clipboard.op==STY_EX_MARK_MOVE&&clipboard.revision)):(clipboard.at.mount!=v.location.mount||clipboard.at.sequence!=v.location.sequence)){
   clipboard=(struct edit_dialog){0};edit.result=STY_F_STALE;edit.notice=true;return true;
  }
  edit=clipboard;edit.at=v.location;edit.op=cross?STY_EX_CROSS_PASTE:STY_EX_PASTE;edit.notice=false;return true;
@@ -145,13 +145,14 @@ static bool edit_finish(uint64_t result,bool admitted){
  if(admitted&&result==STY_F_DENIED&&edit_conflict()){
   edit.result=result;edit.notice=true;return true;
  }
+ bool partial_move=result==STY_F_UNCERTAIN&&edit.op==STY_EX_CROSS_PASTE&&clipboard.op==STY_EX_MARK_MOVE;
  if(result==STY_F_OK){
   if(edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)clipboard=edit;
   else clipboard=(struct edit_dialog){0};
  }else if(result==STY_F_STALE||result==STY_F_UNCERTAIN||result==STY_F_CANCELLED)clipboard=(struct edit_dialog){0};
  bool partial_tree=(result==STY_F_CANCELLED||result==STY_F_UNCERTAIN||result==STY_F_STALE)&&
   (edit.op==STY_EX_PASTE||edit.op==STY_EX_CROSS_PASTE)&&!edit.revision;
- edit=(struct edit_dialog){.result=result,.notice=true,.partial_tree=partial_tree};
+ edit=(struct edit_dialog){.result=result,.notice=true,.partial_tree=partial_tree,.partial_move=partial_move};
  if(result==STY_F_OK)v.first=0;
  load();return true;
 }
@@ -241,7 +242,7 @@ static const char *edit_status(void){
  case STY_F_DENIED:return "Нет разрешения на изменение";
  case STY_F_STALE:return edit.partial_tree?"Копия не завершена — заново выберите источник":"Данные изменились — F5";
  case STY_F_FULL:return "Недостаточно места или ресурсов";
- case STY_F_UNCERTAIN:return edit.partial_tree?"Неполная копия скрыта — проверить том":"Не завершено — проверить том (F5)";
+ case STY_F_UNCERTAIN:return edit.partial_move?"Проверьте оба тома — перенос не подтверждён":edit.partial_tree?"Неполная копия скрыта — проверить том":"Не завершено — проверить том (F5)";
  case STY_F_BUSY:return "Служба занята";
  case STY_F_IO:return "Ошибка дисковой операции";
  case STY_F_CANCELLED:return edit.skipped?"Объект пропущен":edit.partial_tree?"Отменено; неполная копия скрыта":"Копирование отменено";

@@ -49,13 +49,13 @@ struct ex112_queue {
  struct po131_tree tree;
  struct pp131_copy file;
  struct po131_cross cross;
- /* Exact source ticket captured only from successful scoped COPY mark.
+ /* Exact source ticket captured from scoped COPY or regular-file CUT mark.
   * Never from caller-provided volume/parent/path or bare local ID. */
  struct {
   struct po64_row row;
   struct po64_snapshot at;
   uint64_t ordinal;
-  unsigned slot;
+  unsigned slot,op;
   bool active;
  } cross_clip;
  bool cross_request,replace_request;

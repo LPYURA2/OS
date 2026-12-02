@@ -300,9 +300,10 @@ static enum po64_status volume_select(struct ex112_queue *q,uint64_t at){
  if(q->cross_clip.active&&q->cross_clip.slot==at){
   if(q->cross_clip.at.mount!=trial.snapshot.mount||q->cross_clip.at.sequence!=trial.snapshot.sequence)
    q->cross_clip.active=false;
+  else if(q->cross_clip.op==EX131_MARK_MOVE&&!trial.edit_allowed)q->cross_clip.active=false;
   else if(!trial.clip_op){
    trial.clip=q->cross_clip.row;trial.clip_at=q->cross_clip.at;
-   trial.clip_ordinal=q->cross_clip.ordinal;trial.clip_op=EX131_MARK_COPY;
+   trial.clip_ordinal=q->cross_clip.ordinal;trial.clip_op=q->cross_clip.op;
   }
  }
  q->volumes[q->volume_selected].edit=q->scope.edit_allowed;
@@ -524,6 +525,8 @@ static enum po64_status cross_start(struct ex112_queue *q,const uint8_t *p,unsig
     !po64_snapshot_available(q->scope.fs,q->scope.snapshot)||
     get(p+40,8)!=q->cross_clip.ordinal||get(p+48,8)!=row->entry.target||
     get(p+56,8)!=row->revision)return PO64_STALE;
+ if(q->cross_clip.op==EX131_MARK_MOVE&&(!a->edit||!a->volume->objects.writable||row->entry.kind!=SD64_FILE))return PO64_DENIED;
+ if(q->cross_clip.op!=EX131_MARK_COPY&&q->cross_clip.op!=EX131_MARK_MOVE)return PO64_DENIED;
  struct sd64_key dest={.parent=q->scope.dirs[q->scope.depth-1],.length=(uint16_t)len};
  for(unsigned i=0;i<len;++i)dest.name[i]=p[64+i];
  /* Copy the trusted source row out of queue-owned storage; both object
@@ -595,7 +598,21 @@ bool ex112_pump(struct ex112_queue *q){
     else if(q->paused)return false;
     else if(q->file_staged){
      rc=po131_cross_commit(&q->cross);
-     if(rc==PO64_OK)q->scope.snapshot.sequence=q->scope.fs->pair.sequence;
+     if(rc==PO64_OK){
+      q->scope.snapshot.sequence=q->scope.fs->pair.sequence;
+      /* Only after a verified durable destination commit. The source
+       * snapshot and original row must still match. No automatic retry.
+       * A failure here can leave two copies, never an intentionally
+       * deleted source without a committed destination. */
+      if(q->cross_clip.op==EX131_MARK_MOVE){
+       const struct ex131_volume_slot *a=&q->volumes[q->cross_clip.slot];
+       struct po64_row original=q->cross_clip.row;
+       if(!authorized(q,o.pid,o.handle,o.root)||!a->edit||!slot_present(a)||
+          !po64_snapshot_available(&a->volume->objects,q->cross_clip.at)||
+          po64_change_file(&a->volume->objects,q->cross_clip.at,&original,0)!=PO64_OK)
+        rc=PO64_UNCERTAIN;
+      }
+     }
     }else rc=po131_cross_step(&q->cross,&q->file_staged);
    }else rc=cross_start(q,p,len);
    if(rc==PO64_OK&&(q->cross.active||q->tree.active))return true;
@@ -632,11 +649,11 @@ bool ex112_pump(struct ex112_queue *q){
   const unsigned edit_op=(unsigned)get(p+4,4);
   if(edit_op==EX131_MARK_COPY||edit_op==EX131_MARK_MOVE){
    q->cross_clip.active=false;
-   if(rc==PO64_OK&&edit_op==EX131_MARK_COPY&&q->volume_count&&
-      q->scope.clip_op==EX131_MARK_COPY&&(q->scope.clip.entry.kind==SD64_FILE||q->scope.clip.entry.kind==SD64_DIRECTORY)){
+   if(rc==PO64_OK&&q->volume_count&&q->scope.clip_op==edit_op&&
+      (q->scope.clip.entry.kind==SD64_FILE||(edit_op==EX131_MARK_COPY&&q->scope.clip.entry.kind==SD64_DIRECTORY))){
     q->cross_clip.row=q->scope.clip;q->cross_clip.at=q->scope.clip_at;
     q->cross_clip.ordinal=q->scope.clip_ordinal;q->cross_clip.slot=q->volume_selected;
-    q->cross_clip.active=true;
+    q->cross_clip.op=edit_op;q->cross_clip.active=true;
    }
   }else if(rc!=PO64_BUSY&&rc!=PO64_DENIED)q->cross_clip.active=false;
  }else if(q->op==6){

@@ -454,6 +454,48 @@ static void cross30(void){
  assert(po131_tree_stream_begin(&z29.objects,sz,&trow,&missing,&refused)==PO64_DENIED&&!refused.active&&second_writes==wz);
  assert(po134_visible_children(&z29.objects,sz,copied_root,0,visible,PO64_PAGE_MAX,&visible_count)==PO64_OK&&visible_count==2);
  assert(po64_child_at(&z29.objects,sz,copied_root,0,&checkrow)==PO64_OK&&checkrow.entry.target==nested_id);
+ /* Real cross-volume file CUT: independent writable mounts. Cancel
+  * first; then commit destination and retire exactly the original file. */
+ assert(pv64_close(&a29)==PO64_OK);
+ assert(pv64_mount(&a29,&b,ga,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ struct sd64_key move_src=key('m'),move_dst=key('y');
+ struct po64_row move_row;uint64_t move_id=0;
+ p=(struct pattern){91,UINT64_MAX,0};
+ assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po64_create_file(&a29.objects,sa,&move_src,513,source,&p,&move_row)==PO64_OK);
+ move_id=move_row.entry.target;
+ for(unsigned pass=0;pass<2;++pass){
+  assert(ex111_open(&q30.scope,&a29.objects,&users30,pid,16,65536,1)==PO64_OK);
+  assert(ex119_allow_edit(&q30.scope,pid,16,65536)==PO64_OK);
+  assert(ex117_bind_volume(&q30,&a29,0)==PO64_OK&&ex131_admit_volume(&q30,&z29,0,1,true)==PO64_OK);
+  ordinal=0;for(;;++ordinal){assert(ex111_row(&q30.scope,pid,16,65536,ordinal,&checkrow)==PO64_OK);if(checkrow.entry.target==move_id)break;}
+  loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
+  assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_MARK_MOVE,0,loc,ordinal,move_id,1,move_src.name,1));
+  assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30));
+  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&q30.cross_clip.active&&q30.cross_clip.op==EX131_MARK_MOVE);
+  assert(ex112_submit(&q30,pid,16,65536,EX131_VOLUME_SELECT_OP,1,&request)==PO64_OK&&ex112_pump(&q30));
+  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK);
+  loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
+  assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,ordinal,move_id,1,move_dst.name,1));
+  wa=writes;
+  assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30)&&q30.cross.active);
+  if(!pass)assert(ex131_cancel(&q30,pid,16,65536,request)==PO64_OK);
+  while(q30.state==1)assert(ex112_pump(&q30));
+  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==(pass?PO64_OK:PO64_CANCELLED));
+  assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po64_snapshot(&z29.objects,&sz)==PO64_OK);
+  assert(po159_lookup(&a29.objects,sa,&move_src,&checkrow)==(pass?PO64_END:PO64_OK));
+  assert(po159_lookup(&z29.objects,sz,&move_dst,&checkrow)==(pass?PO64_OK:PO64_END));
+  if(!pass)assert(writes==wa);
+  ex112_discard(&q30);
+ }
+ assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK);
+ memcpy(disk,durable,sizeof disk);memcpy(second_disk,second_durable,sizeof second_disk);
+ assert(pv64_mount(&a29,&b,ga,8,&geom,false,&w,nodes,128,current,0,128)==PO64_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,false,&w29,nodes29,128,runs29,0,128)==PO64_OK);
+ assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po159_lookup(&a29.objects,sa,&move_src,&checkrow)==PO64_END);
+ assert(po64_snapshot(&z29.objects,&sz)==PO64_OK&&po159_lookup(&z29.objects,sz,&move_dst,&checkrow)==PO64_OK&&checkrow.bytes==513);
+ assert(po64_grant(&z29.objects,101,&move_dst,checkrow.entry.target,checkrow.revision,&token)==PO64_OK);
+ p=(struct pattern){91,UINT64_MAX,0};assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==513);
+ puts("EXPLORER162 CROSS MOVE PASS: cancel retains original, completed move verified after cold remount");
  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
  puts("EXPLORER13134 RESERVED STAGING PASS: exact names blocked, nested incomplete copy refused without writes");
  puts("EXPLORER13133 REPLACE PASS: exact target, cross/local queue, cancel old bytes, stable ID, new revision, cold data");
