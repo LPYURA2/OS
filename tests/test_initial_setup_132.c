@@ -1,0 +1,106 @@
+#include <styleos/profile_session_132.h>
+#include <styleos/initial_setup_132.h>
+#include <styleos/explorer_scope_111.h>
+#include <styleos/explorer_volume_115.h>
+#include <sys/random.h>
+#include <stdlib.h>
+#include <styleos/stylefs_paged_volume64.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+enum {D=130,I=130,F=300,N=2+D+I+F};
+static uint8_t disk[N][512],durable[N][512],baseline[N][512];
+static struct bs_service block;
+static struct pv64_volume volume;
+static struct pp64_stream_workspace work;
+static struct dc64_node nodes[256];
+static struct sfs64_run runs[256],previous[256];
+static uint64_t gen;
+static unsigned writes,fail;
+static bool rd(void *ctx,uint64_t n,uint8_t *p){(void)ctx;if(n>=N)return false;memcpy(p,disk[n],512);return true;}
+static bool wr(void *ctx,uint64_t n,const uint8_t *p){(void)ctx;if(n>=N||++writes==fail)return false;memcpy(disk[n],p,512);return true;}
+static bool fl(void *ctx){(void)ctx;memcpy(durable,disk,sizeof disk);return true;}
+static void attach(void){
+ struct bs_backend backend={0,1,N,true,false,rd,wr,fl};
+ assert(bs_attach(&block,&backend,&gen)==BS_OK);
+}
+static void open_volume(bool writable){
+ struct pv64_geometry g={0,N,D,I,1};
+ assert(pv64_mount(&volume,&block,gen,8,&g,writable,&work,nodes,256,runs,writable?previous:0,256)==PO64_OK);
+}
+static void close_volume(void){assert(pv64_close(&volume)==PO64_OK);assert(bs_detach(&block,gen)==BS_OK);}
+static void cold(bool writable){memcpy(disk,durable,sizeof disk);fail=writes=0;attach();open_volume(writable);}
+static void format(void){
+ attach();struct pp64_layout l={.owner=7,.dir_sectors=D,.inode_sectors=I,.data_sectors=F,.data_start=1};
+ assert(bs_grant_range(&block,gen,7,0,2,3,&l.receipt)==BS_OK);
+ assert(bs_grant_range(&block,gen,7,2,D,3,&l.dir)==BS_OK);
+ assert(bs_grant_range(&block,gen,7,2+D,I,3,&l.inode)==BS_OK);
+ assert(bs_grant_range(&block,gen,7,2+D+I,F,3,&l.data)==BS_OK);
+ assert(dc64_provision(&block,7,l.dir,D)==DC64_OK);
+ assert(ir64_provision(&block,7,l.inode,I,F,1)==IP64_OK);
+ struct pp64_pair result;
+ assert(pp64_provision_ids(&block,&l,&work.pair,nodes,256,runs,256,&result)==PP64_OK);
+ assert(bs_revoke_owner(&block,7)==BS_OK);open_volume(true);
+ struct po64_snapshot snap;struct sd64_key key={.parent=1,.length=6,.name="System"};
+ assert(po64_snapshot(&volume.objects,&snap)==PO64_OK);
+ assert(po64_mkdir(&volume.objects,snap,&key,0)==PO64_OK);
+ key=(struct sd64_key){.parent=1,.length=4,.name="Data"};
+ assert(po64_snapshot(&volume.objects,&snap)==PO64_OK);
+ assert(po64_mkdir(&volume.objects,snap,&key,0)==PO64_OK);
+ struct po64_row data;assert(po64_snapshot(&volume.objects,&snap)==PO64_OK);
+ assert(po159_lookup(&volume.objects,snap,&key,&data)==PO64_OK);
+ key=(struct sd64_key){.parent=data.entry.target,.length=5,.name="Users"};
+ assert(po64_mkdir(&volume.objects,snap,&key,0)==PO64_OK);
+}
+
+static const struct sp132_preferences prefs={SP132_RU,SP132_EN,{'D','E'},60};
+static const struct ac132_login first={"Первый",{0,0}},second={"Second",{0,0}};
+static void eq(struct ac132_identity a,struct ac132_identity b){assert(a.account_id==b.account_id&&a.profile_id==b.profile_id&&a.role==b.role);}
+int main(int argc,char **argv){
+ (void)argv;format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
+ struct os132_state state;struct ac132_identity a={0},out={0};
+ assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_NEW&&!state.has_preferences);
+ memcpy(baseline,durable,sizeof durable);writes=0;
+ struct po64_snapshot old=state.snapshot;
+ struct usr_runtime u={0};struct pr_table p;struct ws_service w;pr_init(&p);ws_init(&w);assert(usr_init(&u,&p,&w)==USR_OK);
+ uint32_t sid=99;assert(os132_enter(fs,&u,&gate,0,0,&first,&sid)==PO64_DENIED&&sid==99&&!u.selected_session);
+ assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&first,&a)==PO64_OK&&a.role==AC132_ADMIN&&a.account_id&&a.profile_id);
+ unsigned cuts=writes;
+ assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY&&state.has_preferences);
+ assert(os132_finish(fs,old,&gate,0,0,&prefs,&second,&out)==PO64_STALE&&!out.account_id);
+ unsigned before=writes;assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&second,&out)==PO64_DENIED&&writes==before&&!out.account_id);
+ assert(os132_enter(fs,&u,&gate,0,0,&first,&sid)==PO64_OK&&sid!=99&&u.selected_session==sid&&fs->namespace_root==a.profile_id);
+ assert(usr_lock(&u)==USR_OK);close_volume();cold(true);gate=(struct ac132_gate){0};
+ assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY&&state.preferences.utc_offset_minutes==60);
+ assert(ac132_authenticate(fs,&gate,0,0,&first,&out)==PO64_OK);eq(a,out);
+ uint32_t previous_sid=sid;assert(os132_enter(fs,&u,&gate,0,0,&first,&sid)==PO64_OK&&sid==previous_sid&&u.selected_session==sid&&fs->namespace_root==a.profile_id);
+ assert(os132_probe(fs,&state)==PO64_DENIED);assert(usr_lock(&u)==USR_OK);close_volume();
+ puts("OOBE132: first administrator, saved preferences, immediate and cold login, protected profile, stale and repeat refusal PASS");fflush(stdout);
+ printf("OOBE132: %u write positions in setup transaction\n",cuts);fflush(stdout);
+ if(argc==1)return 0;
+ unsigned start=argc>2?(unsigned)strtoul(argv[2],0,10):1,end=argc>3?(unsigned)strtoul(argv[3],0,10):cuts;
+ assert(start&&start<=end&&end<=cuts);
+ unsigned resumed=0, fresh=0, ready=0;
+ for(unsigned cut=start;cut<=end;cut++){
+  memcpy(durable,baseline,sizeof durable);cold(true);gate=(struct ac132_gate){0};out=(struct ac132_identity){0};
+  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_NEW);writes=0;fail=cut;
+  assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&first,&out)!=PO64_OK&&!out.account_id);
+  close_volume();cold(true);gate=(struct ac132_gate){0};
+  assert(os132_probe(fs,&state)==PO64_OK);
+  if(state.phase==OS132_RESUME){
+   ++resumed;assert(state.has_preferences&&state.pending.identity.role==AC132_ADMIN);
+   struct sp132_preferences changed=prefs;changed.utc_offset_minutes=120;before=writes;
+   assert(os132_finish(fs,state.snapshot,&gate,0,0,&changed,&first,&out)==PO64_DENIED&&writes==before);
+   assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&second,&out)==PO64_DENIED&&writes==before);
+   assert(os132_finish(fs,state.snapshot,&gate,1000,0,&prefs,&first,&out)==PO64_OK);
+  }else if(state.phase==OS132_NEW){++fresh;assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&first,&out)==PO64_OK);}
+  else {++ready;assert(state.phase==OS132_READY);assert(ac132_authenticate(fs,&gate,0,0,&first,&out)==PO64_OK);}
+  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY&&state.has_preferences);
+  assert(state.preferences.utc_offset_minutes==60&&out.account_id&&out.profile_id&&out.role==AC132_ADMIN);
+  struct ac132_identity verified;assert(ac132_authenticate(fs,&gate,1000,0,&first,&verified)==PO64_OK);eq(out,verified);
+  before=writes;assert(os132_finish(fs,state.snapshot,&gate,1000,0,&prefs,&second,&out)==PO64_DENIED&&writes==before);
+  close_volume();
+ }
+ printf("OOBE132: write cuts %u..%u/%u recovered (%u new, %u resume, %u ready) PASS\n",start,end,cuts,fresh,resumed,ready);
+ return 0;
+}
