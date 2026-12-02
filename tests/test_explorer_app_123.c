@@ -643,6 +643,21 @@ int main(void){
  assert(bmp_decode(&preview.content,&bmp)&&bmp.sampled&&bmp_sample(&preview.content,&bmp,0,0)==0x7b2d43);
  preview_wipe();assert(!preview.content.image_width&&!preview.content.data[1024]);
  sty_put32(image_wire+32,0);assert(!sty_ex_image_decode(image_wire,sizeof image_wire,&image_result));
+ uint8_t copy_out[255],long_copy[255];
+ unsigned copy_len=copy_name((const uint8_t *)"report.txt",10,true,100,copy_out);
+ assert(copy_len==16&&!memcmp(copy_out,"report (100).txt",16));
+ copy_len=copy_name((const uint8_t *)"a",1,false,UINT64_MAX,copy_out);
+ assert(copy_len==24&&!memcmp(copy_out,"a (18446744073709551615)",24));
+ for(unsigned i=0;i<250;i+=2){long_copy[i]=0xd0;long_copy[i+1]=0x90;}
+ memcpy(long_copy+250,"x.txt",5);
+ copy_len=copy_name(long_copy,255,true,100,copy_out);
+ assert(copy_len<=255&&copy_len>240&&sty_ex_name(copy_out,copy_len)&&!memcmp(copy_out+copy_len-10," (100).txt",10));
+ edit=(struct edit_dialog){.op=STY_EX_RENAME,.len=3,.name={'a','b','c'}};
+ assert(key(0x1e,STY_MOD_CTRL)&&edit.select_all&&edit.len==3);
+ assert(!edit_text((const uint8_t *)"/",1)&&edit.select_all&&edit.len==3);
+ assert(edit_text((const uint8_t *)"new",3)&&!edit.select_all&&edit.len==3&&!memcmp(edit.name,"new",3));
+ assert(key(0x1e,STY_MOD_CTRL)&&edit_backspace()&&!edit.len&&!edit.select_all);
+ edit_cancel();
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

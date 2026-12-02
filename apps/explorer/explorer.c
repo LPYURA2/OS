@@ -626,7 +626,7 @@ static struct sty_reply snapshot_submit(unsigned index,unsigned version){
 static uint64_t snapshot_take(uint64_t id,unsigned index,unsigned version){
  uint64_t rc=sty_explorer_take(id,packets.snapshot,sizeof packets.snapshot).status;
  if(rc==STY_F_BUSY)return rc;
- struct sty_ex_snapshot result;
+ struct sty_ex_snapshot result={0};
  if(rc==STY_F_OK){
   const struct sty_explorer_row *r=&v.rows[index];
   struct sty_ex_image image={0};
@@ -1240,8 +1240,9 @@ static bool render(void){
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
   label(196,122,420,t->fg,t->panel,edit.replace?"Заменить существующий файл?":edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_CROSS_PASTE?"Копировать с другого тома":edit.op==STY_EX_PASTE?"Вставить в текущую папку":"Удалить объект?");
-  rect(196,157,420,32,t->body);
-  struct sty_text_run *r=line(204,165,402,t->fg,t->body);
+  uint32_t name_bg=edit.select_all&&edit.len?t->selection:t->body;
+  rect(196,157,420,32,name_bg);
+  struct sty_text_run *r=line(204,165,402,t->fg,name_bg);
   r->count=edit.len?clipped(r,0,edit.name,edit.len):literal(r,0,"Введите имя");
   if(conflict_choices())label(196,205,420,t->accent,t->panel,"Имя занято — выберите действие");
   else if(edit.notice&&edit.result==STY_F_DENIED)label(196,205,420,t->accent,t->panel,"Имя занято — другое имя / Esc");
@@ -1415,6 +1416,9 @@ static bool key(uint32_t code, uint32_t modifiers)
     if(code==0x1f&&modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT))return sort_open();
     if(code==0x21&&modifiers==STY_MOD_CTRL)return search_open();
     if(edit.op){
+        if(code==0x1e&&modifiers==STY_MOD_CTRL&&edit.op!=STY_EX_DELETE&&edit.op!=STY_EX_MOVE_UP){
+            edit.select_all=true;return true;
+        }
         if(code==0x13&&modifiers==STY_MOD_CTRL&&conflict_replace_available())return conflict_replace();
         if(conflict_choices()&&!modifiers){
             if(code==0x1c)return conflict_keep_both();

@@ -4,7 +4,7 @@ static struct edit_dialog {
  struct sty_ex_receipt at;
  uint64_t ordinal,id,revision,result;
  unsigned op,len,ancestor,slot,conflict_kind;
- bool notice,partial_tree,skipped,replace;
+ bool notice,partial_tree,skipped,replace,select_all;
  uint8_t name[255];
  struct folder_label folder;
 } edit,clipboard;
@@ -42,18 +42,20 @@ static bool begin_paste(void){
  edit=clipboard;edit.at=v.location;edit.op=cross?STY_EX_CROSS_PASTE:STY_EX_PASTE;edit.notice=false;return true;
 }
 static bool edit_text(const uint8_t *p,size_t n){
- if(!edit.op||(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)||!n||n>sizeof edit.name-edit.len)return false;
+ if(!edit.op||(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)||!n||n>sizeof edit.name-(edit.select_all?0:edit.len))return false;
  for(size_t i=0;i<n;){
   uint32_t cp;size_t k;
   if(!sty_utf8_next(p+i,n-i,&cp,&k)||cp<32||(cp>=127&&cp<=159)||cp=='/'||cp==92)return false;
   i+=k;
  }
+ if(edit.select_all){edit.len=0;edit.select_all=false;}
  for(size_t i=0;i<n;++i)edit.name[edit.len++]=p[i];
  edit.notice=false;edit.replace=false;return true;
 }
 static bool edit_backspace(void){
  if(!edit.op||(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)||!edit.len)return false;
- do{--edit.len;}while(edit.len&&(edit.name[edit.len]&0xc0)==0x80);
+ if(edit.select_all){edit.len=0;edit.select_all=false;}
+ else do{--edit.len;}while(edit.len&&(edit.name[edit.len]&0xc0)==0x80);
  edit.notice=false;edit.replace=false;return true;
 }
 /* A denied request is a name conflict only if exact snapshot and actual
@@ -96,27 +98,43 @@ static bool conflict_skip(void){
  edit=(struct edit_dialog){.result=STY_F_CANCELLED,.notice=true,.skipped=true};
  return true;
 }
+/* Compose a distinct copy name without a two-digit counter ceiling.
+ * Preserve the extension and the longest valid UTF-8 stem that fits. */
+static unsigned copy_name(const uint8_t *name,unsigned len,bool file,uint64_t number,uint8_t out[255]){
+ if(!sty_ex_name(name,len)||number<2)return 0;
+ unsigned split=len;
+ if(file)for(unsigned i=1;i+1<len;++i)if(name[i]=='.')split=i;
+ uint8_t digits[20];unsigned nd=0;
+ do{digits[nd++]=(uint8_t)('0'+number%10);number/=10;}while(number);
+ unsigned suffix=nd+3,ext=len-split;
+ if(ext+suffix>=255)return 0;
+ unsigned stem=split;
+ if(stem>255-ext-suffix){
+  stem=255-ext-suffix;
+  while(stem&&(name[stem]&0xc0)==0x80)--stem;
+ }
+ if(!stem)return 0;
+ unsigned n=0;
+ for(unsigned i=0;i<stem;++i)out[n++]=name[i];
+ out[n++]=' ';out[n++]='(';
+ while(nd)out[n++]=digits[--nd];
+ out[n++]=')';
+ for(unsigned i=split;i<len;++i)out[n++]=name[i];
+ return sty_ex_name(out,n)?n:0;
+}
 /* Offer a verified unused name; never submit or overwrite automatically.
- * Preserve a regular file extension, and do not split UTF-8 bytes. */
+ * The broker still validates the exact destination receipt at confirmation. */
 static bool conflict_keep_both(void){
  if(!conflict_choices())return false;
- unsigned split=edit.len;
- if(edit.revision)for(unsigned i=1;i<edit.len;++i)if(edit.name[i]=='.')split=i;
  uint8_t candidate[255];
- for(unsigned number=2;number<=99;++number){
-  const unsigned suffix=number<10?4:5;
-  if(edit.len>sizeof candidate-suffix){edit.result=STY_F_INVALID;return true;}
-  unsigned n=0;
-  for(unsigned i=0;i<split;++i)candidate[n++]=edit.name[i];
-  candidate[n++]=' ';candidate[n++]='(';
-  if(number>=10)candidate[n++]=(uint8_t)('0'+number/10);
-  candidate[n++]=(uint8_t)('0'+number%10);candidate[n++]=')';
-  for(unsigned i=split;i<edit.len;++i)candidate[n++]=edit.name[i];
+ for(uint64_t number=2;;++number){
+  unsigned n=copy_name(edit.name,edit.len,edit.revision!=0,number,candidate);
+  if(!n){edit.result=STY_F_INVALID;return true;}
   uint64_t rc=edit_name_lookup(candidate,n,0);
-  if(rc==STY_F_OK)continue;
+  if(rc==STY_F_OK){if(number==UINT64_MAX)break;(void)sty_yield();continue;}
   if(rc!=STY_F_END){edit.result=rc;return true;}
   for(unsigned i=0;i<n;++i)edit.name[i]=candidate[i];
-  edit.len=n;edit.notice=false;return true;
+  edit.len=n;edit.notice=false;edit.select_all=false;return true;
  }
  edit.result=STY_F_FULL;return true;
 }
