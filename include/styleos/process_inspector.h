@@ -25,7 +25,7 @@ struct pi_row {
     char name[PR_LABEL_BYTES];
 };
 struct pi_snapshot_info {
-    uint32_t process_serial;
+    uint64_t process_serial;
     uint32_t window_generation;
     size_t total, applications, background, system;
     bool cpu_percentage_available;
