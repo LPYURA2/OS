@@ -1,0 +1,29 @@
+#ifndef STYLEOS_PHYSICAL_CLAIM_132_H
+#define STYLEOS_PHYSICAL_CLAIM_132_H
+#include "efi.h"
+#include <styleos/physical_memory_132.h>
+#include <styleos/physical_mapping_132.h>
+/* Exact pre-EBS firmware reservations, with caller-owned receipt storage.
+ * Call on boot thread. Never pass a candidate range straight to PM132.
+ * Caller chooses ranges from its current resource policy, retains enough
+ * free firmware memory for EBS, and owns all buffer/control objects. */
+struct pm132_claim { struct boot_range range; bool held; };
+/* Fresh receipts (held=false). GetMemoryMap is called inside this function;
+ * on EFI_BUFFER_TOO_SMALL *map_bytes reports required capacity. Allocation
+ * failure rolls back prior successful claims, except any FreePages failure
+ * which leaves a held receipt and returns EFI_ABORTED. Do not exit boot
+ * services on any error or use a partial reservation. Unexpected address
+ * on firmware success is a fatal unknown ownership condition: abort boot,
+ * never free an unverified address. */
+EFI_STATUS pm132_efi_claim(struct efi_boot_services *,struct pm132_claim *,size_t,
+ void *map,UINTN *map_bytes);
+EFI_STATUS pm132_efi_unclaim(struct efi_boot_services *,struct pm132_claim *,size_t);
+/* After EBS: validate ALL receipts against final map and exact detached tree.
+ * Carve ledger pages out of each reservation; no access to the actual pages
+ * here. Caller must independently prove WB attributes and activate an audited
+ * complete supervisor root before calling pm132_init on returned regions.
+ * Does not transfer ownership of unreserved RAM or switch CR3. */
+bool pm132_efi_regions(const struct boot_memory_evidence *,const struct boot_info *,
+ const struct pm132_claim *,const struct pm132_mapping *,size_t,
+ const struct pm132_tables *,struct pm132_region *);
+#endif
