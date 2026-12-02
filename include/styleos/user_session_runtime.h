@@ -50,6 +50,17 @@ enum usr_status usr_close(struct usr_runtime *, uint32_t session_id);
  * The parent, when present, must belong to the same user session. */
 enum usr_status usr_bind(struct usr_runtime *, uint32_t session_id,
                          uint32_t pid, uint64_t authenticated_handle);
+/* Kernel-only principal for brokers. The scheduler handle MUST come from
+ * trusted runtime evidence, not from an application packet. Account identity
+ * does not imply administrator privileges. Background services may resolve
+ * a locked session; interactive brokers must require the active session.
+ * Output is unchanged on denial. */
+struct usr_principal {
+    uint64_t account_id;
+    uint32_t session_id;
+};
+enum usr_status usr_resolve_principal(const struct usr_runtime *, uint32_t pid,
+    uint64_t scheduler_handle, bool require_active, struct usr_principal *out);
 /* Preserve live apps across shell/compositor restart; drop dead bindings only
  * AFTER their windows are reaped. No cross-session window fallback. */
 size_t usr_reconcile(struct usr_runtime *);
