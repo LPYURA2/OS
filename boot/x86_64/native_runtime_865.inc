@@ -454,9 +454,6 @@ bool s865_shell_submit_command(unsigned key){
 #ifdef STYLEOS_NATIVE_PINNED_CATALOG
  (void)key;return false;
 #else
-#ifdef STYLEOS_CLEAN_INSTALLED_130
- if(key==0x30c)return false;
-#endif
  if(key!=0x3e&&key!=0x42&&!(key>=0x101&&key<=0x17e)&&key!=0x200&&key!=0x201&&!(key>=0x301&&key<=0x30c))return false;
  return shell_submit_key(key);
 #endif
@@ -582,7 +579,9 @@ void s865_native_request_shell_gap(void){
 #endif
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
 #include "shell_controller_66.h"
-#ifndef STYLEOS_CLEAN_INSTALLED_130
+ #ifdef STYLEOS_CLEAN_INSTALLED_130
+#include "system_explorer_131.h"
+#else
 #include "native_sample_69.h"
 /* Immutable, individually approved preinstalled packages. No shared user
  * address spaces, mutable package bytes or retained stack reader state. */
@@ -753,6 +752,29 @@ static bool sample69_publish(unsigned index,struct s865_window_launch out){
  field("root",e->page_root);field("window",out.window);arch_putc('\n');
  sample70_resources(1,out.pid);return true;
 }
+ #ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Exact system package, signed as part of this installed generation.
+ * No filename-based admission or caller-supplied directory. The existing
+ * transient account is replaced by authenticated login in the next block. */
+bool s865_launch_system_explorer(void){
+ if(!native_ready||!s865_executor_idle()||!native_audit(0)||sample69_live[0].pid||!sample69_session_ready())return false;
+ const struct nts_pin pin={system_explorer_package_sha,system_explorer_elf_sha,
+  system_explorer_manifest,sizeof system_explorer_manifest,sizeof system_explorer_package};
+ struct s865_window_launch out={0};
+ if(s865_native_launch_tea(system_explorer_package,sizeof system_explorer_package,&pin,sample69_session,
+     "Explorer",(struct ws_bounds){80,80,640,400},&out)!=PS_OK)return false;
+ const struct pr_entry *p=pr_find(pr_global(),out.pid);
+ if(!p)fail("system-explorer-owner");
+ if(nwc_enable_keyboard_text((struct nwc_service *)nwc_global(),p->pid,p->scheduler_handle,p->page_root,out.window)!=NWC_OK||
+    s113_explorer_offer(p->pid,p->scheduler_handle,p->page_root,1)!=PO64_OK||
+    s120_explorer_allow_edit(p->pid,p->scheduler_handle,p->page_root)!=PO64_OK){
+  if(s865_native_stop(p->pid,p->scheduler_handle,true)!=PS_OK||!native_audit(0))fail("system-explorer-retire");
+  return false;
+ }
+ arch_puts("STYLEOS SYSTEM EXPLORER GRANT");field("pid",p->pid);field("window",out.window);arch_putc('\n');
+ return sample69_publish(0,out);
+}
+#endif
 bool s865_launch_native_sample(void){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  return false;
@@ -903,9 +925,9 @@ _Noreturn void s865_native_supervise(void (*shell_step)(void *),void *state){
  if(!shell66_register())fail("shell-provider-register");
 #ifdef STYLEOS_LIVE_VOLUME_39
 #ifdef STYLEOS_CLEAN_INSTALLED_130
- /* Empty trusted registry until actual system apps are approved in 131.
-  * The loader, file broker, sandbox and shell provider stay active. */
- arch_puts("STYLEOS SYSTEM APP REGISTRY EMPTY\n");
+ /* The embedded system package is independently pinned. External
+  * package registry remains empty until explicitly approved. */
+ arch_puts("STYLEOS SYSTEM EXPLORER READY\n");
 #else
  unsigned slot=0;
  if(s104_register_native_package(&sample69_catalog[1].pin,sample69_catalog[1].name,true,&slot)!=NTR104_OK||slot)

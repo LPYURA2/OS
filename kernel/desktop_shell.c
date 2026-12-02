@@ -994,11 +994,9 @@ static bool keyboard(unsigned key, unsigned mods)
     if(key==0x01u&&mods==(DESK_CTRL|DESK_SHIFT)){
         if(s865_shell_submit_command(0x42))return false;
     }
-#ifndef STYLEOS_CLEAN_INSTALLED_130
     if(key==0x41u&&!mods){
         (void)s865_shell_submit_command(0x30c);return false;
     }
-#endif
     if(key==0x0fu&&mods==DESK_ALT){
         if(s865_shell_submit_command(0x309))return false;
     }
@@ -2058,8 +2056,10 @@ static void desktop_shell_step(void *opaque)
             arch_puts(result==NWC_OK?"STYLEOS NATIVE CLOSE REQUESTED\n":"STYLEOS NATIVE CLOSE REFUSED\n");
         }else if(shell_action==19){
             (void)ndb_cycle_focus(nwc_global(),&native_input,width,work_area().h);
-#ifndef STYLEOS_CLEAN_INSTALLED_130
         }else if(shell_action==20){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+            if(!s865_launch_system_explorer())arch_puts("STYLEOS SYSTEM EXPLORER LAUNCH REFUSED\n");
+#else
             if(!s865_launch_native_sample())arch_puts("STYLEOS TEA69 LAUNCH REFUSED\n");
 #endif
         }

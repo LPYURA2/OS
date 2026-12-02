@@ -76,7 +76,10 @@ jobs:
               assert marker not in binary, marker
           for name in ("native_sample_69.h","Native-sample.tea","Native-peer.tea","deep_drop_pins.h","Drop-source.tea","Drop-target.tea"):
               assert not (folder/name).exists(), name
-          assert b"STYLEOS SYSTEM APP REGISTRY EMPTY" in binary
+          assert b"STYLEOS SYSTEM EXPLORER READY" in binary
+          package=(folder/"system-explorer/Explorer.tea").read_bytes()
+          assert package in binary, "signed generation lacks exact system package"
+          assert (folder/"system_explorer_131.h").exists()
           print("CLEAN INSTALLED BUILD PASS: actual flags, source hashes and binary; no demonstration packages")
           PY
       - name: Single pool signed seed and CONTROL

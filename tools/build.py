@@ -865,7 +865,10 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
     if owned_shell_865 and native_catalog_sha256 is None:
         from build_shell_controller_66 import build as build_shell_controller
         build_shell_controller(folder)
-        if not clean_installed_stylefs:
+        if clean_installed_stylefs:
+            from build_system_explorer import build as build_system_explorer
+            build_system_explorer(folder)
+        else:
             from build_native_sample_69 import build as build_native_sample
             build_native_sample(folder,file_probe_92=file_probe_92,file_probe_94=file_probe_94,file_probe_103=file_probe_103,explorer_probe_121=explorer_probe_121,explorer_app_125=explorer_app_125)
             from build_deep_drop_clients import build as build_drop_clients

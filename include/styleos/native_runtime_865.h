@@ -53,6 +53,9 @@ bool s865_shell_submit_refresh(void);
 bool s865_shell_submit_command(unsigned key);
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
 bool s865_launch_native_sample(void);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+bool s865_launch_system_explorer(void);
+#endif
 #ifdef STYLEOS_LIVE_VOLUME_39
 struct po64_row;
 #include <styleos/native_tea_registry_104.h>
