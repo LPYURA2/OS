@@ -2,6 +2,7 @@
 #define STYLEOS_INITIAL_SETUP_132_H
 #include <styleos/profile_session_132.h>
 #include <styleos/system_preferences_132.h>
+#include <styleos/stylefs_paged_volume64.h>
 /* Trusted setup/login supervisor, serialized, protected unrestricted pool.
  * No additional completion flag: preferences + a ready administrator are
  * the durable truth. No automatic desktop admission or fallback account. */
@@ -40,4 +41,12 @@ enum po64_status os132_select(struct po64_service *,struct po64_snapshot,uint64_
  * retained in a selection; caller wipes its input buffer after submission. */
 enum po64_status os132_enter_selected(struct po64_service *,struct usr_runtime *,struct ac132_gate *,uint64_t,
  const struct ac132_crypto *,const struct os132_selection *,uint32_t locked_session,struct ac132_secret,uint32_t *);
+/* Cold boot inspection: borrow an already authenticated device exclusively,
+ * mount read-only, validate exact generation sequence and retire the mount
+ * before publishing the phase. This is not a login or a grant to the UI.
+ * Caller may use legacy engineering mode ONLY for OS132_NEW. On any failure
+ * (including retirement) no output is published; do not expose Data. */
+enum po64_status os132_boot_inspect(struct pv64_volume *,struct bs_service *,uint64_t generation,uint64_t owner,
+ const struct pv64_geometry *,struct pp64_stream_workspace *,struct dc64_node *,size_t,
+ struct sfs64_run *,size_t,uint64_t sequence,enum os132_phase *);
 #endif
