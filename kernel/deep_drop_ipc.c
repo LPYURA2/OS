@@ -23,7 +23,7 @@ bool dd_ipc_reconcile(struct dd_ipc *s,uint64_t now)
     s->last_time=now;
     bool cleared=dd_reconcile(&s->broker,check);
     struct dd_gesture *g=&s->gesture;
-    if (g->id && (check>=g->deadline || !dd_endpoint_valid(&s->broker,g->source) ||
+    if (g->id && (!s->broker.channel || g->selection_epoch!=s->broker.channel->sessions->selection_epoch || check>=g->deadline || !dd_endpoint_valid(&s->broker,g->source) ||
                   !dd_endpoint_valid(&s->broker,g->target))) {
         *g=(struct dd_gesture){0};
         cleared=true;
@@ -45,7 +45,7 @@ enum dd_status dd_ipc_gesture(struct dd_ipc *s,uint32_t from,uint32_t to,
     uint64_t id=s->last_gesture+1;
     if (nwc_send_drop(s->broker.channel,from,DD_REQUEST_TEXT,id)!=NWC_OK)
         return DD_BUSY;
-    s->gesture=(struct dd_gesture){source,target,id,now+lifetime};
+    s->gesture=(struct dd_gesture){source,target,id,now+lifetime,s->broker.channel->sessions->selection_epoch};
     s->last_gesture=id;
     return DD_OK;
 }
