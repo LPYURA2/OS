@@ -29,7 +29,7 @@ struct pr_entry {
 };
 struct pr_table {
     uint32_t next_pid;
-    uint32_t change_serial;
+    uint64_t change_serial;
     struct pr_entry processes[PR_MAX_PROCESSES];
 };
 void pr_init(struct pr_table *table);
