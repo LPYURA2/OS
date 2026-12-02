@@ -219,7 +219,7 @@ static bool stop76_release(void){
     nc_u32(neighbor)!=0x1234567u||nc_u32(neighbor+4))return false;
  save_peer(&peer);
  const uint64_t ticks=q->cpu_ticks,zticks=r->cpu_ticks;
- const uint32_t serial=pr_global()->change_serial;
+ const uint64_t serial=pr_global()->change_serial;
  if(s865_native_stop(a->pid,a->generation,false)!=PS_EVIDENCE||
     s865_native_stop(a->pid,b->generation,true)!=PS_EVIDENCE||
     pr_global()->change_serial!=serial)return false;
@@ -403,7 +403,7 @@ static bool stop_step(void){
  }
  save_peer(&peer_owned);
  uint32_t old_window=stop_window;
- uint32_t serial=pr_global()->change_serial;
+ uint64_t serial=pr_global()->change_serial;
  if(s865_native_stop(old_pid,old_gen,false)!=PS_EVIDENCE||
     s865_native_stop(old_pid,peer_gen,true)!=PS_EVIDENCE||
     pr_global()->change_serial!=serial||
