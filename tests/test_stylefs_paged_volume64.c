@@ -583,7 +583,7 @@ static void cross30(void){
   memcpy(disk,durable,sizeof disk);memcpy(second_disk,second_durable,sizeof second_disk);
   if(pass)assert(bs_attach(&b,&ba,&ga)==BS_OK);
   assert(pv64_mount(&a29,&b,ga,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
-  assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,runs29,prior29,128)==PO64_OK);
+  assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,128,runs29,prior29,128)==PO64_OK);
   assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po159_lookup(&a29.objects,sa,&srcdir,&checkrow)==PO64_OK&&checkrow.entry.target==tree_id);
   assert(po159_lookup(&a29.objects,sa,&data,&checkrow)==PO64_OK&&checkrow.bytes==8193);
   assert(po64_grant(&a29.objects,101,&data,checkrow.entry.target,checkrow.revision,&token)==PO64_OK);
