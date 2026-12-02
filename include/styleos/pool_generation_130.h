@@ -10,7 +10,12 @@
  * No concurrent mounts, callbacks into the supervisor, or application
  * block grants. Source and key remain stable. An uncertain failure
  * requires cold recovery, never a blind retry. No boot authority here. */
-enum { PG130_NODES=256, PG130_RUNS=256 };
+/* Installed profile: shared boot/update/desktop/host admission budget.
+ * A 20 GiB default pool has fewer than 656 directory pages per bank;
+ * each holds at most 14 objects, so the node budget exceeds that bank's
+ * theoretical namespace limit. Keep extent budget independent.
+ * Bounded scratch, not a change to the disk format or unlimited capacity. */
+enum { PG130_NODES=16384, PG130_RUNS=32768 };
 struct pg130_workspace {
     struct pp64_stream_workspace work;
     struct dc64_node nodes[PG130_NODES];

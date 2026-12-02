@@ -10,6 +10,7 @@
 #include <string.h>
 #ifdef STYLEOS_EXPLORER_13129_TEST
 #include <styleos/explorer_queue_112.h>
+#include <styleos/pool_generation_130.h>
 #endif
 enum {D=2+16*8,I=2+16*8,F=300,N=2+D+I+F};
 static uint8_t disk[N][512],durable[N][512];
@@ -580,6 +581,62 @@ static void places154(void){
  puts("EXPLORER154 PLACES PASS: seven real profile directories, exact session, no new grants or writes");
  puts("EXPLORER155 IMAGE PASS: full verified 19254-byte BMP, 1024 exact RGB samples, no writes");
 }
+/* Exercise more than the former whole-system 256-object ceiling, then
+ * cold remount using the same budgets as installed loader and runtime. */
+enum { MANY_D=2+16*32,MANY_I=2+16*32,MANY_N=2+MANY_D+MANY_I+128,MANY_COUNT=300 };
+static uint8_t many_disk[MANY_N][512];
+static struct bs_service many_block;
+static struct pg130_workspace many_work;
+static struct pv64_volume many_volume;
+static bool many_read(void *ctx,uint64_t at,uint8_t *p){(void)ctx;if(at>=MANY_N)return false;memcpy(p,many_disk[at],512);return true;}
+static bool many_write(void *ctx,uint64_t at,const uint8_t *p){(void)ctx;if(at>=MANY_N)return false;memcpy(many_disk[at],p,512);return true;}
+static bool many_flush(void *ctx){(void)ctx;return true;}
+static struct sd64_key many_key(unsigned i){
+ struct sd64_key key={.parent=1,.length=4,.name="d000"};
+ key.name[1]=(uint8_t)('0'+i/100);key.name[2]=(uint8_t)('0'+i/10%10);key.name[3]=(uint8_t)('0'+i%10);
+ return key;
+}
+static void capacity157(void){
+ uint64_t gen=0;const struct bs_backend be={0,157,MANY_N,true,false,many_read,many_write,many_flush};
+ struct pg130_workspace *workspace=&many_work;
+ struct pv64_geometry g={0,MANY_N,MANY_D,MANY_I,1};
+ struct pp64_layout layout={.owner=7,.dir_sectors=MANY_D,.inode_sectors=MANY_I,.data_sectors=128,.data_start=1};
+ assert(PG130_NODES>256&&PG130_RUNS>256);
+ assert(bs_attach(&many_block,&be,&gen)==BS_OK);
+ assert(bs_grant_range(&many_block,gen,7,0,2,3,&layout.receipt)==BS_OK);
+ assert(bs_grant_range(&many_block,gen,7,2,MANY_D,3,&layout.dir)==BS_OK);
+ assert(bs_grant_range(&many_block,gen,7,2+MANY_D,MANY_I,3,&layout.inode)==BS_OK);
+ assert(bs_grant_range(&many_block,gen,7,2+MANY_D+MANY_I,128,3,&layout.data)==BS_OK);
+ struct pp64_pair initial;
+ assert(dc64_provision(&many_block,7,layout.dir,MANY_D)==DC64_OK);
+ assert(ir64_provision(&many_block,7,layout.inode,MANY_I,128,1)==IP64_OK);
+ assert(pp64_provision_ids(&many_block,&layout,&workspace->work.pair,workspace->nodes,PG130_NODES,workspace->runs,PG130_RUNS,&initial)==PP64_OK);
+ assert(bs_revoke_owner(&many_block,7)==BS_OK);
+ assert(pv64_mount(&many_volume,&many_block,gen,8,&g,true,&workspace->work,workspace->nodes,PG130_NODES,workspace->runs,workspace->previous,PG130_RUNS)==PO64_OK);
+ struct po64_service *fs=&many_volume.objects;
+ struct po64_snapshot at;struct po64_row row;
+ for(unsigned i=0;i<MANY_COUNT;++i){
+  struct sd64_key key=many_key(i);
+  assert(po64_snapshot(fs,&at)==PO64_OK&&po64_mkdir(fs,at,&key,0)==PO64_OK);
+ }
+ struct sd64_key file={.parent=1,.length=1,.name="z"};struct pattern p={42,UINT64_MAX,0};
+ assert(po64_snapshot(fs,&at)==PO64_OK&&po64_create_file(fs,at,&file,513,source,&p,&row)==PO64_OK);
+ uint64_t id=row.entry.target;
+ assert(pv64_close(&many_volume)==PO64_OK&&bs_detach(&many_block,gen)==BS_OK);
+ assert(bs_attach(&many_block,&be,&gen)==BS_OK);
+ assert(pv64_mount(&many_volume,&many_block,gen,8,&g,false,&workspace->work,workspace->nodes,PG130_NODES,workspace->runs,0,PG130_RUNS)==PO64_OK);
+ assert(po64_snapshot(fs,&at)==PO64_OK);
+ for(unsigned i=0;i<MANY_COUNT;++i){
+  struct sd64_key key=many_key(i);
+  assert(po64_child_at(fs,at,1,i,&row)==PO64_OK&&row.entry.kind==SD64_DIRECTORY&&sd64_compare(&key,&row.entry.key)==0);
+ }
+ assert(po64_child_at(fs,at,1,MANY_COUNT,&row)==PO64_OK&&row.entry.target==id&&row.bytes==513);
+ assert(po64_child_at(fs,at,1,MANY_COUNT+1,&row)==PO64_END);
+ uint64_t token=0;assert(po64_grant(fs,101,&file,id,1,&token)==PO64_OK);
+ p=(struct pattern){42,UINT64_MAX,0};assert(po64_read(fs,101,token,sink,&p)==PO64_OK&&p.seen==513);
+ assert(pv64_close(&many_volume)==PO64_OK&&bs_detach(&many_block,gen)==BS_OK);
+ puts("STYLEFS157 CAPACITY PASS: 300 directories + file, exact cold enumeration and bytes");
+}
 static void multi29(void){
  memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
  memset(second_disk,0,sizeof second_disk);memset(second_durable,0,sizeof second_durable);
@@ -799,6 +856,7 @@ int main(void){
  cross30();
  state153();
  places154();
+ capacity157();
 #endif
  return 0;
 }

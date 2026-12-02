@@ -8,9 +8,9 @@
 #include <styleos/trial_watchdog.h>
 #include <styleos/desktop_sessions.h>
 #include <styleos/pool_generation_130.h>
-enum { S34_OBJECTS=256 };
+enum { S34_OBJECTS=PG130_NODES,S34_RUNS=PG130_RUNS };
 #else
-enum { S34_OBJECTS=32 };
+enum { S34_OBJECTS=32,S34_RUNS=32 };
 #endif
 #include <styleos/stylefs_paged_pair64.h>
 #define S34_N (UINT64_C(4096)<<21)
@@ -199,7 +199,7 @@ static bool s34_flush(void *ctx){
 struct s34_work {
  struct pp64_stream_workspace stream;
  struct dc64_node nodes[S34_OBJECTS];
- struct sfs64_run current[S34_OBJECTS],previous[S34_OBJECTS];
+ struct sfs64_run current[S34_RUNS],previous[S34_RUNS];
 #ifdef STYLEOS_LIVE_VOLUME_39
  struct pv64_volume volume;
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -214,7 +214,7 @@ struct s34_work {
  struct pv64_volume peer_volume;
  struct pp64_stream_workspace peer_stream;
  struct dc64_node peer_nodes[S34_OBJECTS];
- struct sfs64_run peer_current[S34_OBJECTS],peer_previous[S34_OBJECTS];
+ struct sfs64_run peer_current[S34_RUNS],peer_previous[S34_RUNS];
 #endif
  uint64_t token;
  unsigned observations;
@@ -1214,7 +1214,7 @@ static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
  if(bs_attach(svc,&backend,&gen)!=BS_OK)return false;
  enum po64_status mounted=pv130_mount_subtree(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,
     &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,
-    S34_OBJECTS,(struct sfs64_inventory){0},3);
+    S34_RUNS,(struct sfs64_inventory){0},3);
  ok=mounted==PO64_OK&&s34_work.volume.objects.pair.sequence==context->fs_sequence&&
     s34_work.volume.objects.namespace_root==3&&s42_load(3,0);
  if(!ok){
@@ -1267,7 +1267,7 @@ static void s39_admit(void){
  if(bs_attach(svc,&backend,&gen)!=BS_OK){arch_puts("STYLEFS INSTALL REFUSE attach\n");return;}
  arch_puts("STYLEFS INSTALL MOUNT BEGIN\n");
  enum po64_status mounted=pv64_mount(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,g->writable,&s34_work.stream,
-    s34_work.nodes,S34_OBJECTS,s34_work.current,g->writable?s34_work.previous:0,S34_OBJECTS);
+    s34_work.nodes,S34_OBJECTS,s34_work.current,g->writable?s34_work.previous:0,S34_RUNS);
  bool floor_ok=mounted==PO64_OK&&s34_work.volume.objects.pair.id_floor;
  bool root_ok=floor_ok&&s42_load(1,0);
  if(!root_ok){
@@ -1529,7 +1529,7 @@ static bool s130_pool_resume(uint64_t sequence){
  if(bs_attach(&disk863.s.block,&backend,&gen)!=BS_OK){p->uncertain=true;return false;}
  bool ok=pv130_mount_subtree(v,&disk863.s.block,gen,BLOCK_SHELL_OWNER,&c->geometry,
       &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,
-      S34_OBJECTS,(struct sfs64_inventory){0},3)==PO64_OK&&v->objects.pair.sequence==sequence;
+      S34_RUNS,(struct sfs64_inventory){0},3)==PO64_OK&&v->objects.pair.sequence==sequence;
  if(ok){
   uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
   installed_refresh(parent,first);ok=s34_work.root_view.valid;
@@ -1743,7 +1743,7 @@ static void s39_admit(void){
  uint64_t peer_gen=0;
  if(bs_attach(svc,&peer_backend,&peer_gen)!=BS_OK||
     pv64_mount(&s34_work.peer_volume,svc,peer_gen,BLOCK_SHELL_OWNER,&geometry,true,&s34_work.peer_stream,
-     s34_work.peer_nodes,S34_OBJECTS,s34_work.peer_current,s34_work.peer_previous,S34_OBJECTS)!=PO64_OK||
+     s34_work.peer_nodes,S34_OBJECTS,s34_work.peer_current,s34_work.peer_previous,S34_RUNS)!=PO64_OK||
     !s34_work.peer_volume.objects.pair.id_floor)fail("133-peer-mount");
  arch_puts("STYLEOS EXPLORER133 PEER MOUNT");field("generation",peer_gen);field("sectors",peer->ata.sectors);
  field("sequence",s34_work.peer_volume.objects.pair.sequence);arch_putc('\n');
