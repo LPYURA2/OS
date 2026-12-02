@@ -61,6 +61,28 @@ int main(void){
  CHECK(s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));
  CHECK(s875_root_audit(&safe,&c,&arena,leases,sizes,1,&guard,&b));
  verify(&a,0);verify(&b,1);
+#ifdef STYLEOS_OWNED_SHELL_865
+ /* Registered session backing remains invisible in existing detached roots. */
+ void *session=s844_session_allocate(&arena,8193);CHECK(session);
+ CHECK(s844_session_matches(&arena,session,8193));
+ CHECK(s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));
+ CHECK(s875_root_audit(&safe,&c,&arena,leases,sizes,1,&guard,&b));
+ verify(&a,0);verify(&b,1);
+ unsigned native=0;CHECK(s844_native_count(&arena,&native)&&native==47);
+ struct s844_lease extra;CHECK(s844_acquire(&arena,0xdead,1,&extra));
+ CHECK(!s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));
+ CHECK(s844_release(&arena,extra.owner,extra));
+ struct s844_lease saved=arena.session_storage[0];arena.session_storage[0].generation++;
+ CHECK(!s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));
+ arena.session_storage[0]=saved;
+ uint64_t *user=find(&a,S846_DATA),previous=*user;*user=(uintptr_t)session|7|NX;
+ CHECK(!s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));*user=previous;
+ CHECK(!s844_release(&arena,saved.owner,saved));
+ CHECK(!s844_session_release(&arena,session,8194));
+ CHECK(s844_session_release(&arena,session,8193));
+ CHECK(s844_session_matches(&arena,0,0));
+ CHECK(s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));
+#endif
  /* Exact data alias: across internal page boundaries is legal, never
   * across the full data extent, never into code, stack or a stale lease. */
  const uint64_t data_pa=leases[0].pa+NAI75_CODE_PAGES*P;
