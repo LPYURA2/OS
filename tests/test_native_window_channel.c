@@ -160,6 +160,7 @@ int main(void)
     assert(ws_set_minimized(&windows,pid_a,win_a,false)==WS_OK);
     assert(nwc_visible_tile(&ipc,win_a,&tile)==NWC_OK);
 
+    assert(nwc_send_key(&ipc,win_a,'P',0,true)==NWC_OK);
     assert(usr_select(&users,sid_b)==USR_OK);
     assert(nwc_visible_tile(&ipc,win_a,&tile)==NWC_DENIED);
     assert(nwc_send_key(&ipc,win_a,'Q',0,true)==NWC_DENIED);
@@ -182,6 +183,7 @@ int main(void)
     assert(nwc_visible_tile(&ipc,win_b,&tile)==NWC_DENIED);
     assert(nwc_publish_pixel(&ipc,pid_b,32,131072,0,0x010203)==NWC_DENIED);
     assert(usr_select(&users,sid_a)==USR_OK);
+    assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_EMPTY);
     assert(nwc_visible_tile(&ipc,win_a,&tile)==NWC_OK);
     assert(nwc_visible_tile(&ipc,win_b,&tile)==NWC_DENIED);
     assert(nwc_publish_tile(&ipc,pid_b,32,131072,win_b,pixels,1,1)==NWC_DENIED);
