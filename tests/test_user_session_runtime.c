@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 static struct pr_table processes;
 static struct ws_service windows;
@@ -17,8 +18,36 @@ static uint32_t add(enum pr_type type,uint64_t handle,uint32_t parent,
     assert(pr_admit(&processes,&s,&pid)==PR_OK);
     return pid;
 }
+static size_t allocated;
+static bool fail_alloc;
+static void *allocate(void *ctx,size_t n){(void)ctx;if(fail_alloc)return 0;void *p=malloc(n);if(p)allocated+=n;return p;}
+static void release(void *ctx,void *p,size_t n){(void)ctx;assert(p&&allocated>=n);allocated-=n;free(p);}
+static void scaling(void){
+    struct usr_runtime u={0};struct pr_table p;struct ws_service w;
+    pr_init(&p);ws_init(&w);assert(usr_init(&u,&p,&w)==USR_OK);
+    assert(usr_set_allocator(&u,(struct usr_allocator){0,allocate,release})==USR_OK);
+    uint32_t ids[257];
+    for(size_t i=0;i<4;i++)assert(usr_create(&u,i+1,&ids[i])==USR_OK);
+    fail_alloc=true;uint32_t unchanged=99;
+    assert(usr_create(&u,5,&unchanged)==USR_FULL&&unchanged==99&&u.next_session==5&&!allocated);
+    fail_alloc=false;
+    assert(usr_select(&u,ids[0])==USR_OK);
+    for(size_t i=4;i<257;i++)assert(usr_create(&u,i+1,&ids[i])==USR_OK);
+    assert(allocated&&u.selected_session==ids[0]&&usr_find(&u,ids[0])->state==USR_ACTIVE);
+    for(size_t i=0;i<257;i++)assert(usr_find(&u,ids[i])->account_id==i+1);
+    assert(usr_create(&u,257,&unchanged)==USR_BUSY&&unchanged==99);
+    assert(usr_lock(&u)==USR_OK);
+    for(size_t i=0;i<253;i++)assert(usr_close(&u,ids[i])==USR_OK&&!usr_find(&u,ids[i]));
+    assert(!allocated&&u.session_capacity==USR_INLINE_SESSIONS);
+    for(size_t i=253;i<257;i++)assert(usr_find(&u,ids[i])->account_id==i+1);
+    for(size_t i=253;i<257;i++)assert(usr_close(&u,ids[i])==USR_OK);
+    for(unsigned i=0;i<100000;i++){uint32_t id;assert(usr_create(&u,1,&id)==USR_OK&&id>ids[256]);assert(usr_close(&u,id)==USR_OK);}
+    assert(!allocated&&u.next_session==100258);
+    puts("USER SESSION SCALE PASS: 257 concurrent records, OOM atomic, 100000 create/close cycles, released heap");
+}
 int main(void)
 {
+    scaling();
     pr_init(&processes); ws_init(&windows);
     assert(usr_global()==0);
     assert(usr_init(&service,&processes,&windows)==USR_OK);
