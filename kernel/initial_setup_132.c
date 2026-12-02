@@ -76,3 +76,31 @@ enum po64_status os132_enter(struct po64_service *fs,struct usr_runtime *u,struc
  if(state.phase!=OS132_READY)return PO64_DENIED;
  return ac132_enter_session(fs,u,gate,now,crypto,login,session);
 }
+enum po64_status os132_select(struct po64_service *fs,struct po64_snapshot expected,uint64_t ordinal,struct os132_selection *out){
+ if(!fs||!out)return PO64_INVALID;
+ struct os132_state state;enum po64_status rc=os132_probe(fs,&state);
+ if(rc!=PO64_OK)return rc;
+ if(state.snapshot.mount!=expected.mount||state.snapshot.sequence!=expected.sequence)return PO64_STALE;
+ if(state.phase!=OS132_READY)return PO64_DENIED;
+ uint64_t ready=0;
+ for(uint64_t i=0;;i++){
+  struct ac132_summary row;rc=ac132_list(fs,expected,i,&row);
+  if(rc!=PO64_OK)return rc;
+  if(row.ready){if(ready==ordinal){*out=(struct os132_selection){expected,ordinal,row};return PO64_OK;}++ready;}
+  if(i==UINT64_MAX)return PO64_CORRUPT;
+ }
+}
+enum po64_status os132_enter_selected(struct po64_service *fs,struct usr_runtime *u,struct ac132_gate *gate,uint64_t now,
+ const struct ac132_crypto *crypto,const struct os132_selection *selected,uint32_t locked_session,struct ac132_secret password,uint32_t *session){
+ if(!fs||!u||!gate||!selected||!session||!u->ready||!selected->account.identity.account_id||!selected->account.ready)return PO64_INVALID;
+ if(u->selected_session)return PO64_BUSY;
+ struct os132_selection actual;enum po64_status rc=os132_select(fs,selected->snapshot,selected->ordinal,&actual);
+ if(rc!=PO64_OK)return rc;
+ if(actual.account.identity.account_id!=selected->account.identity.account_id)return PO64_STALE;
+ if(locked_session){
+  const struct usr_session *s=usr_find(u,locked_session);
+  if(!s||s->state!=USR_LOCKED||s->account_id!=actual.account.identity.account_id)return PO64_DENIED;
+ }
+ struct ac132_login login={actual.account.name,password};
+ return ac132_enter_session(fs,u,gate,now,crypto,&login,session);
+}
