@@ -8,6 +8,11 @@ static void run(unsigned w,unsigned h,unsigned stride,enum desktop_pixel_format 
  for(size_t i=0;i<n+2;i++)p[i]=0xdeadbeef;
  struct desktop_surface s={(uintptr_t)(p+1),n*4,w,h,stride,f};
  struct desk_welcome_132 v={.name="Первый",.next=true,.clock=true,.hour=18,.minute=42,.pointer_x=2,.pointer_y=2};
+ assert(desk_setup_screen_132(&s,"Имя администратора","Первый","Enter - создать без пароля")== (size_t)w*h);
+ memcpy(reference,p+1,n*4);
+ assert(desk_setup_screen_132(&s,"Имя администратора","Первый","Enter - создать без пароля")== (size_t)w*h&&!memcmp(reference,p+1,n*4));
+ assert(!desk_setup_screen_132(&s,NULL,"",""));
+ assert(desk_setup_screen_132(&s,"Имя администратора","Другой","Enter - создать без пароля")== (size_t)w*h&&memcmp(reference,p+1,n*4));
  assert(desk_welcome_screen_132(&s,&v)==(size_t)w*h);
  assert(desk_welcome_hit_132(&s,348*w/1024,310*h/768)==DESK_WELCOME_PREVIOUS);
  assert(desk_welcome_hit_132(&s,677*w/1024,310*h/768)==DESK_WELCOME_NEXT);
