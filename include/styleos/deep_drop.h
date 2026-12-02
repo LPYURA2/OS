@@ -9,7 +9,7 @@ enum dd_phase { DD_IDLE, DD_OFFERED, DD_ACCEPTED, DD_DELIVERED };
 struct dd_endpoint { uint32_t pid,window; uint64_t generation,root; };
 struct dd_transfer {
  enum dd_phase phase;
- uint64_t id,deadline;
+ uint64_t id,deadline,selection_epoch;
  struct dd_endpoint source,target;
  size_t size;
  uint8_t text[DD_TEXT_MAX];
