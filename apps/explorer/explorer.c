@@ -5,7 +5,7 @@
 #include <styleos/explorer_v1.h>
 #include <styleos/graphics_v1.h>
 #include <styleos/theme_v1.h>
-enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=15,TILE_COLS=3,TILE_W=148,TILE_H=104 };
+enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=27,TILE_COLS=3,TILE_W=148,TILE_H=104 };
 struct path_entry {uint64_t ordinal,id;uint32_t len;uint8_t name[256];};
 struct view {
  struct sty_explorer_row rows[STY_EX_PAGE_ROWS];
@@ -238,7 +238,7 @@ static bool recent_remove(unsigned i){
 /* Standard directory shortcuts are discovered in the admitted current
  * directory, never inferred from a profile number or from a disk name. */
 static const char *const known_names[]={"Документы","Проекты","Музыка","Изображения","Видео","Загрузки","Обновления"};
-enum { KNOWN_COUNT=sizeof known_names/sizeof known_names[0], KNOWN_PAGES=64 };
+enum { KNOWN_COUNT=sizeof known_names/sizeof known_names[0] };
 static struct {uint64_t id,ordinal;} known[KNOWN_COUNT];
 static struct sty_ex_receipt known_at;
 static uint64_t known_status;
@@ -272,7 +272,7 @@ static bool known_show(void){
   return true;
  }
  uint64_t cursor=0;
- for(unsigned page=0;page<KNOWN_PAGES;++page){
+ for(;;){
   struct sty_ex_receipt at;unsigned count;
   known_status=request(STY_EX_PAGE,cursor,STY_EX_PAGE_BYTES);
   if(known_status!=STY_F_OK)break;
@@ -284,10 +284,10 @@ static bool known_show(void){
   }
   if(known_status!=STY_F_OK)break;
   if(count<STY_EX_PAGE_ROWS)return true;
+  if(cursor>UINT64_MAX-count){known_status=STY_F_CORRUPT;break;}
   cursor+=count;(void)sty_yield();
  }
- if(known_status==STY_F_OK)known_status=STY_F_FULL;
- else for(unsigned i=0;i<KNOWN_COUNT;++i)known[i].id=0;
+ for(unsigned i=0;i<KNOWN_COUNT;++i)known[i].id=0;
  return true;
 }
 static bool known_open(unsigned i){
@@ -428,7 +428,10 @@ static bool pin_open(unsigned i){
 /* Canonical profile-state packet. Only the original primary volume is
  * persistent; external mounts keep session-only locators. No stored ID
  * grants access: reopen always goes through current broker listings. */
-enum { STATE_HEADER=32,STATE_RECORD=408,STATE_IDS=32,STATE_NAME=152 };
+/* V2 uses the remaining bytes of the same 4 KiB profile record.
+ * V1 remains readable, with its original exact offsets. */
+enum { STATE_HEADER=32,STATE_IDS=32,STATE_V1_DEPTH=15,STATE_V1_RECORD=408,STATE_V1_NAME=152,
+       STATE_NAME=STATE_IDS+8*DEPTH,STATE_RECORD=STATE_NAME+256 };
 _Static_assert(STATE_HEADER+(PIN_MAX+RECENT_MAX)*STATE_RECORD<=STY_EX_STATE_BYTES,"state wire");
 static bool state_zero(const uint8_t *p,size_t n){for(size_t i=0;i<n;++i)if(p[i])return false;return true;}
 static void state_record(uint8_t *p,unsigned depth,unsigned len,uint64_t id,uint64_t revision,const uint8_t *name){
@@ -437,7 +440,7 @@ static void state_record(uint8_t *p,unsigned depth,unsigned len,uint64_t id,uint
 }
 static void state_encode(uint8_t *p){
  for(unsigned i=0;i<STY_EX_STATE_BYTES;++i)p[i]=0;
- sty_put32(p,UINT32_C(0x31535845));sty_put32(p+4,1);sty_ex_put64(p+8,state_root);
+ sty_put32(p,UINT32_C(0x31535845));sty_put32(p+4,2);sty_ex_put64(p+8,state_root);
  sty_put32(p+16,(v.warm?1u:0u)|(v.tiles?2u:0u));
  for(unsigned i=0;i<PIN_MAX;++i){
   const struct pin *a=&pins[i];
@@ -456,17 +459,22 @@ static void state_encode(uint8_t *p){
  }
 }
 static bool state_decode(const uint8_t *p){
- if(sty_le32(p)!=UINT32_C(0x31535845)||sty_le32(p+4)!=1||sty_ex_le64(p+8)!=state_root||
+ unsigned version=sty_le32(p+4);
+ if(version!=1&&version!=2)return false;
+ const unsigned max_depth=version==1?STATE_V1_DEPTH:DEPTH;
+ const unsigned record=version==1?STATE_V1_RECORD:STATE_RECORD;
+ const unsigned name=version==1?STATE_V1_NAME:STATE_NAME;
+ if(sty_le32(p)!=UINT32_C(0x31535845)||sty_ex_le64(p+8)!=state_root||
     sty_le32(p+16)>3||!state_zero(p+20,12)||
-    !state_zero(p+STATE_HEADER+(PIN_MAX+RECENT_MAX)*STATE_RECORD,STY_EX_STATE_BYTES-STATE_HEADER-(PIN_MAX+RECENT_MAX)*STATE_RECORD))return false;
+    !state_zero(p+STATE_HEADER+(PIN_MAX+RECENT_MAX)*record,STY_EX_STATE_BYTES-STATE_HEADER-(PIN_MAX+RECENT_MAX)*record))return false;
  bool recent_end=false;
  for(unsigned i=0;i<PIN_MAX+RECENT_MAX;++i){
-  const uint8_t *b=p+STATE_HEADER+i*STATE_RECORD;
-  if(state_zero(b,STATE_RECORD)){if(i>=PIN_MAX)recent_end=true;continue;}
+  const uint8_t *b=p+STATE_HEADER+i*record;
+  if(state_zero(b,record)){if(i>=PIN_MAX)recent_end=true;continue;}
   unsigned depth=sty_le32(b),len=sty_le32(b+4);
   uint64_t id=sty_ex_le64(b+8),revision=sty_ex_le64(b+16);
-  if(depth>DEPTH||id<2||id==state_root||!sty_ex_name(b+STATE_NAME,len)||!state_zero(b+24,8)||
-     !state_zero(b+STATE_NAME+len,256-len)||!state_zero(b+STATE_IDS+8*depth,8*(DEPTH-depth)))return false;
+  if(depth>max_depth||id<2||id==state_root||!sty_ex_name(b+name,len)||!state_zero(b+24,8)||
+     !state_zero(b+name+len,256-len)||!state_zero(b+STATE_IDS+8*depth,8*(max_depth-depth)))return false;
   if(i<PIN_MAX){if(!depth||revision||sty_ex_le64(b+STATE_IDS+8*(depth-1))!=id)return false;}
   else if(!revision||recent_end)return false;
   for(unsigned j=0;j<depth;++j){
@@ -479,20 +487,20 @@ static bool state_decode(const uint8_t *p){
  for(unsigned i=0;i<RECENT_MAX;++i)recent[i]=(struct recent_file){0};
  recent_count=0;v.warm=(sty_le32(p+16)&1)!=0;v.tiles=(sty_le32(p+16)&2)!=0;
  for(unsigned i=0;i<PIN_MAX+RECENT_MAX;++i){
-  const uint8_t *b=p+STATE_HEADER+i*STATE_RECORD;
-  if(state_zero(b,STATE_RECORD))continue;
+  const uint8_t *b=p+STATE_HEADER+i*record;
+  if(state_zero(b,record))continue;
   unsigned depth=sty_le32(b),len=sty_le32(b+4);
   if(i<PIN_MAX){
    struct pin *a=&pins[i];a->mount=state_mount;a->root=state_root;a->depth=depth;
    for(unsigned j=0;j<depth;++j)a->ids[j]=sty_ex_le64(b+STATE_IDS+8*j);
    a->len=len;
-   for(unsigned j=0;j<len;++j)a->name[j]=b[STATE_NAME+j];
+   for(unsigned j=0;j<len;++j)a->name[j]=b[name+j];
   }else{
    struct recent_file *a=&recent[recent_count++];
    a->mount=state_mount;a->root=state_root;a->depth=depth;a->len=len;
    a->id=sty_ex_le64(b+8);a->revision=sty_ex_le64(b+16);
    for(unsigned j=0;j<depth;++j)a->parents[j]=sty_ex_le64(b+STATE_IDS+8*j);
-   for(unsigned j=0;j<len;++j)a->name[j]=b[STATE_NAME+j];
+   for(unsigned j=0;j<len;++j)a->name[j]=b[name+j];
   }
  }
  return true;
@@ -701,7 +709,7 @@ static bool open_selected(void){
  if(v.computer||v.properties||v.scope_uncertain||v.status!=STY_F_OK||v.selected>=v.count)return false;
  const struct sty_explorer_row *r=&v.rows[v.selected];
  if(r->kind==2){
-  if(v.depth>=DEPTH)return false;
+  if(v.depth>=DEPTH){edit.result=STY_F_FULL;edit.notice=true;return true;}
   change_directory(false);return true;
  }
  if(r->kind!=1||v.first>UINT64_MAX-v.selected)return false;

@@ -628,6 +628,28 @@ int main(void){
  saved_state[STY_EX_STATE_BYTES-1]=0;
  sty_ex_put64(saved_state+STATE_HEADER+STATE_IDS+8,7);
  assert(!state_decode(saved_state)&&pins[0].ids[1]==8);
+ /* V1 compatibility is an actual old packet, not V2 relabeled as V1. */
+ memset(saved_state,0,sizeof saved_state);sty_put32(saved_state,UINT32_C(0x31535845));
+ sty_put32(saved_state+4,1);sty_ex_put64(saved_state+8,1);
+ uint8_t *old=saved_state+STATE_HEADER;sty_put32(old,1);sty_put32(old+4,1);
+ sty_ex_put64(old+8,7);sty_ex_put64(old+STATE_IDS,7);old[STATE_V1_NAME]='a';
+ assert(state_decode(saved_state)&&pins[0].depth==1&&pins[0].ids[0]==7);
+ memset(pins,0,sizeof pins);memset(recent,0,sizeof recent);recent_count=0;
+ for(unsigned i=0;i<PIN_MAX;++i){
+  pins[i]=(struct pin){.mount=state_mount,.root=1,.depth=DEPTH,.len=255};
+  memset(pins[i].name,'p',255);
+  for(unsigned j=0;j<DEPTH;++j)pins[i].ids[j]=2+i*100+j;
+ }
+ recent_count=RECENT_MAX;
+ for(unsigned i=0;i<RECENT_MAX;++i){
+  recent[i]=(struct recent_file){.mount=state_mount,.root=1,.depth=DEPTH,.len=255,.id=900+i,.revision=1};
+  memset(recent[i].name,'f',255);
+  for(unsigned j=0;j<DEPTH;++j)recent[i].parents[j]=2+i*100+j;
+ }
+ state_encode(saved_state);
+ assert(sty_le32(saved_state+4)==2&&state_decode(saved_state)&&recent_count==RECENT_MAX);
+ assert(pins[2].depth==DEPTH&&pins[2].ids[DEPTH-1]==2+200+DEPTH-1&&pins[2].name[254]=='p');
+ assert(recent[4].depth==DEPTH&&recent[4].parents[DEPTH-1]==2+400+DEPTH-1&&recent[4].name[254]=='f');
  uint8_t places[STY_EXPLORER_ROW_BYTES]={0};struct sty_ex_places decoded_places={0};
  sty_put32(places,1);sty_ex_put64(places+8,43);sty_ex_put64(places+16,2);
  sty_ex_put64(places+24,1);sty_ex_put64(places+32,7);sty_ex_put64(places+40,8);sty_ex_put64(places+48,9);

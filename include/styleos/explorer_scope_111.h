@@ -4,7 +4,9 @@
 /* Trusted serialized adapter; supervisor authorizes directory and identity.
  * No raw user pointers, public syscall, or authority from supplied IDs.
  * Any mutation/remount invalidates the snapshot. */
-enum { EX111_DEPTH=16 };
+/* Root plus 27 path components, matching the native Explorer's durable
+ * locator budget. The checked StyleFS hierarchy itself supports 64. */
+enum { EX111_DEPTH=28 };
 struct ex111_scope {
  struct po64_service *fs;
  const struct usr_runtime *users;

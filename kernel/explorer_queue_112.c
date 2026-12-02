@@ -155,7 +155,7 @@ static enum po64_status places_pump(struct ex112_queue *q){
  return PO64_OK;
 }
 static bool state_header(const struct ex112_queue *q,const uint8_t *p){
- return get(p,4)==UINT32_C(0x31535845)&&get(p+4,4)==1&&get(p+8,8)==q->state_root&&
+ return get(p,4)==UINT32_C(0x31535845)&&(get(p+4,4)==1||get(p+4,4)==2)&&get(p+8,8)==q->state_root&&
   get(p+16,4)<=3&&!get(p+20,4)&&!get(p+24,8);
 }
 enum po64_status ex153_submit_state(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,

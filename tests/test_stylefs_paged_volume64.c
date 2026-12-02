@@ -622,6 +622,13 @@ static void capacity157(void){
  struct sd64_key file={.parent=1,.length=1,.name="z"};struct pattern p={42,UINT64_MAX,0};
  assert(po64_snapshot(fs,&at)==PO64_OK&&po64_create_file(fs,at,&file,513,source,&p,&row)==PO64_OK);
  uint64_t id=row.entry.target;
+ uint64_t parent=2; /* d000; already one component below root */
+ for(unsigned depth=1;depth<27;++depth){
+  struct sd64_key key={.parent=parent,.length=1,.name="n"};
+  assert(po64_snapshot(fs,&at)==PO64_OK&&po64_mkdir(fs,at,&key,0)==PO64_OK);
+  assert(po64_snapshot(fs,&at)==PO64_OK&&po64_child_at(fs,at,parent,0,&row)==PO64_OK);
+  parent=row.entry.target;
+ }
  assert(pv64_close(&many_volume)==PO64_OK&&bs_detach(&many_block,gen)==BS_OK);
  assert(bs_attach(&many_block,&be,&gen)==BS_OK);
  assert(pv64_mount(&many_volume,&many_block,gen,8,&g,false,&workspace->work,workspace->nodes,PG130_NODES,workspace->runs,0,PG130_RUNS)==PO64_OK);
@@ -634,7 +641,20 @@ static void capacity157(void){
  assert(po64_child_at(fs,at,1,MANY_COUNT+1,&row)==PO64_END);
  uint64_t token=0;assert(po64_grant(fs,101,&file,id,1,&token)==PO64_OK);
  p=(struct pattern){42,UINT64_MAX,0};assert(po64_read(fs,101,token,sink,&p)==PO64_OK&&p.seen==513);
+ static struct pr_table processes;static struct ws_service windows;static struct usr_runtime users;
+ struct ex111_scope scope={0};uint32_t sid=0,pid=0;
+ pr_init(&processes);ws_init(&windows);assert(usr_init(&users,&processes,&windows)==USR_OK);
+ assert(usr_create(&users,1,&sid)==USR_OK&&usr_select(&users,sid)==USR_OK);
+ struct pr_admission spec={PR_NATIVE_USER,0,16,65536,4096,"Explorer"};
+ assert(pr_admit(&processes,&spec,&pid)==PR_OK&&usr_bind(&users,sid,pid,16)==USR_OK);
+ assert(ex111_open(&scope,fs,&users,pid,16,65536,1)==PO64_OK);
+ for(unsigned depth=0;depth<27;++depth)assert(ex111_enter(&scope,pid,16,65536,0)==PO64_OK);
+ assert(scope.depth==EX111_DEPTH&&scope.dirs[scope.depth-1]==parent);
+ for(unsigned depth=0;depth<27;++depth)assert(ex111_up(&scope,pid,16,65536)==PO64_OK);
+ assert(scope.depth==1&&ex111_up(&scope,pid,16,65536)==PO64_DENIED);
+ ex111_close(&scope);
  assert(pv64_close(&many_volume)==PO64_OK&&bs_detach(&many_block,gen)==BS_OK);
+ puts("EXPLORER158 DEPTH PASS: 27 real nested folders after cold remount, exact return to root");
  puts("STYLEFS157 CAPACITY PASS: 300 directories + file, exact cold enumeration and bytes");
 }
 static void multi29(void){
