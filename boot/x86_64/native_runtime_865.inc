@@ -131,6 +131,9 @@ static bool session_alloc_context(void *ctx){
 static void *session_allocate(void *ctx,size_t n){
  return session_alloc_context(ctx)?s844_session_allocate(ctx,n):0;
 }
+static bool session_resize(void *ctx,void *p,size_t old,size_t n){
+ return session_alloc_context(ctx)&&s844_session_resize(ctx,p,old,n);
+}
 static void session_release(void *ctx,void *p,size_t n){
  if(!session_alloc_context(ctx)||!s844_session_release(ctx,p,n))fail("session-storage-release");
 }
@@ -139,7 +142,7 @@ static bool native_boot(struct pg_experiment *p,const struct s842_cache *cache,c
  native_arena=arena;native_evidence=p->evidence;native_guard=*guard;native_cache=*cache;
  if(!native_audit(0)||!s865_executor_boot(composed.built.root,base861->lapic,native_audit,0))return false;
  native_ready=true;
- if(usr_set_allocator((struct usr_runtime *)usr_global(),(struct usr_allocator){arena,session_allocate,session_release})!=USR_OK||!native_audit(0))return false;
+ if(usr_set_allocator((struct usr_runtime *)usr_global(),(struct usr_allocator){arena,session_allocate,session_release,session_resize})!=USR_OK||!native_audit(0))return false;
  arch_puts("STYLEOS NATIVE RUNTIME READY");field("slots",S846_ROOT_COUNT);field("pages",S844_PAGES);field("root",read_cr3());arch_putc('\n');
  return true;
 }
