@@ -1,4 +1,5 @@
 #include <styleos/physical_arena_844.h>
+#include <styleos/physical_memory_132.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -93,5 +94,20 @@ int main(void){
  map.nr_reserved=0;CHECK(!s844_efi_proof(&ev,&boot,r,&d,&attr));map.nr_reserved=1;
  descriptor(raw+48,2,0x201000,1,8);CHECK(!s844_efi_proof(&ev,&boot,r,&d,&attr));
  descriptor(raw+48,7,0x300000,1,8);ev.workspace=r;CHECK(!s844_efi_proof(&ev,&boot,r,&d,&attr));
+ /* Larger explicitly reserved range above 4 GiB; old fixed arena contract
+  * stays unchanged. A diagnostic candidate alone is never admitted. */
+ ev.workspace=(struct boot_range){0x105000,0x106000};
+ r=(struct boot_range){UINT64_C(0x100000000),UINT64_C(0x180000000)};
+ descriptor(raw,2,r.start,(r.end-r.start)/4096,8);map.reserved[0]=r;
+ CHECK(pm132_efi_reserved_proof(&ev,&boot,r,&d,&attr)&&d.start==r.start&&d.end==r.end&&attr==8);
+ CHECK(!s844_efi_proof(&ev,&boot,r,&d,&attr));
+ struct boot_range saved=d;
+ descriptor(raw,7,r.start,(r.end-r.start)/4096,8);
+ CHECK(!pm132_efi_reserved_proof(&ev,&boot,r,&d,&attr)&&d.start==saved.start&&d.end==saved.end);
+ descriptor(raw,2,r.start,(r.end-r.start)/4096,UINT64_C(0x8000000000000008));
+ CHECK(!pm132_efi_reserved_proof(&ev,&boot,r,&d,&attr));
+ descriptor(raw,2,r.start,(r.end-r.start)/4096,8);map.nr_candidates=1;map.candidates[0]=r;
+ CHECK(!pm132_efi_reserved_proof(&ev,&boot,r,&d,&attr));map.nr_candidates=0;
+ CHECK(!pm132_efi_reserved_proof(&ev,&boot,(struct boot_range){r.start+1,r.end},&d,&attr));
  printf("S844 physical arena host assertions: %u PASS\n",checks);return 0;
 }
