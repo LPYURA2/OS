@@ -137,6 +137,7 @@ enum nwc_status nwc_claim(struct nwc_service *s,uint32_t pid,uint64_t handle,
     zero(port,sizeof(*port));
     port->window_id=win;port->owner_pid=pid;port->session_id=own->session_id;
     port->scheduler_handle=handle;port->user_root=root;port->next_sequence=1;
+    port->input_epoch=s->sessions->selection_epoch;
     return NWC_OK;
 }
 enum nwc_status nwc_enable_keyboard_text(struct nwc_service *s,uint32_t pid,uint64_t handle,uint64_t root,uint32_t win){
@@ -148,6 +149,13 @@ bool nwc_keyboard_text(const struct nwc_service *s,uint32_t win){
  const struct nwc_port *p=find_port(s,win);
  return selected(s,p)&&p->keyboard_text;
 }
+/* Preserve window contents and port identity, not queued input from before
+ * a lock or account switch. Sequence numbers are never rewound. */
+static void sync_input(struct nwc_service *s,struct nwc_port *p){
+    if(p->input_epoch==s->sessions->selection_epoch)return;
+    zero(p->events,sizeof p->events);p->head=0;p->length=0;
+    p->input_epoch=s->sessions->selection_epoch;
+}
 static enum nwc_status enqueue(struct nwc_service *s,uint32_t win,
                                const struct nwc_event *event)
 {
@@ -155,6 +163,7 @@ static enum nwc_status enqueue(struct nwc_service *s,uint32_t win,
     struct nwc_port *p=mut_port(s,win);
     if(!p)return NWC_MISSING;
     if(!selected(s,p))return NWC_DENIED;
+    sync_input(s,p);
     if(p->length==NWC_EVENTS)return NWC_FULL;
     if(!p->next_sequence || p->next_sequence==UINT32_MAX)return NWC_OVERFLOW;
     struct nwc_event *out=&p->events[(p->head+p->length)%NWC_EVENTS];
@@ -216,6 +225,7 @@ enum nwc_status nwc_receive(struct nwc_service *s,uint32_t pid,uint64_t handle,
     struct nwc_port *p=mut_port(s,win);
     if(!p)return NWC_MISSING;
     if(!authentic(p,pid,handle,root) || !selected(s,p))return NWC_DENIED;
+    sync_input(s,p);
     if(!p->length)return NWC_EMPTY;
     *out=p->events[p->head];
     zero(&p->events[p->head],sizeof(p->events[p->head]));
@@ -245,9 +255,10 @@ enum nwc_status nwc_input_ready(struct nwc_service *s,uint32_t pid,uint64_t hand
     uint32_t win=0;
     enum nwc_status r=resolve_port(s,pid,handle,root,window,&win);
     if(r!=NWC_OK)return r;
-    const struct nwc_port *p=find_port(s,win);
+    struct nwc_port *p=mut_port(s,win);
     if(!p)return NWC_MISSING;
     if(!authentic(p,pid,handle,root)||!selected(s,p))return NWC_DENIED;
+    sync_input(s,p);
     return p->length?NWC_OK:NWC_EMPTY;
 }
 enum nwc_wait_condition nwc_wait_condition(struct nwc_service *s,uint32_t pid,uint64_t handle,
@@ -255,8 +266,9 @@ enum nwc_wait_condition nwc_wait_condition(struct nwc_service *s,uint32_t pid,ui
 {
     uint32_t win=0;
     if(resolve_port(s,pid,handle,root,window,&win)!=NWC_OK)return NWC_WAIT_REVOKED;
-    const struct nwc_port *p=find_port(s,win);
+    struct nwc_port *p=mut_port(s,win);
     if(!authentic(p,pid,handle,root)||!valid_port(s,p))return NWC_WAIT_REVOKED;
+    sync_input(s,p);
     if(!selected(s,p))return NWC_WAIT_BLOCKED;
     return p->length?NWC_WAIT_EVENT:NWC_WAIT_EMPTY;
 }
@@ -614,8 +626,9 @@ size_t nwc_reconcile(struct nwc_service *s)
     if(!consistent(s))return 0;
     size_t count=0;
     for(unsigned i=0;i<NWC_PORTS;++i)
-        if(s->ports[i].window_id && !valid_port(s,&s->ports[i])){
-            zero(&s->ports[i],sizeof(s->ports[i]));++count;
+        if(s->ports[i].window_id){
+            if(!valid_port(s,&s->ports[i])){zero(&s->ports[i],sizeof(s->ports[i]));++count;}
+            else sync_input(s,&s->ports[i]);
         }
     return count;
 }
