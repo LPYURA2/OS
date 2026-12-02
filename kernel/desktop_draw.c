@@ -351,6 +351,23 @@ enum desk_welcome_action desk_welcome_hit_132(const struct desktop_surface *s,in
     return DESK_WELCOME_NONE;
 }
 
+static const char *setup_title132,*setup_value132,*setup_hint132;
+static void setup_scene132(void){
+    desk_wallpaper();
+    boot_centered(height*202/768,"Первоначальная настройка",28,0xe7ebf1);
+    welcome_text(373,265,279,setup_title132,0xe7ebf1,18,false);
+    struct desk_box row=welcome_box(width,height,373,289,279,51);
+    desk_round(row,0x243040);desk_outline(row,0xe9ab58);
+    welcome_text(391,305,250,setup_value132,0xe7ebf1,20,false);
+    boot_centered(height*375/768,setup_hint132,16,0xa7b0be);
+}
+size_t desk_setup_screen_132(const struct desktop_surface *s,const char *title,const char *value,const char *hint){
+    if(!desktop_surface_valid(s)||s->width<800||s->height<600||!title||!value||!hint)return 0;
+    setup_title132=title;setup_value132=value;setup_hint132=hint;desk_draw_init(s);
+    size_t n=desk_present(&(struct desk_damage){.all=true},setup_scene132);
+    setup_title132=setup_value132=setup_hint132=0;return n;
+}
+
 #endif
 
 static void app_icon(int x, int y, int size, unsigned app)
