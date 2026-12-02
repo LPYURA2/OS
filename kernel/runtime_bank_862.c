@@ -164,7 +164,7 @@ enum ps_status rt865_bank_wait_state(struct rt862_bank *b,struct dpr_service *d,
  if(!p||c->pid!=pid||c->handle!=handle||c->root!=child)return PS_EVIDENCE;
  if(p->state!=(waiting?PR_READY:PR_WAITING))return PS_STATE;
  /* Leave sufficient serial space for wake and terminal cleanup. */
- if(d->dispatcher.registry->change_serial>UINT32_MAX-3u)return PS_EXHAUSTED;
+ if(d->dispatcher.registry->change_serial>UINT64_MAX-3u)return PS_EXHAUSTED;
  return pr_transition(d->dispatcher.registry,pid,handle,waiting?PR_WAITING:PR_READY)==PR_OK?PS_OK:PS_REGISTRY_ERROR;
 }
 enum ps_status rt865_bank_stop_ready(struct rt862_bank *b,struct dpr_service *d,
@@ -176,7 +176,7 @@ enum ps_status rt865_bank_stop_ready(struct rt862_bank *b,struct dpr_service *d,
  const struct pr_entry *p=pr_find(d->dispatcher.registry,pid);
  if(!p||c->pid!=pid||c->handle!=handle||c->root!=child)return PS_EVIDENCE;
  if(p->state!=PR_READY&&p->state!=PR_WAITING)return PS_STATE;
- if(d->dispatcher.registry->change_serial>UINT32_MAX-2u)return PS_EXHAUSTED;
+ if(d->dispatcher.registry->change_serial>UINT64_MAX-2u)return PS_EXHAUSTED;
  if(pr_transition(d->dispatcher.registry,pid,handle,PR_EXITED)!=PR_OK)
   return PS_REGISTRY_ERROR;
  volatile unsigned char *bytes=(void *)&c->context;
