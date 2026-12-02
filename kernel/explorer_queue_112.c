@@ -86,8 +86,11 @@ static struct sd64_key state_key(uint64_t parent){
 enum po64_status ex153_bind_state(struct ex112_queue *q,uint64_t parent){
  if(!q||!q->scope.active||q->state||q->state_fs||!parent)return PO64_INVALID;
  if(!q->volume_count||q->volume_selected||q->scope.depth!=1)return PO64_DENIED;
+ struct po64_service *fs=q->scope.fs;
+ if(fs->namespace_account&&(parent!=fs->namespace_root||q->scope.dirs[0]!=parent||
+    !ex111_authorized(&q->scope,q->scope.owner.pid,q->scope.owner.handle,q->scope.owner.root)))return PO64_DENIED;
  struct po64_row row;
- enum po64_status rc=po64_child_at(q->scope.fs,q->scope.snapshot,parent,0,&row);
+ enum po64_status rc=po64_child_at(fs,q->scope.snapshot,parent,0,&row);
  if(rc!=PO64_OK&&rc!=PO64_END)return rc;
  q->state_fs=q->scope.fs;q->state_mount=q->scope.snapshot.mount;
  q->state_root=q->scope.dirs[0];q->state_parent=parent;
@@ -108,6 +111,11 @@ static enum po64_status place_find(struct po64_service *fs,struct po64_snapshot 
 }
 enum po64_status ex154_bind_places(struct ex112_queue *q,uint64_t container){
  if(!q||!q->state_fs||q->state||q->state_container||!container)return PO64_INVALID;
+ if(q->state_fs->namespace_account){
+  if(container!=q->state_fs->namespace_root||container!=q->state_parent||container!=q->state_root||
+     !ex111_authorized(&q->scope,q->scope.owner.pid,q->scope.owner.handle,q->scope.owner.root))return PO64_DENIED;
+  q->state_container=container;return PO64_OK;
+ }
  uint64_t id=0;
  enum po64_status rc=place_find(q->state_fs,q->scope.snapshot,q->state_root,"Users",&id);
  if(rc!=PO64_OK||id!=container)return PO64_DENIED;
@@ -134,6 +142,22 @@ static enum po64_status places_pump(struct ex112_queue *q){
  if(rc!=PO64_OK)return rc;
  if(q->scope.fs==fs&&(at.mount!=q->scope.snapshot.mount||at.sequence!=q->scope.snapshot.sequence))return PO64_STALE;
  uint64_t id=0;
+ if(fs->namespace_account){
+  const struct usr_session *session=usr_find(q->scope.users,q->scope.owner.session);
+  if(!session||session->state!=USR_ACTIVE||session->account_id!=fs->namespace_account||
+     fs->namespace_session!=session->id||q->state_root!=fs->namespace_root||
+     q->state_parent!=q->state_root||q->state_container!=q->state_root)return PO64_DENIED;
+  /* V2 names only the profile root and its accessible child directories.
+   * Never disclose the Users container or pretend system updates live here. */
+  put(q->wire,2,4);put(q->wire+8,at.mount,8);put(q->wire+16,at.sequence,8);
+  put(q->wire+24,q->state_root,8);put(q->wire+40,q->state_root,8);
+  for(unsigned i=0;i<6;++i){
+   rc=place_find(fs,at,q->state_root,place_names[i],&id);
+   if(rc==PO64_OK)put(q->wire+48+8*i,id,8);
+   else if(rc!=PO64_END&&rc!=PO64_DENIED)return rc;
+  }
+  return PO64_OK;
+ }
  rc=place_find(fs,at,q->state_root,"Users",&id);
  if(rc!=PO64_OK||id!=q->state_container)return PO64_STALE;
  rc=place_find(fs,at,q->state_container,"1",&id);
