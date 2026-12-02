@@ -81,7 +81,8 @@ enum po64_status ex140_submit_preview(struct ex112_queue *,uint32_t,uint64_t,uin
 /* Supervisor chooses a profile directory on the trusted primary volume.
  * State is untrusted metadata, never a path or capability supplied by the app. */
 enum po64_status ex153_bind_state(struct ex112_queue *,uint64_t);
-/* Trusted installed supervisor binds the parent of the profile. */
+/* Legacy: bind the parent of the profile. Authenticated scope: bind the
+ * exact admitted profile root; V2 places omit its inaccessible ancestors. */
 enum po64_status ex154_bind_places(struct ex112_queue *,uint64_t);
 /* Exact current-directory key query, canonical 320-byte packet. */
 enum po64_status ex160_submit_lookup(struct ex112_queue *,uint32_t,uint64_t,uint64_t,const uint8_t *,size_t,uint64_t *);
