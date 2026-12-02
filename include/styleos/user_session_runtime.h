@@ -15,6 +15,9 @@ struct usr_allocator {
     void *context;
     void *(*allocate)(void *,size_t);
     void (*release)(void *,void *,size_t);
+    /* Optional in-place resize. False leaves old storage and contents intact.
+     * Success preserves min(old,new) bytes; new bytes are cleared by runtime. */
+    bool (*resize)(void *,void *,size_t,size_t);
 };
 enum usr_status {
     USR_OK = 0, USR_INVALID, USR_DENIED, USR_FULL,
