@@ -143,3 +143,80 @@ enum po64_status ac132_create(struct po64_service *fs,struct ac132_gate *g,uint6
  if(rc==PO64_OK)rc=finish(fs,users,&row,&r,out);
  crypto_wipe(&r,sizeof r);return rc;
 }
+
+static enum po64_status list_row(struct po64_service *fs,struct po64_snapshot snap,uint64_t accounts,uint64_t users,uint64_t ordinal,struct ac132_summary *out){
+ struct po64_row row,verified;struct record r={0};
+ enum po64_status rc=po64_child_at(fs,snap,accounts,ordinal,&row);
+ if(rc!=PO64_OK)return rc;
+ if(row.entry.key.length>AC132_NAME_MAX)return PO64_CORRUPT;
+ char name[AC132_NAME_MAX+1]={0};
+ for(unsigned i=0;i<row.entry.key.length;i++)name[i]=(char)row.entry.key.name[i];
+ rc=load(fs,accounts,name,&verified,&r);
+ if(rc==PO64_OK&&(row.entry.target!=verified.entry.target||row.revision!=verified.revision||!po64_snapshot_available(fs,snap)))rc=PO64_STALE;
+ if(rc==PO64_OK){
+  struct ac132_summary summary={0};summary.ready=r.b[10]!=0;
+  if(summary.ready)rc=check_profile(fs,users,&verified,&r,&summary.identity);
+  else summary.identity=(struct ac132_identity){row.entry.target,0,(enum ac132_role)r.b[8],r.b[9]!=0};
+  if(rc==PO64_OK){for(unsigned i=0;i<r.b[11];i++)summary.name[i]=(char)r.b[NAME+i];*out=summary;}
+ }
+ crypto_wipe(&r,sizeof r);return rc;
+}
+enum po64_status ac132_list(struct po64_service *fs,struct po64_snapshot snap,uint64_t ordinal,struct ac132_summary *out){
+ if(!fs||!out)return PO64_INVALID;
+ if(fs->namespace_root)return PO64_DENIED;
+ if(!po64_snapshot_available(fs,snap))return PO64_STALE;
+ uint64_t accounts,users;enum po64_status rc=roots(fs,false,&accounts,&users);
+ if(rc!=PO64_OK)return rc;
+ return list_row(fs,snap,accounts,users,ordinal,out);
+}
+static enum po64_status store_record(struct po64_service *fs,const struct po64_row *row,struct record *r){
+ uint64_t t=0;enum po64_status rc=po64_grant_access(fs,AC_OWNER,&row->entry.key,row->entry.target,row->revision,PO64_WRITE,&t);
+ if(rc!=PO64_OK)return rc;
+ rc=po64_write(fs,AC_OWNER,t,REC,source,r);
+ if(rc!=PO64_OK&&fs->active)(void)po64_revoke(fs,AC_OWNER,t);
+ return rc;
+}
+enum po64_status ac132_change_password(struct po64_service *fs,struct ac132_gate *g,uint64_t now,const struct ac132_crypto *c,const struct ac132_login *login,struct ac132_secret replacement){
+ if(!fs||!login||!secret_ok(replacement))return PO64_INVALID;
+ if(fs->namespace_root||!fs->writable)return PO64_DENIED;
+ struct ac132_identity who;enum po64_status rc=authenticate(fs,g,now,c,login,&who);
+ if(rc!=PO64_OK)return rc;
+ uint64_t accounts,users;struct po64_row row;struct record r={0};
+ rc=roots(fs,false,&accounts,&users);
+ if(rc==PO64_OK)rc=load(fs,accounts,login->name,&row,&r);
+ if(rc==PO64_OK&&(row.entry.target!=who.account_id||!r.b[10]||get64(r.b+16)!=who.profile_id))rc=PO64_STALE;
+ if(rc==PO64_OK){
+  crypto_wipe(r.b+24,SALT+HASH);r.b[9]=replacement.length!=0;
+  if(replacement.length){
+   if(!crypto_ready(c)||!c->entropy||!c->entropy(c->ctx,r.b+24,SALT)||zero(r.b+24,SALT))rc=PO64_BUSY;
+   else derive(c,replacement,r.b+24,r.b+40);
+  }
+  if(rc==PO64_OK)rc=store_record(fs,&row,&r);
+ }
+ crypto_wipe(&r,sizeof r);return rc;
+}
+enum po64_status ac132_change_role(struct po64_service *fs,struct ac132_gate *g,uint64_t now,const struct ac132_crypto *c,const struct ac132_login *actor,const char *target,uint64_t expected_id,enum ac132_role role){
+ if(!fs||!actor||!target||!expected_id||(role!=AC132_STANDARD&&role!=AC132_ADMIN))return PO64_INVALID;
+ if(fs->namespace_root||!fs->writable)return PO64_DENIED;
+ struct ac132_identity who,subject;enum po64_status rc=authenticate(fs,g,now,c,actor,&who);
+ if(rc!=PO64_OK)return rc;
+ if(who.role!=AC132_ADMIN)return PO64_DENIED;
+ uint64_t accounts,users;struct po64_row row;struct record r={0};
+ rc=roots(fs,false,&accounts,&users);
+ if(rc==PO64_OK)rc=load(fs,accounts,target,&row,&r);
+ if(rc==PO64_OK&&row.entry.target!=expected_id)rc=PO64_STALE;
+ if(rc==PO64_OK)rc=check_profile(fs,users,&row,&r,&subject);
+ if(rc==PO64_OK&&subject.role!=role){
+  if(role==AC132_STANDARD){
+   struct po64_snapshot snap;rc=po64_snapshot(fs,&snap);bool other=false;
+   for(uint64_t i=0;rc==PO64_OK&&!other;i++){
+    struct ac132_summary summary;rc=list_row(fs,snap,accounts,users,i,&summary);
+    if(rc==PO64_END){rc=PO64_DENIED;break;}
+    if(rc==PO64_OK&&summary.ready&&summary.identity.role==AC132_ADMIN&&summary.identity.account_id!=expected_id)other=true;
+    if(i==UINT64_MAX&&!other){rc=PO64_CORRUPT;break;}
+   }
+  }
+  if(rc==PO64_OK){r.b[8]=(uint8_t)role;rc=store_record(fs,&row,&r);}
+ }
+ crypto_wipe(&r,sizeof r);return rc;
+}
