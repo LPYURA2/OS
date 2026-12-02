@@ -130,3 +130,27 @@ uint32_t os132_bound_session(const struct po64_service *fs,const struct usr_runt
  const struct usr_session *v=usr_find(u,u->selected_session);
  return v&&v->state==USR_ACTIVE&&fs->namespace_session==v->id&&fs->namespace_account==v->account_id?v->id:0;
 }
+
+bool os132_setup_region(const char *s,uint8_t out[2]){
+ if(!s||!out||!s[0]||!s[1]||s[2])return false;
+ uint8_t a=(uint8_t)s[0],b=(uint8_t)s[1];
+ if(a>='a'&&a<='z')a-=32;
+ if(b>='a'&&b<='z')b-=32;
+ if(a<'A'||a>'Z'||b<'A'||b>'Z')return false;
+ out[0]=a;out[1]=b;return true;
+}
+bool os132_setup_offset(const char *s,int16_t *out){
+ if(!s||!out)return false;
+ bool negative=*s=='-';if(negative||*s=='+')++s;
+ if(!*s)return false;
+ unsigned value=0,digits=0;
+ for(;*s;++s){if(*s<'0'||*s>'9'||++digits>3)return false;value=value*10+(unsigned)(*s-'0');}
+ if(value>(negative?720u:840u))return false;
+ *out=(int16_t)(negative?-(int)value:(int)value);return true;
+}
+bool os132_setup_name(const char *s){
+ if(!s)return false;
+ struct sd64_key k={.parent=1};
+ while(s[k.length]){if(k.length==AC132_NAME_MAX)return false;k.name[k.length]=(uint8_t)s[k.length];++k.length;}
+ return k.length&&sd64_key_valid(&k)&&k.name[0]!=' '&&k.name[k.length-1]!=' ';
+}
