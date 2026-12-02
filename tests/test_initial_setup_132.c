@@ -56,10 +56,26 @@ static void format(void){
 static const struct sp132_preferences prefs={SP132_RU,SP132_EN,{'D','E'},60};
 static const struct ac132_login first={"Первый",{0,0}},second={"Second",{0,0}};
 static void eq(struct ac132_identity a,struct ac132_identity b){assert(a.account_id==b.account_id&&a.profile_id==b.profile_id&&a.role==b.role);}
+static void boot_inspect(enum os132_phase expected,uint64_t sequence){
+ /* Same admitted device and workspaces as the installed boot path. */
+ assert(pv64_close(&volume)==PO64_OK);unsigned before=writes;
+ struct pv64_geometry geometry={0,N,D,I,1};
+ uint64_t serial=block.serial;enum os132_phase phase=0;
+ assert(os132_boot_inspect(&volume,&block,gen,8,&geometry,&work,nodes,256,runs,256,sequence+1,&phase)==PO64_STALE);
+ assert(!phase&&!volume.attached&&!volume.objects.active&&writes==before);
+ for(unsigned i=0;i<BS_GRANTS;i++)assert(!block.grants[i].token);
+ assert(os132_boot_inspect(&volume,&block,gen,8,&geometry,&work,nodes,256,runs,256,sequence,&phase)==PO64_OK&&phase==expected);
+ assert(!volume.attached&&!volume.objects.active&&writes==before&&block.serial>serial);
+ for(unsigned i=0;i<BS_GRANTS;i++)assert(!block.grants[i].token);
+ open_volume(true);
+ assert(volume.objects.pair.sequence==sequence);
+}
 int main(int argc,char **argv){
  (void)argv;format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
  struct os132_state state;struct ac132_identity a={0},out={0};
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_NEW&&!state.has_preferences);
+ boot_inspect(OS132_NEW,state.snapshot.sequence);
+ assert(os132_probe(fs,&state)==PO64_OK);
  memcpy(baseline,durable,sizeof durable);writes=0;
  struct po64_snapshot old=state.snapshot;
  struct usr_runtime u={0};struct pr_table p;struct ws_service w;pr_init(&p);ws_init(&w);assert(usr_init(&u,&p,&w)==USR_OK);
@@ -69,6 +85,8 @@ int main(int argc,char **argv){
  assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&first,&a)==PO64_OK&&a.role==AC132_ADMIN&&a.account_id&&a.profile_id);
  unsigned cuts=writes;
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY&&state.has_preferences);
+ boot_inspect(OS132_READY,state.snapshot.sequence);
+ assert(os132_probe(fs,&state)==PO64_OK);
  assert(os132_finish(fs,old,&gate,0,0,&prefs,&second,&out)==PO64_STALE&&!out.account_id);
  unsigned before=writes;assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&second,&out)==PO64_DENIED&&writes==before&&!out.account_id);
  assert(os132_select(fs,state.snapshot,0,&selection)==PO64_OK&&selection.account.identity.account_id==a.account_id);
@@ -95,7 +113,7 @@ int main(int argc,char **argv){
  assert(os132_enter_selected(fs,&u,&gate,0,0,&other,previous_sid,second.password,&sid)==PO64_DENIED&&sid==previous_sid&&!u.selected_session);
  assert(os132_enter_selected(fs,&u,&gate,0,0,&selection,previous_sid,first.password,&sid)==PO64_OK&&sid==previous_sid&&u.selected_session==sid&&fs->namespace_root==a.profile_id);
  assert(os132_probe(fs,&state)==PO64_DENIED);assert(usr_lock(&u)==USR_OK);close_volume();
- puts("OOBE132: first administrator, real account selection, stale selection refusal, exact locked session, immediate and cold login PASS");fflush(stdout);
+ puts("OOBE132: boot read-only inspection and retirement, first administrator, real account selection, stale selection refusal, exact locked session, immediate and cold login PASS");fflush(stdout);
  printf("OOBE132: %u write positions in setup transaction\n",cuts);fflush(stdout);
  if(argc==1)return 0;
  unsigned start=argc>2?(unsigned)strtoul(argv[2],0,10):1,end=argc>3?(unsigned)strtoul(argv[3],0,10):cuts;
@@ -106,6 +124,8 @@ int main(int argc,char **argv){
   assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_NEW);writes=0;fail=cut;
   assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&first,&out)!=PO64_OK&&!out.account_id);
   close_volume();cold(true);gate=(struct ac132_gate){0};
+  assert(os132_probe(fs,&state)==PO64_OK);
+  boot_inspect(state.phase,state.snapshot.sequence);
   assert(os132_probe(fs,&state)==PO64_OK);
   if(state.phase==OS132_RESUME){
    ++resumed;assert(state.has_preferences&&state.pending.identity.role==AC132_ADMIN);
