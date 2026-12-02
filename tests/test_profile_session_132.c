@@ -1,0 +1,111 @@
+#include <styleos/profile_session_132.h>
+#include <styleos/explorer_scope_111.h>
+#include <sys/random.h>
+#include <stdlib.h>
+#include <styleos/stylefs_paged_volume64.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+enum {D=130,I=130,F=300,N=2+D+I+F};
+static uint8_t disk[N][512],durable[N][512];
+static struct bs_service block;
+static struct pv64_volume volume;
+static struct pp64_stream_workspace work;
+static struct dc64_node nodes[256];
+static struct sfs64_run runs[256],previous[256];
+static uint64_t gen;
+static unsigned writes,fail;
+static bool rd(void *ctx,uint64_t n,uint8_t *p){(void)ctx;if(n>=N)return false;memcpy(p,disk[n],512);return true;}
+static bool wr(void *ctx,uint64_t n,const uint8_t *p){(void)ctx;if(n>=N||++writes==fail)return false;memcpy(disk[n],p,512);return true;}
+static bool fl(void *ctx){(void)ctx;memcpy(durable,disk,sizeof disk);return true;}
+static void attach(void){
+ struct bs_backend backend={0,1,N,true,false,rd,wr,fl};
+ assert(bs_attach(&block,&backend,&gen)==BS_OK);
+}
+static void open_volume(bool writable){
+ struct pv64_geometry g={0,N,D,I,1};
+ assert(pv64_mount(&volume,&block,gen,8,&g,writable,&work,nodes,256,runs,writable?previous:0,256)==PO64_OK);
+}
+static void close_volume(void){assert(pv64_close(&volume)==PO64_OK);assert(bs_detach(&block,gen)==BS_OK);}
+static void cold(bool writable){memcpy(disk,durable,sizeof disk);fail=writes=0;attach();open_volume(writable);}
+static void format(void){
+ attach();struct pp64_layout l={.owner=7,.dir_sectors=D,.inode_sectors=I,.data_sectors=F,.data_start=1};
+ assert(bs_grant_range(&block,gen,7,0,2,3,&l.receipt)==BS_OK);
+ assert(bs_grant_range(&block,gen,7,2,D,3,&l.dir)==BS_OK);
+ assert(bs_grant_range(&block,gen,7,2+D,I,3,&l.inode)==BS_OK);
+ assert(bs_grant_range(&block,gen,7,2+D+I,F,3,&l.data)==BS_OK);
+ assert(dc64_provision(&block,7,l.dir,D)==DC64_OK);
+ assert(ir64_provision(&block,7,l.inode,I,F,1)==IP64_OK);
+ struct pp64_pair result;
+ assert(pp64_provision_ids(&block,&l,&work.pair,nodes,256,runs,256,&result)==PP64_OK);
+ assert(bs_revoke_owner(&block,7)==BS_OK);open_volume(true);
+ struct po64_snapshot snap;struct sd64_key key={.parent=1,.length=6,.name="System"};
+ assert(po64_snapshot(&volume.objects,&snap)==PO64_OK);
+ assert(po64_mkdir(&volume.objects,snap,&key,0)==PO64_OK);
+ key=(struct sd64_key){.parent=1,.length=4,.name="Data"};
+ assert(po64_snapshot(&volume.objects,&snap)==PO64_OK);
+ assert(po64_mkdir(&volume.objects,snap,&key,0)==PO64_OK);
+ struct po64_row data;assert(po64_snapshot(&volume.objects,&snap)==PO64_OK);
+ assert(po159_lookup(&volume.objects,snap,&key,&data)==PO64_OK);
+ key=(struct sd64_key){.parent=data.entry.target,.length=5,.name="Users"};
+ assert(po64_mkdir(&volume.objects,snap,&key,0)==PO64_OK);
+}
+
+static struct usr_runtime u;
+static struct pr_table processes;
+static struct ws_service windows;
+static struct sd64_key key(uint64_t parent,const char *name){struct sd64_key k={.parent=parent};k.length=strlen(name);memcpy(k.name,name,k.length);return k;}
+static struct po64_row find(struct po64_service *fs,uint64_t parent,const char *name){struct po64_snapshot s;struct po64_row r;struct sd64_key k=key(parent,name);assert(po64_snapshot(fs,&s)==PO64_OK);assert(po159_lookup(fs,s,&k,&r)==PO64_OK);return r;}
+static bool source(void *ctx,uint64_t at,uint8_t *p,size_t n){memcpy(p,(const char*)ctx+at,n);return true;}
+static bool sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){memcpy((char*)ctx+at,p,n);return true;}
+static uint32_t app(uint32_t sid,uint64_t handle){struct pr_admission a={PR_NATIVE_USER,0,handle,handle*4096,0,"Explorer"};uint32_t pid=0;assert(pr_admit(&processes,&a,&pid)==PR_OK);assert(usr_bind(&u,sid,pid,handle)==USR_OK);return pid;}
+int main(void){
+ format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
+ struct ac132_login alice={"Alice",{0}},bob={"Bob",{0}},wrong={"Unknown",{0}};
+ struct ac132_identity a,b;assert(ac132_create(fs,&gate,0,0,0,&alice,AC132_ADMIN,&a)==PO64_OK);
+ assert(ac132_create(fs,&gate,0,0,&alice,&bob,AC132_STANDARD,&b)==PO64_OK);
+ uint64_t users=find(fs,find(fs,1,"Data").entry.target,"Users").entry.target;
+ uint64_t ad=find(fs,a.profile_id,"Документы").entry.target,bd=find(fs,b.profile_id,"Документы").entry.target;
+ struct po64_snapshot old,s;struct po64_row ar,br,tmp;struct sd64_key ak=key(ad,"private"),bk=key(bd,"private"),dest=key(bd,"stolen");
+ assert(po64_snapshot(fs,&s)==PO64_OK&&po64_create_file(fs,s,&ak,5,source,"ALICE",&ar)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK&&po64_create_file(fs,s,&bk,3,source,"BOB",&br)==PO64_OK);
+ assert(po64_snapshot(fs,&old)==PO64_OK);uint64_t token=0;
+ assert(po64_grant(fs,55,&bk,br.entry.target,br.revision,&token)==PO64_OK);
+ pr_init(&processes);ws_init(&windows);assert(usr_init(&u,&processes,&windows)==USR_OK);
+ uint32_t sa=99,sb=0;assert(ac132_enter_session(fs,&u,&gate,0,0,&wrong,&sa)==PO64_DENIED&&sa==99&&!u.selected_session&&!fs->namespace_root);
+ assert(ac132_enter_session(fs,&u,&gate,1000,0,&alice,&sa)==PO64_OK&&sa!=99&&u.selected_session==sa&&fs->namespace_root==a.profile_id);
+ assert(!po64_snapshot_available(fs,old));char buf[8]={0};assert(po64_read(fs,55,token,sink,buf)!=PO64_OK&&!buf[0]);
+ assert(po64_snapshot(fs,&s)==PO64_OK);assert(po64_child_at(fs,s,users,0,&tmp)==PO64_DENIED);
+ assert(po64_child_at(fs,s,b.profile_id,0,&tmp)==PO64_DENIED);assert(po159_lookup(fs,s,&bk,&tmp)==PO64_DENIED);
+ assert(po64_grant(fs,55,&bk,br.entry.target,br.revision,&token)==PO64_DENIED);
+ assert(po64_grant(fs,55,&ak,ar.entry.target,ar.revision,&token)==PO64_OK&&po64_read(fs,55,token,sink,buf)==PO64_OK&&!memcmp(buf,"ALICE",5));
+ unsigned before=writes;assert(po64_create_empty(fs,s,&dest,0)==PO64_DENIED);
+ assert(po64_copy_file(fs,s,&ar,&dest,0)==PO64_DENIED);
+ assert(po64_change_file(fs,s,&ar,&dest)==PO64_DENIED);
+ assert(po64_change_file(fs,s,&br,0)==PO64_DENIED);
+ assert(po132_restrict_profile(fs,b.profile_id,users,b.account_id,sa)==PO64_DENIED&&writes==before);
+ uint32_t pa=app(sa,10);struct ex111_scope scope={0};
+ assert(ex111_open(&scope,fs,&u,pa,10,40960,b.profile_id)==PO64_DENIED);
+ assert(ex111_open(&scope,fs,&u,pa,10,40960,a.profile_id)==PO64_OK);
+ assert(ex119_allow_edit(&scope,pa,10,40960)==PO64_OK);
+ uint32_t win=0;assert(ws_open_app(&windows,&processes,pa,"Explorer",(struct ws_bounds){0,0,320,240},&win)==WS_OK);
+ assert(usr_visible_windows(&u,0,0)==1);
+ assert(ac132_enter_session(fs,&u,&gate,1000,0,&bob,&sb)==PO64_BUSY);
+ assert(usr_lock(&u)==USR_OK&&usr_visible_windows(&u,0,0)==0&&!ex111_authorized(&scope,pa,10,40960));
+ ex111_close(&scope);close_volume();cold(true);
+ assert(ac132_enter_session(fs,&u,&gate,1000,0,&bob,&sb)==PO64_OK&&sb!=sa&&fs->namespace_root==b.profile_id);
+ assert(pr_is_live(&processes,pa)&&usr_visible_windows(&u,0,0)==0);
+ uint32_t pb=app(sb,11);assert(ex111_open(&scope,fs,&u,pb,11,45056,b.profile_id)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&ak,&tmp)==PO64_DENIED);
+ assert(po159_lookup(fs,s,&bk,&tmp)==PO64_OK&&tmp.entry.target==br.entry.target);
+ assert(usr_lock(&u)==USR_OK);ex111_close(&scope);close_volume();cold(true);
+ uint32_t again=0;assert(ac132_enter_session(fs,&u,&gate,1000,0,&alice,&again)==PO64_OK&&again==sa);
+ assert(usr_visible_windows(&u,0,0)==1&&pr_is_live(&processes,pb));
+ assert(ex111_open(&scope,fs,&u,pa,10,40960,a.profile_id)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&ak,&tmp)==PO64_OK&&tmp.entry.target==ar.entry.target);
+ assert(usr_select(&u,sb)==USR_OK);struct ex111_scope foreign={0};
+ assert(ex111_open(&foreign,fs,&u,pb,11,45056,a.profile_id)==PO64_DENIED);
+ assert(!ex111_authorized(&scope,pa,10,40960));
+ assert(usr_lock(&u)==USR_OK);ex111_close(&scope);close_volume();
+ puts("AC132 profile scope: real account login, revoke old token, foreign read/write/copy/delete denied, lock/switch/resume, preserved windows PASS");return 0;
+}
