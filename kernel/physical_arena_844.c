@@ -213,6 +213,27 @@ bool s844_session_release(struct s844_arena *a,void *p,size_t bytes){
  }
  return false;
 }
+bool s844_session_resize(struct s844_arena *a,void *p,size_t old_bytes,size_t new_bytes){
+ unsigned used,old_pages=rounded(old_bytes),new_pages=rounded(new_bytes);
+ if(!p||!old_pages||!new_pages||!session_pages(a,&used))return false;
+ for(unsigned i=0;i<2;i++){
+  struct s844_lease l=a->session_storage[i];
+  if(l.pa!=(uintptr_t)p||l.pages!=old_pages||a->session_bytes[i]!=old_bytes)continue;
+  unsigned first=(unsigned)((l.pa-a->base)/P);
+  if(new_pages>S844_PAGES-first)return false;
+  /* Existing shape proves disjoint leases. Any extent entering the tail
+   * must start in that tail; never consume it, even for an in-place grow. */
+  for(unsigned j=old_pages;j<new_pages;j++)if(a->slots[first+j].generation)return false;
+  if(old_bytes==new_bytes)return true;
+  size_t from=old_bytes<new_bytes?old_bytes:new_bytes;
+  size_t to=(size_t)(old_pages>new_pages?old_pages:new_pages)*P;
+  volatile unsigned char *v=p;
+  for(size_t j=from;j<to;j++)v[j]=0;
+  l.pages=new_pages;a->slots[first]=l;a->session_storage[i]=l;a->session_bytes[i]=new_bytes;
+  return true;
+ }
+ return false;
+}
 bool s844_session_matches(const struct s844_arena *a,const void *p,size_t bytes){
  unsigned used;
  if(!session_pages(a,&used))return false;
