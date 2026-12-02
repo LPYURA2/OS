@@ -18,7 +18,7 @@ static void forget(struct po64_service *s){
  for(unsigned i=0;i<PO64_HANDLES;i++)s->handles[i]=(struct po64_handle){0};
 }
 static void clear(struct po64_service *s){
- forget(s);s->reader=0;s->writer=0;s->copy=0;s->active=false;s->hold_count=0;s->namespace_root=0;
+ forget(s);s->reader=0;s->writer=0;s->copy=0;s->active=false;s->hold_count=0;s->namespace_root=0;s->namespace_parent=0;s->namespace_account=0;s->namespace_session=0;
  for(unsigned i=0;i<PO130_HOLD_RUNS;i++)s->held[i]=(struct sfs64_run){0};
 }
 static struct sfs64_inventory hold(const struct po64_service *s){
@@ -51,9 +51,9 @@ static const struct dc64_node *node(const struct dc64_node *a,size_t count,uint6
  while(lo<hi){size_t m=lo+(hi-lo)/2;if(a[m].id<id)lo=m+1;else hi=m;}
  return lo<count&&a[lo].id==id?&a[lo]:0;
 }
-static bool scope_root(const struct dc64_node *a,size_t count,uint64_t root){
+static bool scope_root(const struct dc64_node *a,size_t count,uint64_t root,uint64_t parent){
  const struct dc64_node *n=node(a,count,root);
- return n&&n->kind==SD64_DIRECTORY&&n->parent==1;
+ return n&&n->kind==SD64_DIRECTORY&&n->parent==parent;
 }
 static bool scope_parent(const struct po64_service *s,uint64_t parent){
  if(!s->namespace_root)return true;
@@ -89,8 +89,8 @@ static enum po64_status mount(struct po64_service *s,struct bs_service *b,const 
  struct pp64_pair pair;
  enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,runs,rcap,&pair);
  if(rc!=PP64_OK)return status(rc);
- if(root&&(!write||!pair.id_floor||!scope_root(a,(size_t)w->pair.dir.count,root)))return PO64_DENIED;
- clear(s);s->namespace_root=root;s->block=b;s->layout=*l;s->pair=pair;s->work=w;s->nodes=a;s->node_cap=cap;s->runs=runs;s->run_cap=rcap;
+ if(root&&(!write||!pair.id_floor||!scope_root(a,(size_t)w->pair.dir.count,root,1)))return PO64_DENIED;
+ clear(s);s->namespace_root=root;s->namespace_parent=root?1:0;s->block=b;s->layout=*l;s->pair=pair;s->work=w;s->nodes=a;s->node_cap=cap;s->runs=runs;s->run_cap=rcap;
  s->mount_id=++s->serial;s->writable=write;s->previous=previous;
  s->hold_count=fence.count;for(size_t i=0;i<fence.count;i++)s->held[i]=fence.runs[i];
  s->active=true;return PO64_OK;
@@ -127,9 +127,23 @@ static enum po64_status live(struct po64_service *s){
  enum pp64_status rc=pp64_mount(s->block,&s->layout,&s->work->pair,s->nodes,s->node_cap,s->runs,s->run_cap,&p);
  if(rc!=PP64_OK){clear(s);return status(rc);}
  if(p.sequence!=s->pair.sequence||p.dir_epoch!=s->pair.dir_epoch||p.inode_epoch!=s->pair.inode_epoch||p.slot!=s->pair.slot||p.id_floor!=s->pair.id_floor||
-    (s->namespace_root&&(!p.id_floor||!scope_root(s->nodes,(size_t)s->work->pair.dir.count,s->namespace_root)))){
+    (s->namespace_root&&(!p.id_floor||!scope_root(s->nodes,(size_t)s->work->pair.dir.count,s->namespace_root,s->namespace_parent)))){
   clear(s);return PO64_STALE;
  }
+ return PO64_OK;
+}
+enum po64_status po132_restrict_profile(struct po64_service *s,uint64_t root,
+ uint64_t parent,uint64_t account,uint32_t session){
+ if(!s||root<=1||parent<=1||root==parent||!account||!session)return PO64_INVALID;
+ if(s->busy)return PO64_BUSY;
+ if(!s->active)return PO64_STALE;
+ if(!s->writable||s->namespace_root||!s->pair.id_floor)return PO64_DENIED;
+ enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+ if(!scope_root(s->nodes,(size_t)s->work->pair.dir.count,root,parent))return PO64_DENIED;
+ if(s->serial==UINT64_MAX)return PO64_FULL;
+ forget(s);s->mount_id=++s->serial;
+ s->namespace_root=root;s->namespace_parent=parent;
+ s->namespace_account=account;s->namespace_session=session;
  return PO64_OK;
 }
 enum po64_status po64_grant_access(struct po64_service *s,uint64_t principal,const struct sd64_key *key,uint64_t id,uint64_t rev,unsigned rights,uint64_t *token){
