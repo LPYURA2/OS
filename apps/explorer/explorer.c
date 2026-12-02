@@ -1115,7 +1115,9 @@ static bool profile_sidebar(void){
  return state_profile&&!quick&&!preview.active&&!actions&&!context_menu&&!search.active&&!edit.op&&!transfer_id;
 }
 static bool sidebar_open(unsigned i){
- if(i>=KNOWN_COUNT||!profile_sidebar()||!known_show())return false;
+ if(i>=KNOWN_COUNT||!profile_sidebar())return false;
+ bool properties_open=v.properties;v.properties=false;
+ if(!known_show()){v.properties=properties_open;return false;}
  if(known_status!=STY_F_OK||!known[i].id)return true; /* real missing/unavailable state */
  return known_open(i);
 }

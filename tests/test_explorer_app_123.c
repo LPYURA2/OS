@@ -517,9 +517,9 @@ int main(void){
  assert(profile_sidebar()&&render()&&nt<=STY_TEXT_RUNS&&has_text("Документы")&&has_text("Обновления"));
  assert(toggle_view()&&render()&&nt<=STY_TEXT_RUNS&&has_text("Музыка"));
  assert(toggle_view()&&!v.tiles);
- properties();assert(render()&&nt<=STY_TEXT_RUNS&&has_text("Обновления"));properties();
+ properties();assert(v.properties&&render()&&nt<=STY_TEXT_RUNS&&has_text("Обновления"));
  unsigned calls_before=places_calls;
- assert(pointer(40,SIDEBAR_TOP+4)&&places_calls==calls_before+1&&quick_known&&!known[0].id);
+ assert(pointer(40,SIDEBAR_TOP+4)&&places_calls==calls_before+1&&!v.properties&&quick_known&&!known[0].id);
  assert(!v.depth&&key(0x01,0)&&!quick);
  state_profile=false;
  /* Discover actual standard directory names, including beyond one page.
