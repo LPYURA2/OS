@@ -34,7 +34,7 @@ def helper(directory):
                     "-I", ROOT / "third_party/monocypher",
                     ROOT / "tools/installed_stylefs_image.c",
                     *(ROOT / "kernel" / f"{name}.c" for name in
-                      (*SOURCES, "pool_control_130", "update_reserve_130", "installed_manifest", "pool_generation_130")),
+                      (*SOURCES, "system_preferences_132", "pool_control_130", "update_reserve_130", "installed_manifest", "pool_generation_130")),
                     *(ROOT / "third_party/monocypher" / f"{name}.c" for name in
                       ("monocypher", "monocypher-ed25519")),
                     "-o", program], check=True)
@@ -155,7 +155,7 @@ def install_signed(package, public, output, disk_bytes, growth_bytes, app=None):
         return _install(loader, output, disk_bytes, growth_bytes, app, package, trusted)
 
 
-def install_signed_pool(package, public, output, disk_bytes):
+def install_signed_pool(package, public, output, disk_bytes, *, preferences=None):
     """Fresh signed ESP + CONTROL + one StyleFS pool; no A/B slots.
 
     The output path appears only after verification of the private image.
@@ -181,11 +181,11 @@ def install_signed_pool(package, public, output, disk_bytes):
             shutil.copyfileobj(src, dst, 1024*1024)
         loader = build(trusted, directory / "loader", single_pool=True)
         return _install(loader, output, disk_bytes, 0, package=snapshot,
-                        public=trusted, single_pool=True)
+                        public=trusted, single_pool=True, preferences=preferences)
 
 
 def _install(efi, output, disk_bytes, growth_bytes, app=None, package=None, public=None,
-             *, single_pool=False):
+             *, single_pool=False, preferences=None):
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     signed = package is not None
@@ -193,6 +193,15 @@ def _install(efi, output, disk_bytes, growth_bytes, app=None, package=None, publ
         raise ValueError("package and public key must be paired")
     if single_pool and (not signed or app is not None or growth_bytes):
         raise ValueError("single-pool requires a signed generation without slot budget")
+    if preferences is not None:
+        if not single_pool or len(preferences) != 4:
+            raise ValueError("preferences require fresh signed pool")
+        language, keyboard, region, offset = preferences
+        if (language not in ("en", "ru") or keyboard not in ("en", "ru") or
+                not isinstance(region, str) or len(region) != 2 or
+                any(c < "A" or c > "Z" for c in region) or
+                type(offset) is not int or not -720 <= offset <= 840):
+            raise ValueError("invalid system preferences")
     parts = pool_sizes(disk_bytes) if single_pool else sizes(
         disk_bytes, (package if signed else efi).stat().st_size, growth_bytes)
     ids = [uuid.uuid4() for _ in parts]
@@ -227,6 +236,8 @@ def _install(efi, output, disk_bytes, growth_bytes, app=None, package=None, publ
             if single_pool:
                 run_image(program, "provision-pool-empty-user", f)
                 run_image(program, "verify-pool-empty-user", f)
+                if preferences is not None:
+                    run_image(program, "provision-pool-preferences", f, *map(str, preferences))
                 run_image(program, "seed-pool-signed", f, public, package)
             elif signed:
                 run_image(program, "provision-empty", f, *([app] if app else []))
@@ -238,6 +249,8 @@ def _install(efi, output, disk_bytes, growth_bytes, app=None, package=None, publ
             if single_pool:
                 run_image(program, "verify-pool-signed", f, public, package)
                 run_image(program, "verify-pool-empty-user", f)
+                if preferences is not None:
+                    run_image(program, "verify-pool-preferences", f, *map(str, preferences))
             elif signed:
                 run_image(generation, "verify", f, public, package)
             else:
@@ -264,14 +277,24 @@ if __name__ == "__main__":
     parser.add_argument("--growth-bytes", type=int,
                         help="per-generation growth budget, by default one additional current kernel")
     parser.add_argument("--explorer", type=Path, help="stage this application on the data volume")
+    parser.add_argument("--preferences", nargs=4, metavar=("LANG", "KEYBOARD", "REGION", "UTC_MINUTES"),
+                        help="optional initial system preferences for fresh single pool")
     args = parser.parse_args()
+    preferences = None
+    if args.preferences is not None:
+        if not args.single_pool:
+            parser.error("--preferences requires --single-pool")
+        try:
+            preferences = (*args.preferences[:3], int(args.preferences[3]))
+        except ValueError:
+            parser.error("UTC_MINUTES must be an integer")
     if (args.generation is None) != (args.public is None):
         parser.error("--generation and --public must be supplied together")
     budget = args.growth_bytes if args.growth_bytes is not None else (args.generation or args.efi).stat().st_size
     if args.single_pool:
         if not args.generation or args.growth_bytes is not None or args.explorer:
             parser.error("--single-pool needs --generation and --public; no A/B growth budget or app staging")
-        parts = install_signed_pool(args.generation, args.public, args.output, args.disk_bytes)
+        parts = install_signed_pool(args.generation, args.public, args.output, args.disk_bytes, preferences=preferences)
     elif args.generation:
         parts = install_signed(args.generation, args.public, args.output, args.disk_bytes, budget, args.explorer)
     else:
