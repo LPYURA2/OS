@@ -657,7 +657,9 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 click_explorer(95,205,23,"explorer-126-root")
                                 lines=complete_lines(uart.read_bytes())
                                 calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
-                                require(sum(v["op"]==0x141 and v["status"]==0 for v in calls)==2 and sum(v["op"]==0x142 and v["status"]==0 for v in calls)==2 and any(v["op"]==0x144 and v["status"]==0 for v in calls),"real scoped navigation and volume requests")
+                                # Initial navigation/forward plus the separately
+                                # attested recent-file replay adds one enter/up.
+                                require(sum(v["op"]==0x141 and v["status"]==0 for v in calls)==3 and sum(v["op"]==0x142 and v["status"]==0 for v in calls)==3 and any(v["op"]==0x144 and v["status"]==0 for v in calls),"real scoped navigation and volume requests")
                                 (folder/"explorer-125.json").write_text(json.dumps({"pid":pid_num,"calls":calls,"text":[v for _,v in records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))]},indent=2)+"\n")
                                 # Actual right-button press, no primary capture and no disk mutation.
                                 before_context=refresh_stats()
