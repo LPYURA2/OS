@@ -20,6 +20,11 @@ struct s844_arena {
  uint64_t base,next;
  struct s844_lease slots[S844_PAGES];
  bool ready;
+#ifdef STYLEOS_OWNED_SHELL_865
+ /* Current table and temporary replacement during serialized growth. */
+ struct s844_lease session_storage[2];
+ size_t session_bytes[2];
+#endif
 };
 /* Metadata must be zero-initialized before first init and kept outside arena.
  * Single CPU, kernel-only, serialized calls. The caller must own and map the
@@ -31,6 +36,15 @@ bool s844_acquire(struct s844_arena *,uint32_t owner,uint32_t pages,struct s844_
 bool s844_lease_live(const struct s844_arena *,struct s844_lease);
 bool s844_release(struct s844_arena *,uint32_t owner,struct s844_lease);
 bool s844_count(const struct s844_arena *,unsigned *);
+#ifdef STYLEOS_OWNED_SHELL_865
+/* Owned-root-only session backing; not a general heap. The entire arena is
+ * absent from child roots except individually admitted native extents.
+ * Call exclusively on the serialized safe root. Exact lease/size retirement. */
+void *s844_session_allocate(struct s844_arena *,size_t bytes);
+bool s844_session_release(struct s844_arena *,void *,size_t bytes);
+bool s844_session_matches(const struct s844_arena *,const void *,size_t bytes);
+bool s844_native_count(const struct s844_arena *,unsigned *);
+#endif
 /* Snapshot of the verified allocator: free pages and largest contiguous
  * span are distinct. Refusal leaves the caller's output unchanged. */
 struct s844_stats { unsigned total,used,free,largest_run; };
