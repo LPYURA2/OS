@@ -1211,6 +1211,72 @@ bool s130_reboot_installed(void){
  arch_halt();
  return false;
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static uint64_t s132_generation,s132_sequence;
+static struct pv64_geometry s132_geometry;
+static uint32_t s132_authenticated_session(void){
+ return s132_configured?os132_bound_session(&s34_work.volume.objects,usr_global()):0;
+}
+static void s132_login(const struct desktop_surface *surface){
+ if(!s132_configured)return;
+ struct pv64_volume *v=&s34_work.volume;
+ struct po64_service *fs=&v->objects;
+ struct usr_runtime *u=(struct usr_runtime *)usr_global();
+ struct os132_state state;
+ s863_shell_guard();
+ if(!u||!u->ready||u->selected_session||!s865_executor_idle()||!native_audit(0)||
+    pv64_mount(v,&disk863.s.block,s132_generation,BLOCK_SHELL_OWNER,&s132_geometry,true,
+       &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,S34_RUNS)!=PO64_OK||
+    fs->pair.sequence!=s132_sequence||os132_probe(fs,&state)!=PO64_OK||state.phase!=OS132_READY)
+  fail("132-login-mount");
+ struct os132_selection selection,next;
+ if(os132_select(fs,state.snapshot,0,&selection)!=PO64_OK)fail("132-login-empty");
+ struct desk_welcome_132 view={.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};
+ unsigned buttons=0;
+ struct ac132_gate gate={0};
+ for(;;){
+  view.name=selection.account.name;view.previous=selection.ordinal!=0;
+  enum po64_status rc=os132_select(fs,state.snapshot,selection.ordinal+1,&next);
+  if(rc!=PO64_OK&&rc!=PO64_END)fail("132-login-enumeration");
+  view.next=rc==PO64_OK;view.password=selection.account.identity.has_password;
+  view.clock=desk_clock(&view.hour,&view.minute);
+  if(desk_welcome_screen_132(surface,&view)!=(size_t)surface->width*surface->height)fail("132-login-render");
+  for(;;){
+   struct desk_event event={0};
+   if(!desk_input_next(&event)){__asm__ volatile("pause");continue;}
+   enum desk_welcome_action action=DESK_WELCOME_NONE;
+   int old_x=view.pointer_x,old_y=view.pointer_y;
+   if(event.mouse){
+    int x=view.pointer_x+event.dx,y=view.pointer_y+event.dy;
+    view.pointer_x=x<0?0:x>=(int)surface->width?(int)surface->width-1:x;
+    view.pointer_y=y<0?0:y>=(int)surface->height?(int)surface->height-1:y;
+    if((event.buttons&1)&&!(buttons&1))action=desk_welcome_hit_132(surface,view.pointer_x,view.pointer_y);
+    buttons=event.buttons;
+   }else if(!event.modifiers){
+    if(event.key==0x148||event.key==0x14b)action=DESK_WELCOME_PREVIOUS;
+    else if(event.key==0x150||event.key==0x14d)action=DESK_WELCOME_NEXT;
+    else if(event.key==0x1c||event.key==0x11c)action=DESK_WELCOME_ENTER;
+   }
+   if(action==DESK_WELCOME_NEXT&&view.next){selection=next;break;}
+   if(action==DESK_WELCOME_PREVIOUS&&view.previous){
+    if(os132_select(fs,state.snapshot,selection.ordinal-1,&selection)!=PO64_OK)fail("132-login-previous");
+    break;
+   }
+   if(action==DESK_WELCOME_ENTER&&!view.password){
+    uint32_t sid=0;
+    /* Only genuinely passwordless stored accounts are admitted here.
+     * Protected accounts remain disabled until owned KDF memory is wired. */
+    s863_shell_guard();
+    if(os132_enter_selected(fs,u,&gate,0,0,&selection,0,(struct ac132_secret){0,0},&sid)!=PO64_OK||
+       s132_authenticated_session()!=sid||!s42_load(fs->namespace_root,0)||!native_audit(0))fail("132-login-admission");
+    arch_puts("STYLEOS AUTHENTICATED PROFILE132 READY\n");
+    return;
+   }
+   if(event.mouse)(void)desk_welcome_move_132(surface,&view,old_x,old_y);
+  }
+ }
+}
+#endif
 static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
                            const struct pg130_boot_context *context){
  if(!s130_private_admitted||!context||installed_boot_context()||installed_trial_ticket()||
@@ -1233,20 +1299,25 @@ static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
  if(bs_attach(svc,&backend,&gen)!=BS_OK)return false;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  /* Inspect the durable account state before any Data-wide mount exists.
-  * The old desktop is still an engineering fallback for empty accounts
-  * only; never let configured or pending users fall through to it. */
+  * A configured system proceeds only to the protected login supervisor.
+  * Empty accounts still use the old engineering path until OOBE is wired. */
  enum os132_phase phase=0;
  enum po64_status inspected=os132_boot_inspect(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,
     &geometry,&s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,S34_RUNS,
     context->fs_sequence,&phase);
  arch_puts("STYLEOS USER SETUP132");field("status",inspected);field("phase",phase);arch_putc('\n');
- if(inspected!=PO64_OK||phase!=OS132_NEW){
+ if(inspected!=PO64_OK||phase==OS132_RESUME){
   enum po64_status closed=pv64_close(&s34_work.volume);
   enum bs_status detached=bs_detach(svc,gen);
   if(closed!=PO64_OK||detached!=BS_OK)fail("132-account-mount-retire");
   g->tagged=g->writable=false;
-  fail(inspected!=PO64_OK?"132-account-state-unavailable":"132-authenticated-desktop-not-admitted");
+  fail(inspected!=PO64_OK?"132-account-state-unavailable":"132-setup-resume-not-admitted");
  }
+ if(phase==OS132_READY){
+  s132_geometry=geometry;s132_generation=gen;s132_sequence=context->fs_sequence;s132_configured=true;
+  return true; /* no mount exposed before authenticated profile handoff */
+ }
+ if(phase!=OS132_NEW)fail("132-invalid-setup-phase");
 #endif
  enum po64_status mounted=pv130_mount_subtree(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,
     &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,
