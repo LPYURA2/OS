@@ -756,8 +756,14 @@ static bool sample69_publish(unsigned index,struct s865_window_launch out){
 /* Exact system package, signed as part of this installed generation.
  * No filename-based admission or caller-supplied directory. The existing
  * transient account is replaced by authenticated login in the next block. */
-bool s865_launch_system_explorer(void){
- if(!native_ready||!s865_executor_idle()||!native_audit(0)||sample69_live[0].pid||!sample69_session_ready())return false;
+uint32_t s865_launch_system_explorer(void){
+ if(!native_ready||!s865_executor_idle()||!native_audit(0)||!sample69_session_ready())return 0;
+ if(sample69_live[0].pid){
+  const struct s865_window_launch *live=&sample69_live[0];
+  const struct ws_window *w=ws_find(ws_global(),live->window);
+  if(!pr_is_live(pr_global(),live->pid)||!w)return 0;
+  return live->window;
+ }
  const struct nts_pin pin={system_explorer_package_sha,system_explorer_elf_sha,
   system_explorer_manifest,sizeof system_explorer_manifest,sizeof system_explorer_package};
  struct s865_window_launch out={0};
@@ -772,7 +778,7 @@ bool s865_launch_system_explorer(void){
   return false;
  }
  arch_puts("STYLEOS SYSTEM EXPLORER GRANT");field("pid",p->pid);field("window",out.window);arch_putc('\n');
- return sample69_publish(0,out);
+ return sample69_publish(0,out)?out.window:0;
 }
 #endif
 bool s865_launch_native_sample(void){

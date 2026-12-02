@@ -219,7 +219,8 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 launch=wait(d,b"STYLEOS TEA69 LAUNCHED ")
                 owner=re.search(rb"pid=(0x[0-9a-f]+)",grant)[1]
                 require(owner==re.search(rb"pid=(0x[0-9a-f]+)",launch)[1],"wrong Explorer owner")
-                wait(d,b"STYLEOS TEA70 PARK ")
+                wait(d,b"STYLEOS SYSTEM EXPLORER FOCUSED")
+                wait(d,b"STYLEOS TEA70 PARK pid="+owner+b" ")
                 deadline=time.monotonic()+40
                 while time.monotonic()<deadline:
                     try:
@@ -232,18 +233,23 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                     except (AssertionError,RuntimeError,ValueError):
                         time.sleep(.1)
                 else:raise RuntimeError("installed native Explorer frame missing")
-                d.click(700,420)
-                d.key("esc")
+                # Reopen while running: focus the same window, no second PID.
+                d.key("f7")
+                wait(d,b"STYLEOS SYSTEM EXPLORER FOCUSED",occurrence=2)
+                require(sum(l.startswith(b"STYLEOS TEA69 LAUNCHED ") for l in complete_serial_lines(uart.read_bytes()))==1,"duplicate Explorer process")
+                d.key("esc") # native window must have keyboard focus without mouse assistance
                 retired=wait(d,b"STYLEOS TEA69 RETIRED ")
                 require(b"pid="+owner in retired,"wrong retired Explorer")
                 d.key("f7")
                 second=wait(d,b"STYLEOS TEA69 LAUNCHED ",occurrence=2)
-                require(re.search(rb"pid=(0x[0-9a-f]+)",second)[1]!=owner,"relaunch reused PID")
+                second_owner=re.search(rb"pid=(0x[0-9a-f]+)",second)[1]
+                require(second_owner!=owner,"relaunch reused PID")
                 wait(d,b"STYLEOS SYSTEM EXPLORER GRANT ",occurrence=2)
-                wait(d,b"STYLEOS TEA70 PARK ",occurrence=2)
-                d.click(700,420)
+                wait(d,b"STYLEOS SYSTEM EXPLORER FOCUSED",occurrence=3)
+                wait(d,b"STYLEOS TEA70 PARK pid="+second_owner+b" ")
                 d.key("esc")
-                wait(d,b"STYLEOS TEA69 RETIRED ",occurrence=2)
+                retired=wait(d,b"STYLEOS TEA69 RETIRED ",occurrence=2)
+                require(b"pid="+second_owner in retired,"wrong second retired Explorer")
                 keys(d,["f2","ret"])
                 wait(d,b"SFS42 ENTER DIRECTORY")
                 d.screen("fresh-desktop")

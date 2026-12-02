@@ -2020,6 +2020,19 @@ size_t desk_cursor_853(const struct desk_event *event)
 /* One bounded desktop iteration. Native process dispatch belongs to
  * the kernel supervisor; no scheduler pump inside the view callback. */
 struct shell_cycle { unsigned tick; bool cursor_proven; };
+#if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
+static void open_system_explorer(void){
+    const uint32_t id=s865_launch_system_explorer();
+    struct nwc_task task;
+    if(!id||!ndb_task_get(nwc_global(),id,&task)||
+       (task.minimized&&nwc_task_set_minimized((struct nwc_service *)nwc_global(),&task,false)!=NWC_OK)){
+        arch_puts("STYLEOS SYSTEM EXPLORER LAUNCH REFUSED\n");return;
+    }
+    native_drag_cancel();native_input.capture=0;
+    native_input.focus=native_input.raised=id;
+    arch_puts("STYLEOS SYSTEM EXPLORER FOCUSED\n");
+}
+#endif
 static void desktop_shell_step(void *opaque)
 {
     struct shell_cycle *cycle=opaque;
@@ -2034,7 +2047,7 @@ static void desktop_shell_step(void *opaque)
         menu=false;
         if(shell_action==9){
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
-            if(!s865_launch_system_explorer())arch_puts("STYLEOS SYSTEM EXPLORER LAUNCH REFUSED\n");
+            open_system_explorer();
 #else
             show_folder(DESK_ROOT);
 #endif
@@ -2064,7 +2077,7 @@ static void desktop_shell_step(void *opaque)
             (void)ndb_cycle_focus(nwc_global(),&native_input,width,work_area().h);
         }else if(shell_action==20){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-            if(!s865_launch_system_explorer())arch_puts("STYLEOS SYSTEM EXPLORER LAUNCH REFUSED\n");
+            open_system_explorer();
 #else
             if(!s865_launch_native_sample())arch_puts("STYLEOS TEA69 LAUNCH REFUSED\n");
 #endif
