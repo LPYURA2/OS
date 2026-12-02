@@ -26,4 +26,18 @@ enum po64_status os132_finish(struct po64_service *,struct po64_snapshot,
  * grant administrative privileges or expose the trusted mount. */
 enum po64_status os132_enter(struct po64_service *,struct usr_runtime *,struct ac132_gate *,uint64_t,
  const struct ac132_crypto *,const struct ac132_login *,uint32_t *);
+/* Trusted welcome/lock screen selection. Enumerate only ready profiles using
+ * a zero-based ready-account ordinal, without a fixed-size account array.
+ * Selection is tied to the exact durable snapshot and account ID. */
+struct os132_selection {
+ struct po64_snapshot snapshot;
+ uint64_t ordinal;
+ struct ac132_summary account;
+};
+enum po64_status os132_select(struct po64_service *,struct po64_snapshot,uint64_t,struct os132_selection *);
+/* locked_session=0 for welcome/switch; otherwise only that locked account
+ * may enter. Never trust a display name supplied by the UI. No password
+ * retained in a selection; caller wipes its input buffer after submission. */
+enum po64_status os132_enter_selected(struct po64_service *,struct usr_runtime *,struct ac132_gate *,uint64_t,
+ const struct ac132_crypto *,const struct os132_selection *,uint32_t locked_session,struct ac132_secret,uint32_t *);
 #endif
