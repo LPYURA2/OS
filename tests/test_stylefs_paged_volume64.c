@@ -588,7 +588,8 @@ static uint8_t many_disk[MANY_N][512];
 static struct bs_service many_block;
 static struct pg130_workspace many_work;
 static struct pv64_volume many_volume;
-static bool many_read(void *ctx,uint64_t at,uint8_t *p){(void)ctx;if(at>=MANY_N)return false;memcpy(p,many_disk[at],512);return true;}
+static uint64_t many_reads;
+static bool many_read(void *ctx,uint64_t at,uint8_t *p){(void)ctx;if(at>=MANY_N)return false;++many_reads;memcpy(p,many_disk[at],512);return true;}
 static bool many_write(void *ctx,uint64_t at,const uint8_t *p){(void)ctx;if(at>=MANY_N)return false;memcpy(many_disk[at],p,512);return true;}
 static bool many_flush(void *ctx){(void)ctx;return true;}
 static struct sd64_key many_key(unsigned i){
@@ -639,6 +640,27 @@ static void capacity157(void){
  }
  assert(po64_child_at(fs,at,1,MANY_COUNT,&row)==PO64_OK&&row.entry.target==id&&row.bytes==513);
  assert(po64_child_at(fs,at,1,MANY_COUNT+1,&row)==PO64_END);
+ /* Compare exactly the old page-scanning method against the new direct
+  * lookup on the same cold mounted disk, excluding all earlier reads. */
+ uint64_t before=many_reads;struct po64_row page[PO64_PAGE_MAX];
+ for(uint64_t first=0;;){
+  size_t n=0;assert(po64_children(fs,at,1,first,page,PO64_PAGE_MAX,&n)==PO64_OK);
+  bool found=false;for(size_t i=0;i<n;++i)if(sd64_compare(&page[i].entry.key,&file)==0){row=page[i];found=true;break;}
+  if(found)break;
+  assert(n==PO64_PAGE_MAX);first+=n;
+ }
+ uint64_t scan_reads=many_reads-before;struct po64_row old=row;
+ before=many_reads;
+ assert(po159_lookup(fs,at,&file,&row)==PO64_OK&&row.entry.target==old.entry.target&&row.bytes==old.bytes&&row.revision==old.revision);
+ uint64_t lookup_reads=many_reads-before;
+ assert(lookup_reads&&scan_reads>lookup_reads*10);
+ struct sd64_key absent={.parent=1,.length=1,.name="y"};
+ assert(po159_lookup(fs,at,&absent,&row)==PO64_END&&row.entry.target==id);
+ struct sd64_key bad_parent=file;bad_parent.parent=id;
+ assert(po159_lookup(fs,at,&bad_parent,&row)==PO64_DENIED&&row.entry.target==id);
+ struct po64_snapshot stale=at;++stale.sequence;
+ assert(po159_lookup(fs,stale,&file,&row)==PO64_STALE&&row.entry.target==id);
+ printf("STYLEFS159 LOOKUP PASS: scan=%llu sectors, direct=%llu sectors, missing/stale/invalid parent denied\\n",(unsigned long long)scan_reads,(unsigned long long)lookup_reads);
  uint64_t token=0;assert(po64_grant(fs,101,&file,id,1,&token)==PO64_OK);
  p=(struct pattern){42,UINT64_MAX,0};assert(po64_read(fs,101,token,sink,&p)==PO64_OK&&p.seen==513);
  static struct pr_table processes;static struct ws_service windows;static struct usr_runtime users;

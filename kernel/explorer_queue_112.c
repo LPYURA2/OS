@@ -100,18 +100,11 @@ static enum po64_status place_find(struct po64_service *fs,struct po64_snapshot 
  struct sd64_key key={.parent=parent};
  while(name[key.length]&&key.length<SD64_NAME){key.name[key.length]=(uint8_t)name[key.length];++key.length;}
  if(!key.length||name[key.length])return PO64_INVALID;
- for(uint64_t first=0;;){
-  struct po64_row rows[PO64_PAGE_MAX];size_t n=0;
-  enum po64_status rc=po64_children(fs,at,parent,first,rows,PO64_PAGE_MAX,&n);
-  if(rc!=PO64_OK)return rc;
-  for(size_t i=0;i<n;++i)if(sd64_compare(&rows[i].entry.key,&key)==0){
-   if(rows[i].entry.kind!=SD64_DIRECTORY)return PO64_DENIED;
-   *id=rows[i].entry.target;return PO64_OK;
-  }
-  if(n<PO64_PAGE_MAX)return PO64_END;
-  if(first>UINT64_MAX-n)return PO64_CORRUPT;
-  first+=n;
- }
+ struct po64_row row;
+ enum po64_status rc=po159_lookup(fs,at,&key,&row);
+ if(rc!=PO64_OK)return rc;
+ if(row.entry.kind!=SD64_DIRECTORY)return PO64_DENIED;
+ *id=row.entry.target;return PO64_OK;
 }
 enum po64_status ex154_bind_places(struct ex112_queue *q,uint64_t container){
  if(!q||!q->state_fs||q->state||q->state_container||!container)return PO64_INVALID;
@@ -174,17 +167,9 @@ enum po64_status ex153_submit_state(struct ex112_queue *q,uint32_t p,uint64_t h,
 }
 static enum po64_status state_find(struct ex112_queue *q,struct po64_snapshot at,struct po64_row *row){
  struct sd64_key key=state_key(q->state_parent);
- for(uint64_t first=0;;){
-  struct po64_row rows[PO64_PAGE_MAX];size_t n=0;
-  enum po64_status rc=po64_children(q->state_fs,at,key.parent,first,rows,PO64_PAGE_MAX,&n);
-  if(rc!=PO64_OK)return rc;
-  for(size_t i=0;i<n;++i)if(sd64_compare(&rows[i].entry.key,&key)==0){
-   *row=rows[i];return row->entry.kind==SD64_FILE&&row->bytes==EX153_STATE_BYTES?PO64_OK:PO64_CORRUPT;
-  }
-  if(n<PO64_PAGE_MAX)return PO64_END;
-  if(first>UINT64_MAX-n)return PO64_CORRUPT;
-  first+=n;
- }
+ enum po64_status rc=po159_lookup(q->state_fs,at,&key,row);
+ if(rc!=PO64_OK)return rc;
+ return row->entry.kind==SD64_FILE&&row->bytes==EX153_STATE_BYTES?PO64_OK:PO64_CORRUPT;
 }
 static bool state_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
  struct ex112_queue *q=ctx;

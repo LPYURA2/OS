@@ -113,6 +113,9 @@ enum po64_status po134_visible_children(struct po64_service *,struct po64_snapsh
 enum po64_status po134_visible_child(struct po64_service *,struct po64_snapshot,uint64_t,uint64_t,struct po64_row *);
 enum po64_status po64_children(struct po64_service *,struct po64_snapshot,
  uint64_t parent,uint64_t first,struct po64_row *,size_t capacity,size_t *returned);
+/* Trusted exact-name lookup on the validated snapshot. No new capability,
+ * no scan of unrelated directory entries, no result on error. */
+enum po64_status po159_lookup(struct po64_service *,struct po64_snapshot,const struct sd64_key *,struct po64_row *);
 /* Memory-only revocation check for queued results between pump and take. */
 bool po64_snapshot_available(const struct po64_service *,struct po64_snapshot);
 enum po64_status po64_child_at(struct po64_service *,struct po64_snapshot,

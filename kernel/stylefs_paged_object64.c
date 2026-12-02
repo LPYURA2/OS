@@ -440,6 +440,37 @@ enum po64_status po64_child_at(struct po64_service *s,struct po64_snapshot snap,
  return rc==PO64_OK&&!count?PO64_END:rc;
 }
 
+/* Exact key lookup for trusted callers, using the existing on-disk B-tree.
+ * Do not weaken the full mounted-snapshot validation or permit access
+ * outside a scoped Data subtree. Do not fetch unrelated file inodes. */
+enum po64_status po159_lookup(struct po64_service *s,struct po64_snapshot snap,const struct sd64_key *key,struct po64_row *out){
+ if(!s||!key||!out||!snap.mount||!snap.sequence)return PO64_INVALID;
+ if(s->busy)return PO64_BUSY;
+ if(!s->active)return PO64_STALE;
+ if(!span(s,key,sizeof *key)||!span(s,out,sizeof *out)||!sep(key,sizeof *key,out,sizeof *out)||!sd64_key_valid(key))return PO64_INVALID;
+ if(snap.mount!=s->mount_id||snap.sequence!=s->pair.sequence)return PO64_STALE;
+ enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+ if(!scope_parent(s,key->parent))return PO64_DENIED;
+ uint64_t count=s->work->pair.dir.count;
+ if(key->parent!=1){
+  const struct dc64_node *n=node(s->nodes,(size_t)count,key->parent);
+  if(!n||n->kind!=SD64_DIRECTORY)return PO64_DENIED;
+ }
+ if(!count)return PO64_END;
+ struct dc64_state *d=&s->work->pair.dir;uint64_t id=0;uint8_t kind=0;
+ enum sd64_status dr=sd64_lookup(s->block,s->layout.owner,s->layout.dir,&d->root,key,s->work->pair.dw.page,&id,&kind);
+ if(dr==SD64_MISSING)return PO64_END;
+ if(dr!=SD64_OK){clear(s);return dr==SD64_IO?PO64_IO:PO64_CORRUPT;}
+ struct po64_row row={.entry={*key,id,kind}};
+ if(stage_record(&row.entry))return PO64_END;
+ if(kind==SD64_FILE){
+  struct sfs64_file file;
+  enum ip64_status ir=ip64_stat(s->block,s->layout.owner,s->layout.inode,&s->work->pair.inode.root,id,&s->work->pair.iw,&file);
+  if(ir!=IP64_OK){clear(s);return ir==IP64_IO?PO64_IO:PO64_CORRUPT;}
+  row.bytes=file.bytes;row.revision=file.revision;
+ }
+ *out=row;return PO64_OK;
+}
 /* Namespace calls are trusted supervisor requests, never token operations. */
 static enum po64_status edit_ready(struct po64_service *s,struct po64_snapshot snap){
  if(!s||!snap.mount||!snap.sequence)return PO64_INVALID;
