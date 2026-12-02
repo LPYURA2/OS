@@ -52,7 +52,10 @@ int main(void){
   * are separately exercised by root/context/guest tests. */
  fixture();wr(elf+64+40,12*NTE_PAGE,8);nte_sha256(elf,sizeof elf,hash);
  CHECK(nai75_inspect(elf,sizeof elf,hash,2,&plan)==NTE_OK&&plan.code_pages==12);
- wr(elf+64+40,12*NTE_PAGE+1,8);nte_sha256(elf,sizeof elf,hash);
+ wr(elf+64+40,NAI75_CODE_PAGES*NTE_PAGE,8);nte_sha256(elf,sizeof elf,hash);
+ CHECK(nai75_inspect(elf,sizeof elf,hash,2,&plan)==NTE_OK&&plan.code_pages==NAI75_CODE_PAGES);
+ CHECK(plan.total_pages==NAI75_CODE_PAGES+5);
+ wr(elf+64+40,NAI75_CODE_PAGES*NTE_PAGE+1,8);nte_sha256(elf,sizeof elf,hash);
  refuse(NTE_RIGHTS,lease,2);
  fixture();elf[0]=0;refuse(NTE_FORMAT,lease,2);
  fixture();wr(elf+56,3,2);refuse(NTE_FORMAT,lease,2);

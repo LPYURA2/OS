@@ -3,12 +3,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <styleos/native_extent_policy.h>
 
 /* Strict, fixed-schema, read-only canonical stored ZIP parser for a pinned
  * x86_64 .tea test fixture. NOT a general package manager or trust store. */
 #define NTP_MAX_PACKAGE 16384u /* legacy raw-media/staging limit */
-#define NTP105_MAX_ELF (128u*1024u)
-#define NTP105_MAX_PACKAGE (136u*1024u)
+#define NTP105_MAX_ELF STYLEOS_NATIVE_ELF_MAX_BYTES
+#define NTP105_MAX_PACKAGE STYLEOS_NATIVE_PACKAGE_MAX_BYTES
 #define NTP_SECTOR_BYTES 512u
 #define NTP_DISK_MAGIC "STEA769\0"
 

@@ -107,7 +107,12 @@ def prepare(out):
     struct.pack_into('<8sII',catalog,0,b'STYLNAT1',1,3)
     with disk.open('r+b') as f:
         f.seek(4095*512);f.write(b'STYLEOS-S864-PROVISIONED-V1'.ljust(512,b'\0'))
-        fixtures=(('wide131',3072,good),('bad131',3200,bad),('peer75',3328,peer)) if WIDE_CODE_PAGES==12 else (('wide75',3072,good),('fault75',3120,bad),('peer75',3168,peer))
+        fixtures=(('wide131',3072,good),('bad131',3328,bad),('peer75',3584,peer)) if WIDE_CODE_PAGES>2 else (('wide75',3072,good),('fault75',3120,bad),('peer75',3168,peer))
+        last=3072
+        for _,lba,blob in fixtures:
+            assert lba>=last
+            last=lba+(len(blob)+511)//512
+            assert last<=4095
         for i,(name,lba,blob) in enumerate(fixtures):
             struct.pack_into('<II32s8s',catalog,16+i*48,lba,len(blob),hashlib.sha256(blob).digest(),name.encode())
             f.seek(lba*512);f.write(blob)
@@ -244,5 +249,10 @@ if __name__=='__main__':
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--capacity-131',action='store_true')
     args=parser.parse_args()
-    if args.capacity_131:WIDE_CODE_PAGES=12
+    if args.capacity_131:
+        header=(ROOT/'include/styleos/native_extent_policy.h').read_text()
+        match=re.findall(r'^#define STYLEOS_NATIVE_CODE_PAGES ([0-9]+)u$',header,re.M)
+        assert len(match)==1
+        WIDE_CODE_PAGES=int(match[0])
+        assert WIDE_CODE_PAGES==24
     run(args.output)

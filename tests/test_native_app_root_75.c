@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-_Static_assert(NAI75_CODE_PAGES==12&&NAI75_DATA_PAGES==16&&NAI75_STACK_PAGES==4,"extent policy");
+_Static_assert(NAI75_CODE_PAGES==24&&NAI75_DATA_PAGES==16&&NAI75_STACK_PAGES==4,"extent policy");
 static _Alignas(4096) uint64_t st[PG_TABLE_PAGES][512],ta[PG_TABLE_PAGES][512],tb[PG_TABLE_PAGES][512];
 static _Alignas(4096) uint8_t mem[S844_BYTES];
 static struct s844_arena arena;
@@ -43,9 +43,9 @@ static void verify(struct s846_root *r,unsigned id){
 int main(void){
  uint64_t pa=(uintptr_t)mem;
  CHECK(s844_init(&arena,pa));
- sizes[0]=(struct s846_extent){12,16,4};
+ sizes[0]=(struct s846_extent){NAI75_CODE_PAGES,16,4};
  sizes[1]=(struct s846_extent){1,1,1};
- CHECK(s844_acquire(&arena,S846_OWNER_A,32,&leases[0]));
+ CHECK(s844_acquire(&arena,S846_OWNER_A,NAI75_CODE_PAGES+20,&leases[0]));
  CHECK(s844_acquire(&arena,S846_OWNER_B,3,&leases[1]));
  struct pg_plan p={.arch=PG_X86,.pa_bits=48,.tables=st,.tables_pa=0x200000,
   .capacity=PG_TABLE_PAGES,.count=3,.probe=0x400000001000,
@@ -63,7 +63,7 @@ int main(void){
  verify(&a,0);verify(&b,1);
  /* Exact data alias: across internal page boundaries is legal, never
   * across the full data extent, never into code, stack or a stale lease. */
- const uint64_t data_pa=leases[0].pa+12*P;
+ const uint64_t data_pa=leases[0].pa+NAI75_CODE_PAGES*P;
  CHECK(s875_data_pa(&arena,leases[0],sizes[0],S846_DATA,16*P)==data_pa);
  CHECK(s875_data_pa(&arena,leases[0],sizes[0],S846_DATA+P-1,2)==data_pa+P-1);
  CHECK(s875_data_pa(&arena,leases[0],sizes[0],S846_DATA+16*P-1,1)==data_pa+16*P-1);
@@ -95,7 +95,7 @@ int main(void){
   CHECK(*find(&a,va)==(guard.pa[i]|3|NX));CHECK(absent(&a,va-P));CHECK(absent(&a,va+P));
  }
  /* Late-page permission, foreign PA, missing leaf, guard and ancestor checks. */
- uint64_t *e=find(&a,S846_CODE+11*P),old=*e;
+ uint64_t *e=find(&a,S846_CODE+(NAI75_CODE_PAGES-1)*P),old=*e;
  *e|=2;CHECK(!s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));*e=old;
  e=find(&a,S846_DATA+15*P);old=*e;
  *e&=~NX;CHECK(!s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));*e=old;

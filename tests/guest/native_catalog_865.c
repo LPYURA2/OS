@@ -17,6 +17,7 @@ static void field(const char *key,uint64_t v){arch_putc(' ');arch_puts(key);arch
 #define NC_FIRST 3000u
 #define NC_SECTORS 4u
 #define NC_RECORD 48u
+#define NC_WIDE_BYTES ((STYLEOS_NATIVE_CODE_PAGES+3u)*4096u)
 static uint8_t catalog[NC_SECTORS*512];
 static bool native_catalog_busy;
 /* Only this acceptance translation unit sees the explicitly pinned stop catalog.
@@ -255,7 +256,7 @@ static bool catalog_valid(unsigned *out){
   const uint8_t *r=catalog+16+j*NC_RECORD;
   uint32_t lba=nc_u32(r),bytes=nc_u32(r+4);
   if(lba<3072u||lba>=4095u||bytes<120u||
-     bytes>(count==3&&wide131_catalog()&&wide131_record(r)?61440u:count==3&&wide_record(r)?20480u:8192u)||(bytes+511)/512>4095u-lba)return false;
+     bytes>(count==3&&wide131_catalog()&&wide131_record(r)?NC_WIDE_BYTES:count==3&&wide_record(r)?20480u:8192u)||(bytes+511)/512>4095u-lba)return false;
   bool named=false,ended=false,hashed=false;
   for(unsigned k=0;k<32;k++)if(r[8+k])hashed=true;
   for(unsigned k=0;k<8;k++){
@@ -282,7 +283,7 @@ static struct rt865_launch_request record_request(const uint8_t *r){
 static enum ps_status launch_record(const uint8_t *r,uint32_t *pid,uint32_t *win){
  struct rt865_launch_request request=record_request(r);
  if(!win&&wide_record(r)){
-  static uint8_t image[61440];
+  static uint8_t image[NC_WIDE_BYTES];
   const size_t bytes=request.source.bytes,blocks=(bytes+511u)/512u;
   if(bytes>sizeof image||!blocks)return PS_EVIDENCE;
   for(size_t i=0;i<blocks;++i)if(!catalog_read(0,request.source.lba+(uint32_t)i,image+i*512u)){
@@ -530,7 +531,7 @@ bool s865_native_catalog_request(void){
   if(s865_native_snapshot(&query,rows,PA_MAX_ROWS,&reply)!=PA_OK||
      reply.returned!=3||reply.total!=3||
      reply.measurement_flags!=(PA_MEASURE_CPU_TICKS|PA_MEASURE_MEMORY_BYTES)||
-     rows[0].resident_bytes!=(capacity131?17u:7u)*4096u||rows[1].resident_bytes!=(capacity131?17u:7u)*4096u||
+     rows[0].resident_bytes!=(capacity131?STYLEOS_NATIVE_CODE_PAGES+5u:7u)*4096u||rows[1].resident_bytes!=(capacity131?STYLEOS_NATIVE_CODE_PAGES+5u:7u)*4096u||
      rows[2].resident_bytes!=3u*4096u||!remember_wide_owners(rows)){
    native_wipe(catalog,sizeof catalog);native_catalog_busy=false;
    arch_puts("STYLEOS WIDE75 FAIL process accounting\n");return false;
