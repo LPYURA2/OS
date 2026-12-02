@@ -19,7 +19,12 @@ static bool extent_ok(struct s846_extent e){
 }
 static bool owner_ok(const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,bool sparse,const struct s846_extent *extents){
  unsigned count,total=0;
- if(!a||!l||id>=S846_ROOT_COUNT||!s844_count(a,&count)||
+ if(!a||!l||id>=S846_ROOT_COUNT||
+#ifdef STYLEOS_OWNED_SHELL_865
+    !(extents?s844_native_count(a,&count):s844_count(a,&count))||
+#else
+    !s844_count(a,&count)||
+#endif
     (extents&&(!ptr_range(extents,S846_ROOT_COUNT*sizeof *extents)||
       (uintptr_t)extents%_Alignof(struct s846_extent)||
       !separate(extents,S846_ROOT_COUNT*sizeof *extents,a,sizeof *a)||
