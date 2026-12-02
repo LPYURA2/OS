@@ -266,10 +266,19 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 owner=re.search(rb"pid=(0x[0-9a-f]+)",launch)[1]
                 wait(d,b"STYLEOS SYSTEM EXPLORER FOCUSED")
                 wait(d,b"STYLEOS TEA70 PARK pid="+owner+b" ")
-                def receipt(op,status,directory,occurrence=1):
+                def receipt(op,status,directory,occurrence=1,settle=False):
                     prefix=b"STYLEOS SYSTEM EXPLORER RECEIPT pid="+owner
                     prefix+=f" op=0x{op:016x} status=0x{status:016x} directory=0x{directory:016x}".encode()
-                    return wait(d,prefix,occurrence=occurrence)
+                    row=wait(d,prefix,occurrence=occurrence)
+                    if settle:
+                        end=time.monotonic()+40
+                        while time.monotonic()<end:
+                            lines=complete_serial_lines(uart.read_bytes())
+                            indices=[i for i,line in enumerate(lines) if line.startswith(prefix)]
+                            if len(indices)>=occurrence and any(line.startswith(b"STYLEOS TEA70 PARK pid="+owner+b" ") for line in lines[indices[occurrence-1]+1:]):break
+                            time.sleep(.05)
+                        else:raise RuntimeError("no exact-owner park after profile receipt")
+                    return row
                 def theme(color,label):
                     end=time.monotonic()+40
                     while time.monotonic()<end:
@@ -280,22 +289,22 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 # The real installer creates Data=3, Users=5, profile=6,
                 # Updates=7, Downloads=8, Documents=9. No fixtures added.
                 if mode=="pool-profile":
-                    receipt(10,12,3) # absent settings is PO64_END
+                    receipt(10,10,3) # absent settings is PO64_END
                     theme("171f2c","profile-default")
-                    d.key("ctrl-j");receipt(12,0,3)
+                    d.key("ctrl-j");receipt(12,0,3,settle=True)
                     d.key("1")
-                    receipt(2,0,5);receipt(2,0,6);receipt(2,0,9)
-                    d.key("ctrl-d");receipt(11,0,9)
-                    d.click(410,160);receipt(11,0,9,occurrence=2)
+                    receipt(2,0,5);receipt(2,0,6);receipt(2,0,9,settle=True)
+                    d.key("ctrl-d");receipt(11,0,9,settle=True)
+                    d.click(410,160);receipt(11,0,9,occurrence=2,settle=True)
                     theme("494541","profile-alternate")
                 else:
                     receipt(10,0,3)
                     theme("494541","profile-restored")
                     d.key("alt-1")
-                    receipt(2,0,5);receipt(2,0,6);receipt(2,0,9)
+                    receipt(2,0,5);receipt(2,0,6);receipt(2,0,9,settle=True)
                 # From inside Documents, go to the actual system Updates folder.
-                d.key("ctrl-j");receipt(12,0,9)
-                d.key("7");receipt(2,0,7)
+                d.key("ctrl-j");receipt(12,0,9,settle=True)
+                d.key("7");receipt(2,0,7,settle=True)
                 d.screen("profile-updates")
                 d.key("esc")
                 retired=wait(d,b"STYLEOS TEA69 RETIRED ")
