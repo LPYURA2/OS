@@ -104,3 +104,23 @@ enum po64_status os132_enter_selected(struct po64_service *fs,struct usr_runtime
  struct ac132_login login={actual.account.name,password};
  return ac132_enter_session(fs,u,gate,now,crypto,&login,session);
 }
+
+enum po64_status os132_boot_inspect(struct pv64_volume *v,struct bs_service *b,uint64_t generation,uint64_t owner,
+ const struct pv64_geometry *g,struct pp64_stream_workspace *w,struct dc64_node *nodes,size_t n,
+ struct sfs64_run *runs,size_t nr,uint64_t sequence,enum os132_phase *out){
+ if(!v||!b||!out||!sequence)return PO64_INVALID;
+ if(v->attached||v->objects.active||v->objects.busy)return PO64_BUSY;
+ enum po64_status rc=pv64_mount(v,b,generation,owner,g,false,w,nodes,n,runs,0,nr);
+ struct os132_state state;
+ if(rc==PO64_OK){
+  if(v->objects.pair.sequence!=sequence)rc=PO64_STALE;
+  else rc=os132_probe(&v->objects,&state);
+ }
+ /* A failed partial mount may still own grants. Retire only this volume,
+  * never detach the caller's device or reset its capability serial. */
+ enum po64_status closed=pv64_close(v);
+ if(closed!=PO64_OK)return closed;
+ if(rc!=PO64_OK)return rc;
+ if(v->attached||v->objects.active)return PO64_CORRUPT;
+ *out=state.phase;return PO64_OK;
+}
