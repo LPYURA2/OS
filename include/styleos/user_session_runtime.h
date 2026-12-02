@@ -8,7 +8,14 @@
 
 /* Kernel-only preparation for per-user desktops; not an authentication API.
  * Do NOT accept account ids or inspect grants from untrusted app code. */
-enum { USR_MAX_SESSIONS = 4 };
+enum { USR_INLINE_SESSIONS = 4 };
+/* Trusted kernel allocator, serialized with the runtime. Allocation returns
+ * suitably aligned, disjoint memory or NULL; release cannot fail. */
+struct usr_allocator {
+    void *context;
+    void *(*allocate)(void *,size_t);
+    void (*release)(void *,void *,size_t);
+};
 enum usr_status {
     USR_OK = 0, USR_INVALID, USR_DENIED, USR_FULL,
     USR_MISSING, USR_BUSY, USR_STALE, USR_EXHAUSTED
@@ -34,11 +41,19 @@ struct usr_runtime {
     uint32_t next_session;
     uint32_t selected_session;
     bool ready;
-    struct usr_session sessions[USR_MAX_SESSIONS];
+    struct usr_session *sessions;
+    size_t session_capacity;
+    struct usr_allocator allocator;
+    struct usr_session inline_sessions[USR_INLINE_SESSIONS];
     struct usr_owner owners[PR_MAX_PROCESSES];
 };
 /* Refuse dirty runtime state; never transform shell session ids into PID. */
 enum usr_status usr_init(struct usr_runtime *, struct pr_table *, struct ws_service *);
+/* Install once before any session has been issued. A runtime without an
+ * allocator has only its bootstrap storage. The runtime cannot be copied or
+ * relocated after initialization. usr_find pointers are borrowed until next
+ * session mutation. */
+enum usr_status usr_set_allocator(struct usr_runtime *,struct usr_allocator);
 /* All session selection/creation functions are called by trusted kernel/auth
  * broker only; they do NOT authenticate the account or enforce file ACLs. */
 enum usr_status usr_create(struct usr_runtime *, uint64_t authenticated_account_id,
