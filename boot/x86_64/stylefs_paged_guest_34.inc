@@ -476,8 +476,12 @@ enum po64_status s113_explorer_offer(uint32_t pid,uint64_t handle,uint64_t root,
  if(rc==PO64_OK)rc=ex131_admit_volume(q,&s34_work.peer_volume,0,1,true);
 #endif
  #ifdef STYLEOS_INSTALLED_STYLEFS
- /* Existing trusted single installed profile only; no new login policy. */
- if(rc==PO64_OK&&directory==s130_data_root()){
+ /* Authenticated personal scope, when installed by the supervisor.
+  * Legacy branch retained until the boot/login transition is complete. */
+ if(rc==PO64_OK&&q->scope.fs->namespace_account){
+  rc=ex153_bind_state(q,q->scope.fs->namespace_root);
+  if(rc==PO64_OK)rc=ex154_bind_places(q,q->scope.fs->namespace_root);
+ }else if(rc==PO64_OK&&directory==s130_data_root()){
   const struct usr_session *session=usr_find(q->scope.users,q->scope.owner.session);
   struct po64_row users,profile;
   if(session&&session->account_id==1&&
@@ -868,7 +872,13 @@ bool s129_new_text(bool note,const char *text,size_t bytes,struct po64_row *out,
  if(po64_snapshot(s,&snap)!=PO64_OK||!s->pair.id_floor||s->pair.id_floor==UINT64_MAX)return false;
  const char *const path[]={"Users","1","Документы"};
  uint64_t parent=s130_data_root();
- for(unsigned i=0;i<3;i++){
+ unsigned start=s->namespace_account?2:0;
+ if(s->namespace_account){
+  const struct usr_runtime *u=usr_global();
+  const struct usr_session *v=u?usr_find(u,u->selected_session):0;
+  if(!v||v->state!=USR_ACTIVE||v->id!=s->namespace_session||v->account_id!=s->namespace_account)return false;
+ }
+ for(unsigned i=start;i<3;i++){
   if(draft129_find(s,snap,parent,path[i],&row)!=PO64_OK||row.entry.kind!=SD64_DIRECTORY)return false;
   parent=row.entry.target;
  }
