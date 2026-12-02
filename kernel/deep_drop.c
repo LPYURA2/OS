@@ -31,7 +31,7 @@ enum dd_status dd_init(struct dd_service *s,struct nwc_service *n){
 }
 bool dd_reconcile(struct dd_service *s,uint64_t now){
  if(!s||!s->channel||s->active.phase==DD_IDLE)return false;
- if(now<s->active.deadline&&dd_endpoint_valid(s,s->active.source)&&dd_endpoint_valid(s,s->active.target))return false;
+ if(s->active.selection_epoch==s->channel->sessions->selection_epoch&&now<s->active.deadline&&dd_endpoint_valid(s,s->active.source)&&dd_endpoint_valid(s,s->active.target))return false;
  wipe(&s->active,sizeof s->active);return true;
 }
 enum dd_status dd_offer(struct dd_service *s,struct dd_endpoint a,struct dd_endpoint b,
@@ -45,6 +45,7 @@ enum dd_status dd_offer(struct dd_service *s,struct dd_endpoint a,struct dd_endp
   * serialized boundary, without a second 1 KiB payload on the stack. */
  struct dd_transfer *t=&s->active;
  t->id=++s->last_id;t->deadline=deadline;t->source=a;t->target=b;t->size=n;
+ t->selection_epoch=s->channel->sessions->selection_epoch;
  for(size_t i=0;i<n;++i)t->text[i]=p[i];
  t->phase=DD_OFFERED;*id=t->id;return DD_OK;
 }
@@ -52,7 +53,7 @@ static enum dd_status target(struct dd_service *s,struct dd_endpoint e,uint64_t 
  if(!s||!s->channel||!id)return DD_INVALID;
  if(s->active.phase!=phase||s->active.id!=id)return DD_STALE;
  if(!eq(e,s->active.target)||!dd_endpoint_valid(s,e))return DD_DENIED;
- if(now>=s->active.deadline||!dd_endpoint_valid(s,s->active.source))return DD_STALE;
+ if(s->active.selection_epoch!=s->channel->sessions->selection_epoch||now>=s->active.deadline||!dd_endpoint_valid(s,s->active.source))return DD_STALE;
  return DD_OK;
 }
 enum dd_status dd_accept(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now){
@@ -78,5 +79,6 @@ enum dd_status dd_cancel(struct dd_service *s,struct dd_endpoint e,uint64_t id){
  if(!s||!s->channel||!id)return DD_INVALID;
  if(s->active.phase==DD_IDLE||s->active.id!=id)return DD_STALE;
  if((!eq(e,s->active.source)&&!eq(e,s->active.target))||!dd_endpoint_valid(s,e))return DD_DENIED;
+ if(s->active.selection_epoch!=s->channel->sessions->selection_epoch)return DD_STALE;
  wipe(&s->active,sizeof s->active);return DD_OK;
 }
