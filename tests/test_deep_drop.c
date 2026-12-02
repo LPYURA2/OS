@@ -53,6 +53,9 @@ int main(void){
  OK(dd_offer(&d,a,b,original,sizeof original,3,10,true,&id)==DD_OK);
  NO(dd_accept(&d,b,id,10),DD_STALE);OK(dd_reconcile(&d,10));empty();OK(!dd_reconcile(&d,10));
  OK(dd_offer(&d,a,b,original,sizeof original,11,20,true,&id)==DD_OK);
+ OK(usr_lock(&u)==USR_OK);OK(usr_select(&u,sid)==USR_OK);
+ NO(dd_accept(&d,b,id,12),DD_STALE);OK(dd_reconcile(&d,12));empty();
+ OK(dd_offer(&d,a,b,original,sizeof original,11,20,true,&id)==DD_OK);
  OK(usr_select(&u,other)==USR_OK);struct dd_endpoint foreign=app(other,13);
  NO(dd_accept(&d,foreign,id,12),DD_DENIED);OK(dd_reconcile(&d,12));empty();
  OK(usr_select(&u,sid)==USR_OK);
