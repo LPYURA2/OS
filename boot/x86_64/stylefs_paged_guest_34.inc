@@ -8,6 +8,9 @@
 #include <styleos/trial_watchdog.h>
 #include <styleos/desktop_sessions.h>
 #include <styleos/pool_generation_130.h>
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#include <styleos/initial_setup_132.h>
+#endif
 enum { S34_OBJECTS=PG130_NODES,S34_RUNS=PG130_RUNS };
 #else
 enum { S34_OBJECTS=32,S34_RUNS=32 };
@@ -1228,6 +1231,23 @@ static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
  g->writable=g->tagged=true;
  const struct bs_backend backend={g,identity?identity:1,g->data.sectors,true,false,s34_read,s34_write,s34_flush};
  if(bs_attach(svc,&backend,&gen)!=BS_OK)return false;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ /* Inspect the durable account state before any Data-wide mount exists.
+  * The old desktop is still an engineering fallback for empty accounts
+  * only; never let configured or pending users fall through to it. */
+ enum os132_phase phase=0;
+ enum po64_status inspected=os132_boot_inspect(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,
+    &geometry,&s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,S34_RUNS,
+    context->fs_sequence,&phase);
+ arch_puts("STYLEOS USER SETUP132");field("status",inspected);field("phase",phase);arch_putc('\n');
+ if(inspected!=PO64_OK||phase!=OS132_NEW){
+  enum po64_status closed=pv64_close(&s34_work.volume);
+  enum bs_status detached=bs_detach(svc,gen);
+  if(closed!=PO64_OK||detached!=BS_OK)fail("132-account-mount-retire");
+  g->tagged=g->writable=false;
+  fail(inspected!=PO64_OK?"132-account-state-unavailable":"132-authenticated-desktop-not-admitted");
+ }
+#endif
  enum po64_status mounted=pv130_mount_subtree(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,
     &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,
     S34_RUNS,(struct sfs64_inventory){0},3);
