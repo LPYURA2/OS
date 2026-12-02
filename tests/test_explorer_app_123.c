@@ -255,6 +255,7 @@ int main(void){
  assert(search.hits[2].slot==1&&search.hits[2].depth==1&&search.rows[2].id==40);
  assert(search.hits[0].folder.len==1&&search.hits[0].folder.name[0]=='a'&&!search.hits[1].folder.len);
  assert(has_text("Том 1 / a")&&has_text("Том 2 / a")&&has_text("Том 1 / корень"));
+ assert(has_text("Файл / 1 ТиБ"));
  assert(search_locate(2)&&!search.active&&!v.computer&&!v.scope_uncertain&&v.active_volume==1&&v.depth==1&&v.rows[v.selected].id==40);
  computer();assert(search_open()&&search_text((const uint8_t *)"b",1)&&search_start(false));
  while(search.running)assert(search_step());
@@ -451,6 +452,8 @@ int main(void){
  assert(nt==30&&nr==13&&has_text("Плитки / Ctrl+L: список"));
  assert(pointer(350,160)&&v.selected==1);
  assert(!pointer(327,160)&&v.selected==1); /* gutter */
+ assert(!pointer(628,160)&&v.selected==1); /* outside third column */
+ assert(!pointer(629,264)&&v.selected==1);
  assert(key(0x150,0)&&v.selected==4);
  assert(key(0x150,0)&&v.first==6&&v.selected==1);
  assert(key(0x148,0)&&v.first==0&&v.selected==4);
@@ -463,6 +466,10 @@ int main(void){
  struct sty_explorer_row typ={.kind=1,.name_bytes=7,.name={'a','.','m','p','3','x','1'}};
  struct sty_text_run tr={.width=124};tr.count=tile_kind(&tr,&typ);
  assert(tr.count==6&&tr.cp[0]=='.'&&tr.cp[1]=='m');
+ struct sty_text_run sz={.width=126},expected_sz={.width=126};
+ typ.bytes=1536;sz.count=size_label(&sz,&typ);
+ expected_sz.count=literal(&expected_sz,0,"1,5 КиБ");
+ assert(sz.count==expected_sz.count&&!memcmp(sz.cp,expected_sz.cp,sz.count*sizeof sz.cp[0]));
  /* Discover actual standard directory names, including beyond one page.
   * A regular file named like a standard folder is never exposed as one. */
  known_mock=true;v.first=0;load();
@@ -481,11 +488,19 @@ int main(void){
  /* Open the exact selected regular file; text, HEX, stale reply,
   * binary pagination and size refusal all leave namespace unchanged. */
  preview_mock_len=12;memcpy(preview_mock_data,"Hello\nWorld!",12);load();v.selected=1;
- assert(key(0x1c,0)&&preview.active&&preview.status==STY_F_OK&&!preview.hex&&render());
+ assert(key(0x21,STY_MOD_CTRL)&&search_text((const uint8_t *)"b",1)&&key(0x1c,0));
+ while(search.running)assert(search_step());
+ assert(search.count==1&&render()&&has_text("Файл / 12 Б"));
+ assert(key(0x1c,STY_MOD_CTRL)&&!search.active&&preview.active&&preview.status==STY_F_OK&&!preview.hex&&render());
  assert(has_text("Hello")&&has_text("World!")&&sty_ex_le64(last_preview+40)==v.rows[1].id);
  assert(!key(0x31,STY_MOD_CTRL)&&!secondary_pointer(200,180)&&edit_submissions==edits_before);
  assert(key(0x23,0)&&preview.hex&&render()&&has_text("48 65 6C 6C 6F 0A 57 6F 72 6C 64 21"));
  assert(key(0x01,0)&&!preview.active&&!preview.content.count&&v.selected==1);
+ assert(key(0x21,STY_MOD_CTRL)&&search_text((const uint8_t *)"b",1)&&key(0x1c,0));
+ while(search.running)assert(search_step());
+ changed_receipt=true;
+ assert(key(0x1c,STY_MOD_CTRL)&&!search.active&&!preview.active&&v.status==STY_F_STALE);
+ changed_receipt=false;v.first=0;load();v.selected=1;
  assert(recent_count==1&&recent[0].id==v.rows[1].id&&recent[0].slot==v.active_volume);
  assert(key(0x23,STY_MOD_CTRL)&&quick_recent&&render()&&has_text("Недавно просмотренные файлы"));
  assert(key(0x02,0)&&!quick&&preview.active&&preview.status==STY_F_OK&&recent_count==1&&render());

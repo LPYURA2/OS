@@ -527,7 +527,7 @@ static unsigned row_at(int32_t x,int32_t y){
  if(x<184||x>=630||y<144)return ROWS;
  if(!v.tiles)return (unsigned)(y-144)/32;
  unsigned dx=(unsigned)(x-184),dy=(unsigned)(y-144);
- if(dx%TILE_W>=140||dy%TILE_H>=96)return ROWS;
+ if(dx/TILE_W>=TILE_COLS||dx%TILE_W>=140||dy%TILE_H>=96)return ROWS;
  unsigned i=(dy/TILE_H)*TILE_COLS+dx/TILE_W;
  return i<ROWS?i:ROWS;
 }
@@ -646,12 +646,24 @@ static void preview_render(const struct theme *t){
  preview.next=pos;
  label(196,334,420,t->fg,t->panel,"PgUp / PgDn   H: текст/HEX   Esc");
 }
-static unsigned size_label(struct sty_text_run *r,const struct sty_explorer_row *a){
- if(a->kind==2)return literal(r,0,"—");
- uint64_t n=a->bytes;unsigned unit=0;
+static unsigned size_value(struct sty_text_run *r,unsigned at,const struct sty_explorer_row *a){
+ if(a->kind==2)return literal(r,at,"—");
+ uint64_t n=a->bytes;unsigned unit=0,remainder=0;
  const char *units[]={" Б"," КиБ"," МиБ"," ГиБ"," ТиБ"," ПиБ"," ЭиБ"};
- while(n>=1024&&unit<6){n/=1024;++unit;}
- return literal(r,decimal(r,0,n),units[unit]);
+ while(n>=1024&&unit<6){remainder=(unsigned)(n%1024);n/=1024;++unit;}
+ at=decimal(r,at,n);
+ /* Display a tenth only when nonzero, without overflowing on 64-bit sizes.
+  * Properties still show the exact byte count. */
+ unsigned tenth=remainder*10/1024;
+ if(unit&&tenth)at=decimal(r,literal(r,at,","),tenth);
+ return literal(r,at,units[unit]);
+}
+static unsigned size_label(struct sty_text_run *r,const struct sty_explorer_row *a){
+ return size_value(r,0,a);
+}
+static unsigned search_kind_size(struct sty_text_run *r,const struct sty_explorer_row *a){
+ if(a->kind==2)return literal(r,0,"Папка");
+ return size_value(r,literal(r,0,"Файл / "),a);
 }
 /* Extensions are names, not a content signature or a thumbnail. */
 static unsigned tile_kind(struct sty_text_run *r,const struct sty_explorer_row *a){
@@ -786,15 +798,18 @@ static bool render(void){
    const struct sty_explorer_row *a=&search.rows[i];
    uint32_t bg=i==search.selected?t->selection:t->panel;
    if(i==search.selected)rect(196,178+i*24,420,22,bg);
-   struct sty_text_run *r=line(198,180+i*24,search.global?180:314,t->fg,bg);
+   struct sty_text_run *r=line(198,180+i*24,search.global?148:274,t->fg,bg);
    r->count=clipped(r,0,a->name,a->name_bytes);
    if(search.global){
-    r=line(382,180+i*24,164,t->fg,bg);
+    r=line(350,180+i*24,144,t->fg,bg);
     r->count=location_label(r,0,search.hits[i].slot,&search.hits[i].folder);
-    label(550,180+i*24,72,t->fg,bg,a->kind==2?"Папка":"Файл");
-   }else label(516,180+i*24,106,t->fg,bg,a->kind==2?"Папка":"Файл");
+   }
+   /* Keep five real results within the 32-run compositor limit.
+    * Type and size share a single measured column, no invented metadata. */
+   r=line(search.global?498:476,180+i*24,search.global?124:146,t->fg,bg);
+   r->count=search_kind_size(r,a);
   }
-  label(196,304,420,t->fg,t->panel,search.more&&!search.running?"Enter: показать / PgDn: далее":search.complete&&search.count?"Enter: показать / Esc: закрыть":search.sort?"Esc: закрыть":"Enter: искать / Esc: закрыть");
+  label(196,304,420,t->fg,t->panel,search.more&&!search.running?"Enter: показать / Ctrl+Enter: открыть / PgDn":search.complete&&search.count?"Enter: показать / Ctrl+Enter: открыть":search.sort?"Esc: закрыть":"Enter: искать / Esc: закрыть");
   struct sty_text_run *r=line(196,330,420,t->accent,t->panel);
   if(search.status!=STY_F_OK)r->count=literal(r,0,search.status==STY_F_STALE?"Данные изменились — Esc, F5":"Поиск прерван: ошибка чтения");
   else if(search.running)r->count=literal(r,0,"Поиск...");
@@ -973,7 +988,16 @@ static bool key(uint32_t code, uint32_t modifiers)
         return false;
     }
     if(code==0x32&&modifiers==STY_MOD_CTRL)return actions_open();
-    if(search.active)return search_key(code,modifiers);
+    if(search.active){
+        if(code==0x1c&&modifiers==STY_MOD_CTRL){
+            if(search.running||(!search.complete&&!search.more)||search.selected>=search.count)return false;
+            if(!search_locate(search.selected))return false;
+            /* A locate failure must never open the old selected object. */
+            if(!v.computer&&!v.scope_uncertain&&v.status==STY_F_OK&&v.selected<v.count)(void)open_selected();
+            return true;
+        }
+        return search_key(code,modifiers);
+    }
     if(quick){
         if(!modifiers&&code==0x01){quick=quick_known=quick_recent=false;return true;}
         if(code==0x23&&modifiers==STY_MOD_CTRL){quick_recent=!quick_recent;quick_known=false;return true;}
