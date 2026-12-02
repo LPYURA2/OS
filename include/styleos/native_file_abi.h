@@ -57,4 +57,5 @@
 #define EX131_VOLUME_SELECT UINT64_C(0x14b) /* admitted slot -> request; TAKE 24-byte receipt */
 #define EX135_SEARCH_POLL UINT64_C(0x14c) /* exact Explorer owner, RBX=RCX=0, RDX=0/1 */
 #define EX140_PREVIEW UINT64_C(0x14d) /* 56-byte exact-row request, TAKE 296-byte verified prefix */
+#define EX153_STATE UINT64_C(0x14e) /* RBX=0 load, RBX=1 save fixed 4096-byte state */
 #endif

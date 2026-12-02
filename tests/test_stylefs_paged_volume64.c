@@ -446,6 +446,75 @@ static void cross30(void){
  puts("EXPLORER13134 RESERVED STAGING PASS: exact names blocked, nested incomplete copy refused without writes");
  puts("EXPLORER13133 REPLACE PASS: exact target, cross/local queue, cancel old bytes, stable ID, new revision, cold data");
 }
+/* Profile state on a real cold-remounted volume, with distinct owners. */
+static void state153(void){
+ memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
+ writes=fail=0;uint64_t gen=0;
+ struct bs_backend backend={0,1,N,true,false,rd,wr,fl};
+ assert(bs_attach(&b,&backend,&gen)==BS_OK);
+ provision29(gen,7,&w,nodes,current);
+ struct pv64_geometry geom={0,N,D,I,1};
+ assert(pv64_mount(&a29,&b,gen,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ struct po64_snapshot at;struct sd64_key profile=key('p');
+ assert(po64_snapshot(&a29.objects,&at)==PO64_OK&&po64_mkdir(&a29.objects,at,&profile,0)==PO64_OK);
+ static struct pr_table processes;static struct ws_service windows;static struct usr_runtime users;
+ static struct ex112_queue queue;static uint8_t packet[EX153_STATE_BYTES],readback[EX153_STATE_BYTES];
+ pr_init(&processes);ws_init(&windows);assert(usr_init(&users,&processes,&windows)==USR_OK);
+ uint32_t sid=0,pid=0;
+ assert(usr_create(&users,1,&sid)==USR_OK&&usr_select(&users,sid)==USR_OK);
+ struct pr_admission spec={PR_NATIVE_USER,0,16,65536,4096,"Explorer"};
+ assert(pr_admit(&processes,&spec,&pid)==PR_OK&&usr_bind(&users,sid,pid,16)==USR_OK);
+ assert(ex111_open(&queue.scope,&a29.objects,&users,pid,16,65536,1)==PO64_OK);
+ assert(ex117_bind_volume(&queue,&a29,0)==PO64_OK&&ex153_bind_state(&queue,2)==PO64_OK);
+ uint64_t id=0;unsigned before=writes;
+ assert(ex153_submit_state(&queue,pid,17,65536,false,0,0,&id)==PO64_DENIED);
+ assert(ex153_submit_state(&queue,pid,16,65536,false,0,0,&id)==PO64_OK&&writes==before);
+ assert(ex112_pump(&queue)&&ex112_take(&queue,pid,16,65536,id,readback,sizeof readback)==PO64_END&&writes==before);
+ memset(packet,0,sizeof packet);
+ sty_put32(packet,UINT32_C(0x31535845));sty_put32(packet+4,1);sty_ex_put64(packet+8,1);sty_put32(packet+16,3);
+ assert(!queue.scope.edit_allowed);
+ assert(ex153_submit_state(&queue,pid,16,65536,true,packet,sizeof packet,&id)==PO64_OK&&writes==before);
+ assert(ex112_pump(&queue)&&writes>before);
+ uint8_t receipt[EX120_RECEIPT_BYTES];struct sty_ex_receipt decoded;
+ assert(ex112_take(&queue,pid,16,65536,id,receipt,sizeof receipt)==PO64_OK);
+ assert(sty_ex_receipt_decode(receipt,sizeof receipt,&decoded)&&decoded.sequence==queue.scope.snapshot.sequence);
+ assert(queue.state_id==3&&queue.state_revision==1);
+ uint64_t old_mount=queue.state_mount;
+ ex112_discard(&queue);assert(!queue.state_fs&&pv64_close(&a29)==PO64_OK);
+ memcpy(disk,durable,sizeof disk);
+ assert(pv64_mount(&a29,&b,gen,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(ex111_open(&queue.scope,&a29.objects,&users,pid,16,65536,1)==PO64_OK);
+ assert(ex117_bind_volume(&queue,&a29,0)==PO64_OK&&ex153_bind_state(&queue,2)==PO64_OK&&queue.state_mount!=old_mount);
+ before=writes;
+ assert(ex153_submit_state(&queue,pid,16,65536,false,0,0,&id)==PO64_OK&&ex112_pump(&queue));
+ assert(ex112_take(&queue,pid,16,65536,id,readback,sizeof readback)==PO64_OK&&!memcmp(packet,readback,sizeof packet)&&writes==before);
+ sty_put32(packet+16,1);
+ assert(ex153_submit_state(&queue,pid,16,65536,true,packet,sizeof packet,&id)==PO64_OK&&ex112_pump(&queue));
+ assert(ex112_take(&queue,pid,16,65536,id,receipt,sizeof receipt)==PO64_OK&&queue.state_revision==2);
+ assert(ex153_submit_state(&queue,pid,16,65536,false,0,0,&id)==PO64_OK&&ex112_pump(&queue));
+ assert(ex112_take(&queue,pid,16,65536,id,readback,sizeof readback)==PO64_OK&&!memcmp(packet,readback,sizeof packet));
+ before=writes;
+ assert(usr_lock(&users)==USR_OK);
+ assert(ex153_submit_state(&queue,pid,16,65536,true,packet,sizeof packet,&id)==PO64_DENIED&&writes==before);
+ assert(usr_select(&users,sid)==USR_OK);
+ assert(po64_snapshot(&a29.objects,&at)==PO64_OK);
+ struct sd64_key k={.parent=2,.length=21,.name=".style-explorer-state"};
+ struct po64_row row;
+ assert(po64_child_at(&a29.objects,at,2,0,&row)==PO64_OK&&row.entry.target==3&&row.revision==2);
+ assert(po64_change_file(&a29.objects,at,&row,0)==PO64_OK);
+ assert(po64_snapshot(&a29.objects,&at)==PO64_OK);
+ struct pattern p={11,UINT64_MAX,0};
+ assert(po64_create_file(&a29.objects,at,&k,EX153_STATE_BYTES,source,&p,&row)==PO64_OK);
+ assert(ex119_refresh(&queue.scope,pid,16,65536)==PO64_OK);
+ before=writes;
+ assert(ex153_submit_state(&queue,pid,16,65536,true,packet,sizeof packet,&id)==PO64_OK&&ex112_pump(&queue));
+ assert(ex112_take(&queue,pid,16,65536,id,receipt,sizeof receipt)==PO64_STALE&&writes==before);
+ assert(ex153_submit_state(&queue,pid,16,65536,false,0,0,&id)==PO64_OK&&ex112_pump(&queue));
+ assert(ex112_take(&queue,pid,16,65536,id,readback,sizeof readback)==PO64_CORRUPT&&writes==before);
+ assert(ex153_submit_state(&queue,pid,16,65536,true,packet,sizeof packet,&id)==PO64_DENIED);
+ ex112_discard(&queue);assert(pv64_close(&a29)==PO64_OK&&grants()==0);
+ puts("EXPLORER153 STATE PASS: atomic create/replace, cold mount, exact profile, lock, unrelated file refusal");
+}
 static void multi29(void){
  memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
  memset(second_disk,0,sizeof second_disk);memset(second_durable,0,sizeof second_durable);
@@ -640,6 +709,7 @@ int main(void){
 #ifdef STYLEOS_EXPLORER_13129_TEST
  multi29();
  cross30();
+ state153();
 #endif
  return 0;
 }

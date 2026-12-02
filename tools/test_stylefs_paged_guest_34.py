@@ -413,8 +413,8 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             child_runs=26 if explorer_cold131 else 17
                             # One bounded read of the actual three-row root, verified in the composed image below.
                             calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]
-                            wanted=[(0x147,0),(0x143,0)]
-                            require([(v["op"],v["status"]) for v in calls if v["status"]!=4]==wanted,"Explorer real root enumeration")
+                            wanted=[(0x147,0),(0x143,0),(0x14e,2)]
+                            require([(v["op"],v["status"]) for v in calls if v["status"]!=4]==wanted,"Explorer real root enumeration and absent profile state grant")
                             grants=records(lines,b"STYLEOS EXPLORER125 GRANT",("pid",))
                             require([v for _,v in grants]==[{"pid":pid_num}],"Explorer exact read scope")
                             texts=records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))

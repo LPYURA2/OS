@@ -455,6 +455,9 @@ enum po64_status s95_native_file_wait(uint32_t pid,uint64_t handle,uint64_t root
  if(!s34_work.native_queue.files)return PO64_STALE;
  return nf95_wait(&s34_work.native_queue,pid,handle,root,id);
 }
+#ifdef STYLEOS_INSTALLED_STYLEFS
+static enum po64_status draft129_find(struct po64_service *,struct po64_snapshot,uint64_t,const char *,struct po64_row *);
+#endif
 enum po64_status s113_explorer_offer(uint32_t pid,uint64_t handle,uint64_t root,uint64_t directory){
  if(!s865_executor_idle())return PO64_DENIED;
  s88_native_file_reconcile();
@@ -472,6 +475,17 @@ enum po64_status s113_explorer_offer(uint32_t pid,uint64_t handle,uint64_t root,
 #ifdef STYLEOS_EXPLORER_DUAL_133
  if(rc==PO64_OK)rc=ex131_admit_volume(q,&s34_work.peer_volume,0,1,true);
 #endif
+ #ifdef STYLEOS_INSTALLED_STYLEFS
+ /* Existing trusted single installed profile only; no new login policy. */
+ if(rc==PO64_OK&&directory==s130_data_root()){
+  const struct usr_session *session=usr_find(q->scope.users,q->scope.owner.session);
+  struct po64_row users,profile;
+  if(session&&session->account_id==1&&
+     draft129_find(q->scope.fs,q->scope.snapshot,directory,"Users",&users)==PO64_OK&&users.entry.kind==SD64_DIRECTORY&&
+     draft129_find(q->scope.fs,q->scope.snapshot,users.entry.target,"1",&profile)==PO64_OK&&profile.entry.kind==SD64_DIRECTORY)
+   (void)ex153_bind_state(q,profile.entry.target);
+ }
+#endif
  if(rc!=PO64_OK)ex112_discard(q);
  return rc;
 }
@@ -485,7 +499,7 @@ bool s131_explorer_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
 uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
  uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value){
  *value=0;
- if(op>=EX113_ROW&&op<=EX140_PREVIEW){
+ if(op>=EX113_ROW&&op<=EX153_STATE){
   struct ex112_queue *q=&s34_work.explorer;
   if(op==EX135_SEARCH_POLL){if(token||address||size>1)return PO64_INVALID;return ex135_search_poll(q,pid,handle,root,size!=0);}
   if(op==EX131_PAUSE){if(address||size>1)return PO64_INVALID;return ex131_pause(q,pid,handle,root,token,size!=0);}
@@ -495,6 +509,12 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    uint8_t *out=(uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
    if(!out)return PO64_INVALID;
    return ex131_progress(q,pid,handle,root,token,out,(size_t)size);
+  }
+  if(op==EX153_STATE){
+   if(token>1||(token?(!address||size!=EX153_STATE_BYTES):(address||size)))return PO64_INVALID;
+   const uint8_t *packet=token?(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size):0;
+   if(token&&!packet)return PO64_INVALID;
+   return ex153_submit_state(q,pid,handle,root,token!=0,packet,(size_t)size,value);
   }
   if(op==EX140_PREVIEW){
    if(token||!address||size!=EX140_REQUEST_BYTES)return PO64_INVALID;
@@ -516,7 +536,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    if(address||size||(op==EX113_UP&&token))return PO64_INVALID;
    return ex112_submit(q,pid,handle,root,op==EX131_VOLUME_SELECT?EX131_VOLUME_SELECT_OP:op==EX127_PAGE?EX127_PAGE_OP:op==EX117_VOLUME?4u:(unsigned)(op-EX113_ROW+1),token,value);
   }
-  if((!address)!=(!size)||(size&&size!=EX112_WIRE_BYTES&&size!=EX117_VOLUME_BYTES&&size!=EX120_RECEIPT_BYTES&&size!=EX127_PAGE_BYTES&&size!=EX151_PACKET_BYTES))return PO64_INVALID;
+  if((!address)!=(!size)||(size&&size!=EX112_WIRE_BYTES&&size!=EX117_VOLUME_BYTES&&size!=EX120_RECEIPT_BYTES&&size!=EX127_PAGE_BYTES&&size!=EX151_PACKET_BYTES&&size!=EX153_STATE_BYTES))return PO64_INVALID;
   uint8_t *out=0;
   if(size){
    out=(uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);

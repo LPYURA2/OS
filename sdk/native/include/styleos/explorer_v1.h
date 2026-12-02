@@ -55,9 +55,15 @@ static inline struct sty_reply sty_explorer_submit(unsigned op,uint64_t ordinal)
  if(op<STY_EX_ROW||(op>STY_EX_VOLUME&&op!=STY_EX_PAGE&&op!=STY_EX_VOLUME_SELECT)||(op==STY_EX_UP&&ordinal))return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(op==STY_EX_VOLUME_SELECT?0x14bu:op==STY_EX_PAGE?0x147u:op==STY_EX_VOLUME?0x144u:0x140u+op-1,ordinal,0,0);
 }
+enum { STY_EX_STATE_BYTES=4096 };
+static inline struct sty_reply sty_ex_state_load(void){return sty_call(0x14eu,0,0,0);}
+static inline struct sty_reply sty_ex_state_save(const uint8_t *p,size_t n){
+ if(!p||n!=STY_EX_STATE_BYTES)return (struct sty_reply){STY_F_INVALID,0};
+ return sty_call(0x14eu,1,(uintptr_t)p,n);
+}
 enum { STY_EX_SNAPSHOT_PREFIX=4096, STY_EX_SNAPSHOT_VERIFY_MAX=65536, STY_EX_SNAPSHOT_BYTES=40+STY_EX_SNAPSHOT_PREFIX };
 static inline struct sty_reply sty_explorer_take(uint64_t id,uint8_t *packet,size_t size){
- if(!id||(!packet)!=(!size)||(size&&size!=STY_EXPLORER_ROW_BYTES&&size!=STY_EXPLORER_VOLUME_BYTES&&size!=24&&size!=STY_EX_PAGE_BYTES&&size!=STY_EX_SNAPSHOT_BYTES))
+ if(!id||(!packet)!=(!size)||(size&&size!=STY_EXPLORER_ROW_BYTES&&size!=STY_EXPLORER_VOLUME_BYTES&&size!=24&&size!=STY_EX_PAGE_BYTES&&size!=STY_EX_SNAPSHOT_BYTES&&size!=STY_EX_STATE_BYTES))
   return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(0x143u,id,(uintptr_t)packet,size);
 }

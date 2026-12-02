@@ -196,6 +196,9 @@ struct recent_file {
 };
 static struct recent_file recent[RECENT_MAX];
 static unsigned recent_count;
+static bool state_available,state_dirty;
+static uint64_t state_root,state_mount;
+static uint64_t state_notice;
 static void recent_record(const struct sty_explorer_row *row){
  unsigned pos=0;
  while(pos<recent_count&&(recent[pos].mount!=v.location.mount||recent[pos].root!=v.root_id||
@@ -208,11 +211,12 @@ static void recent_record(const struct sty_explorer_row *row){
   .slot=v.active_volume,.depth=v.depth,.len=row->name_bytes};
  for(unsigned i=0;i<v.depth;++i)r->parents[i]=v.path[i].id;
  for(unsigned i=0;i<row->name_bytes;++i)r->name[i]=row->name[i];
+ state_dirty=true;
 }
 static bool recent_remove(unsigned i){
  if(i>=recent_count)return false;
  for(unsigned j=i+1;j<recent_count;++j)recent[j-1]=recent[j];
- recent[--recent_count]=(struct recent_file){0};return true;
+ recent[--recent_count]=(struct recent_file){0};state_dirty=true;return true;
 }
 /* Standard directory shortcuts are discovered in the admitted current
  * directory, never inferred from a profile number or from a disk name. */
@@ -294,17 +298,17 @@ static bool pin_toggle(void){
   if(!pins[i].depth){if(slot==PIN_MAX)slot=i;continue;}
   if(pins[i].slot==v.active_volume&&pins[i].mount==v.location.mount&&pins[i].root==v.root_id&&
      pins[i].path[pins[i].depth-1].id==v.location.directory){
-   pins[i].depth=0;return true;
+   pins[i].depth=0;state_dirty=true;return true;
   }
  }
  if(slot==PIN_MAX)return false;
  struct pin *p=&pins[slot];p->mount=v.location.mount;p->root=v.root_id;p->slot=v.active_volume;p->depth=v.depth;
  for(unsigned j=0;j<v.depth;++j)p->path[j]=v.path[j];
- return true;
+ state_dirty=true;return true;
 }
 static bool pin_remove(unsigned i){
  if(i>=PIN_MAX||!pins[i].depth)return false;
- pins[i].depth=0;return true;
+ pins[i].depth=0;state_dirty=true;return true;
 }
 static bool pin_resolve(struct path_entry *entry){
  uint64_t cursor=0;
@@ -319,8 +323,10 @@ static bool pin_resolve(struct path_entry *entry){
   for(unsigned j=0;j<count;++j){
    const struct sty_explorer_row *r=&search_page[j];
    if(r->id!=entry->id)continue;
-   if(r->kind!=2||r->name_bytes!=entry->len){v.status=STY_F_STALE;return false;}
+   if(r->kind!=2||(entry->len&&r->name_bytes!=entry->len)){v.status=STY_F_STALE;return false;}
    for(unsigned k=0;k<entry->len;++k)if(r->name[k]!=entry->name[k]){v.status=STY_F_STALE;return false;}
+   /* Restored ancestor locators have IDs only, and acquire names from real rows. */
+   if(!entry->len){entry->len=r->name_bytes;for(unsigned k=0;k<entry->len;++k)entry->name[k]=r->name[k];}
    if(cursor>UINT64_MAX-j){v.status=STY_F_CORRUPT;return false;}
    entry->ordinal=cursor+j;return true;
   }
@@ -355,7 +361,7 @@ static bool reopen_root(unsigned slot,uint64_t mount,uint64_t root_id){
 }
 static bool pin_open(unsigned i){
  if(i>=PIN_MAX||!pins[i].depth)return false;
- const struct pin *p=&pins[i];
+ struct pin *p=&pins[i];
  if(!reopen_root(p->slot,p->mount,p->root))return true;
  for(unsigned j=0;j<p->depth;++j)v.path[j]=p->path[j];
  v.trail=p->depth;
@@ -363,6 +369,114 @@ static bool pin_open(unsigned i){
   if(!pin_resolve(&v.path[v.depth])){v.count=0;v.trail=v.depth;break;}
   forward();
  }
+ if(v.depth==p->depth&&v.status==STY_F_OK)for(unsigned j=0;j<v.depth;++j)p->path[j]=v.path[j];
+ return true;
+}
+
+/* Canonical profile-state packet. Only the original primary volume is
+ * persistent; external mounts keep session-only locators. No stored ID
+ * grants access: reopen always goes through current broker listings. */
+enum { STATE_HEADER=32,STATE_RECORD=408,STATE_IDS=32,STATE_NAME=152 };
+_Static_assert(STATE_HEADER+(PIN_MAX+RECENT_MAX)*STATE_RECORD<=STY_EX_STATE_BYTES,"state wire");
+static bool state_zero(const uint8_t *p,size_t n){for(size_t i=0;i<n;++i)if(p[i])return false;return true;}
+static void state_record(uint8_t *p,unsigned depth,unsigned len,uint64_t id,uint64_t revision,const uint8_t *name){
+ sty_put32(p,depth);sty_put32(p+4,len);sty_ex_put64(p+8,id);sty_ex_put64(p+16,revision);
+ for(unsigned i=0;i<len;++i)p[STATE_NAME+i]=name[i];
+}
+static void state_encode(uint8_t *p){
+ for(unsigned i=0;i<STY_EX_STATE_BYTES;++i)p[i]=0;
+ sty_put32(p,UINT32_C(0x31535845));sty_put32(p+4,1);sty_ex_put64(p+8,state_root);
+ sty_put32(p+16,(v.warm?1u:0u)|(v.tiles?2u:0u));
+ for(unsigned i=0;i<PIN_MAX;++i){
+  const struct pin *a=&pins[i];
+  if(!a->depth||a->slot||a->mount!=state_mount||a->root!=state_root)continue;
+  uint8_t *b=p+STATE_HEADER+i*STATE_RECORD;
+  const struct path_entry *last=&a->path[a->depth-1];
+  state_record(b,a->depth,last->len,last->id,0,last->name);
+  for(unsigned j=0;j<a->depth;++j)sty_ex_put64(b+STATE_IDS+8*j,a->path[j].id);
+ }
+ unsigned used=0;
+ for(unsigned i=0;i<recent_count;++i){
+  const struct recent_file *a=&recent[i];
+  if(a->slot||a->mount!=state_mount||a->root!=state_root)continue;
+  uint8_t *b=p+STATE_HEADER+(PIN_MAX+used++)*STATE_RECORD;
+  state_record(b,a->depth,a->len,a->id,a->revision,a->name);
+  for(unsigned j=0;j<a->depth;++j)sty_ex_put64(b+STATE_IDS+8*j,a->parents[j]);
+ }
+}
+static bool state_decode(const uint8_t *p){
+ if(sty_le32(p)!=UINT32_C(0x31535845)||sty_le32(p+4)!=1||sty_ex_le64(p+8)!=state_root||
+    sty_le32(p+16)>3||!state_zero(p+20,12)||
+    !state_zero(p+STATE_HEADER+(PIN_MAX+RECENT_MAX)*STATE_RECORD,STY_EX_STATE_BYTES-STATE_HEADER-(PIN_MAX+RECENT_MAX)*STATE_RECORD))return false;
+ bool recent_end=false;
+ for(unsigned i=0;i<PIN_MAX+RECENT_MAX;++i){
+  const uint8_t *b=p+STATE_HEADER+i*STATE_RECORD;
+  if(state_zero(b,STATE_RECORD)){if(i>=PIN_MAX)recent_end=true;continue;}
+  unsigned depth=sty_le32(b),len=sty_le32(b+4);
+  uint64_t id=sty_ex_le64(b+8),revision=sty_ex_le64(b+16);
+  if(depth>DEPTH||id<2||id==state_root||!sty_ex_name(b+STATE_NAME,len)||!state_zero(b+24,8)||
+     !state_zero(b+STATE_NAME+len,256-len)||!state_zero(b+STATE_IDS+8*depth,8*(DEPTH-depth)))return false;
+  if(i<PIN_MAX){if(!depth||revision||sty_ex_le64(b+STATE_IDS+8*(depth-1))!=id)return false;}
+  else if(!revision||recent_end)return false;
+  for(unsigned j=0;j<depth;++j){
+   uint64_t a=sty_ex_le64(b+STATE_IDS+8*j);
+   if(a<2||a==state_root||(i>=PIN_MAX&&a==id))return false;
+   for(unsigned k=0;k<j;++k)if(a==sty_ex_le64(b+STATE_IDS+8*k))return false;
+  }
+ }
+ for(unsigned i=0;i<PIN_MAX;++i)pins[i]=(struct pin){0};
+ for(unsigned i=0;i<RECENT_MAX;++i)recent[i]=(struct recent_file){0};
+ recent_count=0;v.warm=(sty_le32(p+16)&1)!=0;v.tiles=(sty_le32(p+16)&2)!=0;
+ for(unsigned i=0;i<PIN_MAX+RECENT_MAX;++i){
+  const uint8_t *b=p+STATE_HEADER+i*STATE_RECORD;
+  if(state_zero(b,STATE_RECORD))continue;
+  unsigned depth=sty_le32(b),len=sty_le32(b+4);
+  if(i<PIN_MAX){
+   struct pin *a=&pins[i];a->mount=state_mount;a->root=state_root;a->depth=depth;
+   for(unsigned j=0;j<depth;++j)a->path[j].id=sty_ex_le64(b+STATE_IDS+8*j);
+   a->path[depth-1].len=len;
+   for(unsigned j=0;j<len;++j)a->path[depth-1].name[j]=b[STATE_NAME+j];
+  }else{
+   struct recent_file *a=&recent[recent_count++];
+   a->mount=state_mount;a->root=state_root;a->depth=depth;a->len=len;
+   a->id=sty_ex_le64(b+8);a->revision=sty_ex_le64(b+16);
+   for(unsigned j=0;j<depth;++j)a->parents[j]=sty_ex_le64(b+STATE_IDS+8*j);
+   for(unsigned j=0;j<len;++j)a->name[j]=b[STATE_NAME+j];
+  }
+ }
+ return true;
+}
+static uint64_t state_take(struct sty_reply q,size_t n){
+ if(q.status!=STY_F_OK)return q.status;
+ if(!q.value)return STY_F_CORRUPT;
+ uint64_t rc;
+ do{rc=sty_explorer_take(q.value,packets.snapshot,n).status;if(rc==STY_F_BUSY)(void)sty_yield();}while(rc==STY_F_BUSY);
+ return rc;
+}
+static void state_restore(void){
+ if(v.status!=STY_F_OK||v.computer||v.depth)return;
+ state_root=v.root_id;state_mount=v.location.mount;
+ uint64_t rc=state_take(sty_ex_state_load(),STY_EX_STATE_BYTES);
+ state_available=rc==STY_F_END||(rc==STY_F_OK&&state_decode(packets.snapshot));
+ if(rc!=STY_F_DENIED&&!state_available)state_notice=rc==STY_F_OK?STY_F_CORRUPT:rc;
+ for(unsigned i=0;i<STY_EX_STATE_BYTES;++i)packets.snapshot[i]=0;
+ state_dirty=false;
+}
+static bool state_store(void){
+ if(!state_available||!state_dirty||v.computer||v.scope_uncertain||v.status!=STY_F_OK||
+    v.active_volume||v.location.mount!=state_mount||v.root_id!=state_root||clipboard.op||
+    edit.op||transfer_id||search.active)return false;
+ uint64_t selected=v.selected<v.count?v.rows[v.selected].id:0;
+ state_encode(packets.snapshot);
+ uint64_t rc=state_take(sty_ex_state_save(packets.snapshot,STY_EX_STATE_BYTES),STY_EX_RECEIPT_BYTES);
+ struct sty_ex_receipt at;
+ if(rc==STY_F_OK&&(!sty_ex_receipt_decode(packets.snapshot,STY_EX_RECEIPT_BYTES,&at)||
+    at.mount!=v.location.mount||at.directory!=v.location.directory||at.sequence<=v.location.sequence))rc=STY_F_UNCERTAIN;
+ for(unsigned i=0;i<STY_EX_STATE_BYTES;++i)packets.snapshot[i]=0;
+ state_notice=rc;
+ if(rc!=STY_F_OK){state_available=false;return true;}
+ state_dirty=false;v.location=at;load();
+ for(unsigned i=0;i<v.count;++i)if(v.rows[i].id==selected){v.selected=i;break;}
  return true;
 }
 
@@ -719,7 +833,7 @@ static unsigned row_at(int32_t x,int32_t y){
 }
 static bool toggle_view(void){
  if(v.computer||v.properties||v.status!=STY_F_OK)return false;
- v.tiles=!v.tiles;thumbnails_reset();return true;
+ v.tiles=!v.tiles;state_dirty=true;thumbnails_reset();return true;
 }
 static bool secondary_pointer(int32_t x,int32_t y){
  if(x<184||x>=630||y<110||y>=370||v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick||preview.active||transfer_id)return false;
@@ -900,10 +1014,11 @@ static unsigned breadcrumb(struct sty_text_run *r){
 }
 static const char *status(void){
  if(drop_pending)return "Deep Drop: Enter — принять текст / Esc — отклонить";
+ if(state_notice&&!preview.active&&!transfer_id&&!edit.op&&!search.active)return "Настройки не сохранены / перезапустите Проводник";
  if(preview.active)return preview.id||preview.confirm?"Проверка / только чтение":preview.status==STY_F_OK?"Проверенный снимок / только чтение":"Снимок / только чтение";
  if(context_menu)return "Контекстное меню / Esc: закрыть";
  if(actions)return "1–9: действие / Esc: закрыть";
- if(quick)return quick_recent?"Недавние файлы этой сессии":quick_known?"Реальные папки текущего каталога":"Закрепления до закрытия приложения";
+ if(quick)return quick_recent?(state_available?"Недавние файлы / профиль":"Недавние файлы этой сессии"):quick_known?"Реальные папки текущего каталога":state_available?"Закрепления / профиль":"Закрепления до закрытия приложения";
  if(search.active)return search.sort?"Сортировка текущей папки":search.global?"Поиск по доступным томам":"Поиск: только текущая папка";
  if(edit.notice&&edit.result!=STY_F_OK)return edit_status();
  if(clipboard.op)return clipboard.op==STY_EX_MARK_MOVE?"Выбран для переноса: Ctrl+V":"Выбран для копирования: Ctrl+V";
@@ -1257,6 +1372,7 @@ static bool key(uint32_t code, uint32_t modifiers)
         if(code==0x0e)return edit_backspace();
         return false;
     }
+    if(code==0x1f&&modifiers==STY_MOD_CTRL)return state_store();
     if(code==0x26&&modifiers==STY_MOD_CTRL)return toggle_view();
     if(code==0x2e&&modifiers==STY_MOD_CTRL)return mark_file(false);
     if(code==0x2d&&modifiers==STY_MOD_CTRL)return mark_file(true);
@@ -1431,7 +1547,7 @@ static bool pointer(int32_t x,int32_t y){
   return true;
  }
  if(y>=68&&y<104){
-  if(x<154)refresh();else if(x<308)properties();else if(x<400)v.warm=!v.warm;else if(x<462)return search_open();else if(x<560)return sort_open();else return toggle_view();
+  if(x<154)refresh();else if(x<308)properties();else if(x<400){v.warm=!v.warm;state_dirty=true;}else if(x<462)return search_open();else if(x<560)return sort_open();else return toggle_view();
   return true;
  }
  if(y<32&&x>=340)return actions_open();
@@ -1456,18 +1572,20 @@ static bool pointer(int32_t x,int32_t y){
  return false;
 }
 void explorer_main(void){
- load();
+ load();state_restore();
  for(;;){
   if(!render())return;
   for(;;){
    uint64_t s=sty_window_input(0,input,sizeof input);
-   if(s==STY_EMPTY){if(preview_step()||transfer_step()||search_step())break;(void)sty_yield();continue;}
+   if(s==STY_EMPTY){if(preview_step()||transfer_step()||search_step())break;
+    if(!preview.active&&!quick&&!actions&&!context_menu&&!drop_pending&&state_store())break;
+    (void)sty_yield();continue;}
    if(s!=STY_OK)return;
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
    if(ev.kind==STY_DROP){if(drop_event(&ev))break;continue;}
    if(ev.kind==STY_KEY&&ev.down){
-    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!preview.active&&!drop_pending)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT)){if(drop_pending)(void)drop_decide(false);return;}
+    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!preview.active&&!drop_pending)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT)){if(drop_pending)(void)drop_decide(false);if(!preview.id)(void)state_store();return;}
     if(key(ev.code,ev.modifiers))break;
    }
    if(ev.kind==STY_TEXT&&text_event(&ev))break;

@@ -606,6 +606,28 @@ int main(void){
  assert(recent_count==1);recent[0].mount=saved_mount;
  assert(key(0x23,STY_MOD_CTRL)&&pointer(540,150)&&!recent_count&&render()&&has_text("История пуста"));
  assert(key(0x01,0)&&!quick);
+ /* Real canonical profile wire, stable ID locators, non-primary exclusion. */
+ static uint8_t saved_state[STY_EX_STATE_BYTES];
+ state_root=1;state_mount=42;
+ v.warm=true;v.tiles=true;
+ pins[0]=(struct pin){.mount=42,.root=1,.depth=2};
+ pins[0].path[0].id=7;pins[0].path[0].len=1;pins[0].path[0].name[0]='a';
+ pins[0].path[1].id=8;pins[0].path[1].len=1;pins[0].path[1].name[0]='b';
+ pins[1]=pins[0];pins[1].slot=1;
+ recent_count=2;
+ recent[0]=(struct recent_file){.mount=42,.root=1,.id=9,.revision=2,.depth=1,.len=1,.parents={7},.name={'c'}};
+ recent[1]=recent[0];recent[1].mount=99;
+ state_encode(saved_state);
+ assert(sty_le32(saved_state+16)==3);
+ state_mount=43;v.warm=v.tiles=false;
+ assert(state_decode(saved_state)&&v.warm&&v.tiles&&pins[0].mount==43&&pins[0].path[0].id==7&&!pins[0].path[0].len);
+ assert(pins[0].path[1].id==8&&pins[0].path[1].name[0]=='b'&&!pins[1].depth);
+ assert(recent_count==1&&recent[0].mount==43&&recent[0].id==9&&recent[0].parents[0]==7);
+ saved_state[STY_EX_STATE_BYTES-1]=1;v.warm=false;
+ assert(!state_decode(saved_state)&&!v.warm&&recent_count==1);
+ saved_state[STY_EX_STATE_BYTES-1]=0;
+ sty_ex_put64(saved_state+STATE_HEADER+STATE_IDS+8,7);
+ assert(!state_decode(saved_state)&&pins[0].path[1].id==8);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;
