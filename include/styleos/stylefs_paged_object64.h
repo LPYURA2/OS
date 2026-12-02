@@ -23,6 +23,8 @@ struct po64_service {
  struct pp131_copy *copy;
  /* Private immutable copy for this mount. No mutation while mounted. */
  uint64_t namespace_root; /* 0 = trusted unrestricted fixed-layout mount */
+ uint64_t namespace_parent,namespace_account;
+ uint32_t namespace_session;
  size_t hold_count;
  struct sfs64_run held[PO130_HOLD_RUNS];
 };
@@ -49,6 +51,11 @@ enum po64_status po130_mount_rw_fenced(struct po64_service *,struct bs_service *
 enum po64_status po130_mount_subtree(struct po64_service *,struct bs_service *,const struct pp64_layout *,
  struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,struct sfs64_run *,size_t,
  struct sfs64_inventory,uint64_t namespace_root);
+/* Trusted one-way narrowing of an exclusive unrestricted RW mount. Caller
+ * authenticates account and exact profile ancestry before calling. Old grants
+ * and snapshots are revoked; only closing/remounting can widen the scope. */
+enum po64_status po132_restrict_profile(struct po64_service *,uint64_t root,
+ uint64_t parent,uint64_t account,uint32_t session);
 enum po64_status po64_unmount(struct po64_service *);
 /* Only supervisor can grant; key and ID/revision verified at grant.
  * A token authorizes exactly one immutable file revision, never parent
