@@ -58,7 +58,9 @@ static void zero(uint64_t pa,unsigned pages){
 }
 bool s844_init(struct s844_arena *a,uint64_t base){
  if(!a||((uintptr_t)a%_Alignof(struct s844_arena))||a->ready||!base_ok(base)||!separated(a,base))return false;
- *a=(struct s844_arena){.base=base,.next=1,.ready=true};return true;
+ /* Do not materialize a whole arena-sized aggregate on a kernel stack. */
+ for(unsigned i=0;i<S844_PAGES;++i)a->slots[i]=(struct s844_lease){0};
+ a->base=base;a->next=1;a->ready=true;return true;
 }
 bool s844_count(const struct s844_arena *a,unsigned *out){
 #ifdef STYLEOS_KERNEL_CAPACITY_32
@@ -75,6 +77,28 @@ bool s844_count(const struct s844_arena *a,unsigned *out){
  unsigned n=0;for(unsigned i=0;i<S844_PAGES;i++)n+=(used>>i)&1u;*out=n;return true;
 #endif
 }
+bool s844_stats(const struct s844_arena *a,struct s844_stats *out){
+#ifdef STYLEOS_KERNEL_CAPACITY_32
+ arena_mask used;
+#else
+ uint32_t used;
+#endif
+ struct boot_range r,m;
+ if(!shape(a,&used)||!object(out,sizeof *out,&r)||((uintptr_t)out%_Alignof(struct s844_stats))||
+ !object(a,sizeof *a,&m)||overlap(r,m)||overlap(r,(struct boot_range){a->base,a->base+S844_BYTES}))return false;
+ struct s844_stats s={.total=S844_PAGES};
+ unsigned run=0;
+ for(unsigned i=0;i<S844_PAGES;++i){
+#ifdef STYLEOS_KERNEL_CAPACITY_32
+  bool taken=occupied(&used,i);
+#else
+  bool taken=((used>>i)&1u)!=0;
+#endif
+  if(taken){++s.used;run=0;}
+  else{++s.free;if(++run>s.largest_run)s.largest_run=run;}
+ }
+ *out=s;return true;
+}
 bool s844_acquire(struct s844_arena *a,uint32_t owner,uint32_t pages,struct s844_lease *out){
 #ifdef STYLEOS_KERNEL_CAPACITY_32
  arena_mask used;
@@ -85,14 +109,20 @@ bool s844_acquire(struct s844_arena *a,uint32_t owner,uint32_t pages,struct s844
  if(!shape(a,&used)||!owner||!pages||pages>S844_PAGES||a->next==UINT64_MAX||
  !object(out,sizeof *out,&r)||!object(a,sizeof *a,&m)||((uintptr_t)out%_Alignof(struct s844_lease))||
  overlap(r,m)||overlap(r,(struct boot_range){a->base,a->base+S844_BYTES}))return false;
- for(unsigned i=0;i<=S844_PAGES-pages;i++){
+ /* Linear first-fit: do not re-scan an entire candidate run at every
+  * starting page. The chosen span and refusal semantics are unchanged. */
+ unsigned run=0;
+ for(unsigned i=0;i<S844_PAGES;++i){
 #ifdef STYLEOS_KERNEL_CAPACITY_32
-  if(!free_span(&used,i,pages))continue;
+  bool taken=occupied(&used,i);
 #else
-  uint32_t bits=((UINT32_C(1)<<pages)-1)<<i;if(used&bits)continue;
+  bool taken=((used>>i)&1u)!=0;
 #endif
-  struct s844_lease s={a->base+i*P,a->next,owner,pages};
-  zero(s.pa,pages);a->slots[i]=s;a->next++;*out=s;return true;
+  if(taken){run=0;continue;}
+  if(++run!=pages)continue;
+  unsigned first=i+1-pages;
+  struct s844_lease s={a->base+first*P,a->next,owner,pages};
+  zero(s.pa,pages);a->slots[first]=s;a->next++;*out=s;return true;
  }
  return false;
 }

@@ -2,11 +2,15 @@
 #define STYLEOS_PHYSICAL_ARENA_844_H
 #include <styleos/boot_memory.h>
 #include <stdbool.h>
-/* Historical narrow profiles retain 16 pages. The ordinary owned-shell
- * profile enables STYLEOS_KERNEL_CAPACITY_32 (96 pages), with the same
- * bounded, kernel-owned, single-CPU arena contract. No general RAM grant. */
+#include <styleos/native_extent_policy.h>
+/* Historical narrow profiles retain 16 pages. The owned runtime must
+ * budget actual maximum extents for every supported process slot, not
+ * merely three pages per slot. This EFI-reserved pool is a transitional
+ * contiguous allocator, NOT a dynamic system-wide physical page manager. */
 #ifdef STYLEOS_KERNEL_CAPACITY_32
-#define S844_PAGES 96u
+#define S844_NATIVE_SLOTS 32u
+#define S844_MAX_APP_PAGES (STYLEOS_NATIVE_CODE_PAGES+STYLEOS_NATIVE_DATA_PAGES+STYLEOS_NATIVE_STACK_PAGES)
+#define S844_PAGES (S844_NATIVE_SLOTS*S844_MAX_APP_PAGES)
 #else
 #define S844_PAGES 16u
 #endif
@@ -27,6 +31,10 @@ bool s844_acquire(struct s844_arena *,uint32_t owner,uint32_t pages,struct s844_
 bool s844_lease_live(const struct s844_arena *,struct s844_lease);
 bool s844_release(struct s844_arena *,uint32_t owner,struct s844_lease);
 bool s844_count(const struct s844_arena *,unsigned *);
+/* Snapshot of the verified allocator: free pages and largest contiguous
+ * span are distinct. Refusal leaves the caller's output unchanged. */
+struct s844_stats { unsigned total,used,free,largest_run; };
+bool s844_stats(const struct s844_arena *,struct s844_stats *);
 bool s844_efi_proof(const struct boot_memory_evidence *,const struct boot_info *,
  struct boot_range,struct boot_range *,uint64_t *);
 #endif

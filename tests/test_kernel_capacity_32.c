@@ -8,7 +8,8 @@
 #include <string.h>
 #define N 32u
 #define P 4096u
-_Static_assert(S846_ROOT_COUNT==N&&S849_SLOT_COUNT==N&&PS_MAX_SLOTS==N&&S844_PAGES==3*N,"capacity mismatch");
+_Static_assert(S846_ROOT_COUNT==N&&S849_SLOT_COUNT==N&&PS_MAX_SLOTS==N&&S844_NATIVE_SLOTS==N,"slot mismatch");
+_Static_assert(S844_PAGES==N*(STYLEOS_NATIVE_CODE_PAGES+STYLEOS_NATIVE_DATA_PAGES+STYLEOS_NATIVE_STACK_PAGES),"arena budget mismatch");
 static _Alignas(P) uint64_t tables[N+1][PG_TABLE_PAGES][512];
 static _Alignas(P) uint8_t mem[S844_BYTES],scratch[8192],elf[8192];
 static struct s844_arena arena;
@@ -96,6 +97,33 @@ int main(void){
  OK(s844_acquire(&arena,1,31,&a));OK(s844_acquire(&arena,2,34,&b));OK(s844_count(&arena,&used)&&used==65);
  OK(s844_release(&arena,1,a));OK(s844_release(&arena,2,b));
  OK(s844_count(&arena,&used)&&!used);
+ /* Actual allocator pressure, not simulated resident-process accounting:
+  * all 32 allowed maximum images fit together in an empty arena. */
+ struct s844_lease wide[N];
+ struct s844_stats stats={0};
+ OK(s844_stats(&arena,&stats)&&stats.total==S844_PAGES&&stats.free==S844_PAGES&&stats.largest_run==S844_PAGES);
+ for(unsigned i=0;i<N;++i){
+  OK(s844_acquire(&arena,100+i,S844_MAX_APP_PAGES,&wide[i]));
+  OK(wide[i].pa==(uintptr_t)mem+(uint64_t)i*S844_MAX_APP_PAGES*P);
+  memset((void *)(uintptr_t)wide[i].pa,i+1,(size_t)wide[i].pages*P);
+ }
+ OK(s844_stats(&arena,&stats)&&stats.used==S844_PAGES&&!stats.free&&!stats.largest_run);
+ NO(s844_acquire(&arena,999,1,&extra));
+ for(unsigned i=0;i<N;i+=2)OK(s844_release(&arena,wide[i].owner,wide[i]));
+ OK(s844_stats(&arena,&stats)&&stats.free==S844_PAGES/2&&stats.largest_run==S844_MAX_APP_PAGES);
+ NO(s844_acquire(&arena,999,S844_MAX_APP_PAGES+1,&extra));
+ for(unsigned i=0;i<N;i+=2){
+  struct s844_lease old=wide[i];
+  OK(s844_acquire(&arena,100+i,S844_MAX_APP_PAGES,&wide[i]));
+  OK(wide[i].pa==old.pa&&wide[i].generation!=old.generation);
+  NO(s844_release(&arena,old.owner,old));
+  for(size_t j=0;j<(size_t)wide[i].pages*P;++j)assert(!((uint8_t *)(uintptr_t)wide[i].pa)[j]);
+  for(size_t j=0;j<(size_t)wide[i+1].pages*P;++j)assert(((uint8_t *)(uintptr_t)wide[i+1].pa)[j]==i+2);
+ }
+ for(unsigned i=0;i<N;++i)OK(s844_release(&arena,wide[i].owner,wide[i]));
+ OK(s844_stats(&arena,&stats)&&!stats.used&&stats.free==S844_PAGES&&stats.largest_run==S844_PAGES);
+ NO(s844_stats(&arena,(void *)mem));
+ puts("S844 maximum-image budget, fragmentation, generation reuse and scrub PASS");
  struct pg_plan plan={.arch=PG_X86,.pa_bits=48,.tables=tables[0],.tables_pa=safe(),.capacity=PG_TABLE_PAGES,.count=2,.probe=UINT64_C(0x400000001000),
  .maps={{(uintptr_t)tables,(uintptr_t)tables,sizeof tables,PG_WRITE},{(uintptr_t)mem,(uintptr_t)mem,sizeof mem,PG_WRITE}}};
  struct boot_memory_map map={0};
@@ -128,7 +156,10 @@ int main(void){
  req.source.read=read_sector;nte_sha256(elf,4224,req.source.sha256);
  for(unsigned i=0;i<N;i++)admit(i);
  OK(pr_snapshot(&registry,0,0,true)==N&&s844_count(&arena,&used)&&used==3*N);
- NO(s844_acquire(&arena,99,1,&extra));
+ /* The 32-slot scheduler, not RAM exhaustion, is now the bound for
+  * small apps. Probe a detached lease and retire before dispatch. */
+ OK(s844_acquire(&arena,99,1,&extra));
+ OK(s844_release(&arena,99,extra));
  for(unsigned i=0;i<N;i++){struct rt862_selection t=choose(i);observe(&t,false);}
  /* Fault/exit and replacement at a safe boundary, while 31 peers remain
   * READY. Old lease/generation cannot dispatch or authorize new memory. */

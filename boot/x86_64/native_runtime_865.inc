@@ -82,7 +82,7 @@ volatile uint8_t *s865_native_data_span(unsigned id,uint32_t pid,uint64_t gen,ui
  /* Reject malformed spans before the costly tree audit. No authority is
   * inferred from this address calculation. */
  const struct s846_extent extent=native_extents[id];
- if(!extent.data||extent.data>16u||bytes>(size_t)extent.data*4096u||
+ if(!extent.data||extent.data>STYLEOS_NATIVE_DATA_PAGES||bytes>(size_t)extent.data*4096u||
     va-S846_DATA>(size_t)extent.data*4096u-bytes)return 0;
  const struct pr_entry *caller=pr_find(pr_global(),pid);
  const struct s844_lease lease=native_leases[id];
