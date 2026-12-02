@@ -496,6 +496,42 @@ static void cross30(void){
  assert(po64_grant(&z29.objects,101,&move_dst,checkrow.entry.target,checkrow.revision,&token)==PO64_OK);
  p=(struct pattern){91,UINT64_MAX,0};assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==513);
  puts("EXPLORER162 CROSS MOVE PASS: cancel retains original, completed move verified after cold remount");
+ assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK);
+ assert(pv64_mount(&a29,&b,ga,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,128,runs29,prior29,128)==PO64_OK);
+ struct sd64_key fault_src={.parent=1,.length=10,.name="fault-move"},fault_dst=fault_src;
+ p=(struct pattern){92,UINT64_MAX,0};
+ assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po64_create_file(&a29.objects,sa,&fault_src,513,source,&p,&move_row)==PO64_OK);
+ move_id=move_row.entry.target;
+ assert(ex111_open(&q30.scope,&a29.objects,&users30,pid,16,65536,1)==PO64_OK);
+ assert(ex119_allow_edit(&q30.scope,pid,16,65536)==PO64_OK);
+ assert(ex117_bind_volume(&q30,&a29,0)==PO64_OK&&ex131_admit_volume(&q30,&z29,0,1,true)==PO64_OK);
+ ordinal=0;for(;;++ordinal){assert(ex111_row(&q30.scope,pid,16,65536,ordinal,&checkrow)==PO64_OK);if(checkrow.entry.target==move_id)break;}
+ loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_MARK_MOVE,0,loc,ordinal,move_id,1,fault_src.name,fault_src.length));
+ assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30));
+ assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK);
+ assert(ex112_submit(&q30,pid,16,65536,EX131_VOLUME_SELECT_OP,1,&request)==PO64_OK&&ex112_pump(&q30));
+ assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK);
+ loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,ordinal,move_id,1,fault_dst.name,fault_dst.length));
+ assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30));
+ while(!q30.file_staged){assert(q30.state==1&&q30.cross.active&&ex112_pump(&q30));}
+ fail=writes+1; /* fail the very first source deletion write, not copy */
+ assert(ex112_pump(&q30)&&q30.state==2);
+ assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_UNCERTAIN&&writes==fail);
+ fail=0;ex112_discard(&q30);
+ assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK);
+ memcpy(disk,durable,sizeof disk);memcpy(second_disk,second_durable,sizeof second_disk);
+ assert(pv64_mount(&a29,&b,ga,8,&geom,false,&w,nodes,128,current,0,128)==PO64_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,false,&w29,nodes29,128,runs29,0,128)==PO64_OK);
+ assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po159_lookup(&a29.objects,sa,&fault_src,&checkrow)==PO64_OK&&checkrow.entry.target==move_id);
+ assert(po64_grant(&a29.objects,101,&fault_src,move_id,checkrow.revision,&token)==PO64_OK);
+ p=(struct pattern){92,UINT64_MAX,0};assert(po64_read(&a29.objects,101,token,sink,&p)==PO64_OK&&p.seen==513);
+ assert(po64_snapshot(&z29.objects,&sz)==PO64_OK&&po159_lookup(&z29.objects,sz,&fault_dst,&checkrow)==PO64_OK&&checkrow.bytes==513);
+ assert(po64_grant(&z29.objects,101,&fault_dst,checkrow.entry.target,checkrow.revision,&token)==PO64_OK);
+ p.seen=0;assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==513);
+ puts("EXPLORER162 SOURCE FAILURE PASS: uncertain receipt and both exact copies after cold remount");
  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
  puts("EXPLORER13134 RESERVED STAGING PASS: exact names blocked, nested incomplete copy refused without writes");
  puts("EXPLORER13133 REPLACE PASS: exact target, cross/local queue, cancel old bytes, stable ID, new revision, cold data");

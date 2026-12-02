@@ -290,7 +290,7 @@ static enum po64_status volume_select(struct ex112_queue *q,uint64_t at){
   * only while its exact immutable snapshot and write policy survive.
   * Returning to the original slot can reconstruct COPY from the
   * supervisor's captured row, never from client-provided metadata.
-  * CUT cannot be restored across distinct volumes. */
+  * Only an explicitly marked regular-file CUT may cross volumes. */
  if(at==q->volume_selected&&q->scope.clip_op&&
     q->scope.clip_at.mount==trial.snapshot.mount&&q->scope.clip_at.sequence==trial.snapshot.sequence&&
     (q->scope.clip_op==EX131_MARK_COPY||(q->scope.clip_op==EX131_MARK_MOVE&&trial.edit_allowed))){

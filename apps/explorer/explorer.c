@@ -1244,7 +1244,7 @@ static bool render(void){
   else r->count=literal(r,0,"Поиск по имени");
  }else if(transfer_id){
   rect(184,110,446,248,t->panel);
-  label(196,122,310,t->fg,t->panel,clipboard.op==STY_EX_MARK_MOVE?"Перенос файла":directory_paste()?"Копирование папки":"Копирование файла");
+  label(196,122,310,t->fg,t->panel,edit.op==STY_EX_CROSS_PASTE&&clipboard.op==STY_EX_MARK_MOVE?"Перенос файла":directory_paste()?"Копирование папки":"Копирование файла");
   if(transfer_progress.total){
    struct sty_text_run *percent=line(512,122,104,t->accent,t->panel);
    unsigned value=transfer_progress.bytes_total?transfer_fill(transfer_progress.bytes_done,transfer_progress.bytes_total,100):
