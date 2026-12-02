@@ -632,6 +632,17 @@ int main(void){
  sty_ex_put64(places+24,1);sty_ex_put64(places+32,7);sty_ex_put64(places+40,8);sty_ex_put64(places+48,9);
  assert(sty_ex_places_decode(places,sizeof places,&decoded_places)&&decoded_places.ids[0]==9&&!decoded_places.ids[1]);
  sty_ex_put64(places+56,9);assert(!sty_ex_places_decode(places,sizeof places,&decoded_places));
+ static uint8_t image_wire[STY_EX_SNAPSHOT_BYTES];struct sty_ex_image image_result;
+ sty_put32(image_wire,5);sty_put32(image_wire+4,1024);sty_ex_put64(image_wire+8,9);
+ sty_ex_put64(image_wire+16,1);sty_ex_put64(image_wire+24,19254);
+ sty_put32(image_wire+32,80);sty_put32(image_wire+36,80);
+ image_wire[40+1024]=123;image_wire[40+1025]=45;image_wire[40+1026]=67;
+ assert(sty_ex_image_decode(image_wire,sizeof image_wire,&image_result)&&image_result.width==80);
+ preview.content.image_width=image_result.width;preview.content.image_height=image_result.height;
+ memcpy(preview.content.data,image_wire+40,4096);preview.content.count=1024;preview.content.total=19254;
+ assert(bmp_decode(&preview.content,&bmp)&&bmp.sampled&&bmp_sample(&preview.content,&bmp,0,0)==0x7b2d43);
+ preview_wipe();assert(!preview.content.image_width&&!preview.content.data[1024]);
+ sty_put32(image_wire+32,0);assert(!sty_ex_image_decode(image_wire,sizeof image_wire,&image_result));
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

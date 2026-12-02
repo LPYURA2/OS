@@ -39,6 +39,10 @@ struct ex112_queue {
  struct pp96_reader preview_reader;
  uint64_t preview_token,preview_seen;
  bool preview_cancel;
+ /* Version 5: streamed BMP sampling, no full image allocation. */
+ uint32_t image_width,image_height,image_offset,image_next,image_bpp;
+ uint64_t image_stride;
+ bool image_top;
  uint8_t preview_packet[EX151_PACKET_BYTES];
  struct po64_row rows[PO64_PAGE_MAX];
  size_t count;

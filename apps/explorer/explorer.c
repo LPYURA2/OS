@@ -203,7 +203,7 @@ struct recent_file {
 };
 static struct recent_file recent[RECENT_MAX];
 static unsigned recent_count;
-static bool state_available,state_dirty;
+static bool state_available,state_dirty,state_profile;
 static uint64_t state_root,state_mount;
 static uint64_t state_notice;
 static void recent_record(const struct sty_explorer_row *row){
@@ -248,11 +248,11 @@ static bool known_match(const struct sty_explorer_row *row,unsigned i){
 }
 static bool known_show(void){
  if(v.scope_uncertain||v.properties||edit.op||search.active||v.status!=STY_F_OK)return false;
- if(v.computer&&!state_available)return false;
+ if(v.computer&&!state_profile)return false;
  quick=quick_known=true;quick_recent=false;edit.notice=false;known_profile=false;
  known_at=v.location;known_status=STY_F_OK;
  for(unsigned i=0;i<KNOWN_COUNT;++i)known[i].id=0;
- if(state_available){
+ if(state_profile){
   known_status=state_take(sty_ex_places_submit(),STY_EXPLORER_ROW_BYTES);
   if(known_status==STY_F_OK){
    if(!sty_ex_places_decode(packets.snapshot,STY_EXPLORER_ROW_BYTES,&profile_places)||profile_places.mount!=state_mount||profile_places.root!=state_root){known_status=STY_F_CORRUPT;return true;}
@@ -497,6 +497,7 @@ static void state_restore(void){
  if(v.status!=STY_F_OK||v.computer||v.depth)return;
  state_root=v.root_id;state_mount=v.location.mount;
  uint64_t rc=state_take(sty_ex_state_load(),STY_EX_STATE_BYTES);
+ state_profile=rc!=STY_F_DENIED;
  state_available=rc==STY_F_END||(rc==STY_F_OK&&state_decode(packets.snapshot));
  if(rc!=STY_F_DENIED&&!state_available)state_notice=rc==STY_F_OK?STY_F_CORRUPT:rc;
  for(unsigned i=0;i<STY_EX_STATE_BYTES;++i)packets.snapshot[i]=0;
@@ -522,7 +523,7 @@ static bool state_store(void){
 
 /* Explicit, bounded, read-only snapshot preview. The current directory,
  * selected object and copy ticket are not changed by opening or closing it. */
-struct preview_data {unsigned count;uint64_t total;uint8_t data[STY_EX_VERIFY_MAX];};
+struct preview_data {unsigned count;uint64_t total;uint8_t data[STY_EX_VERIFY_MAX];uint32_t image_width,image_height;};
 static struct {
  struct preview_data content;
  uint64_t status,id,bytes_done;
@@ -530,7 +531,7 @@ static struct {
  uint16_t starts[STY_EX_VERIFY_MAX/7+2];
  bool active,hex,image,confirm,cancelling;
 } preview;
-struct bmp_view {unsigned width,height,stride,offset,bpp;bool top_down;};
+struct bmp_view {unsigned width,height,stride,offset,bpp;bool top_down,sampled;};
 static struct bmp_view bmp;
 static uint32_t bmp_pixels[256];
 /* 8x8 source samples per visible row; compositor cells are 16x16.
@@ -550,6 +551,7 @@ static uint8_t bmp_patch[STY_PATCH_BYTES];
  * dimensions, layout and truncation before sampling any pixels. */
 static bool bmp_decode(const struct preview_data *p,struct bmp_view *out){
  const uint8_t *b=p->data;
+ if(p->image_width&&p->image_height){*out=(struct bmp_view){p->image_width,p->image_height,96,1024,3,true,true};return true;}
  if(p->count!=p->total||p->count<54||b[0]!='B'||b[1]!='M'||sty_le32(b+2)!=p->count||
     sty_le32(b+6)||sty_le32(b+14)!=40||b[26]!=1||b[27]||b[29]||
     (b[28]!=24&&b[28]!=32)||sty_le32(b+30))return false;
@@ -559,9 +561,14 @@ static bool bmp_decode(const struct preview_data *p,struct bmp_view *out){
  if(!w||!height||w>STY_EX_VERIFY_MAX||height>STY_EX_VERIFY_MAX||offset<54||offset>p->count)return false;
  unsigned bpp=b[28]/8,stride=(w*bpp+3u)&~3u;
  if(height>(p->count-offset)/stride)return false;
- *out=(struct bmp_view){w,height,stride,offset,bpp,top};return true;
+ *out=(struct bmp_view){w,height,stride,offset,bpp,top,false};return true;
 }
 static uint32_t bmp_sample(const struct preview_data *p,const struct bmp_view *b,unsigned x,unsigned y){
+ if(b->sampled){
+  unsigned cols=b->width<32?b->width:32,rows=b->height<32?b->height:32;
+  const uint8_t *q=p->data+1024+(y*rows/64*32+x*cols/64)*3;
+  return (uint32_t)q[0]<<16|(uint32_t)q[1]<<8|q[2];
+ }
  unsigned sx=x*b->width/64,sy=y*b->height/64;
  if(!b->top_down)sy=b->height-1-sy;
  const uint8_t *q=p->data+b->offset+sy*b->stride+sx*b->bpp;
@@ -593,7 +600,7 @@ static bool preview_is_text(const struct preview_data *p){
 }
 static void preview_wipe(void){
  for(unsigned i=0;i<sizeof preview.content.data;++i)preview.content.data[i]=0;
- preview.content.count=0;preview.content.total=0;
+ preview.content.count=0;preview.content.total=0;preview.content.image_width=preview.content.image_height=0;
 }
 static void preview_close(void){
  preview_wipe();
@@ -608,7 +615,7 @@ static struct sty_reply snapshot_submit(unsigned index,unsigned version){
  if(index>=v.count||v.rows[index].kind!=1||v.first>UINT64_MAX-index)return (struct sty_reply){STY_F_INVALID,0};
  const struct sty_explorer_row *r=&v.rows[index];
  if(version==3&&r->bytes>STY_EX_SNAPSHOT_VERIFY_MAX)return (struct sty_reply){STY_F_FULL,0};
- bool encoded=version==4?sty_ex_verify_encode(preview_request,sizeof preview_request,v.location,v.first+index,r->id,r->revision):
+ bool encoded=version==5?sty_ex_image_encode(preview_request,sizeof preview_request,v.location,v.first+index,r->id,r->revision):version==4?sty_ex_verify_encode(preview_request,sizeof preview_request,v.location,v.first+index,r->id,r->revision):
   sty_ex_snapshot_encode(preview_request,sizeof preview_request,v.location,v.first+index,r->id,r->revision);
  if(!encoded)return (struct sty_reply){STY_F_INVALID,0};
  struct sty_reply q=sty_ex_preview_submit(preview_request,sizeof preview_request);
@@ -622,24 +629,30 @@ static uint64_t snapshot_take(uint64_t id,unsigned index,unsigned version){
  struct sty_ex_snapshot result;
  if(rc==STY_F_OK){
   const struct sty_explorer_row *r=&v.rows[index];
-  if(sty_le32(packets.snapshot)!=version||!sty_ex_snapshot_decode(packets.snapshot,sizeof packets.snapshot,&result)||
+  struct sty_ex_image image={0};
+  bool decoded=version==5?sty_ex_image_decode(packets.snapshot,sizeof packets.snapshot,&image):sty_ex_snapshot_decode(packets.snapshot,sizeof packets.snapshot,&result);
+  if(version==5&&decoded)result=image.file;
+  if(sty_le32(packets.snapshot)!=version||!decoded||
      result.id!=r->id||result.revision!=r->revision||result.total!=r->bytes)rc=STY_F_STALE;
   else{
-   for(unsigned i=0;i<result.count;++i)preview.content.data[i]=packets.snapshot[40+i];
+   unsigned count=version==5?STY_EX_VERIFY_MAX:result.count;
+   for(unsigned i=0;i<count;++i)preview.content.data[i]=packets.snapshot[40+i];
    preview.content.count=result.count;preview.content.total=result.total;
+   preview.content.image_width=image.width;preview.content.image_height=image.height;
   }
  }
  for(unsigned i=0;i<sizeof packets.snapshot;++i)packets.snapshot[i]=0;
  return rc;
 }
 /* Automatic tiny thumbnails and small files keep their bounded fast path. */
-static uint64_t read_snapshot(unsigned index){
- struct sty_reply q=snapshot_submit(index,3);
+static uint64_t read_snapshot_version(unsigned index,unsigned version){
+ struct sty_reply q=snapshot_submit(index,version);
  if(q.status!=STY_F_OK)return q.status;
  uint64_t rc;
- do{rc=snapshot_take(q.value,index,3);if(rc==STY_F_BUSY)(void)sty_yield();}while(rc==STY_F_BUSY);
+ do{rc=snapshot_take(q.value,index,version);if(rc==STY_F_BUSY)(void)sty_yield();}while(rc==STY_F_BUSY);
  return rc;
 }
+static uint64_t read_snapshot(unsigned index){return read_snapshot_version(index,3);}
 static void preview_finish(void){
  if(preview.status==STY_F_OK){
   preview.image=bmp_decode(&preview.content,&bmp);
@@ -671,6 +684,8 @@ static bool preview_step(void){
  if(preview.cancelling){preview_close();return true;}
  preview.status=rc;preview_finish();return true;
 }
+static bool bmp_name(const struct sty_explorer_row *r);
+static unsigned image_version(const struct sty_explorer_row *r,unsigned normal){return bmp_name(r)&&r->bytes>STY_EX_VERIFY_MAX?5:normal;}
 static bool open_selected(void){
  if(v.computer||v.properties||v.scope_uncertain||v.status!=STY_F_OK||v.selected>=v.count)return false;
  const struct sty_explorer_row *r=&v.rows[v.selected];
@@ -683,11 +698,11 @@ static bool open_selected(void){
  if(r->bytes>STY_EX_SNAPSHOT_VERIFY_MAX){
   preview.confirm=true;preview.status=STY_F_BUSY;return true;
  }
- if(r->bytes>STY_EX_VERIFY_MAX)return preview_begin(3);
+ if(r->bytes>STY_EX_VERIFY_MAX)return preview_begin(image_version(r,3));
  preview.status=read_snapshot(v.selected);preview_finish();return true;
 }
 static bool bmp_name(const struct sty_explorer_row *r){
- if(r->kind!=1||r->name_bytes<5||r->bytes<54||r->bytes>STY_EX_VERIFY_MAX)return false;
+ if(r->kind!=1||r->name_bytes<5||r->bytes<54)return false;
  const uint8_t *p=r->name+r->name_bytes-4;
  return p[0]=='.'&&(p[1]=='b'||p[1]=='B')&&(p[2]=='m'||p[2]=='M')&&(p[3]=='p'||p[3]=='P');
 }
@@ -695,8 +710,8 @@ static void thumbnails_prepare(void){
  if(!thumbnails_dirty)return;
  thumbnails_dirty=false;
  for(unsigned i=0;i<v.count;++i){
-  if(!bmp_name(&v.rows[i]))continue;
-  uint64_t result=read_snapshot(i);
+  if(!bmp_name(&v.rows[i])||v.rows[i].bytes>STY_EX_SNAPSHOT_VERIFY_MAX)continue;
+  uint64_t result=read_snapshot_version(i,image_version(&v.rows[i],3));
   if(result==STY_F_STALE||result==STY_F_DENIED||result==STY_F_UNCERTAIN){
    /* If a snapshot/owner is no longer valid, publish none of its images. */
    preview_wipe();thumbnails_reset();thumbnails_dirty=false;return;
@@ -763,7 +778,7 @@ static bool recent_open(unsigned i){
 }
 static bool preview_key(uint32_t code){
  if(preview.confirm){
-  if(code==0x1c)return preview_begin(4);
+  if(code==0x1c)return preview_begin(image_version(&v.rows[v.selected],4));
   if(code==0x01||code==0x0e){preview_close();return true;}
   return false;
  }
@@ -988,7 +1003,7 @@ static void preview_render(const struct theme *t){
   r=line(196,140,420,t->accent,t->panel);
   r->count=decimal(r,literal(r,0,"BMP / "),bmp.width);
   r->count=decimal(r,literal(r,r->count," x "),bmp.height);
-  label(196,168,420,t->fg,t->panel,"Предпросмотр 64 x 64");
+  label(196,168,420,t->fg,t->panel,bmp.sampled?"Потоковый предпросмотр":"Предпросмотр 64 x 64");
   label(196,334,420,t->fg,t->panel,"H: HEX / изображение   Esc");
   return;
  }

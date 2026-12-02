@@ -156,7 +156,25 @@ static inline bool sty_ex_verify_encode(uint8_t *p,size_t n,struct sty_ex_receip
  if(!sty_ex_snapshot_encode(p,n,at,ordinal,id,revision))return false;
  sty_put32(p,4);return true;
 }
+static inline bool sty_ex_image_encode(uint8_t *p,size_t n,struct sty_ex_receipt at,uint64_t ordinal,uint64_t id,uint64_t revision){
+ if(!sty_ex_snapshot_encode(p,n,at,ordinal,id,revision))return false;
+ sty_put32(p,5);return true;
+}
 struct sty_ex_snapshot {uint64_t id,revision,total;unsigned count;};
+struct sty_ex_image {struct sty_ex_snapshot file;uint32_t width,height;};
+static inline bool sty_ex_image_decode(const uint8_t *p,size_t n,struct sty_ex_image *out){
+ if(!p||!out||n!=STY_EX_SNAPSHOT_BYTES||sty_le32(p)!=5)return false;
+ struct sty_ex_image a={{sty_ex_le64(p+8),sty_ex_le64(p+16),sty_ex_le64(p+24),sty_le32(p+4)},sty_le32(p+32),sty_le32(p+36)};
+ if(a.file.id<2||!a.file.revision||a.file.count!=(a.file.total<1024?a.file.total:1024)||
+    (!a.width)!=(!a.height)||a.width>INT32_MAX||a.height>INT32_MAX)return false;
+ if(a.width&&(a.file.total<54||a.file.total>UINT32_MAX))return false;
+ for(unsigned i=a.file.count;i<1024;++i)if(p[40+i])return false;
+ unsigned cols=a.width<32?a.width:32,rows=a.height<32?a.height:32;
+ for(unsigned y=0;y<32;++y)for(unsigned x=0;x<32;++x)if(y>=rows||x>=cols){
+  const uint8_t *q=p+40+1024+(y*32+x)*3;if(q[0]||q[1]||q[2])return false;
+ }
+ *out=a;return true;
+}
 static inline bool sty_ex_snapshot_decode(const uint8_t *p,size_t n,struct sty_ex_snapshot *out){
  if(!p||!out||n!=STY_EX_SNAPSHOT_BYTES||sty_ex_le64(p+32))return false;
  unsigned version=sty_le32(p);

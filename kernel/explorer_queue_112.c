@@ -20,6 +20,8 @@ static void clear(struct ex112_queue *q){
  if(q->op==EX140_PREVIEW_OP||q->op==EX153_STATE_LOAD||q->op==EX153_STATE_SAVE){
   for(unsigned i=0;i<EX151_PACKET_BYTES;++i)q->preview_packet[i]=0;
   q->preview_seen=0;q->preview_cancel=false;
+  q->image_width=q->image_height=q->image_offset=q->image_next=q->image_bpp=0;
+  q->image_stride=0;q->image_top=false;
  }
  po131_tree_abandon(&q->tree);
  q->paused=q->pause_seen=false;
@@ -346,7 +348,7 @@ enum po64_status ex140_submit_preview(struct ex112_queue *q,uint32_t p,uint64_t 
  if(q->state)return PO64_BUSY;
  if(q->search_poll)return PO64_DENIED;
  uint64_t version=get(packet,4),offset=get(packet+4,4);
- if((version<1||version>4)||(version!=2&&offset)||
+ if((version<1||version>5)||(version!=2&&offset)||
     offset>=EX140_VERIFY_MAX||offset%EX140_PREVIEW_MAX||
     get(packet+40,8)<2||!get(packet+48,8))return PO64_INVALID;
  if(get(packet+8,8)!=q->scope.snapshot.mount||get(packet+16,8)!=q->scope.snapshot.sequence||
@@ -391,14 +393,51 @@ static enum po64_status preview_read(struct ex112_queue *q,struct nf85_owner o){
  put(q->wire+32,offset,8);
  return PO64_OK;
 }
+/* V5 wire: original prefix (up to 1024 bytes), then a 32x32 RGB
+ * sample grid, with actual width/height in the formerly reserved header.
+ * Dimensions zero means unsupported or malformed BMP; no invented pixels.
+ * A sample may span sectors; advance only after all three BGR bytes arrive. */
+static void image_header(struct ex112_queue *q,const uint8_t *b,size_t n,uint64_t total){
+ if(n<54||total>UINT32_MAX||b[0]!='B'||b[1]!='M'||get(b+2,4)!=total||
+    get(b+6,4)||get(b+14,4)!=40||get(b+26,2)!=1||get(b+30,4))return;
+ uint64_t w=get(b+18,4),raw=get(b+22,4),off=get(b+10,4),bits=get(b+28,2);
+ bool top=(raw&UINT32_C(0x80000000))!=0;
+ uint64_t h=top?UINT64_C(0x100000000)-raw:raw;
+ if(!w||w>INT32_MAX||!h||h>INT32_MAX||(bits!=24&&bits!=32)||off<54||off>total)return;
+ unsigned bpp=(unsigned)bits/8;
+ uint64_t stride=(w*bpp+3)&~UINT64_C(3);
+ if(h>(total-off)/stride)return;
+ q->image_width=(uint32_t)w;q->image_height=(uint32_t)h;q->image_offset=(uint32_t)off;
+ q->image_stride=stride;q->image_bpp=bpp;q->image_top=top;
+ put(q->preview_packet+32,w,4);put(q->preview_packet+36,h,4);
+}
+static void image_samples(struct ex112_queue *q,uint64_t at,const uint8_t *p,size_t n){
+ unsigned cols=q->image_width<32?q->image_width:32,rows=q->image_height<32?q->image_height:32;
+ if(!cols||!rows)return;
+ while(q->image_next<cols*rows){
+  unsigned x=q->image_next%cols,file_y=q->image_next/cols;
+  unsigned y=q->image_top?file_y:rows-1-file_y;
+  uint64_t sx=(uint64_t)x*q->image_width/cols,sy=(uint64_t)y*q->image_height/rows;
+  if(!q->image_top)sy=q->image_height-1-sy;
+  uint64_t pos=q->image_offset+sy*q->image_stride+sx*q->image_bpp;
+  if(pos>=at+n)break;
+  uint8_t *out=q->preview_packet+40+1024+(y*32+x)*3;
+  for(unsigned j=0;j<3;++j)if(pos+j>=at&&pos+j-at<n)out[2-j]=p[pos+j-at];
+  if(pos+3>at+n)break;
+  ++q->image_next;
+ }
+}
 static bool preview_stream_sink(void *opaque,uint64_t at,const uint8_t *p,size_t n){
  struct ex112_queue *q=opaque;
  uint64_t total=get(q->preview_packet+24,8);
  if(at!=q->preview_seen||at>total||n>total-at)return false;
- if(at<EX151_PREFIX){
-  size_t count=n<EX151_PREFIX-at?n:(size_t)(EX151_PREFIX-at);
+ const bool image=get(q->edit,4)==5;
+ const unsigned prefix=image?1024:EX151_PREFIX;
+ if(at<prefix){
+  size_t count=n<prefix-at?n:(size_t)(prefix-at);
   for(size_t i=0;i<count;++i)q->preview_packet[40+at+i]=p[i];
  }
+ if(image){if(!at)image_header(q,p,n,total);image_samples(q,at,p,n);}
  q->preview_seen+=n;return true;
 }
 static enum po64_status preview_stream(struct ex112_queue *q,struct nf85_owner o){
@@ -413,7 +452,8 @@ static enum po64_status preview_stream(struct ex112_queue *q,struct nf85_owner o
   if(rc==PO64_BUSY||(rc==PO64_OK&&!done))return PO64_BUSY;
   if(!stop_preview(q))return PO64_BUSY;
   if(rc!=PO64_OK)return rc;
-  return q->preview_seen==get(q->preview_packet+24,8)?PO64_OK:PO64_CORRUPT;
+  unsigned cols=q->image_width<32?q->image_width:32,rows=q->image_height<32?q->image_height:32;
+  return q->preview_seen==get(q->preview_packet+24,8)&&q->image_next==cols*rows?PO64_OK:PO64_CORRUPT;
  }
  struct po64_row row;
  enum po64_status rc=ex111_row(&q->scope,o.pid,o.handle,o.root,q->ordinal,&row);
@@ -426,7 +466,8 @@ static enum po64_status preview_stream(struct ex112_queue *q,struct nf85_owner o
  rc=po96_begin(fs,principal,q->preview_token,&q->preview_reader);
  if(rc!=PO64_OK){(void)stop_preview(q);return rc;}
  q->preview_seen=0;
- put(q->preview_packet,get(q->edit,4),4);put(q->preview_packet+4,row.bytes<EX151_PREFIX?row.bytes:EX151_PREFIX,4);
+ unsigned prefix=get(q->edit,4)==5?1024:EX151_PREFIX;
+ put(q->preview_packet,get(q->edit,4),4);put(q->preview_packet+4,row.bytes<prefix?row.bytes:prefix,4);
  put(q->preview_packet+8,row.entry.target,8);put(q->preview_packet+16,row.revision,8);
  put(q->preview_packet+24,row.bytes,8);
  return PO64_BUSY;

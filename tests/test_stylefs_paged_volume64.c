@@ -515,6 +515,18 @@ static void state153(void){
  ex112_discard(&queue);assert(pv64_close(&a29)==PO64_OK&&grants()==0);
  puts("EXPLORER153 STATE PASS: atomic create/replace, cold mount, exact profile, lock, unrelated file refusal");
 }
+static bool image155_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ (void)ctx;uint8_t head[54]={0};
+ head[0]='B';head[1]='M';sty_put32(head+2,19254);sty_put32(head+10,54);sty_put32(head+14,40);
+ sty_put32(head+18,80);sty_put32(head+22,80);head[26]=1;head[28]=24;
+ for(size_t i=0;i<n;++i){
+  uint64_t pos=at+i;
+  if(pos<54)p[i]=head[pos];
+  else{pos-=54;unsigned x=(unsigned)((pos%240)/3),y=79-(unsigned)(pos/240);
+   p[i]=(uint8_t)(pos%3==0?17:pos%3==1?y:x);}
+ }
+ return true;
+}
 static void places154(void){
  memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
  writes=fail=0;uint64_t gen=0;struct bs_backend be={0,1,N,true,false,rd,wr,fl};
@@ -530,6 +542,8 @@ static void places154(void){
   struct sd64_key key={.parent=i==6?1:3};key.length=(uint16_t)strlen(names[i]);memcpy(key.name,names[i],key.length);
   assert(po64_snapshot(s,&at)==PO64_OK&&po64_mkdir(s,at,&key,0)==PO64_OK);
  }
+ struct sd64_key image_key={.parent=1,.length=10,.name="sample.bmp"};struct po64_row image_row;
+ assert(po64_snapshot(s,&at)==PO64_OK&&po64_create_file(s,at,&image_key,19254,image155_source,0,&image_row)==PO64_OK);
  static struct pr_table processes;static struct ws_service windows;static struct usr_runtime users;
  static struct ex112_queue queue;
  pr_init(&processes);ws_init(&windows);assert(usr_init(&users,&processes,&windows)==USR_OK);
@@ -547,9 +561,24 @@ static void places154(void){
  assert(got.root==1&&got.container==2&&got.profile==3&&got.mount==queue.scope.snapshot.mount);
  for(unsigned i=0;i<7;++i)assert(got.ids[i]==4+i);
  wire[104]=1;assert(!sty_ex_places_decode(wire,sizeof wire,&got));wire[104]=0;
+ uint8_t request[EX140_REQUEST_BYTES],result[EX151_PACKET_BYTES];struct sty_ex_image img;
+ struct sty_ex_receipt loc={queue.scope.snapshot.mount,queue.scope.snapshot.sequence,1};
+ struct po64_row row;uint64_t ordinal=0;
+ assert(po64_snapshot(s,&at)==PO64_OK);
+ for(;;++ordinal){assert(po64_child_at(s,at,1,ordinal,&row)==PO64_OK);if(row.entry.target==image_row.entry.target)break;}
+ assert(sty_ex_image_encode(request,sizeof request,loc,ordinal,row.entry.target,row.revision));
+ assert(ex140_submit_preview(&queue,pid,16,65536,request,sizeof request,&id)==PO64_OK);
+ enum po64_status rc;
+ do{(void)ex112_pump(&queue);rc=ex112_take(&queue,pid,16,65536,id,result,sizeof result);}while(rc==PO64_BUSY);
+ assert(rc==PO64_OK&&sty_ex_image_decode(result,sizeof result,&img)&&img.width==80&&img.height==80&&img.file.count==1024);
+ for(unsigned y=0;y<32;++y)for(unsigned x=0;x<32;++x){
+  const uint8_t *rgb=result+40+1024+(y*32+x)*3;
+  assert(rgb[0]==x*80/32&&rgb[1]==y*80/32&&rgb[2]==17);
+ }
  assert(writes==before&&usr_lock(&users)==USR_OK&&ex154_submit_places(&queue,pid,16,65536,&id)==PO64_DENIED);
  ex112_discard(&queue);assert(!queue.state_container&&pv64_close(&a29)==PO64_OK&&grants()==0);
  puts("EXPLORER154 PLACES PASS: seven real profile directories, exact session, no new grants or writes");
+ puts("EXPLORER155 IMAGE PASS: full verified 19254-byte BMP, 1024 exact RGB samples, no writes");
 }
 static void multi29(void){
  memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
