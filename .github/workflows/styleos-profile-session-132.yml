@@ -1,0 +1,22 @@
+name: StyleOS 132 profile sessions
+on:
+  push:
+    branches: [feature/styleos-users-sessions-132]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile-session:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tools/test_profile_session_132.sh
+      - run: python3 tools/test_user_session_runtime.py --output build/profile-session-132/legacy-session
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-session-132
+          path: build/profile-session-132/**/*.log
