@@ -29,6 +29,24 @@ static const struct usr_owner *owner(const struct usr_runtime *s,uint32_t pid)
         if(s->owners[i].pid==pid) return &s->owners[i];
     return 0;
 }
+enum usr_status usr_resolve_principal(const struct usr_runtime *s,uint32_t pid,
+    uint64_t handle,bool require_active,struct usr_principal *out)
+{
+    if(!s || !s->ready || !pid || !handle || !out) return USR_INVALID;
+    const struct usr_owner *o=owner(s,pid);
+    const struct pr_entry *p=pr_find(s->processes,pid);
+    if(!o || !live(p) || p->type!=PR_NATIVE_USER ||
+       p->scheduler_handle!=handle || o->scheduler_handle!=handle)
+        return USR_DENIED;
+    const struct usr_session *t=usr_find(s,o->session_id);
+    if(!t || !t->account_id ||
+       (t->state!=USR_ACTIVE && t->state!=USR_LOCKED) ||
+       ((t->state==USR_ACTIVE)!=(s->selected_session==t->id)) ||
+       (require_active && t->state!=USR_ACTIVE))
+        return USR_DENIED;
+    *out=(struct usr_principal){t->account_id,t->id};
+    return USR_OK;
+}
 enum usr_status usr_init(struct usr_runtime *s,struct pr_table *p,
                          struct ws_service *w)
 {
@@ -106,8 +124,10 @@ enum usr_status usr_bind(struct usr_runtime *s,uint32_t sid,
     if(owner(s,pid)) return USR_BUSY;
     if(p->parent_pid){
         const struct usr_owner *parent=owner(s,p->parent_pid);
-        if(!parent || parent->session_id!=sid ||
-           !pr_is_live(s->processes,parent->pid)) return USR_DENIED;
+        struct usr_principal principal;
+        if(!parent || usr_resolve_principal(s,parent->pid,parent->scheduler_handle,
+             true,&principal)!=USR_OK || principal.session_id!=sid)
+            return USR_DENIED;
     }
     struct usr_owner *free_slot=0;
     for(unsigned i=0;i<PR_MAX_PROCESSES;++i){
@@ -130,7 +150,7 @@ size_t usr_reconcile(struct usr_runtime *s)
         struct usr_owner *o=&s->owners[i];
         if(!o->pid) continue;
         const struct pr_entry *p=pr_find(s->processes,o->pid);
-        if(!live(p) || p->scheduler_handle!=o->scheduler_handle){
+        if(!live(p) || p->type!=PR_NATIVE_USER || p->scheduler_handle!=o->scheduler_handle){
             clear(o,sizeof(*o)); ++removed;
         }
     }
@@ -145,8 +165,10 @@ size_t usr_visible_windows(const struct usr_runtime *s,
         const struct ws_window *w=&s->windows->windows[i];
         if(!w->id || w->role!=WS_APP_WINDOW) continue;
         const struct usr_owner *o=owner(s,w->owner_pid);
-        if(!o || o->session_id!=s->selected_session ||
-           !pr_is_live(s->processes,o->pid)) continue;
+        struct usr_principal principal;
+        if(!o || usr_resolve_principal(s,o->pid,o->scheduler_handle,true,
+            &principal)!=USR_OK || principal.session_id!=s->selected_session)
+            continue;
         if(n<capacity) out[n]=*w;
         ++n;
     }
@@ -158,14 +180,16 @@ enum usr_status usr_processes(const struct usr_runtime *s,uint32_t caller,
 {
     if(!s || !s->ready || !total || (cap && !out) || !caller) return USR_INVALID;
     const struct usr_owner *self=owner(s,caller);
-    if(!self || !pr_is_live(s->processes,caller) ||
-       !usr_find(s,self->session_id)) return USR_DENIED;
+    struct usr_principal principal;
+    if(!self || usr_resolve_principal(s,caller,self->scheduler_handle,false,
+        &principal)!=USR_OK) return USR_DENIED;
     size_t count=0;
     for(unsigned i=0;i<PR_MAX_PROCESSES;++i){
         const struct usr_owner *o=&s->owners[i];
-        if(!o->pid || o->session_id!=self->session_id) continue;
+        struct usr_principal member;
+        if(!o->pid || usr_resolve_principal(s,o->pid,o->scheduler_handle,false,
+           &member)!=USR_OK || member.session_id!=principal.session_id) continue;
         const struct pr_entry *p=pr_find(s->processes,o->pid);
-        if(!live(p) || p->scheduler_handle!=o->scheduler_handle) continue;
         if(count<cap){
             struct usr_process_row *r=&out[count];
             clear(r,sizeof(*r));
