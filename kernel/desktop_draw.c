@@ -263,6 +263,34 @@ void desk_text_scaled(int x,int y,int w,const char *s,uint32_t rgb,unsigned size
 }
 #endif
 
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static enum desk_boot_stage boot_stage;
+static void boot_centered(int y,const char *label,unsigned size,uint32_t color){
+    size_t len=0;while(label[len])++len;
+    int w=0;
+    for(size_t at=0;at<len;){size_t n;uint32_t cp=desk_utf8(label+at,len-at,&n);w+=scaled_step(cp,size);at+=n;}
+    desk_text_scaled((width-w)/2,y,w+2,label,color,size,false,false);
+}
+static void boot_scene(void){
+    static const char *const stages[]={"Инициализация ядра","Запуск системных служб","Проверка накопителей","Подготовка интерфейса"};
+    desk_wallpaper();
+    int center=width/2,y=height/2,unit=height>=600?24:16;
+    desk_fill(center-unit,y-4*unit,unit,unit,0xf1efe9);
+    desk_fill(center,y-5*unit,unit,unit,0xf1efe9);
+    boot_centered(y-2*unit,"StyleOS",28,0xf1efe9);
+    boot_centered(y+unit,stages[(unsigned)boot_stage-1],16,0xb6c1cf);
+    const int gap=6,seg=26,full=4*seg+3*gap;
+    for(unsigned i=0;i<4;i++)
+        desk_fill(center-full/2+(int)i*(seg+gap),y+unit+34,seg,3,
+                  i+1==(unsigned)boot_stage?0xe9ab58:i+1<(unsigned)boot_stage?0x9d794c:0x344256);
+}
+size_t desk_boot_screen_132(const struct desktop_surface *surface,enum desk_boot_stage stage){
+    if(stage<DESK_BOOT_KERNEL||stage>DESK_BOOT_INTERFACE||!desktop_surface_valid(surface))return 0;
+    boot_stage=stage;desk_draw_init(surface);
+    return desk_present(&(struct desk_damage){.all=true},boot_scene);
+}
+#endif
+
 static void app_icon(int x, int y, int size, unsigned app)
 {
     if (size <= 0 || !desk_clip_visible((struct desk_box){x, y, size, size})) return;
