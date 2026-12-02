@@ -24,7 +24,7 @@ bool rt858_validate(const struct rt858_expected *e,const struct rt858_live *v){
 }
 static bool empty(uint64_t root){
  const struct dpr_service *d=dpr_global_state();const struct usr_runtime *u=usr_global();const struct nwc_service *n=nwc_global();
- if(!d||!u||!n||d->dispatcher.safe_root!=root||d->dispatcher.registry!=pr_global()||d->windows!=ws_global()||d->dispatcher.current!=-1||d->dispatcher.dispatches||d->dispatcher.next||pr_snapshot(pr_global(),0,0,true)||ws_snapshot(ws_global(),0,0)||!u->ready||u->processes!=pr_global()||u->windows!=ws_global()||u->selected_session||u->next_session!=1||!n->ready||n->registry!=pr_global()||n->sessions!=u||n->windows!=ws_global()||nwc_port_count(n))return false;
+ if(!d||!u||!n||d->dispatcher.safe_root!=root||d->dispatcher.registry!=pr_global()||d->windows!=ws_global()||d->dispatcher.current!=-1||d->dispatcher.dispatches||d->dispatcher.next||pr_snapshot(pr_global(),0,0,true)||ws_snapshot(ws_global(),0,0)||!u->ready||u->processes!=pr_global()||u->windows!=ws_global()||u->selected_session||u->selection_epoch||u->next_session!=1||!n->ready||n->registry!=pr_global()||n->sessions!=u||n->windows!=ws_global()||nwc_port_count(n))return false;
  if(u->sessions!=u->inline_sessions||u->session_capacity!=USR_INLINE_SESSIONS)return false;
  for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id||u->sessions[i].account_id||u->sessions[i].state!=USR_CLOSED)return false;
  for(unsigned i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid||u->owners[i].session_id||u->owners[i].scheduler_handle)return false;
@@ -108,7 +108,7 @@ bool rt864_services_boundary(uint64_t live_root){
   if(s->state==USR_ACTIVE){if(s->id!=u->selected_session)return false;++active;}
   for(size_t j=0;j<i;j++)if(u->sessions[j].id&&(u->sessions[j].id==s->id||u->sessions[j].account_id==s->account_id))return false;
  }
- if(!u->next_session||active!=(u->selected_session?1u:0u))return false;
+ if(!u->next_session||(u->selected_session&&!u->selection_epoch)||active!=(u->selected_session?1u:0u))return false;
  for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
   const struct usr_owner *o=&u->owners[i];
   if(!o->pid){if(o->session_id||o->scheduler_handle)return false;continue;}
@@ -121,7 +121,7 @@ bool rt864_services_boundary(uint64_t live_root){
   if(!q->window_id){if(!zero_bytes(q,sizeof *q))return false;continue;}
   const struct pr_entry *p=pr_find(ps->registry,q->owner_pid);
   const struct ws_window *w=ws_find(n->windows,q->window_id);
-  if(!p||!boundary_live(p->state)||p->page_root!=q->user_root||p->scheduler_handle!=q->scheduler_handle||!w||w->role!=WS_APP_WINDOW||w->owner_pid!=q->owner_pid||!q->next_sequence||q->head>=NWC_EVENTS||q->length>NWC_EVENTS||q->length>=q->next_sequence)return false;
+  if(!p||!boundary_live(p->state)||p->page_root!=q->user_root||p->scheduler_handle!=q->scheduler_handle||!w||w->role!=WS_APP_WINDOW||w->owner_pid!=q->owner_pid||!q->next_sequence||!q->input_epoch||q->input_epoch>u->selection_epoch||q->head>=NWC_EVENTS||q->length>NWC_EVENTS||q->length>=q->next_sequence)return false;
   unsigned matches=0;
   for(unsigned j=0;j<PR_MAX_PROCESSES;j++)if(u->owners[j].pid==q->owner_pid&&u->owners[j].session_id==q->session_id&&u->owners[j].scheduler_handle==q->scheduler_handle)++matches;
   if(matches!=1)return false;
