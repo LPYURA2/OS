@@ -485,6 +485,20 @@ static void rtc_sample863(void)
 }
 #endif
 #if (defined(STYLEOS_TEST_DESKTOP_CLOCK_SERVICE_863) || defined(STYLEOS_OWNED_SHELL_865))
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Calendar service for the installed supervisor. CMOS convention is the
+ * admitted Q35 model, not an assertion that arbitrary PCs use 0x32. */
+bool s132_system_calendar(struct rtc_calendar_132 *out){
+ if(!out||!rtc_admitted863)return false;
+ s863_shell_guard();
+ if(!same_cache(&shell_cache863)||rtc_runtime863.quarantined)return false;
+ struct rtc_calendar_132 t;
+ if(!rtc_runtime_calendar_132(&rtc_runtime863,&t)||rtc_runtime863.owner.held||
+    rtc_runtime863.owner.shadow!=0x8d||rtc_runtime863.quarantined||
+    rtc_runtime863.owner.quarantined||!same_cache(&shell_cache863))return false;
+ s863_shell_guard();*out=t;return true;
+}
+#endif
 /* Only admitted Q35 fixture. Leave caller outputs unchanged on refusal. */
 bool s863_shell_clock(unsigned *hour,unsigned *minute){
  static bool displayed;
@@ -494,7 +508,15 @@ bool s863_shell_clock(unsigned *hour,unsigned *minute){
  if(!same_cache(&shell_cache863)||rtc_runtime863.quarantined)return false;
  struct rtc_time_854 t={0};bool ok=false;
  unsigned attempts=displayed?1:4096;
- for(unsigned i=0;i<attempts;i++){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ struct rtc_calendar_132 calendar;
+ if(s132_system_calendar(&calendar)){
+  t=(struct rtc_time_854){calendar.hour,calendar.min,calendar.sec};ok=true;
+ }
+ /* If the century/date is unavailable, the old time-only reading is still
+  * valid. Never manufacture a date, and do not bypass quarantine. */
+#endif
+ for(unsigned i=0;!ok&&i<attempts;i++){
   if(rtc_runtime_read_863(&rtc_runtime863,&t)){ok=true;break;}
   if(rtc_runtime863.quarantined)break;
   __asm__ volatile("pause":::"memory");
