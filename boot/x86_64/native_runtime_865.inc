@@ -126,7 +126,7 @@ static bool native_boot(struct pg_experiment *p,const struct s842_cache *cache,c
 enum ps_status s865_native_launch(const struct rt865_launch_request *request,uint32_t *pid){
  if(!request||!pid)return PS_ARGUMENT;
  if(!native_ready||!s865_executor_idle()||!native_audit(0))return PS_STATE;
- if(pr_global()->change_serial>UINT32_MAX-128u)return PS_EXHAUSTED;
+ if(pr_global()->change_serial>UINT64_MAX-128u)return PS_EXHAUSTED;
  unsigned id=0;
  while(id<S846_ROOT_COUNT&&native_leases[id].generation)++id;
  if(id==S846_ROOT_COUNT)return PS_FULL;
@@ -173,7 +173,7 @@ enum ps_status s875_native_launch_image(const uint8_t *elf,size_t bytes,const ui
  unsigned stack,const char *name,uint32_t *pid){
  if(!elf||!hash||!name||!pid||(uintptr_t)pid%_Alignof(uint32_t))return PS_ARGUMENT;
  if(!native_ready||!s865_executor_idle()||!native_audit(0))return PS_STATE;
- if(pr_global()->change_serial>UINT32_MAX-128u)return PS_EXHAUSTED;
+ if(pr_global()->change_serial>UINT64_MAX-128u)return PS_EXHAUSTED;
  /* Copy the bounded name before any allocation. Source and output are
   * trusted supervisor objects, not user pointers. Reject arena aliasing
   * before zero-on-acquire can change even a vacant source span. */
