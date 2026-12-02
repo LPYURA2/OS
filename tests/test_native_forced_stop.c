@@ -37,7 +37,7 @@ int main(void){
  .frame_va=S846_IST+4096-16-sizeof(struct s847_raw),.vector=0x50,.isr=1,.eoi=1,.safe_flags=2,
  .frame={.vector=0x50,.rip=c.pc,.rsp=c.sp,.cs=c.cs,.ss=c.ss,.rflags=c.status}};
  OK(rt862_bank_tick(&b,&d,&t,0x1000,&tick)==PS_OK);
- uint32_t serial=p.change_serial;p.change_serial=UINT32_MAX-1;
+ uint64_t serial=p.change_serial;p.change_serial=UINT64_MAX-1;
  REFUSE(STOP(0x1000,0,a,101,0x2000,true),PS_EXHAUSTED);p.change_serial=serial;
  const struct rt862_bank_slot peer=b.slots[1];const struct pr_entry peer_p=*pr_find(&p,z);
  unsigned dispatches=d.dispatcher.dispatches,next=d.dispatcher.next;
