@@ -51,4 +51,8 @@ enum po64_status os132_boot_inspect(struct pv64_volume *,struct bs_service *,uin
  struct sfs64_run *,size_t,uint64_t sequence,enum os132_phase *);
 /* Supervisor admission predicate; no inferred account or fallback session. */
 uint32_t os132_bound_session(const struct po64_service *,const struct usr_runtime *);
+/* Shared initial setup field validation, no automatic choice of region or offset. */
+bool os132_setup_region(const char *,uint8_t out[2]);
+bool os132_setup_offset(const char *,int16_t *);
+bool os132_setup_name(const char *);
 #endif
