@@ -4,7 +4,7 @@
 
 struct dd_gesture {
     struct dd_endpoint source, target;
-    uint64_t id, deadline;
+    uint64_t id, deadline, selection_epoch;
 };
 struct dd_ipc {
     struct dd_service broker;
