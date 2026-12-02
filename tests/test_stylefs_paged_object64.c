@@ -1016,6 +1016,65 @@ static void tree13127(void){
  p=(struct pattern){42,UINT64_MAX,0};assert(po64_read(&service,101,grant,sink,&p)==PO64_OK&&p.seen==bytes);
  assert(po64_grant(&service,101,&large,3,1,&grant)==PO64_OK);
  p.seen=0;assert(po64_read(&service,101,grant,sink,&p)==PO64_OK&&p.seen==bytes);
+#ifdef STYLEOS_EXPLORER_112_TEST
+ /* Reuse the actual cold-mounted 1 MiB+17 source, not a synthetic size.
+  * A separate read-only session gets only its approved directory. */
+ static struct pr_table verify_procs;
+ static struct ws_service verify_windows;
+ static struct usr_runtime verify_users;
+ static struct ex112_queue verify_queue;
+ static uint8_t prefix[STY_EX_SNAPSHOT_BYTES];
+ pr_init(&verify_procs);ws_init(&verify_windows);
+ assert(usr_init(&verify_users,&verify_procs,&verify_windows)==USR_OK);
+ uint32_t sid=0,pid=0;
+ assert(usr_create(&verify_users,987,&sid)==USR_OK&&usr_select(&verify_users,sid)==USR_OK);
+ struct pr_admission spec={PR_NATIVE_USER,0,16,65536,4096,"Explorer"};
+ assert(pr_admit(&verify_procs,&spec,&pid)==PR_OK&&usr_bind(&verify_users,sid,pid,16)==USR_OK);
+ assert(ex111_open(&verify_queue.scope,&service,&verify_users,pid,16,65536,2)==PO64_OK);
+ assert(!verify_queue.scope.edit_allowed);
+ struct sty_ex_receipt loc={verify_queue.scope.snapshot.mount,verify_queue.scope.snapshot.sequence,2};
+ uint8_t request[STY_EX_PREVIEW_REQUEST],progress[STY_EX_PROGRESS_BYTES];
+ struct sty_ex_progress measured;
+ struct sty_ex_snapshot summary;
+ uint64_t req=0;
+ unsigned written=writes;
+ memset(prefix,0xa5,sizeof prefix);
+ assert(sty_ex_snapshot_encode(request,sizeof request,loc,0,3,1));
+ assert(ex140_submit_preview(&verify_queue,pid,16,65536,request,sizeof request,&req)==PO64_OK&&ex112_pump(&verify_queue));
+ assert(ex112_take(&verify_queue,pid,16,65536,req,prefix,sizeof prefix)==PO64_FULL&&prefix[0]==0xa5);
+ assert(sty_ex_verify_encode(request,sizeof request,loc,0,3,1));
+ assert(ex140_submit_preview(&verify_queue,pid,16,65536,request,sizeof request,&req)==PO64_OK&&ex112_pump(&verify_queue));
+ assert(verify_queue.preview_reader.active&&ex131_poll_input(&verify_queue,pid,16,65536));
+ unsigned rd0=reads;
+ assert(ex112_pump(&verify_queue)&&reads>rd0&&reads-rd0<=PP96_STEP_SECTORS);
+ assert(ex131_progress(&verify_queue,pid,16,65536,req,progress,sizeof progress)==PO64_OK);
+ assert(sty_ex_progress_decode(progress,sizeof progress,&measured)&&measured.bytes_done>0&&measured.bytes_done<bytes&&measured.bytes_total==bytes);
+ assert(ex112_take(&verify_queue,pid,16,65536,req,prefix,sizeof prefix)==PO64_BUSY&&prefix[0]==0xa5);
+ rd0=reads;
+ assert(ex131_cancel(&verify_queue,pid,16,65536,req)==PO64_OK&&reads==rd0);
+ assert(ex112_pump(&verify_queue)&&!service.busy&&!verify_queue.preview_token&&reads==rd0);
+ assert(ex112_take(&verify_queue,pid,16,65536,req,prefix,sizeof prefix)==PO64_CANCELLED&&prefix[0]==0xa5);
+ assert(ex140_submit_preview(&verify_queue,pid,16,65536,request,sizeof request,&req)==PO64_OK&&ex112_pump(&verify_queue));
+ uint64_t seen=0;
+ unsigned steps=0;
+ while(verify_queue.preview_reader.active){
+  rd0=reads;
+  assert(ex112_pump(&verify_queue)&&reads>rd0&&reads-rd0<=PP96_STEP_SECTORS);
+  assert(verify_queue.preview_seen>seen&&verify_queue.preview_seen<=bytes);
+  seen=verify_queue.preview_seen;++steps;
+  if(verify_queue.preview_reader.active)
+   assert(ex112_take(&verify_queue,pid,16,65536,req,prefix,sizeof prefix)==PO64_BUSY&&prefix[0]==0xa5);
+ }
+ assert(seen==bytes&&steps>1&&!service.busy&&!verify_queue.preview_token&&writes==written);
+ rd0=reads;
+ assert(ex112_take(&verify_queue,pid,16,65536,req,prefix,sizeof prefix)==PO64_OK&&reads==rd0);
+ assert(sty_le32(prefix)==4&&sty_ex_snapshot_decode(prefix,sizeof prefix,&summary)&&summary.id==3&&summary.revision==1&&summary.total==bytes&&summary.count==4096);
+ for(unsigned i=0;i<summary.count;++i)assert(prefix[40+i]==byte(42,i));
+ assert(!ex131_poll_input(&verify_queue,pid,16,65536));
+ ex112_discard(&verify_queue);
+ assert(!verify_queue.scope.active&&!service.busy&&writes==written);
+ puts("EXPLORER152 REAL LARGE VERIFY PASS: 1048593 bytes, bounded steps, cancellation, no early publication, zero writes");
+#endif
  assert(po64_unmount(&service)==PO64_OK);
  puts("STYLEFS 13128 STREAM TREE PASS: 19 objects, 1048593 bytes, 33 bounded payload steps, per-sector flush, cold source and clone");
  /* A third large file leaves less than a full tree copy available.
