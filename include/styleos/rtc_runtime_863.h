@@ -25,4 +25,6 @@ bool rtc_runtime_bind_863(struct rtc_runtime_863 *,
     const struct rtc_runtime_ops_863 *, void *, uint64_t root,
     uint64_t epoch, uint8_t known_index);
 bool rtc_runtime_read_863(struct rtc_runtime_863 *, struct rtc_time_854 *);
+/* Only the admitted Q35 RTC backend supplies CMOS century register 0x32. */
+bool rtc_runtime_calendar_132(struct rtc_runtime_863 *,struct rtc_calendar_132 *);
 #endif
