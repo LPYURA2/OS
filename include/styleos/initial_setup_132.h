@@ -49,4 +49,6 @@ enum po64_status os132_enter_selected(struct po64_service *,struct usr_runtime *
 enum po64_status os132_boot_inspect(struct pv64_volume *,struct bs_service *,uint64_t generation,uint64_t owner,
  const struct pv64_geometry *,struct pp64_stream_workspace *,struct dc64_node *,size_t,
  struct sfs64_run *,size_t,uint64_t sequence,enum os132_phase *);
+/* Supervisor admission predicate; no inferred account or fallback session. */
+uint32_t os132_bound_session(const struct po64_service *,const struct usr_runtime *);
 #endif
