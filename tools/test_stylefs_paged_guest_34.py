@@ -622,6 +622,24 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 after_preview=refresh_stats()
                                 require(after_preview["rd_bytes"]>before_preview["rd_bytes"] and after_preview["wr_bytes"]==before_preview["wr_bytes"],"preview I/O evidence")
                                 print("EXPLORER142 actual verified text preview and zero writes PASS",flush=True)
+                                before_history=refresh_stats()
+                                preview_key("ctrl-h",[])
+                                # Re-open from history by admitted root, exact
+                                # ancestor IDs and exact file revision. Every
+                                # page/enter/preview has its own broker receipt.
+                                preview_key("1",[(0x142,0),(0x143,0),
+                                    (0x147,0),(0x143,0),(0x147,0),(0x143,0),(0x147,0),(0x143,0),
+                                    (0x141,0),(0x143,0),(0x147,0),(0x143,0),
+                                    (0x147,0),(0x143,0),(0x147,0),(0x143,0),(0x14d,0),(0x143,0)])
+                                deadline=time.monotonic()+10
+                                while time.monotonic()<deadline:
+                                    shot=d.screen("explorer-13146-recent-preview")
+                                    if all(shot.contains_color(276,y,420,20,bytes.fromhex("f3f0e9")) for y in (248,271)):break
+                                    time.sleep(.05)
+                                else:raise RuntimeError("recent file preview not composed")
+                                preview_key("esc",[])
+                                require(refresh_stats()["wr_bytes"]==before_history["wr_bytes"],"recent navigation wrote disk")
+                                print("EXPLORER146 actual recent file exact replay PASS",flush=True)
                                 property_runs=20+(child_runs-14)//3
                                 click_explorer(260,160,property_runs,"explorer-126-properties")
                                 saved=d.screen("explorer-127-before-restart")

@@ -437,6 +437,12 @@ int main(void){
  /* Six genuine tile rows, stable ordinals, no synthetic previews. */
  computer();assert(open_volume(1));
  v.first=0;load();assert(v.count==ROWS&&!v.tiles);
+ v.selected=2;
+ assert(key(0x151,0)&&v.first==6&&v.selected==2);
+ assert(key(0x149,0)&&v.first==0&&v.selected==2);
+ assert(!key(0x149,0)&&v.selected==2);
+ assert(key(0x151,0)&&key(0x147,0)&&v.first==0&&v.selected==0);
+ assert(!key(0x147,0));
  unsigned requests_before=serial;
  assert(key(0x26,STY_MOD_CTRL)&&v.tiles&&render()&&serial==requests_before);
  assert(nt==30&&nr==13&&has_text("Плитки / Ctrl+L: список"));

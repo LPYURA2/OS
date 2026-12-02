@@ -1027,6 +1027,27 @@ static bool key(uint32_t code, uint32_t modifiers)
         return false;
     }
     if (v.properties || v.status != STY_F_OK) return false;
+    /* Page navigation keeps broker ordinals and selection in sync.
+     * Same semantics in list and tile view; no sorting of just one page. */
+    if(code==0x149||code==0x151){
+        if(!v.count)return false;
+        unsigned selected=v.selected;
+        if(code==0x149){
+            if(!v.first)return false;
+            v.first=v.first>=ROWS?v.first-ROWS:0;
+        }else{
+            if(!v.more||v.first>UINT64_MAX-v.count)return false;
+            v.first+=v.count;
+        }
+        load();
+        if(v.count)v.selected=selected<v.count?selected:v.count-1;
+        return true;
+    }
+    if(code==0x147){
+        if(!v.first&&!v.selected)return false;
+        if(v.first){v.first=0;load();}
+        v.selected=0;return true;
+    }
     if(v.tiles&&(code==0x150||code==0x50||code==0x148||code==0x48)){
         if(!v.count)return false;
         unsigned col=v.selected%TILE_COLS;
@@ -1099,7 +1120,7 @@ static bool pointer(int32_t x,int32_t y){
   if(x<174&&y>=112&&y<176){quick=quick_known=quick_recent=false;if(y<144)root();else computer();return true;}
   if(x>=188&&x<630&&y>=350&&y<370){if(quick_known||quick_recent){quick_known=quick_recent=false;return true;}return known_show();}
   if(quick_recent){
-   if(x>=188&&x<630&&y>=144&&y<144+recent_count*34){
+   if(x>=188&&x<630&&y>=144&&(unsigned)y<144+recent_count*34){
     unsigned i=(unsigned)(y-144)/34;return x>=526?recent_remove(i):recent_open(i);
    }
    return false;
