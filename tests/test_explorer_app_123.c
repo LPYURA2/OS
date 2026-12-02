@@ -11,7 +11,8 @@ static unsigned edits,edit_submissions;
 static uint64_t edit_response;
 static bool transfer_mock_cancel,transfer_mock_pause;
 static uint64_t file_mock_bytes;
-static uint8_t last_edit[STY_EX_EDIT_BYTES],last_preview[STY_EX_PREVIEW_REQUEST];
+static uint8_t last_edit[STY_EX_EDIT_BYTES],last_preview[STY_EX_PREVIEW_REQUEST],last_lookup[STY_EX_EDIT_BYTES];
+static unsigned lookup_calls;
 static unsigned preview_mock_len;
 static uint8_t preview_mock_data[STY_EX_VERIFY_MAX];
 static bool preview_bad_id,preview_bad_late,bmp_names,preview_mock_cancel;
@@ -42,6 +43,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   memcpy(last_preview,p,sizeof last_preview);
   op=0x14d;phase=0;preview_mock_cancel=false;return (struct sty_reply){0,++serial};
  }
+ if(operation==0x14e&&arg==3){assert(length==sizeof last_lookup);memcpy(last_lookup,p,length);++lookup_calls;op=0x14e;phase=0;return (struct sty_reply){0,++serial};}
  if(operation==0x145){
   ++edit_submissions;assert(length==STY_EX_EDIT_BYTES&&arg==0);
   memcpy(last_edit,p,sizeof last_edit);
@@ -75,6 +77,13 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
    sty_ex_put64(p+24,total);memcpy(p+40,preview_mock_data,count);
    if(preview_bad_late&&count<STY_EX_SNAPSHOT_PREFIX)p[length-1]=1;
    return (struct sty_reply){0,0};
+  }
+  if(op==0x14e){
+   assert(length==296);
+   if(sty_ex_le64(last_lookup+8)!=(tree_mock?1+mock_slot:1)||sty_ex_le64(last_lookup+16)!=(changed_receipt?2:1)||sty_ex_le64(last_lookup+24)!=(dir?2:1))return (struct sty_reply){STY_F_STALE,0};
+   unsigned total=dir?(child_file?1:0):11;
+   for(unsigned i=0;i<total;++i){put_row(p,i);if(sty_le32(p+8)==sty_le32(last_lookup+4)&&!memcmp(p+40,last_lookup+32,sty_le32(p+8)))return (struct sty_reply){0,0};}
+   return (struct sty_reply){STY_F_END,0};
   }
   if(op==0x145){
    assert(length==STY_EX_RECEIPT_BYTES);++edits;
@@ -426,9 +435,9 @@ int main(void){
  assert(begin_edit(STY_EX_COPY_FILE));edit_response=STY_F_DENIED;
  assert(edit_confirm()&&transfer_id);
  assert(!transfer_step()&&transfer_step()&&!transfer_id&&conflict_choices()&&render());
- unsigned conflict_calls=edit_submissions;
+ unsigned conflict_calls=edit_submissions,lookups=lookup_calls;
  assert(pointer(200,260)&&edit.op==STY_EX_COPY_FILE&&!edit.notice&&edit.len==5&&!memcmp(edit.name,"b (2)",5));
- assert(edit_submissions==conflict_calls);
+ assert(edit_submissions==conflict_calls&&lookup_calls==lookups+1);
  edit_response=0;assert(edit_confirm()&&transfer_id&&!transfer_step()&&transfer_step()&&!transfer_id);
  assert(sty_le32(last_edit+12)==5&&!memcmp(last_edit+64,"b (2)",5));
  v.selected=1;assert(begin_edit(STY_EX_COPY_FILE));edit_response=STY_F_DENIED;

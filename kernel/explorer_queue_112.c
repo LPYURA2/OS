@@ -349,6 +349,24 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  q->paused=version==2||version==4;q->pause_seen=false;
  q->id=++q->serial;q->op=5;q->state=1;*id=q->id;return PO64_OK;
 }
+enum po64_status ex160_submit_lookup(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,const uint8_t *packet,size_t n,uint64_t *id){
+ if(!q||!packet||n!=EX120_EDIT_BYTES||!id)return PO64_INVALID;
+ if(!authorized(q,p,h,r))return PO64_DENIED;
+ if(!external(q,packet,n)||!external(q,id,sizeof *id)||!separate(packet,n,id,sizeof *id))return PO64_INVALID;
+ if(q->state)return PO64_BUSY;
+ if(q->search_poll)return PO64_DENIED;
+ uint64_t len=get(packet+4,4);
+ if(get(packet,4)!=1||!len||len>SD64_NAME)return PO64_INVALID;
+ if(get(packet+8,8)!=q->scope.snapshot.mount||get(packet+16,8)!=q->scope.snapshot.sequence||
+    get(packet+24,8)!=q->scope.dirs[q->scope.depth-1])return PO64_STALE;
+ struct sd64_key key={.parent=get(packet+24,8),.length=(uint16_t)len};
+ for(unsigned i=0;i<len;++i)key.name[i]=packet[32+i];
+ if(!sd64_key_valid(&key))return PO64_INVALID;
+ for(size_t i=32+len;i<n;++i)if(packet[i])return PO64_INVALID;
+ if(q->serial==UINT64_MAX)return PO64_FULL;
+ for(size_t i=0;i<n;++i)q->edit[i]=packet[i];
+ q->id=++q->serial;q->op=EX160_LOOKUP;q->state=1;*id=q->id;return PO64_OK;
+}
 enum po64_status ex140_submit_preview(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,const uint8_t *packet,size_t n,uint64_t *id){
  if(!q||!packet||n!=EX140_REQUEST_BYTES||!id)return PO64_INVALID;
  if(!authorized(q,p,h,r))return PO64_DENIED;
@@ -619,9 +637,14 @@ bool ex112_pump(struct ex112_queue *q){
   }else rc=preview_read(q,o);
  }else if(q->op==EX153_STATE_LOAD||q->op==EX153_STATE_SAVE)rc=state_pump(q);
  else if(q->op==EX154_PLACES)rc=places_pump(q);
+ else if(q->op==EX160_LOOKUP){
+  struct sd64_key key={.parent=q->scope.dirs[q->scope.depth-1],.length=(uint16_t)get(q->edit+4,4)};
+  for(unsigned i=0;i<key.length;++i)key.name[i]=q->edit[32+i];
+  rc=po159_lookup(q->scope.fs,q->scope.snapshot,&key,&row);
+ }
  else rc=volume_wire(q,q->ordinal);
  if(rc==PO64_BUSY)return false;
- if(rc==PO64_OK&&q->op==1){
+ if(rc==PO64_OK&&(q->op==1||q->op==EX160_LOOKUP)){
   if(!sd64_key_valid(&row.entry.key)||row.entry.target<2)rc=PO64_CORRUPT;
   else encode_row(q->wire,&row);
  }
@@ -635,7 +658,7 @@ bool ex112_pump(struct ex112_queue *q){
 enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id,uint8_t *out,size_t n){
  if(!q||!id)return PO64_INVALID;
  if(!authorized(q,p,h,r)||q->id!=id)return PO64_DENIED;
- size_t expected=q->op==EX154_PLACES?EX112_WIRE_BYTES:q->op==EX153_STATE_LOAD?EX153_STATE_BYTES:q->op==EX153_STATE_SAVE?EX120_RECEIPT_BYTES:q->op==EX140_PREVIEW_OP&&get(q->edit,4)>=3?EX151_PACKET_BYTES:q->op==EX127_PAGE_OP?EX127_PAGE_BYTES:(q->op==1||q->op==EX140_PREVIEW_OP)?EX112_WIRE_BYTES:q->op==4?EX117_VOLUME_BYTES:(q->op==5||q->op==6||q->op==EX131_VOLUME_SELECT_OP)?EX120_RECEIPT_BYTES:0;
+ size_t expected=(q->op==EX154_PLACES||q->op==EX160_LOOKUP)?EX112_WIRE_BYTES:q->op==EX153_STATE_LOAD?EX153_STATE_BYTES:q->op==EX153_STATE_SAVE?EX120_RECEIPT_BYTES:q->op==EX140_PREVIEW_OP&&get(q->edit,4)>=3?EX151_PACKET_BYTES:q->op==EX127_PAGE_OP?EX127_PAGE_BYTES:(q->op==1||q->op==EX140_PREVIEW_OP)?EX112_WIRE_BYTES:q->op==4?EX117_VOLUME_BYTES:(q->op==5||q->op==6||q->op==EX131_VOLUME_SELECT_OP)?EX120_RECEIPT_BYTES:0;
  if(expected?(!out||n!=expected||!external(q,out,n)):(out||n))return PO64_INVALID;
  if(q->state!=2)return PO64_BUSY;
  enum po64_status rc=q->result;
@@ -652,7 +675,7 @@ enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t
  }
  if(q->op==EX131_VOLUME_SELECT_OP&&rc==PO64_OK&&
     (!slot_present(&q->volumes[q->volume_selected])||!po64_snapshot_available(fs,q->scope.snapshot)))rc=PO64_STALE;
- if(q->op==EX140_PREVIEW_OP&&rc==PO64_OK&&!po64_snapshot_available(fs,q->scope.snapshot))rc=PO64_STALE;
+ if((q->op==EX140_PREVIEW_OP||q->op==EX160_LOOKUP)&&rc==PO64_OK&&!po64_snapshot_available(fs,q->scope.snapshot))rc=PO64_STALE;
  if(q->op==EX154_PLACES&&rc==PO64_OK&&(!q->state_fs||!po64_snapshot_available(q->state_fs,(struct po64_snapshot){get(q->wire+8,8),get(q->wire+16,8)})))rc=PO64_STALE;
  if(q->op==EX127_PAGE_OP&&rc==PO64_OK){
   if(!po64_snapshot_available(fs,q->scope.snapshot))rc=PO64_STALE;

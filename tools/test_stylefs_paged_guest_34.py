@@ -744,7 +744,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                     before_conflict=refresh_stats()
                                     calls=edit_key("ret","explorer-131-conflict")
                                     actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
-                                    require(actual==[(0x145,0),(0x143,2),(0x147,0),(0x143,0)],"exact collision refusal and lookup")
+                                    require(actual==[(0x145,0),(0x143,2),(0x14e,0),(0x143,0)],"exact collision refusal and lookup")
                                     require(refresh_stats()["wr_bytes"]==before_conflict["wr_bytes"],"collision wrote data")
                                     require(not edit_key("esc","explorer-131-conflict-skip"),"skip caused I/O")
                                     def start_paused(label):
@@ -827,7 +827,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                     before_cycle=refresh_stats()
                                     calls=edit_key("ret","explorer-13114-cycle-refused")
                                     actual=[(v["op"],v["status"]) for v in calls if v["status"]!=4]
-                                    require(actual==[(0x145,0),(0x143,2),(0x147,0),(0x143,0),(0x147,0),(0x143,0)],"directory cycle refusal: "+repr(actual))
+                                    require(actual==[(0x145,0),(0x143,2),(0x14e,0),(0x143,10),(0x147,0),(0x143,0)],"directory cycle refusal: "+repr(actual))
                                     require(refresh_stats()["wr_bytes"]==before_cycle["wr_bytes"],"cycle wrote data")
                                     edit_key("backspace","explorer-13114-parent")
                                     edit_key("down","explorer-13114-select-d-again")

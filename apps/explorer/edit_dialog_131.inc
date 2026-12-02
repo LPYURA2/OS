@@ -60,25 +60,19 @@ static bool edit_backspace(void){
 }
 /* A denied request is a name conflict only if exact snapshot and actual
  * destination name are independently observed. No inferred permission. */
-static struct sty_explorer_row conflict_rows[STY_EX_PAGE_ROWS];
 static uint64_t edit_name_lookup(const uint8_t *name,unsigned len,unsigned *kind){
- uint64_t cursor=0;
- for(;;){
-  struct sty_ex_receipt at;unsigned count;
-  uint64_t rc=request(STY_EX_PAGE,cursor,STY_EX_PAGE_BYTES);
-  if(rc!=STY_F_OK)return rc;
-  if(!sty_ex_page_decode(wire,sizeof wire,&at,conflict_rows,STY_EX_PAGE_ROWS,&count))return STY_F_CORRUPT;
-  if(at.mount!=edit.at.mount||at.sequence!=edit.at.sequence||at.directory!=edit.at.directory)return STY_F_STALE;
-  for(unsigned i=0;i<count;++i){
-   const struct sty_explorer_row *r=&conflict_rows[i];
-   if(r->name_bytes!=len)continue;
-   unsigned j=0;while(j<len&&r->name[j]==name[j])++j;
-   if(j==len){if(kind)*kind=r->kind;return STY_F_OK;}
-  }
-  if(count<STY_EX_PAGE_ROWS)return STY_F_END;
-  if(cursor>UINT64_MAX-count)return STY_F_CORRUPT;
-  cursor+=count;(void)sty_yield();
- }
+ if(!sty_ex_lookup_encode(edit_wire,sizeof edit_wire,edit.at,name,len))return STY_F_INVALID;
+ struct sty_reply q=sty_ex_lookup_submit(edit_wire,sizeof edit_wire);
+ if(q.status!=STY_F_OK)return q.status;
+ if(!q.value)return STY_F_CORRUPT;
+ uint64_t rc;
+ do{rc=sty_explorer_take(q.value,wire,STY_EXPLORER_ROW_BYTES).status;if(rc==STY_F_BUSY)(void)sty_yield();}while(rc==STY_F_BUSY);
+ if(rc!=STY_F_OK)return rc;
+ struct sty_explorer_row row;
+ if(!sty_explorer_decode(wire,STY_EXPLORER_ROW_BYTES,&row)||row.name_bytes!=len)return STY_F_CORRUPT;
+ for(unsigned i=0;i<len;++i)if(row.name[i]!=name[i])return STY_F_STALE;
+ if(kind)*kind=row.kind;
+ return STY_F_OK;
 }
 static bool edit_conflict(void){
  if(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP||edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)return false;

@@ -89,6 +89,20 @@ struct sty_ex_receipt {uint64_t mount,sequence,directory;};
 static inline void sty_ex_put64(uint8_t *p,uint64_t v){
  sty_put32(p,(uint32_t)v);sty_put32(p+4,(uint32_t)(v>>32));
 }
+/* Exact current-scope name query, private DATA buffer, metadata only. */
+static inline bool sty_ex_lookup_encode(uint8_t *p,size_t n,struct sty_ex_receipt at,const uint8_t *name,unsigned len){
+ if(!p||n!=STY_EX_EDIT_BYTES||!at.mount||!at.sequence||!at.directory||!name||!sty_ex_name(name,len))return false;
+ uint8_t copy[255];for(unsigned i=0;i<len;++i)copy[i]=name[i];
+ for(size_t i=0;i<n;++i)p[i]=0;
+ sty_put32(p,1);sty_put32(p+4,len);
+ sty_ex_put64(p+8,at.mount);sty_ex_put64(p+16,at.sequence);sty_ex_put64(p+24,at.directory);
+ for(unsigned i=0;i<len;++i)p[32+i]=copy[i];
+ return true;
+}
+static inline struct sty_reply sty_ex_lookup_submit(const uint8_t *p,size_t n){
+ if(!p||n!=STY_EX_EDIT_BYTES)return (struct sty_reply){STY_F_INVALID,0};
+ return sty_call(0x14eu,3,(uintptr_t)p,n);
+}
 static inline bool sty_ex_edit_encode(uint8_t *p,size_t n,unsigned op,unsigned ancestor,
  struct sty_ex_receipt at,uint64_t ordinal,uint64_t object,uint64_t revision,const uint8_t *name,unsigned len){
  if(!p||n!=STY_EX_EDIT_BYTES||!at.mount||!at.sequence||!at.directory||op<1||op>STY_EX_CROSS_PASTE||
