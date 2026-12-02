@@ -256,6 +256,53 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 d.call("stop")
                 require(stats(d)["wr_bytes"]==baseline["wr_bytes"]==0,"fresh boot wrote disk")
                 return dict(mode=mode,receipt=fields)
+            if mode in ("pool-profile","pool-profile-cold"):
+                require(single_pool,"profile acceptance needs the signed installed pool")
+                wait(d,b"STYLEOS SYSTEM EXPLORER READY")
+                pointer={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",ready)}
+                d.x,d.y=pointer["x"],pointer["y"]
+                d.key("f7")
+                launch=wait(d,b"STYLEOS TEA69 LAUNCHED ")
+                owner=re.search(rb"pid=(0x[0-9a-f]+)",launch)[1]
+                wait(d,b"STYLEOS SYSTEM EXPLORER FOCUSED")
+                wait(d,b"STYLEOS TEA70 PARK pid="+owner+b" ")
+                def receipt(op,status,directory,occurrence=1):
+                    prefix=b"STYLEOS SYSTEM EXPLORER RECEIPT pid="+owner
+                    prefix+=f" op=0x{op:016x} status=0x{status:016x} directory=0x{directory:016x}".encode()
+                    return wait(d,prefix,occurrence=occurrence)
+                def theme(color,label):
+                    end=time.monotonic()+40
+                    while time.monotonic()<end:
+                        try:
+                            frame=d.screen(label);frame.check(700,420,color);return
+                        except (AssertionError,RuntimeError,ValueError):time.sleep(.1)
+                    raise RuntimeError("installed Explorer theme not visible: "+label)
+                # The real installer creates Data=3, Users=5, profile=6,
+                # Updates=7, Downloads=8, Documents=9. No fixtures added.
+                if mode=="pool-profile":
+                    receipt(10,12,3) # absent settings is PO64_END
+                    theme("171f2c","profile-default")
+                    d.key("ctrl-j");receipt(12,0,3)
+                    d.key("1")
+                    receipt(2,0,5);receipt(2,0,6);receipt(2,0,9)
+                    d.key("ctrl-d");receipt(11,0,9)
+                    d.click(410,160);receipt(11,0,9,occurrence=2)
+                    theme("494541","profile-alternate")
+                else:
+                    receipt(10,0,3)
+                    theme("494541","profile-restored")
+                    d.key("alt-1")
+                    receipt(2,0,5);receipt(2,0,6);receipt(2,0,9)
+                # From inside Documents, go to the actual system Updates folder.
+                d.key("ctrl-j");receipt(12,0,9)
+                d.key("7");receipt(2,0,7)
+                d.screen("profile-updates")
+                d.key("esc")
+                retired=wait(d,b"STYLEOS TEA69 RETIRED ")
+                require(b"pid="+owner in retired,"wrong profile Explorer retirement")
+                d.call("stop");end=stats(d)
+                require((end["wr_bytes"]>baseline["wr_bytes"])==(mode=="pool-profile"),"profile write accounting")
+                return dict(mode=mode,receipt=fields)
             if mode=="pool-reboot":
                 require(single_pool,"pool reboot requires signed single-pool kernel")
                 pointer={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",ready)}

@@ -543,7 +543,20 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    out=(uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
    if(!out)return PO64_INVALID;
   }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+  /* Terminal consumed receipts only. No path, text, file contents or password
+   * data in the diagnostic serial record. */
+  unsigned kind=q->op;uint64_t pending=q->id;
+  enum po64_status rc=ex112_take(q,pid,handle,root,token,out,(size_t)size);
+  if(pending==token&&pending&&!q->id&&(kind==2||kind==3||kind==EX154_PLACES||
+      kind==EX153_STATE_LOAD||kind==EX153_STATE_SAVE)){
+   arch_puts("STYLEOS SYSTEM EXPLORER RECEIPT");field("pid",pid);field("op",kind);field("status",rc);
+   field("directory",q->scope.depth?q->scope.dirs[q->scope.depth-1]:0);arch_putc('\n');
+  }
+  return rc;
+#else
   return ex112_take(q,pid,handle,root,token,out,(size_t)size);
+#endif
  }
  if(op>=NF102_ROPEN&&op<=NF102_WRESULT){
   if(!s34_work.native_streams.queue)return NF91_UNAVAILABLE;

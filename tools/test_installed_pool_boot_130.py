@@ -240,6 +240,16 @@ def main(out, kernel):
     invoke(program,actual,public,"verify-pool-user-package",installed_c)
     with actual.open("rb") as f: run_image(program,"verify-pool-empty-user",f)
     print("SINGLE POOL GUI UPDATE PASS: bad package no writes, consent, actual installation, reset, user sources preserved",flush=True)
+    # Disposable installed disk: actual profile save and cold restore,
+    # separate from the pristine 20 GB release no-write gate.
+    before_profile=protected()
+    desktop_boot(out/"desktop-profile-write",actual,parts,"pool-profile",single_pool=True)
+    require(protected()==before_profile,"Explorer settings changed ESP/CONTROL")
+    invoke(program,actual,public,"verify-pool-signed",installed_c)
+    before=disk_digest(actual)
+    desktop_boot(out/"desktop-profile-cold",actual,parts,"pool-profile-cold",single_pool=True)
+    require(disk_digest(actual)==before,"cold Explorer navigation wrote disk")
+    print("SINGLE POOL EXPLORER PROFILE PASS: real known folders, saved pin and alternate theme, cold restore, zero cold writes",flush=True)
     actual.unlink()
     print("SINGLE POOL DESKTOP PASS: real kernel, scoped Data, document and note persistence across signed update",flush=True)
     # Generate a separate fresh 20 GB signed image, using the very same
