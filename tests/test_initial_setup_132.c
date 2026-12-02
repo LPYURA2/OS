@@ -70,7 +70,19 @@ static void boot_inspect(enum os132_phase expected,uint64_t sequence){
  open_volume(true);
  assert(volume.objects.pair.sequence==sequence);
 }
+static void setup_fields(void){
+ uint8_t r[2]={'X','Y'};int16_t offset=99;
+ assert(!os132_setup_region("",r)&&!os132_setup_region("D",r)&&!os132_setup_region("D1",r)&&!os132_setup_region("DEU",r)&&r[0]=='X'&&r[1]=='Y');
+ assert(os132_setup_region("de",r)&&r[0]=='D'&&r[1]=='E');
+ assert(os132_setup_offset("+60",&offset)&&offset==60);
+ assert(os132_setup_offset("-720",&offset)&&offset==-720);
+ assert(os132_setup_offset("840",&offset)&&offset==840);
+ assert(!os132_setup_offset("841",&offset)&&!os132_setup_offset("-721",&offset)&&!os132_setup_offset("-",&offset)&&!os132_setup_offset("1a",&offset)&&!os132_setup_offset("9999",&offset)&&offset==840);
+ assert(os132_setup_name("Первый")&&os132_setup_name("Alice-2")&&!os132_setup_name("")&&!os132_setup_name(" Alice")&&!os132_setup_name("Alice ")&&!os132_setup_name("a/b"));
+ puts("OOBE132: explicit region, UTC offset and account name validation PASS");
+}
 int main(int argc,char **argv){
+ setup_fields();
  (void)argv;format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
  struct os132_state state;struct ac132_identity a={0},out={0};
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_NEW&&!state.has_preferences);
