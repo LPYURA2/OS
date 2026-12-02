@@ -64,32 +64,57 @@ enum usr_status usr_set_allocator(struct usr_runtime *s,struct usr_allocator a)
     if(s->next_session!=1 || s->allocator.allocate) return USR_BUSY;
     s->allocator=a; return USR_OK;
 }
+/* Never turn geometric growth into a minimum-allocation requirement.
+ * Try in-place first, then relocation, and progressively smaller requests
+ * down to the exact one additional record needed. */
 static struct usr_session *grow(struct usr_runtime *s)
 {
-    if(!s->allocator.allocate || s->session_capacity>SIZE_MAX/sizeof(struct usr_session)/2) return 0;
-    size_t n=s->session_capacity*2, bytes=n*sizeof(struct usr_session);
-    struct usr_session *v=s->allocator.allocate(s->allocator.context,bytes);
-    if(!v) return 0;
-    clear(v,bytes);
-    for(size_t i=0;i<s->session_capacity;i++) v[i]=s->sessions[i];
-    size_t old=s->session_capacity;
-    if(s->sessions!=s->inline_sessions)
-        s->allocator.release(s->allocator.context,s->sessions,old*sizeof(*v));
-    else clear(s->inline_sessions,sizeof s->inline_sessions);
-    s->sessions=v;s->session_capacity=n;
-    return &v[old];
+    const size_t old=s->session_capacity, max=SIZE_MAX/sizeof(struct usr_session);
+    if(!s->allocator.allocate || old>=max) return 0;
+    size_t n=old>max/2?max:old*2;
+    for(;;){
+        const size_t bytes=n*sizeof(struct usr_session), prior=old*sizeof(struct usr_session);
+        if(s->sessions!=s->inline_sessions&&s->allocator.resize&&
+           s->allocator.resize(s->allocator.context,s->sessions,prior,bytes)){
+            clear(s->sessions+old,bytes-prior);s->session_capacity=n;
+            return &s->sessions[old];
+        }
+        struct usr_session *v=s->allocator.allocate(s->allocator.context,bytes);
+        if(v){
+            clear(v,bytes);
+            for(size_t i=0;i<old;i++) v[i]=s->sessions[i];
+            if(s->sessions!=s->inline_sessions)
+                s->allocator.release(s->allocator.context,s->sessions,prior);
+            else clear(s->inline_sessions,sizeof s->inline_sessions);
+            s->sessions=v;s->session_capacity=n;return &v[old];
+        }
+        if(n==old+1)return 0;
+        n=old+(n-old)/2;
+    }
 }
-static void release_if_inline_fits(struct usr_runtime *s)
+static void reclaim(struct usr_runtime *s)
 {
     if(s->sessions==s->inline_sessions) return;
+    const size_t old=s->session_capacity;
     size_t count=0;
-    for(size_t i=0;i<s->session_capacity;i++) if(s->sessions[i].id) ++count;
-    if(count>USR_INLINE_SESSIONS) return;
-    clear(s->inline_sessions,sizeof s->inline_sessions);
+    for(size_t i=0;i<old;i++) if(s->sessions[i].id) ++count;
+    if(count<=USR_INLINE_SESSIONS){
+        clear(s->inline_sessions,sizeof s->inline_sessions);
+        size_t j=0;
+        for(size_t i=0;i<old;i++) if(s->sessions[i].id) s->inline_sessions[j++]=s->sessions[i];
+        s->allocator.release(s->allocator.context,s->sessions,old*sizeof(*s->sessions));
+        s->sessions=s->inline_sessions;s->session_capacity=USR_INLINE_SESSIONS;
+        return;
+    }
+    /* Hysteresis avoids growth/shrink churn. Failed optional shrink does not
+     * make closing a session fail or discard any remaining record. */
+    if(count>old/2||!s->allocator.resize)return;
     size_t j=0;
-    for(size_t i=0;i<s->session_capacity;i++) if(s->sessions[i].id) s->inline_sessions[j++]=s->sessions[i];
-    s->allocator.release(s->allocator.context,s->sessions,s->session_capacity*sizeof(*s->sessions));
-    s->sessions=s->inline_sessions;s->session_capacity=USR_INLINE_SESSIONS;
+    for(size_t i=0;i<old;i++)if(s->sessions[i].id)s->sessions[j++]=s->sessions[i];
+    clear(s->sessions+j,(old-j)*sizeof(*s->sessions));
+    size_t n=count+count/2;
+    if(s->allocator.resize(s->allocator.context,s->sessions,old*sizeof(*s->sessions),n*sizeof(*s->sessions)))
+        s->session_capacity=n;
 }
 enum usr_status usr_create(struct usr_runtime *s,uint64_t account_id,
                            uint32_t *session_id)
@@ -144,7 +169,7 @@ enum usr_status usr_close(struct usr_runtime *s,uint32_t id)
         if(s->owners[i].pid && s->owners[i].session_id==id)
             return USR_BUSY; /* must reconcile, never silently kill an app */
     clear(t,sizeof(*t));
-    release_if_inline_fits(s);
+    reclaim(s);
     return USR_OK;
 }
 enum usr_status usr_bind(struct usr_runtime *s,uint32_t sid,
