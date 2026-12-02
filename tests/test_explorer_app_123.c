@@ -194,8 +194,8 @@ int main(void){
  assert(pointer(20,120)&&v.computer);
  select_fail_mock=false;
  assert(pointer(200,190)&&!v.computer&&!v.scope_uncertain&&v.depth==0&&render());
- /* Cross-volume controller: mark a file, switch slots, preserve only
-  * the explicit copy ticket, submit distinct cross paste op. */
+ /* Cross-volume controller: preserve exact COPY/CUT tickets across
+  * admitted slots, submit distinct cross paste op. */
  assert(v.active_volume==1);allow_edit=true;v.selected=1;
  assert(mark_file(false)&&clipboard.op==STY_EX_MARK_COPY&&clipboard.slot==1&&clipboard.revision);
  /* Mock mark receipt advances sequence, unlike the real mark; use the
@@ -211,6 +211,25 @@ int main(void){
  assert(render()&&has_text("Из: Том 2 / корень")&&has_text("В: Том 1 / корень"));
  assert(!transfer_step()&&transfer_id);
  assert(transfer_step()&&!transfer_id&&!clipboard.op&&edit.result==STY_F_OK);
+ /* A directory CUT is not a copy. Cancellation is explicit, and an
+  * uncertain result must never look like a completed move. */
+ v.selected=0;assert(mark_file(true)&&clipboard.op==STY_EX_MARK_MOVE&&clipboard.slot==0&&!clipboard.revision);
+ clipboard.at=v.location;
+ assert(key(0x0f,0)&&v.computer&&open_volume(1)&&v.active_volume==1&&clipboard.op==STY_EX_MARK_MOVE);
+ assert(begin_paste()&&directory_paste()&&render()&&has_text("Перенести с другого тома"));
+ assert(edit_confirm()&&transfer_id&&render()&&has_text("Перенос папки"));
+ assert(sty_le32(last_edit+4)==STY_EX_CROSS_PASTE&&sty_ex_le64(last_edit+48)==2&&!sty_ex_le64(last_edit+56));
+ edit_response=STY_F_UNCERTAIN;
+ assert(!transfer_step()&&transfer_id);
+ assert(transfer_step()&&!transfer_id&&!clipboard.op&&edit.partial_move&&edit.result==STY_F_UNCERTAIN);
+ assert(!strcmp(edit_status(),"Проверьте оба тома — перенос не подтверждён"));
+ edit_response=0;
+ assert(key(0x0f,0)&&v.computer&&open_volume(0)&&v.active_volume==0);
+ v.selected=0;unsigned delete_calls=edit_submissions;
+ assert(key(0x153,0)&&render()&&has_text("Удалить папку и всё содержимое?"));
+ assert(key(0x01,0)&&!edit.op&&edit_submissions==delete_calls);
+ assert(key(0x153,0)&&key(0x1c,0)&&edit.result==STY_F_OK&&edit_submissions==delete_calls+1);
+ assert(sty_le32(last_edit+4)==STY_EX_DELETE&&sty_ex_le64(last_edit+48)==2&&!sty_ex_le64(last_edit+56));
  allow_edit=false;edit_submissions=0;edits=0;
  multi_mock=false;
  fail_row=true;load();assert(v.status==STY_F_STALE&&!v.count&&render());
