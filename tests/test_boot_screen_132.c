@@ -17,8 +17,12 @@ static void run(unsigned w,unsigned h,unsigned stride,enum desktop_pixel_format 
   assert(desk_boot_screen_132(&s,(enum desk_boot_stage)stage)==(size_t)w*h);
   assert(ram[0]==0xdeadbeef&&ram[n+1]==0xdeadbeef);
   for(unsigned y=0;y<h;y++){for(unsigned x=0;x<w;x++)assert(ram[1+(size_t)y*stride+x]!=0xdeadbeef);for(unsigned x=w;x<stride;x++)assert(ram[1+(size_t)y*stride+x]==0xdeadbeef);}
-  int x=(int)w/2-(4*26+3*6)/2,y=(int)h/2+(h>=600?24:16)+34;
-  for(unsigned i=0;i<4;i++)assert(ram[1+(size_t)y*stride+x+i*32]==rgb(i+1==stage?0xe9ab58:i+1<stage?0x9d794c:0x344256,format));
+  int full=(int)w/4,seg=full/4,x=(int)w/2-full/2,y=(int)h/2+24;
+  for(int j=0;j<full;j++)assert(ram[1+(size_t)y*stride+x+j]==rgb(j>=(int)(stage-1)*seg&&j<(int)stage*seg?0xe9ab58:0x3a3c40,format));
+  /* All pixels outside the text and indicator are solid graphite. */
+  for(unsigned py=0;py<h;py++)for(unsigned px=0;px<w;px++)
+   if(!(py>=h/2-28&&py<h/2)&&!(py>=(unsigned)y&&py<(unsigned)y+4&&px>=(unsigned)x&&px<(unsigned)(x+full)))
+    assert(ram[1+(size_t)py*stride+px]==rgb(0x1f2023,format));
   uint64_t value=hash(ram+1,n);assert(value!=prev);prev=value;
   assert(desk_boot_screen_132(&s,(enum desk_boot_stage)stage)==(size_t)w*h&&hash(ram+1,n)==value);
  }
