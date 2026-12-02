@@ -55,8 +55,9 @@ static inline struct sty_reply sty_explorer_submit(unsigned op,uint64_t ordinal)
  if(op<STY_EX_ROW||(op>STY_EX_VOLUME&&op!=STY_EX_PAGE&&op!=STY_EX_VOLUME_SELECT)||(op==STY_EX_UP&&ordinal))return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(op==STY_EX_VOLUME_SELECT?0x14bu:op==STY_EX_PAGE?0x147u:op==STY_EX_VOLUME?0x144u:0x140u+op-1,ordinal,0,0);
 }
+enum { STY_EX_SNAPSHOT_PREFIX=4096, STY_EX_SNAPSHOT_VERIFY_MAX=65536, STY_EX_SNAPSHOT_BYTES=40+STY_EX_SNAPSHOT_PREFIX };
 static inline struct sty_reply sty_explorer_take(uint64_t id,uint8_t *packet,size_t size){
- if(!id||(!packet)!=(!size)||(size&&size!=STY_EXPLORER_ROW_BYTES&&size!=STY_EXPLORER_VOLUME_BYTES&&size!=24&&size!=STY_EX_PAGE_BYTES))
+ if(!id||(!packet)!=(!size)||(size&&size!=STY_EXPLORER_ROW_BYTES&&size!=STY_EXPLORER_VOLUME_BYTES&&size!=24&&size!=STY_EX_PAGE_BYTES&&size!=STY_EX_SNAPSHOT_BYTES))
   return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(0x143u,id,(uintptr_t)packet,size);
 }
@@ -129,6 +130,19 @@ static inline bool sty_ex_preview_encode(uint8_t *p,size_t n,struct sty_ex_recei
 static inline bool sty_ex_preview_slice_encode(uint8_t *p,size_t n,struct sty_ex_receipt at,uint64_t ordinal,uint64_t id,uint64_t revision,unsigned offset){
  if(offset>=STY_EX_VERIFY_MAX||offset%STY_EX_PREVIEW_MAX||!sty_ex_preview_encode(p,n,at,ordinal,id,revision))return false;
  sty_put32(p,2);sty_put32(p+4,offset);return true;
+}
+static inline bool sty_ex_snapshot_encode(uint8_t *p,size_t n,struct sty_ex_receipt at,uint64_t ordinal,uint64_t id,uint64_t revision){
+ if(!sty_ex_preview_encode(p,n,at,ordinal,id,revision))return false;
+ sty_put32(p,3);return true;
+}
+struct sty_ex_snapshot {uint64_t id,revision,total;unsigned count;};
+static inline bool sty_ex_snapshot_decode(const uint8_t *p,size_t n,struct sty_ex_snapshot *out){
+ if(!p||!out||n!=STY_EX_SNAPSHOT_BYTES||sty_le32(p)!=3||sty_ex_le64(p+32))return false;
+ struct sty_ex_snapshot v={sty_ex_le64(p+8),sty_ex_le64(p+16),sty_ex_le64(p+24),sty_le32(p+4)};
+ if(v.id<2||!v.revision||v.total>STY_EX_SNAPSHOT_VERIFY_MAX||
+    v.count!=(v.total<STY_EX_SNAPSHOT_PREFIX?v.total:STY_EX_SNAPSHOT_PREFIX))return false;
+ for(unsigned i=v.count;i<STY_EX_SNAPSHOT_PREFIX;++i)if(p[40+i])return false;
+ *out=v;return true;
 }
 static inline struct sty_reply sty_ex_preview_submit(const uint8_t *p,size_t n){
  if(!p||n!=STY_EX_PREVIEW_REQUEST)return (struct sty_reply){STY_F_INVALID,0};

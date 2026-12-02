@@ -1420,6 +1420,30 @@ int main(void){
   b.devices[0].recovery=true;
   assert(ex112_take(&q,peer,32,131072,req,packet,sizeof packet)==PO64_STALE&&packet[0]==0xab);
   b.devices[0].recovery=false;
+  /* V3: submit/take perform no disk I/O; no publication until the
+   * sector-budgeted reader finishes the CRC and retires the grant. */
+  static uint8_t whole[STY_EX_SNAPSHOT_BYTES];
+  struct sty_ex_snapshot summary={0};
+  assert(sty_ex_snapshot_encode(preq,sizeof preq,actual_at,0,2,2));
+  nr=reads;assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&reads==nr);
+  memset(whole,0xa5,sizeof whole);
+  assert(ex112_pump(&q)&&q.preview_reader.active&&service.busy);
+  nr=reads;assert(ex112_take(&q,peer,32,131072,req,whole,sizeof whole)==PO64_BUSY&&whole[0]==0xa5&&reads==nr);
+  assert(ex112_pump(&q)&&!q.preview_reader.active&&!service.busy&&!q.preview_token);
+  nr=reads;assert(ex112_take(&q,peer,32,131072,req,whole,sizeof whole)==PO64_OK&&reads==nr);
+  assert(sty_ex_snapshot_decode(whole,sizeof whole,&summary)&&summary.total==513&&summary.count==513);
+  for(unsigned i=0;i<summary.count;++i)assert(whole[40+i]==byte(55,i));
+  for(unsigned i=0;i<sizeof q.preview_packet;++i)assert(!q.preview_packet[i]);
+  assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&ex112_pump(&q)&&q.preview_reader.active);
+  assert(usr_lock(&users)==USR_OK&&ex112_pump(&q)&&!q.preview_reader.active&&!service.busy&&!q.preview_token);
+  assert(usr_select(&users,2)==USR_OK);
+  whole[0]=0xa5;assert(ex112_take(&q,peer,32,131072,req,whole,sizeof whole)==PO64_DENIED&&whole[0]==0xa5);
+  assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&ex112_pump(&q)&&q.preview_reader.active);
+  b.devices[0].recovery=true;
+  assert(ex112_pump(&q)&&!q.preview_reader.active&&!service.busy&&!q.preview_token);
+  assert(ex112_take(&q,peer,32,131072,req,whole,sizeof whole)==PO64_STALE&&whole[0]==0xa5);
+  b.devices[0].recovery=false;
+  puts("EXPLORER151 verified streaming snapshot, lock and media loss PASS");
   puts("EXPLORER140 scoped verified prefix, identity refusal and no leaked grant PASS");
   ex112_discard(&q);
   assert(!q.scope.active&&!q.id&&q.serial==req);

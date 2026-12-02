@@ -17,6 +17,10 @@ static void clear(struct ex112_queue *q){
  if(q->op==EX127_PAGE_OP){
   for(unsigned i=0;i<PO64_PAGE_MAX;++i)q->rows[i]=(struct po64_row){0};
  }
+ if(q->op==EX140_PREVIEW_OP){
+  for(unsigned i=0;i<EX151_PACKET_BYTES;++i)q->preview_packet[i]=0;
+  q->preview_seen=0;
+ }
  po131_tree_abandon(&q->tree);
  q->paused=q->pause_seen=false;
  q->file_request=q->file_staged=q->file_cancel=q->cross_request=q->replace_request=false;
@@ -33,8 +37,28 @@ static enum po64_status stop_file(struct ex112_queue *q){
  if(fs&&fs->copy==&q->file)return po131_file_cancel(fs,&q->file);
  return pp131_copy_cancel(&q->file)==PP64_CANCELLED?PO64_UNCERTAIN:PO64_BUSY;
 }
+/* The streaming preview lease is private, never a user file handle.
+ * Retire before clearing the queue or switching its scope. */
+static bool stop_preview(struct ex112_queue *q){
+ struct po64_service *fs=q->scope.fs;
+ if(q->preview_reader.active){
+  if(!fs||fs->reader!=&q->preview_reader){
+   if(pp96_cancel(&q->preview_reader)!=PP64_CANCELLED)return false;
+  }else if(po96_cancel(fs,&q->preview_reader)!=PO64_CANCELLED)return false;
+ }
+ if(q->preview_token){
+  if(fs&&fs->active&&fs->mount_id==q->scope.snapshot.mount){
+   enum po64_status rc=po64_revoke(fs,UINT64_C(0x4000000000000000)|q->scope.owner.pid,q->preview_token);
+   if(rc==PO64_BUSY)return false;
+   if(rc!=PO64_OK&&rc!=PO64_DENIED&&rc!=PO64_STALE)return false;
+  }
+  q->preview_token=0;
+ }
+ return true;
+}
 void ex112_discard(struct ex112_queue *q){
  if(!q)return;
+ if(!stop_preview(q))return;
  if(q->file.writer.active||q->cross.active){
   (void)stop_file(q);
   if(q->file.writer.active||q->cross.active)return;
@@ -160,7 +184,7 @@ enum po64_status ex140_submit_preview(struct ex112_queue *q,uint32_t p,uint64_t 
  if(q->state)return PO64_BUSY;
  if(q->search_poll)return PO64_DENIED;
  uint64_t version=get(packet,4),offset=get(packet+4,4);
- if((version!=1&&version!=2)||(version==1&&offset)||
+ if((version<1||version>3)||(version!=2&&offset)||
     offset>=EX140_VERIFY_MAX||offset%EX140_PREVIEW_MAX||
     get(packet+40,8)<2||!get(packet+48,8))return PO64_INVALID;
  if(get(packet+8,8)!=q->scope.snapshot.mount||get(packet+16,8)!=q->scope.snapshot.sequence||
@@ -204,6 +228,43 @@ static enum po64_status preview_read(struct ex112_queue *q,struct nf85_owner o){
  put(q->wire+8,row.entry.target,8);put(q->wire+16,row.revision,8);put(q->wire+24,row.bytes,8);
  put(q->wire+32,offset,8);
  return PO64_OK;
+}
+static bool preview_stream_sink(void *opaque,uint64_t at,const uint8_t *p,size_t n){
+ struct ex112_queue *q=opaque;
+ uint64_t total=get(q->preview_packet+24,8);
+ if(at!=q->preview_seen||at>total||n>total-at)return false;
+ for(size_t i=0;i<n&&at+i<EX151_PREFIX;++i)q->preview_packet[40+at+i]=p[i];
+ q->preview_seen+=n;return true;
+}
+static enum po64_status preview_stream(struct ex112_queue *q,struct nf85_owner o){
+ struct po64_service *fs=q->scope.fs;
+ const uint64_t principal=UINT64_C(0x4000000000000000)|o.pid;
+ if(q->preview_reader.active){
+  if(!po64_snapshot_available(fs,q->scope.snapshot)){
+   return stop_preview(q)?PO64_STALE:PO64_BUSY;
+  }
+  bool done=false;
+  enum po64_status rc=po96_step(fs,&q->preview_reader,preview_stream_sink,q,&done);
+  if(rc==PO64_OK&&!done)return PO64_BUSY;
+  if(!stop_preview(q))return PO64_BUSY;
+  if(rc!=PO64_OK)return rc;
+  return q->preview_seen==get(q->preview_packet+24,8)?PO64_OK:PO64_CORRUPT;
+ }
+ struct po64_row row;
+ enum po64_status rc=ex111_row(&q->scope,o.pid,o.handle,o.root,q->ordinal,&row);
+ if(rc!=PO64_OK)return rc;
+ if(row.entry.target!=get(q->edit+40,8)||row.revision!=get(q->edit+48,8))return PO64_STALE;
+ if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
+ if(row.bytes>EX151_VERIFY_MAX)return PO64_FULL;
+ rc=po64_grant(fs,principal,&row.entry.key,row.entry.target,row.revision,&q->preview_token);
+ if(rc!=PO64_OK)return rc;
+ rc=po96_begin(fs,principal,q->preview_token,&q->preview_reader);
+ if(rc!=PO64_OK){(void)stop_preview(q);return rc;}
+ q->preview_seen=0;
+ put(q->preview_packet,3,4);put(q->preview_packet+4,row.bytes<EX151_PREFIX?row.bytes:EX151_PREFIX,4);
+ put(q->preview_packet+8,row.entry.target,8);put(q->preview_packet+16,row.revision,8);
+ put(q->preview_packet+24,row.bytes,8);
+ return PO64_BUSY;
 }
 static enum po64_status cross_start(struct ex112_queue *q,const uint8_t *p,unsigned len){
  if(!q->cross_clip.active||q->cross_clip.slot>=q->volume_count||
@@ -249,6 +310,7 @@ bool ex112_pump(struct ex112_queue *q){
  else if(q->op==2)rc=ex111_enter(&q->scope,o.pid,o.handle,o.root,q->ordinal);
  else if(q->op==3)rc=ex111_up(&q->scope,o.pid,o.handle,o.root);
  else if(!authorized(q,o.pid,o.handle,o.root)){
+  if(!stop_preview(q))return false;
   rc=q->tree.active?PO64_UNCERTAIN:PO64_DENIED;
   if(q->file.writer.active||q->cross.active){
    enum po64_status stopped=stop_file(q);
@@ -333,7 +395,12 @@ bool ex112_pump(struct ex112_queue *q){
   q->cross_clip.active=false;rc=ex119_refresh(&q->scope,o.pid,o.handle,o.root);
  }
  else if(q->op==EX131_VOLUME_SELECT_OP)rc=volume_select(q,q->ordinal);
- else if(q->op==EX140_PREVIEW_OP)rc=preview_read(q,o);
+ else if(q->op==EX140_PREVIEW_OP){
+  if(get(q->edit,4)==3){
+   rc=preview_stream(q,o);
+   if(rc==PO64_BUSY&&q->preview_reader.active)return true;
+  }else rc=preview_read(q,o);
+ }
  else rc=volume_wire(q,q->ordinal);
  if(rc==PO64_BUSY)return false;
  if(rc==PO64_OK&&q->op==1){
@@ -350,7 +417,7 @@ bool ex112_pump(struct ex112_queue *q){
 enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t id,uint8_t *out,size_t n){
  if(!q||!id)return PO64_INVALID;
  if(!authorized(q,p,h,r)||q->id!=id)return PO64_DENIED;
- size_t expected=q->op==EX127_PAGE_OP?EX127_PAGE_BYTES:(q->op==1||q->op==EX140_PREVIEW_OP)?EX112_WIRE_BYTES:q->op==4?EX117_VOLUME_BYTES:(q->op==5||q->op==6||q->op==EX131_VOLUME_SELECT_OP)?EX120_RECEIPT_BYTES:0;
+ size_t expected=q->op==EX140_PREVIEW_OP&&get(q->edit,4)==3?EX151_PACKET_BYTES:q->op==EX127_PAGE_OP?EX127_PAGE_BYTES:(q->op==1||q->op==EX140_PREVIEW_OP)?EX112_WIRE_BYTES:q->op==4?EX117_VOLUME_BYTES:(q->op==5||q->op==6||q->op==EX131_VOLUME_SELECT_OP)?EX120_RECEIPT_BYTES:0;
  if(expected?(!out||n!=expected||!external(q,out,n)):(out||n))return PO64_INVALID;
  if(q->state!=2)return PO64_BUSY;
  enum po64_status rc=q->result;
@@ -377,7 +444,10 @@ enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t
    put(out+24,q->scope.dirs[q->scope.depth-1],8);
    for(size_t i=0;i<q->count;++i)encode_row(out+EX127_PAGE_HEADER+i*EX112_WIRE_BYTES,&q->rows[i]);
   }
- }else if(rc==PO64_OK&&expected)for(size_t i=0;i<expected;++i)out[i]=q->wire[i];
+ }else if(rc==PO64_OK&&expected){
+  const uint8_t *src=q->op==EX140_PREVIEW_OP&&get(q->edit,4)==3?q->preview_packet:q->wire;
+  for(size_t i=0;i<expected;++i)out[i]=src[i];
+ }
  clear(q);return rc;
 }
 enum po64_status ex135_search_poll(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,bool on){

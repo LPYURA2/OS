@@ -61,14 +61,13 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   assert(arg==serial);
   if(!phase++)return (struct sty_reply){STY_F_BUSY,0};
   if(op==0x14d){
-   assert(length==STY_EX_PREVIEW_BYTES);
-   unsigned offset=sty_le32(last_preview+4);
-   assert(offset<=preview_mock_len);
-   unsigned count=preview_mock_len-offset;if(count>STY_EX_PREVIEW_MAX)count=STY_EX_PREVIEW_MAX;
-   memset(p,0,length);p[0]=(uint8_t)sty_le32(last_preview);sty_put32(p+4,count);
-   sty_ex_put64(p+8,sty_ex_le64(last_preview+40)+(preview_bad_id||(preview_bad_late&&offset)?1:0));
+   assert(length==STY_EX_SNAPSHOT_BYTES&&sty_le32(last_preview)==3&&!sty_le32(last_preview+4));
+   unsigned count=preview_mock_len;if(count>STY_EX_SNAPSHOT_PREFIX)count=STY_EX_SNAPSHOT_PREFIX;
+   memset(p,0,length);p[0]=3;sty_put32(p+4,count);
+   sty_ex_put64(p+8,sty_ex_le64(last_preview+40)+(preview_bad_id?1:0));
    sty_ex_put64(p+16,sty_ex_le64(last_preview+48));
-   sty_ex_put64(p+24,preview_mock_len);sty_ex_put64(p+32,offset);memcpy(p+40,preview_mock_data+offset,count);
+   sty_ex_put64(p+24,preview_mock_len);memcpy(p+40,preview_mock_data,count);
+   if(preview_bad_late&&count<STY_EX_SNAPSHOT_PREFIX)p[length-1]=1;
    return (struct sty_reply){0,0};
   }
   if(op==0x145){
@@ -541,6 +540,12 @@ int main(void){
  preview_bad_late=true;
  assert(key(0x1c,0)&&preview.status==STY_F_STALE&&!preview.content.count&&!preview.content.data[0]&&render());
  assert(key(0x01,0));preview_bad_late=false;
+ preview_mock_len=8193;memset(preview_mock_data,'x',sizeof preview_mock_data);load();v.selected=1;
+ uint64_t prior_preview=serial;
+ assert(key(0x1c,0)&&preview.status==STY_F_OK&&preview.content.total==8193&&preview.content.count==4096&&serial==prior_preview+1&&render());
+ assert(has_text("Начало файла / PgUp / PgDn / Esc"));
+ assert(!drop_event(&gesture)&&drop_offers==1); /* Never export a partial file as full text. */
+ assert(key(0x01,0));
  /* Empty lines are gaps rather than illegal zero-glyph text runs. */
  preview_mock_len=3;memcpy(preview_mock_data,"\n\nx",3);load();v.selected=1;
  assert(key(0x1c,0)&&render()&&has_text("x")&&preview.next==3);

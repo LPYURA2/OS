@@ -14,6 +14,9 @@ enum { EX131_VOLUME_SELECT_OP=8, EX140_PREVIEW_OP=9 };
  * slice. V1 requests a prefix; V2 uses the formerly reserved u32 offset.
  * No file handle, arbitrary path or unverified bytes escape. */
 enum { EX140_REQUEST_BYTES=56, EX140_PREVIEW_MAX=256, EX140_VERIFY_MAX=4096 };
+/* V3 verifies up to 64 KiB using the existing sector-budgeted reader,
+ * retaining only the first 4 KiB. No provisional bytes leave the queue. */
+enum { EX151_PREFIX=4096, EX151_VERIFY_MAX=65536, EX151_PACKET_BYTES=40+EX151_PREFIX };
 
 struct ex131_volume_slot {
  struct pv64_volume *volume;
@@ -32,6 +35,9 @@ struct ex112_queue {
  enum po64_status result;
  uint8_t wire[EX112_WIRE_BYTES];
  uint8_t edit[EX120_EDIT_BYTES];
+ struct pp96_reader preview_reader;
+ uint64_t preview_token,preview_seen;
+ uint8_t preview_packet[EX151_PACKET_BYTES];
  struct po64_row rows[PO64_PAGE_MAX];
  size_t count;
  struct po131_tree tree;
