@@ -13,6 +13,7 @@ enum sty_window_status { STY_OK=0,STY_INVALID,STY_NOT_READY,STY_DENIED,
 enum sty_modifiers { STY_MOD_SHIFT=1u, STY_MOD_CTRL=2u, STY_MOD_ALT=4u };
 enum sty_event_kind { STY_KEY=1,STY_TEXT=2,STY_POINTER=3,STY_DROP=4 };
 enum sty_operation { STY_YIELD=1,STY_EXIT=2,STY_PIXEL=0x100,STY_TILE=0x101,
+ STY_DROP_OFFER=0x110,STY_DROP_ACCEPT=0x111,STY_DROP_READ=0x112,STY_DROP_FINISH=0x113,STY_DROP_CANCEL=0x114,
  STY_INPUT=0x102,STY_FRAME=0x103,STY_PATCH=0x120,STY_FRAME_GEN=0x121,STY_TEXT_LAYER=0x122,
  STY_FILE_READ=0x130,STY_FILE_WRITE=0x131,STY_FILE_TAKE=0x132,STY_FILE_CANCEL=0x133,STY_FILE_RECEIVE=0x134,
  STY_FILE_READ_WAIT=0x135,STY_FILE_WRITE_WAIT=0x136,
@@ -47,6 +48,21 @@ static inline bool sty_decode_event(const uint8_t *wire,size_t bytes,struct sty_
   e.bytes[i]=wire[32+i];
  }
  *out=e;return true;
+}
+/* Text-only Deep Drop; authenticated gesture/transfer ID from STY_DROP.
+ * No filesystem authority or target identity is passed by the application. */
+enum { STY_DROP_REQUEST_TEXT=1,STY_DROP_TEXT_OFFER=2,STY_DROP_TEXT_MAX=1024 };
+static inline struct sty_reply sty_drop_offer(uint64_t id,const uint8_t *p,size_t n){
+ if(!id||!p||!n||n>STY_DROP_TEXT_MAX)return (struct sty_reply){1,0};
+ return sty_call(STY_DROP_OFFER,id,(uintptr_t)p,n);
+}
+static inline struct sty_reply sty_drop_read(uint64_t id,uint8_t *p,size_t n){
+ if(!id||!p||!n||n>STY_DROP_TEXT_MAX)return (struct sty_reply){1,0};
+ return sty_call(STY_DROP_READ,id,(uintptr_t)p,n);
+}
+static inline struct sty_reply sty_drop_control(unsigned op,uint64_t id){
+ if(!id||(op!=STY_DROP_ACCEPT&&op!=STY_DROP_FINISH&&op!=STY_DROP_CANCEL))return (struct sty_reply){1,0};
+ return sty_call(op,id,0,0);
 }
 static inline uint64_t sty_window_input(uint32_t window,uint8_t *data,size_t bytes){
  if(!data||bytes!=STY_INPUT_BYTES)return STY_INVALID;

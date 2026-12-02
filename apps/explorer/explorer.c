@@ -369,8 +369,45 @@ static struct {
  uint64_t status;
  unsigned page,next;
  uint16_t starts[STY_EX_VERIFY_MAX/7+2];
- bool active,hex;
+ bool active,hex,image;
 } preview;
+struct bmp_view {unsigned width,height,stride,offset,bpp;bool top_down;};
+static struct bmp_view bmp;
+static uint32_t bmp_pixels[256];
+static uint8_t bmp_patch[STY_PATCH_BYTES];
+/* Real, bounded uncompressed BMP (24/32-bit BI_RGB). Reject malformed
+ * dimensions, layout and truncation before sampling any pixels. */
+static bool bmp_decode(const struct preview_data *p,struct bmp_view *out){
+ const uint8_t *b=p->data;
+ if(p->count<54||b[0]!='B'||b[1]!='M'||sty_le32(b+2)!=p->count||
+    sty_le32(b+6)||sty_le32(b+14)!=40||b[26]!=1||b[27]||b[29]||
+    (b[28]!=24&&b[28]!=32)||sty_le32(b+30))return false;
+ uint32_t w=sty_le32(b+18),raw_h=sty_le32(b+22),offset=sty_le32(b+10);
+ bool top=(raw_h&UINT32_C(0x80000000))!=0;
+ uint32_t height=top?0u-raw_h:raw_h;
+ if(!w||!height||w>STY_EX_VERIFY_MAX||height>STY_EX_VERIFY_MAX||offset<54||offset>p->count)return false;
+ unsigned bpp=b[28]/8,stride=(w*bpp+3u)&~3u;
+ if(height>(p->count-offset)/stride)return false;
+ *out=(struct bmp_view){w,height,stride,offset,bpp,top};return true;
+}
+static uint32_t bmp_sample(const struct preview_data *p,const struct bmp_view *b,unsigned x,unsigned y){
+ unsigned sx=x*b->width/64,sy=y*b->height/64;
+ if(!b->top_down)sy=b->height-1-sy;
+ const uint8_t *q=p->data+b->offset+sy*b->stride+sx*b->bpp;
+ return (uint32_t)q[2]<<16|(uint32_t)q[1]<<8|q[0];
+}
+static bool bmp_publish(uint32_t generation){
+ /* 16 retained 16x16 cells: exact existing compositor budget. */
+ for(unsigned y=0;y<64;y+=16)for(unsigned x=0;x<64;x+=16){
+  for(unsigned j=0;j<16;++j)for(unsigned i=0;i<16;++i)
+   bmp_pixels[j*16+i]=bmp_sample(&preview.content,&bmp,x+i,y+j);
+  if(!sty_patch_encode(bmp_patch,sizeof bmp_patch,generation,368+x,192+y,16,16,bmp_pixels))return false;
+  struct sty_reply q=sty_window_patch(0,bmp_patch,sizeof bmp_patch);
+  if(q.status!=STY_OK||!q.value||q.value>UINT32_MAX)return false;
+  generation=(uint32_t)q.value;
+ }
+ return true;
+}
 static uint8_t preview_request[STY_EX_PREVIEW_REQUEST];
 static bool preview_is_text(const struct preview_data *p){
  for(unsigned i=0;i<p->count;){
@@ -389,7 +426,10 @@ static void preview_wipe(void){
 }
 static void preview_close(void){
  preview_wipe();
- preview.active=false;preview.page=preview.next=0;
+ preview.active=preview.image=false;preview.page=preview.next=0;
+ bmp=(struct bmp_view){0};
+ for(unsigned i=0;i<256;++i)bmp_pixels[i]=0;
+ for(unsigned i=0;i<sizeof bmp_patch;++i)bmp_patch[i]=0;
 }
 static bool open_selected(void){
  if(v.computer||v.properties||v.scope_uncertain||v.status!=STY_F_OK||v.selected>=v.count)return false;
@@ -432,7 +472,8 @@ static bool open_selected(void){
  }while(offset<r->bytes);
  if(preview.status==STY_F_OK&&offset==r->bytes){
   preview.content.count=offset;preview.content.total=r->bytes;
-  preview.hex=!preview_is_text(&preview.content);recent_record(r);
+  preview.image=bmp_decode(&preview.content,&bmp);
+  preview.hex=!preview_is_text(&preview.content)&&!preview.image;recent_record(r);
  }else{preview_wipe();if(preview.status==STY_F_OK)preview.status=STY_F_CORRUPT;}
  return true;
 }
@@ -477,7 +518,12 @@ static bool recent_open(unsigned i){
 static bool preview_key(uint32_t code){
  if(code==0x01||code==0x0e){preview_close();return true;}
  if(preview.status!=STY_F_OK)return false;
- if(code==0x23&&preview_is_text(&preview.content)){preview.hex=!preview.hex;preview.page=0;return true;}
+ if(code==0x23){
+  struct bmp_view image;
+  if(bmp_decode(&preview.content,&image)){preview.image=!preview.image;preview.hex=!preview.image;bmp=image;preview.page=0;return true;}
+  if(preview_is_text(&preview.content)){preview.hex=!preview.hex;preview.page=0;return true;}
+ }
+ if(preview.image)return false;
  if(code==0x149&&preview.page){--preview.page;return true;}
  if(code==0x151&&preview.next<preview.content.count&&preview.page+1<sizeof preview.starts/sizeof preview.starts[0]){
   preview.starts[++preview.page]=(uint16_t)preview.next;return true;
@@ -486,6 +532,42 @@ static bool preview_key(uint32_t code){
 }
 /* Action palette shares the real controller, not a second file API. */
 static bool context_menu,context_selected;
+/* Only explicit search input accepts text. Never interpret received
+ * content as a path, command, file authority or automatic mutation. */
+static uint64_t drop_pending;
+static uint8_t drop_text[SEARCH_MAX];
+static bool drop_decide(bool accept){
+ uint64_t id=drop_pending;drop_pending=0;
+ if(!id)return false;
+ if(!accept||!search.active||search.sort||search.running){(void)sty_drop_control(STY_DROP_CANCEL,id);return true;}
+ struct sty_reply q=sty_drop_control(STY_DROP_ACCEPT,id);
+ if(!q.status)q=sty_drop_read(id,drop_text,sizeof drop_text);
+ bool valid=!q.status&&q.value&&q.value<=sizeof drop_text&&q.value<=sizeof search.query-search.len;
+ if(valid)for(size_t i=0;i<q.value;){
+  uint32_t cp;size_t len;
+  if(!sty_utf8_next(drop_text+i,q.value-i,&cp,&len)||cp<32||(cp>=127&&cp<=159)){valid=false;break;}
+  i+=len;
+ }
+ if(valid&&!sty_drop_control(STY_DROP_FINISH,id).status)(void)search_text(drop_text,q.value);
+ else (void)sty_drop_control(STY_DROP_CANCEL,id);
+ for(unsigned i=0;i<sizeof drop_text;++i)drop_text[i]=0;
+ return true;
+}
+static bool drop_event(const struct sty_event *ev){
+ if(ev->kind!=STY_DROP||ev->size!=8)return false;
+ uint64_t id=sty_ex_le64(ev->bytes);if(!id)return false;
+ if(ev->code==STY_DROP_REQUEST_TEXT){
+  if(preview.active&&preview.status==STY_F_OK&&!preview.image&&!preview.hex&&
+     preview.content.count&&preview.content.count<=STY_DROP_TEXT_MAX)
+   (void)sty_drop_offer(id,preview.content.data,preview.content.count);
+  return false;
+ }
+ if(ev->code!=STY_DROP_TEXT_OFFER)return false;
+ if(drop_pending||!search.active||search.sort||search.running||edit.op||transfer_id||preview.active){
+  (void)sty_drop_control(STY_DROP_CANCEL,id);return false;
+ }
+ drop_pending=id;return true;
+}
 static unsigned context_x,context_y;
 static bool actions_open(void){
  if(v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick)return false;
@@ -632,6 +714,14 @@ static void preview_render(const struct theme *t){
   label(196,336,420,t->fg,t->panel,"Esc: закрыть");return;
  }
  const struct preview_data *p=&preview.content;
+ if(preview.image){
+  r=line(196,140,420,t->accent,t->panel);
+  r->count=decimal(r,literal(r,0,"BMP / "),bmp.width);
+  r->count=decimal(r,literal(r,r->count," x "),bmp.height);
+  label(196,168,420,t->fg,t->panel,"Предпросмотр 64 x 64");
+  label(196,334,420,t->fg,t->panel,"H: HEX / изображение   Esc");
+  return;
+ }
  r=line(196,140,420,t->accent,t->panel);
  r->count=decimal(r,literal(r,0,preview.hex?"HEX / Байт: ":"Текст / Байт: "),p->count);
  r->count=decimal(r,literal(r,r->count," / "),p->total);
@@ -640,7 +730,8 @@ static void preview_render(const struct theme *t){
  for(unsigned i=0;i<7&&pos<p->count;++i){
   r=line(196,168+i*23,420,t->fg,t->panel);
   unsigned next=preview_line(r,pos);
-  if(next==pos)break;
+  if(next==pos){--nt;break;}
+  if(!r->count)--nt; /* Empty source line: preserve vertical gap, no invalid zero-glyph run. */
   pos=next;
  }
  preview.next=pos;
@@ -692,6 +783,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
  return at;
 }
 static const char *status(void){
+ if(drop_pending)return "Deep Drop: Enter — принять текст / Esc — отклонить";
  if(preview.active)return "Проверенный снимок / только чтение";
  if(context_menu)return "Контекстное меню / Esc: закрыть";
  if(actions)return "1–9: действие / Esc: закрыть";
@@ -972,10 +1064,17 @@ static bool render(void){
  struct sty_reply g=sty_window_generation(0);
  if(g.status!=STY_OK||!g.value||g.value>UINT32_MAX)return false;
  size_t n=sty_text_wire_size(nt);
- return sty_text_encode(text,n,(uint32_t)g.value,runs,nt)&&sty_window_text(0,text,n).status==STY_OK;
+ if(!sty_text_encode(text,n,(uint32_t)g.value,runs,nt))return false;
+ struct sty_reply composed=sty_window_text(0,text,n);
+ if(composed.status!=STY_OK)return false;
+ if(preview.active&&preview.image){
+  if(!composed.value||composed.value>UINT32_MAX||!bmp_publish((uint32_t)composed.value))return false;
+ }
+ return true;
 }
 static bool key(uint32_t code, uint32_t modifiers)
 {
+    if(drop_pending)return !modifiers&&(code==0x1c||code==0x01)&&drop_decide(code==0x1c);
     if(preview.active)return !modifiers&&preview_key(code);
     if(transfer_id)return (code==0x01&&!modifiers)?transfer_cancel():code==0x19&&modifiers==STY_MOD_CTRL&&transfer_pause();
     if(context_menu){
@@ -1141,13 +1240,13 @@ static bool key(uint32_t code, uint32_t modifiers)
  * In an actual text field insert once; elsewhere interpret the key as
  * a command (sort/menu digits) without accidentally inserting it. */
 static bool text_event(const struct sty_event *ev){
- if(transfer_id||ev->modifiers&(STY_MOD_CTRL|STY_MOD_ALT))return false;
+ if(drop_pending||transfer_id||ev->modifiers&(STY_MOD_CTRL|STY_MOD_ALT))return false;
  if(search.active&&!search.sort)return search_text(ev->bytes,ev->size);
  if(edit.op)return edit_text(ev->bytes,ev->size);
  return ev->code&&key(ev->code,ev->modifiers);
 }
 static bool pointer(int32_t x,int32_t y){
- if(x<0||y<0||x>=WIDTH||y>=HEIGHT)return false;
+ if(x<0||y<0||x>=WIDTH||y>=HEIGHT||drop_pending)return false;
  if(preview.active){
   if(y>=326&&y<358&&x>=184&&x<630)return preview_key(x<300?0x149:x<410?0x151:x<515?0x23:0x01);
   return false;
@@ -1234,8 +1333,9 @@ void explorer_main(void){
    if(s!=STY_OK)return;
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
+   if(ev.kind==STY_DROP){if(drop_event(&ev))break;continue;}
    if(ev.kind==STY_KEY&&ev.down){
-    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!preview.active)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT))return;
+    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!preview.active&&!drop_pending)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT)){if(drop_pending)(void)drop_decide(false);return;}
     if(key(ev.code,ev.modifiers))break;
    }
    if(ev.kind==STY_TEXT&&text_event(&ev))break;

@@ -15,6 +15,9 @@ static uint8_t last_edit[STY_EX_EDIT_BYTES],last_preview[STY_EX_PREVIEW_REQUEST]
 static unsigned preview_mock_len;
 static uint8_t preview_mock_data[STY_EX_VERIFY_MAX];
 static bool preview_bad_id,preview_bad_late;
+static unsigned patch_count,drop_offers,drop_accepts,drop_finishes,drop_cancels;
+static bool drop_finish_fail;
+static uint8_t offered_text[STY_DROP_TEXT_MAX];static unsigned offered_count;
 static void put_row(uint8_t *p,unsigned i){
  if(shift_folder)i=i==8?0:i==0?8:i;
  if(dir&&child_file)i=1;
@@ -100,7 +103,17 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   put_row(p,ordinal);
   return (struct sty_reply){0,0};
  }
- if(operation==STY_FRAME){assert(length<=16&&length>0);return (struct sty_reply){0,0};}
+ if(operation==STY_PATCH){
+  assert(length==STY_PATCH_BYTES&&sty_le32(p)==1&&sty_le32(p+4)==2+patch_count);
+  assert(sty_le32(p+8)==368+(patch_count%4)*16&&sty_le32(p+12)==192+(patch_count/4)*16);
+  ++patch_count;return (struct sty_reply){0,2+patch_count};
+ }
+ if(operation==STY_DROP_OFFER){assert(arg==9&&length<=sizeof offered_text);memcpy(offered_text,p,length);offered_count=(unsigned)length;++drop_offers;return (struct sty_reply){0,10};}
+ if(operation==STY_DROP_ACCEPT){assert(arg==10&&!address&&!length);++drop_accepts;return (struct sty_reply){0,0};}
+ if(operation==STY_DROP_READ){assert(arg==10&&length==SEARCH_MAX);memcpy(p,"b",1);return (struct sty_reply){0,1};}
+ if(operation==STY_DROP_FINISH){assert(arg==10&&!address&&!length);++drop_finishes;return (struct sty_reply){drop_finish_fail?4:0,0};}
+ if(operation==STY_DROP_CANCEL){assert(arg==10&&!address&&!length);++drop_cancels;return (struct sty_reply){0,0};}
+ if(operation==STY_FRAME){assert(length<=16&&length>0);patch_count=0;return (struct sty_reply){0,0};}
  if(operation==STY_FRAME_GEN)return (struct sty_reply){0,1};
  if(operation==STY_TEXT_LAYER){assert(length<=STY_TEXT_WIRE_MAX&&sty_le32(p+8)<=STY_TEXT_RUNS);return (struct sty_reply){0,2};}
  assert(operation==STY_YIELD);return (struct sty_reply){0,0};
@@ -493,6 +506,8 @@ int main(void){
  assert(search.count==1&&render()&&has_text("Файл / 12 Б"));
  assert(key(0x1c,STY_MOD_CTRL)&&!search.active&&preview.active&&preview.status==STY_F_OK&&!preview.hex&&render());
  assert(has_text("Hello")&&has_text("World!")&&sty_ex_le64(last_preview+40)==v.rows[1].id);
+ struct sty_event gesture={.kind=STY_DROP,.code=STY_DROP_REQUEST_TEXT,.size=8,.bytes={9}};
+ assert(!drop_event(&gesture)&&drop_offers==1&&offered_count==12&&!memcmp(offered_text,"Hello\nWorld!",12));
  assert(!key(0x31,STY_MOD_CTRL)&&!secondary_pointer(200,180)&&edit_submissions==edits_before);
  assert(key(0x23,0)&&preview.hex&&render()&&has_text("48 65 6C 6C 6F 0A 57 6F 72 6C 64 21"));
  assert(key(0x01,0)&&!preview.active&&!preview.content.count&&v.selected==1);
@@ -520,6 +535,34 @@ int main(void){
  preview_bad_late=true;
  assert(key(0x1c,0)&&preview.status==STY_F_STALE&&!preview.content.count&&!preview.content.data[0]&&render());
  assert(key(0x01,0));preview_bad_late=false;
+ /* Empty lines are gaps rather than illegal zero-glyph text runs. */
+ preview_mock_len=3;memcpy(preview_mock_data,"\n\nx",3);load();v.selected=1;
+ assert(key(0x1c,0)&&render()&&has_text("x")&&preview.next==3);
+ assert(key(0x01,0));
+ /* Verified real 2x2 bottom-up 24-bit BMP; exact sample orientation. */
+ preview_mock_len=70;memset(preview_mock_data,0,sizeof preview_mock_data);
+ uint8_t *b=preview_mock_data;b[0]='B';b[1]='M';sty_put32(b+2,70);sty_put32(b+10,54);sty_put32(b+14,40);
+ sty_put32(b+18,2);sty_put32(b+22,2);b[26]=1;b[28]=24;
+ b[54]=255; b[59]=255; b[63]=255; b[67]=255;
+ load();v.selected=1;
+ assert(key(0x1c,0)&&preview.image&&render()&&patch_count==16);
+ assert(bmp_sample(&preview.content,&bmp,0,63)==0x0000ff);
+ assert(bmp_sample(&preview.content,&bmp,63,63)==0xff0000);
+ assert(bmp_sample(&preview.content,&bmp,0,0)==0x00ff00);
+ assert(key(0x23,0)&&!preview.image&&preview.hex&&render()&&!patch_count);
+ assert(key(0x23,0)&&preview.image&&render()&&patch_count==16);
+ assert(key(0x01,0)&&!preview.image&&!bmp_pixels[0]);
+ b[18]=255;load();v.selected=1;
+ assert(key(0x1c,0)&&!preview.image&&preview.hex&&render()&&!patch_count);assert(key(0x01,0));
+ /* Text offer cannot change the filesystem or search until explicit consent. */
+ struct sty_event offer={.kind=STY_DROP,.code=STY_DROP_TEXT_OFFER,.size=8,.bytes={10}};
+ assert(!drop_event(&offer)&&drop_cancels==1);
+ assert(search_open()&&drop_event(&offer)&&drop_pending==10&&search.len==0&&render());
+ assert(key(0x01,0)&&!drop_pending&&!search.len&&drop_cancels==2&&search.active);
+ assert(drop_event(&offer));drop_finish_fail=true;
+ assert(key(0x1c,0)&&!search.len&&drop_cancels==3);drop_finish_fail=false;
+ assert(drop_event(&offer)&&key(0x1c,0)&&search.len==1&&search.query[0]=='b'&&drop_accepts==2&&drop_finishes==2);
+ assert(key(0x01,0)&&!search.active&&edit_submissions==edits_before);
  preview_mock_len=0;load();v.selected=1;unsigned preview_serial=serial;
  assert(key(0x1c,0)&&preview.status==STY_F_FULL&&serial==preview_serial&&render());
  assert(key(0x01,0)&&!preview.active&&edit_submissions==edits_before);
