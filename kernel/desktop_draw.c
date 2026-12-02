@@ -272,17 +272,14 @@ static void boot_centered(int y,const char *label,unsigned size,uint32_t color){
     desk_text_scaled((width-w)/2,y,w+2,label,color,size,false,false);
 }
 static void boot_scene(void){
-    static const char *const stages[]={"Инициализация ядра","Запуск системных служб","Проверка накопителей","Подготовка интерфейса"};
-    desk_wallpaper();
-    int center=width/2,y=height/2,unit=height>=600?24:16;
-    desk_fill(center-unit,y-4*unit,unit,unit,0xf1efe9);
-    desk_fill(center,y-5*unit,unit,unit,0xf1efe9);
-    boot_centered(y-2*unit,"StyleOS",28,0xf1efe9);
-    boot_centered(y+unit,stages[(unsigned)boot_stage-1],16,0xb6c1cf);
-    const int gap=6,seg=26,full=4*seg+3*gap;
-    for(unsigned i=0;i<4;i++)
-        desk_fill(center-full/2+(int)i*(seg+gap),y+unit+34,seg,3,
-                  i+1==(unsigned)boot_stage?0xe9ab58:i+1<(unsigned)boot_stage?0x9d794c:0x344256);
+    /* Minimal startup surface: no wallpaper, logo, or estimated percent.
+     * The moving segment represents the stage entered, not elapsed time. */
+    desk_fill(0,0,width,height,0x1f2023);
+    int center=width/2,y=height/2;
+    boot_centered(y-28,"Запуск",28,0xf1efe9);
+    const int full=width/4,seg=full/4,bar_y=y+24;
+    desk_fill(center-full/2,bar_y,full,4,0x3a3c40);
+    desk_fill(center-full/2+(int)((unsigned)boot_stage-1)*seg,bar_y,seg,4,0xe9ab58);
 }
 size_t desk_boot_screen_132(const struct desktop_surface *surface,enum desk_boot_stage stage){
     if(stage<DESK_BOOT_KERNEL||stage>DESK_BOOT_INTERFACE||!desktop_surface_valid(surface))return 0;
