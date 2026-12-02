@@ -63,6 +63,7 @@ struct nwc_port {
     uint32_t window_id, owner_pid, session_id;
     uint64_t scheduler_handle, user_root;
     uint32_t next_sequence;
+    uint64_t input_epoch; /* events belong to one selection interval */
     struct nwc_event events[NWC_EVENTS];
     unsigned head, length;
     struct nwc_tile tile;
