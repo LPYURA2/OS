@@ -532,6 +532,47 @@ static void cross30(void){
  assert(po64_grant(&z29.objects,101,&fault_dst,checkrow.entry.target,checkrow.revision,&token)==PO64_OK);
  p.seen=0;assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==513);
  puts("EXPLORER162 SOURCE FAILURE PASS: uncertain receipt and both exact copies after cold remount");
+ /* Actual directory CUT uses the same durable cross-tree publication and
+  * a single source-tree removal transaction. Source stays intact until
+  * the destination's final name is visible. */
+ assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK);
+ assert(pv64_mount(&a29,&b,ga,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,true,&w29,nodes29,128,runs29,prior29,128)==PO64_OK);
+ struct sd64_key move_tree={.parent=1,.length=10,.name="moved-tree"};
+ assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po159_lookup(&a29.objects,sa,&srcdir,&checkrow)==PO64_OK);
+ uint64_t tree_id=checkrow.entry.target;
+ assert(ex111_open(&q30.scope,&a29.objects,&users30,pid,16,65536,1)==PO64_OK);
+ assert(ex119_allow_edit(&q30.scope,pid,16,65536)==PO64_OK);
+ assert(ex117_bind_volume(&q30,&a29,0)==PO64_OK&&ex131_admit_volume(&q30,&z29,0,1,true)==PO64_OK);
+ ordinal=0;for(;;++ordinal){assert(ex111_row(&q30.scope,pid,16,65536,ordinal,&checkrow)==PO64_OK);if(checkrow.entry.target==tree_id)break;}
+ loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_MARK_MOVE,0,loc,ordinal,tree_id,0,srcdir.name,srcdir.length));
+ assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30));
+ assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&q30.cross_clip.active);
+ assert(ex112_submit(&q30,pid,16,65536,EX131_VOLUME_SELECT_OP,1,&request)==PO64_OK&&ex112_pump(&q30));
+ assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK);
+ loc=(struct sty_ex_receipt){q30.scope.snapshot.mount,q30.scope.snapshot.sequence,1};
+ assert(sty_ex_edit_encode(packet,sizeof packet,STY_EX_CROSS_PASTE,0,loc,ordinal,tree_id,0,move_tree.name,move_tree.length));
+ wa=writes;assert(ex120_submit_edit(&q30,pid,16,65536,packet,sizeof packet,&request)==PO64_OK&&ex112_pump(&q30)&&q30.tree.active);
+ while(q30.state==1){assert(writes==wa);assert(ex112_pump(&q30));}
+ assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_OK&&writes>wa);
+ ex112_discard(&q30);
+ assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK);
+ memcpy(disk,durable,sizeof disk);memcpy(second_disk,second_durable,sizeof second_disk);
+ assert(pv64_mount(&a29,&b,ga,8,&geom,false,&w,nodes,128,current,0,128)==PO64_OK);
+ assert(pv64_mount(&z29,&b,gz,10,&geom,false,&w29,nodes29,128,runs29,0,128)==PO64_OK);
+ assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po159_lookup(&a29.objects,sa,&srcdir,&checkrow)==PO64_END);
+ assert(po159_lookup(&a29.objects,sa,&fault_src,&checkrow)==PO64_OK);
+ assert(po64_snapshot(&z29.objects,&sz)==PO64_OK&&po159_lookup(&z29.objects,sz,&move_tree,&checkrow)==PO64_OK);
+ struct sd64_key moved_child=childdir;moved_child.parent=checkrow.entry.target;
+ struct sd64_key moved_empty=empty;moved_empty.parent=checkrow.entry.target;
+ assert(po159_lookup(&z29.objects,sz,&moved_empty,&checkrow)==PO64_OK&&checkrow.bytes==0);
+ assert(po159_lookup(&z29.objects,sz,&moved_child,&checkrow)==PO64_OK);
+ struct sd64_key moved_data=data;moved_data.parent=checkrow.entry.target;
+ assert(po159_lookup(&z29.objects,sz,&moved_data,&checkrow)==PO64_OK&&checkrow.bytes==8193);
+ assert(po64_grant(&z29.objects,101,&moved_data,checkrow.entry.target,checkrow.revision,&token)==PO64_OK);
+ p=(struct pattern){91,UINT64_MAX,0};assert(po64_read(&z29.objects,101,token,sink,&p)==PO64_OK&&p.seen==8193);
+ puts("EXPLORER163 CROSS TREE MOVE PASS: source removed only after complete destination, nested bytes cold");
  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
  puts("EXPLORER13134 RESERVED STAGING PASS: exact names blocked, nested incomplete copy refused without writes");
  puts("EXPLORER13133 REPLACE PASS: exact target, cross/local queue, cancel old bytes, stable ID, new revision, cold data");

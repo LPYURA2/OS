@@ -157,7 +157,7 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
    if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
    rc=file?(replace?po131_file_replace_begin(s->fs,s->snapshot,&row,&dest,file):po131_file_begin(s->fs,s->snapshot,&row,&dest,file)):po64_copy_file(s->fs,s->snapshot,&row,&dest,0);
   }else if(row.entry.kind==SD64_FILE)rc=po64_change_file(s->fs,s->snapshot,&row,remove?0:&dest);
-  else if(row.entry.kind==SD64_DIRECTORY)rc=po64_change_directory(s->fs,s->snapshot,&row,remove?0:&dest);
+  else if(row.entry.kind==SD64_DIRECTORY)rc=remove?po162_remove_tree(s->fs,s->snapshot,&row):po64_change_directory(s->fs,s->snapshot,&row,&dest);
   else return PO64_CORRUPT;
  }
  /* A successful broker commit already published the validated new pair.

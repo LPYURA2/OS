@@ -36,7 +36,7 @@ static bool begin_move(bool to_root){
 static bool begin_paste(void){
  if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||!clipboard.op)return false;
  bool cross=clipboard.slot!=v.active_volume;
- if(cross?(clipboard.op!=STY_EX_MARK_COPY&&!(clipboard.op==STY_EX_MARK_MOVE&&clipboard.revision)):(clipboard.at.mount!=v.location.mount||clipboard.at.sequence!=v.location.sequence)){
+ if(cross?(clipboard.op!=STY_EX_MARK_COPY&&clipboard.op!=STY_EX_MARK_MOVE):(clipboard.at.mount!=v.location.mount||clipboard.at.sequence!=v.location.sequence)){
   clipboard=(struct edit_dialog){0};edit.result=STY_F_STALE;edit.notice=true;return true;
  }
  edit=clipboard;edit.at=v.location;edit.op=cross?STY_EX_CROSS_PASTE:STY_EX_PASTE;edit.notice=false;return true;
@@ -188,7 +188,7 @@ static bool transfer_pause(void){
  if(status==STY_F_OK){transfer_paused=!transfer_paused;(void)transfer_sample();return true;}
  return transfer_step();
 }
-static bool directory_paste(void){return (edit.op==STY_EX_PASTE||edit.op==STY_EX_CROSS_PASTE)&&clipboard.op==STY_EX_MARK_COPY&&!edit.revision;}
+static bool directory_paste(void){return (edit.op==STY_EX_PASTE||edit.op==STY_EX_CROSS_PASTE)&&(clipboard.op==STY_EX_MARK_COPY||edit.op==STY_EX_CROSS_PASTE)&&!edit.revision;}
 static bool copy_transfer(void){return edit.op==STY_EX_COPY_FILE||edit.op==STY_EX_CROSS_PASTE||(edit.op==STY_EX_PASTE&&clipboard.op==STY_EX_MARK_COPY);}
 /* Exact floor(width*done/total), even for UINT64_MAX-sized files.
  * Accumulate the fractional numerator without multiplying or overflowing. */

@@ -558,6 +558,82 @@ enum pp64_status pp64_edit(struct bs_service *b,const struct pp64_layout *l,stru
  return pp64_commit(b,l,&w->pair,a,cap,runs,rcap,expected,w->pair.dir.epoch,ie,out);
 }
 
+/* The paired mount supplies a sorted, checked graph. Mark removed nodes
+ * only in owned scratch; IDs and parent links remain available while
+ * classifying descendants. No on-disk record ever uses kind zero. */
+static size_t tree_index162(const struct dc64_node *a,size_t n,uint64_t id){
+ size_t lo=0,hi=n;
+ while(lo<hi){size_t m=lo+(hi-lo)/2;if(a[m].id<id)lo=m+1;else hi=m;}
+ return lo<n&&a[lo].id==id?lo:n;
+}
+struct tree_filter162 {
+ struct dc64_state old;struct dc64_edit_workspace *w;
+ const struct dc64_node *nodes;size_t count;uint64_t cursor;
+ enum dc64_status error;
+};
+static bool tree_keep162(void *ctx,uint64_t ordinal,struct sd64_record *out){
+ (void)ordinal;struct tree_filter162 *f=ctx;
+ while(f->cursor<f->old.count){
+  struct sd64_record row;
+  f->error=dc64_entry_at(&f->old,f->cursor++,f->w,&row);
+  if(f->error!=DC64_OK)return false;
+  size_t i=tree_index162(f->nodes,f->count,row.target);
+  if(i==f->count){f->error=DC64_CORRUPT;return false;}
+  if(!f->nodes[i].kind)continue;
+  if(f->nodes[i].kind!=row.kind){f->error=DC64_CORRUPT;return false;}
+  *out=row;return true;
+ }
+ f->error=DC64_CORRUPT;return false;
+}
+enum pp64_status pp162_remove_tree(struct bs_service *b,const struct pp64_layout *l,
+ struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,size_t rcap,
+ uint64_t expected,const struct sd64_record *root,struct pp64_pair *out){
+ if(!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs||!expected)return PP64_INVALID;
+ const void *p[]={b,l,w,a,runs,root,out};
+ size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,sizeof *root,sizeof *out};
+ for(unsigned i=0;i<7;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ if(root->kind!=SD64_DIRECTORY||root->target<=1||!sd64_key_valid(&root->key))return PP64_INVALID;
+ struct pp64_pair cur;
+ enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,runs,rcap,&cur);
+ if(rc!=PP64_OK)return rc;
+ if(cur.sequence!=expected)return PP64_INVALID;
+ uint64_t found=0;uint8_t kind=0;
+ if(!w->pair.dir.count)return PP64_INVALID;
+ enum sd64_status sr=sd64_lookup(b,l->owner,l->dir,&w->pair.dir.root,&root->key,w->pair.dw.page,&found,&kind);
+ if(sr!=SD64_OK)return sr==SD64_IO?PP64_IO:sr==SD64_MISSING?PP64_INVALID:PP64_CORRUPT;
+ if(found!=root->target||kind!=SD64_DIRECTORY)return PP64_INVALID;
+ if(expected==UINT64_MAX||cur.dir_epoch==UINT64_MAX)return PP64_FULL;
+ rc=pp64_prepare(b,l,&w->pair,a,cap,runs,rcap,&cur);
+ if(rc!=PP64_OK)return rc;
+ if(cur.sequence!=expected)return PP64_INVALID;
+ size_t count=(size_t)w->pair.dir.count,removed=0,files=0;
+ for(size_t i=0;i<count;++i){
+  uint64_t id=a[i].id;bool selected=false;
+  for(unsigned depth=0;depth<=DC64_PATH_MAX;++depth){
+   if(id==root->target){selected=true;break;}
+   if(id==1)break;
+   size_t j=tree_index162(a,count,id);
+   if(j==count)return PP64_CORRUPT;
+   id=a[j].parent;
+  }
+  if(selected){if(a[i].kind==SD64_FILE)++files;a[i].kind=0;++removed;}
+ }
+ if(!removed||files>w->pair.inode.root.files)return PP64_CORRUPT;
+ uint64_t ie=cur.inode_epoch;
+ if(files){
+  if(ie==UINT64_MAX)return PP64_FULL;
+  struct ir64_state *inode=&w->pair.inode;
+  struct omit m={.b=b,.l=l,.w=w,.nodes=a,.count=count,.old=inode->root,.error=PP64_OK};
+  enum ip64_status ir=ir64_publish(inode,&w->pair.iw,runs,rcap,inode->root.files-files,without,&m);
+  if(ir!=IP64_OK)return ir==IP64_CANCELLED&&m.error!=PP64_OK?m.error:ip(ir);
+  ie=inode->root.epoch;
+ }
+ struct tree_filter162 f={.old=w->pair.dir,.w=&w->pair.dw,.nodes=a,.count=count,.error=DC64_OK};
+ enum dc64_status dr=dc64_publish(&w->pair.dir,&w->pair.dw.publish,count-removed,tree_keep162,&f);
+ if(dr!=DC64_OK)return dr==DC64_CANCELLED&&f.error!=DC64_OK?dc(f.error):dc(dr);
+ return pp64_commit(b,l,&w->pair,a,cap,runs,rcap,expected,w->pair.dir.epoch,ie,out);
+}
+
 struct copy48 {
  struct bs_service *b;const struct pp64_layout *l;
  struct sfs64_map map;uint64_t seen;uint32_t sum;enum pp64_status error;

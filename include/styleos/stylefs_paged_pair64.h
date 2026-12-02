@@ -199,6 +199,12 @@ enum pp64_status pp131_copy_cancel(struct pp131_copy *);
 enum pp64_status pp64_edit(struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
  struct dc64_node *,size_t node_cap,struct sfs64_run *,size_t run_cap,
  uint64_t expected,const struct dc64_edit *,uint64_t revision,struct pp64_pair *);
+/* Explicit recursive removal: directory records and file maps are filtered
+ * from the same validated snapshot and published by one paired receipt.
+ * No per-child unlink commits; old or complete new tree after recovery. */
+enum pp64_status pp162_remove_tree(struct bs_service *,const struct pp64_layout *,
+ struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,size_t,
+ uint64_t,const struct sd64_record *,struct pp64_pair *);
 /* id_floor=0 denotes legacy caller-allocated format. For a newly
  * provisioned ID-managed volume, nonzero floor is durable, root=1;
  * every creation must use floor+1. No fallback to an older ID receipt

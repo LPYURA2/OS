@@ -81,6 +81,30 @@ int main(void){
  assert(edit(DC64_REMOVE,1,'b',3,SD64_FILE,1,0,0)==PP64_OK);reopen();
  assert(!w.pair.inode.root.files&&!w.pair.dir.count);
  s.seed=55;assert(put('c',5,0,513,&s)==PP64_OK);reopen();check('c',5,1,513,55);
+ /* Recursive deletion is one paired receipt, not a series of unlinks.
+  * Retain a sibling file and check every failed sector write. */
+ assert(edit(DC64_CREATE,1,'d',6,SD64_DIRECTORY,0,0,0)==PP64_OK);reopen();
+ assert(edit(DC64_CREATE,6,'e',7,SD64_DIRECTORY,0,0,0)==PP64_OK);reopen();
+ assert(edit(DC64_RENAME,1,'c',5,SD64_FILE,1,7,'x')==PP64_OK);reopen();
+ s.seed=72;assert(put('b',8,0,513,&s)==PP64_OK);reopen();
+ struct sd64_record tree={key('d'),6,SD64_DIRECTORY};
+ struct sd64_key nested=key('x');nested.parent=7;
+ struct sd64_record wrong=tree;wrong.target=7;before=writes;
+ assert(pp162_remove_tree(&b,&l,&w,nodes,128,current,128,pair.sequence,&wrong,&pair)==PP64_INVALID&&writes==before);
+ memcpy(saved,durable,sizeof saved);old=pair.sequence;
+ assert(pp162_remove_tree(&b,&l,&w,nodes,128,current,128,old,&tree,&pair)==PP64_OK);
+ ops=writes;reopen();assert(pair.sequence==old+1&&w.pair.dir.count==1&&w.pair.inode.root.files==1);check('b',8,1,513,72);
+ for(unsigned cut=1;cut<=ops;++cut){
+  memcpy(durable,saved,sizeof durable);reopen();fail=cut;
+  assert(pp162_remove_tree(&b,&l,&w,nodes,128,current,128,old,&tree,&pair)!=PP64_OK);
+  reopen();assert(pair.sequence==old&&w.pair.dir.count==4&&w.pair.inode.root.files==2);
+  struct pattern retained={55,UINT64_MAX,0};
+  assert(pp64_get(&b,&l,&w,nodes,128,current,128,old,&nested,5,1,sink,&retained)==PP64_OK&&retained.seen==513);
+  check('b',8,1,513,72);
+ }
+ assert(pp162_remove_tree(&b,&l,&w,nodes,128,current,128,old,&tree,&pair)==PP64_OK);reopen();
+ assert(w.pair.dir.count==1&&w.pair.inode.root.files==1);check('b',8,1,513,72);
+ puts("EXPLORER163 TREE REMOVE PASS: atomic directory/inode publication and all write cuts");
  puts("STYLEFS 33 PAGED EDIT PASS: mkdir, move, rmdir, stale revision, 21 unlink cuts, retry and extent reuse");
  return 0;
 }

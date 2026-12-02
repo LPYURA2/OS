@@ -653,6 +653,23 @@ enum po64_status po64_change_directory(struct po64_service *s,struct po64_snapsh
  return edit_finish(s,pr,&next);
 }
 
+enum po64_status po162_remove_tree(struct po64_service *s,struct po64_snapshot snap,const struct po64_row *old){
+ enum po64_status rc=edit_ready(s,snap);
+ if(rc!=PO64_OK)return rc;
+ if(!span(s,old,sizeof *old)||old->entry.kind!=SD64_DIRECTORY||old->entry.target<=1||
+    old->revision||old->bytes||!sd64_key_valid(&old->entry.key))return PO64_INVALID;
+ if(!scope_parent(s,old->entry.key.parent))return PO64_DENIED;
+ uint64_t id=0;uint8_t kind=0;
+ rc=edit_lookup(s,&old->entry.key,&id,&kind);
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+ if(id!=old->entry.target||kind!=SD64_DIRECTORY)return PO64_STALE;
+ struct sd64_record entry=old->entry;struct pp64_pair next;
+ s->busy=true;
+ enum pp64_status pr=pp162_remove_tree(s->block,&s->layout,s->work,s->nodes,s->node_cap,
+  s->runs,s->run_cap,snap.sequence,&entry,&next);
+ return edit_finish(s,pr,&next);
+}
+
 /* A confirmed replacement may only target an existing regular file in
  * the exact selected snapshot. Never unlink first or replace a directory. */
 static enum po64_status copy_destination(struct po64_service *s,const struct sd64_key *dest,

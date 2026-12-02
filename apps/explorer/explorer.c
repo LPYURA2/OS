@@ -337,7 +337,7 @@ static bool open_volume(unsigned i){
  /* Do not discard a valid local clipboard just because the user
   * browsed Computer. On returning to the source, require its exact
   * original snapshot; the broker independently enforces this. */
- if(clipboard.op&&((clipboard.slot!=i&&clipboard.op!=STY_EX_MARK_COPY&&!(clipboard.op==STY_EX_MARK_MOVE&&clipboard.revision))||
+ if(clipboard.op&&((clipboard.slot!=i&&clipboard.op!=STY_EX_MARK_COPY&&clipboard.op!=STY_EX_MARK_MOVE)||
     (clipboard.slot==i&&(rc!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)||
       clipboard.at.mount!=receipt.mount||clipboard.at.sequence!=receipt.sequence))))
   clipboard=(struct edit_dialog){0};
@@ -1244,7 +1244,7 @@ static bool render(void){
   else r->count=literal(r,0,"Поиск по имени");
  }else if(transfer_id){
   rect(184,110,446,248,t->panel);
-  label(196,122,310,t->fg,t->panel,edit.op==STY_EX_CROSS_PASTE&&clipboard.op==STY_EX_MARK_MOVE?"Перенос файла":directory_paste()?"Копирование папки":"Копирование файла");
+  label(196,122,310,t->fg,t->panel,edit.op==STY_EX_CROSS_PASTE&&clipboard.op==STY_EX_MARK_MOVE?(directory_paste()?"Перенос папки":"Перенос файла"):directory_paste()?"Копирование папки":"Копирование файла");
   if(transfer_progress.total){
    struct sty_text_run *percent=line(512,122,104,t->accent,t->panel);
    unsigned value=transfer_progress.bytes_total?transfer_fill(transfer_progress.bytes_done,transfer_progress.bytes_total,100):
@@ -1283,7 +1283,7 @@ static bool render(void){
   label(388,302,220,t->fg,t->body,transfer_paused?"Продолжить (Ctrl+P)":"Пауза (Ctrl+P)");
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
-  label(196,122,420,t->fg,t->panel,edit.replace?"Заменить существующий файл?":edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_CROSS_PASTE?(clipboard.op==STY_EX_MARK_MOVE?"Перенести с другого тома":"Копировать с другого тома"):edit.op==STY_EX_PASTE?"Вставить в текущую папку":"Удалить объект?");
+  label(196,122,420,t->fg,t->panel,edit.replace?"Заменить существующий файл?":edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_CROSS_PASTE?(clipboard.op==STY_EX_MARK_MOVE?"Перенести с другого тома":"Копировать с другого тома"):edit.op==STY_EX_PASTE?"Вставить в текущую папку":edit.revision?"Удалить файл?":"Удалить папку и всё содержимое?");
   uint32_t name_bg=edit.select_all&&edit.len?t->selection:t->body;
   rect(196,157,420,32,name_bg);
   struct sty_text_run *r=line(204,165,402,t->fg,name_bg);
