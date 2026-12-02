@@ -1047,9 +1047,8 @@ static void preview_render(const struct theme *t){
  preview.next=pos;
  label(196,334,420,t->fg,t->panel,p->count<p->total?"Начало файла / PgUp / PgDn / Esc":"PgUp / PgDn   H: текст/HEX   Esc");
 }
-static unsigned size_value(struct sty_text_run *r,unsigned at,const struct sty_explorer_row *a){
- if(a->kind==2)return literal(r,at,"—");
- uint64_t n=a->bytes;unsigned unit=0,remainder=0;
+static unsigned bytes_value(struct sty_text_run *r,unsigned at,uint64_t n){
+ unsigned unit=0,remainder=0;
  const char *units[]={" Б"," КиБ"," МиБ"," ГиБ"," ТиБ"," ПиБ"," ЭиБ"};
  while(n>=1024&&unit<6){remainder=(unsigned)(n%1024);n/=1024;++unit;}
  at=decimal(r,at,n);
@@ -1058,6 +1057,9 @@ static unsigned size_value(struct sty_text_run *r,unsigned at,const struct sty_e
  unsigned tenth=remainder*10/1024;
  if(unit&&tenth)at=decimal(r,literal(r,at,","),tenth);
  return literal(r,at,units[unit]);
+}
+static unsigned size_value(struct sty_text_run *r,unsigned at,const struct sty_explorer_row *a){
+ return a->kind==2?literal(r,at,"—"):bytes_value(r,at,a->bytes);
 }
 static unsigned size_label(struct sty_text_run *r,const struct sty_explorer_row *a){
  return size_value(r,0,a);
@@ -1345,27 +1347,28 @@ static bool render(void){
    struct sty_text_run *r=line(188,y+5,434,t->fg,bg);
    r->count=decimal(r,literal(r,0,"Том "),i+1);
    if(v.disk_status[i]==STY_F_OK){
-    r->count=literal(r,r->count,": ");r->count=decimal(r,r->count,v.disks[i].volume_bytes);
-    r->count=literal(r,r->count," Б");
-    r=line(188,y+31,434,t->fg,bg);
-    r->count=decimal(r,literal(r,0,"Свободно: "),v.disks[i].free_bytes);
-    r->count=literal(r,r->count,v.disks[i].writable?" Б":" Б / чтение");
-    rect(188,y+53,420,4,t->bar);
+    r->count=bytes_value(r,literal(r,r->count,": "),v.disks[i].volume_bytes);
+    if(!v.disks[i].writable)r->count=literal(r,r->count," / чтение");
+    r=line(188,y+22,434,t->fg,bg);
+    r->count=bytes_value(r,literal(r,0,"Свободно: "),v.disks[i].free_bytes);
+    r=line(188,y+39,434,t->fg,bg);
+    r->count=bytes_value(r,literal(r,0,"Занято: "),v.disks[i].volume_bytes-v.disks[i].free_bytes);
+    rect(188,y+56,420,4,t->bar);
     unsigned used=transfer_fill(v.disks[i].volume_bytes-v.disks[i].free_bytes,v.disks[i].volume_bytes,420);
-    if(used)rect(188,y+53,used,4,t->accent);
+    if(used)rect(188,y+56,used,4,t->accent);
    }else label(188,y+31,434,t->accent,bg,v.disk_status[i]==STY_F_STALE?"Подключение недействительно":"Том недоступен");
   }
  }else if(v.computer&&v.status==STY_F_OK){
   struct sty_text_run *r=line(188,120,434,t->fg,t->body);
-  r->count=decimal(r,literal(r,0,"Том: "),v.volume.volume_bytes);
-  r->count=literal(r,r->count," байт");
+  r->count=bytes_value(r,literal(r,0,"Всего на томе: "),v.volume.volume_bytes);
   r=line(188,154,434,t->fg,t->body);
-  r->count=decimal(r,literal(r,0,"Свободно: "),v.volume.free_bytes);
-  r->count=literal(r,r->count," байт");
-  label(188,188,434,t->accent,t->body,v.volume.writable?"Том допускает запись":"Том только для чтения");
-  rect(188,222,420,8,t->panel);
+  r->count=bytes_value(r,literal(r,0,"Свободно: "),v.volume.free_bytes);
+  r=line(188,188,434,t->fg,t->body);
+  r->count=bytes_value(r,literal(r,0,"Занято: "),v.volume.volume_bytes-v.volume.free_bytes);
+  label(188,222,434,t->accent,t->body,v.volume.writable?"Том допускает запись":"Том только для чтения");
+  rect(188,256,420,8,t->panel);
   unsigned fill=transfer_fill(v.volume.volume_bytes-v.volume.free_bytes,v.volume.volume_bytes,420);
-  if(fill)rect(188,222,fill,8,t->accent);
+  if(fill)rect(188,256,fill,8,t->accent);
  }else if(!v.computer&&v.tiles){
   label(188,114,434,t->fg,t->body,"Плитки / Ctrl+L: список");
   if(v.status==STY_F_OK&&!v.count)label(188,150,434,t->fg,t->body,"Пустая папка");
