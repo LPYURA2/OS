@@ -1,4 +1,5 @@
 #include <styleos/physical_arena_844.h>
+#include <styleos/physical_memory_132.h>
 #define P BOOT_MEMORY_PAGE
 #define LOW (UINT64_C(1)<<47)
 static bool overlap(struct boot_range a,struct boot_range b){return a.start<b.end&&b.start<a.end;}
@@ -263,10 +264,9 @@ static bool descriptor(const unsigned char *p,struct boot_range *r){
 /* The input is the trusted, post-EBS source buffer already admitted by
  * S842, not an arbitrary pointer supplied by a process. Numeric evidence
  * does not substitute for the boot adapter's actual AllocatePages receipt. */
-bool s844_efi_proof(const struct boot_memory_evidence *e,const struct boot_info *b,
+bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct boot_info *b,
  struct boot_range a,struct boot_range *desc,uint64_t *attr){
- if(!e||!b||!desc||!attr||!e->map||!base_ok(a.start)||a.end!=a.start+S844_BYTES||
- a.start<0x100000u||a.end>0x08000000u||
+ if(!e||!b||!desc||!attr||!e->map||!valid(a)||a.start<0x100000u||a.start%P||a.end%P||
  b->magic!=STYLEOS_BOOT_MAGIC||b->version!=1||b->size!=sizeof *b||
  b->arch!=STYLEOS_ARCH_X86_64||b->platform!=STYLEOS_PLATFORM_UEFI||
  b->flags!=STYLEOS_BOOT_EXITED_SERVICES||b->descriptor_version!=1||
@@ -297,4 +297,11 @@ bool s844_efi_proof(const struct boot_memory_evidence *e,const struct boot_info 
  }
  if(count!=1)return false;
  *desc=got;*attr=flags;return true;
+}
+
+/* Preserve the original narrow profile contract for the existing guest. */
+bool s844_efi_proof(const struct boot_memory_evidence *e,const struct boot_info *b,
+ struct boot_range a,struct boot_range *desc,uint64_t *attr){
+ return base_ok(a.start)&&a.end==a.start+S844_BYTES&&a.end<=0x08000000u&&
+  pm132_efi_reserved_proof(e,b,a,desc,attr);
 }
