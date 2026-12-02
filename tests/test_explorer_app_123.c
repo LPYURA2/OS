@@ -181,6 +181,7 @@ int main(void){
  assert(key(0x148,0)&&v.first==0&&v.count==ROWS&&v.selected==ROWS-1);
  assert(!key(0x1e,0)&&!key(0x3f,STY_MOD_CTRL));
  key(0x0f,0);assert(v.computer&&v.volume.volume_bytes==UINT64_C(1099511627776)&&render());
+ assert(has_text("Всего на томе: 1 ТиБ")&&has_text("Свободно: 512 Б")&&has_text("Занято: 1023,9 ГиБ"));
  assert(!key(0x40,0)&&!v.warm);assert(pointer(326,80)&&v.warm&&render());
  assert(pointer(326,80)&&!v.warm&&render());key(0x0f,0);assert(!v.computer);
  multi_mock=true;detached_mock=true;
@@ -189,6 +190,7 @@ int main(void){
  assert(key(0x150,0)&&key(0x1c,0)&&!v.computer&&v.depth==0&&render());
  detached_mock=false;
  assert(key(0x0f,0)&&v.computer&&v.disk_count==2&&render());
+ assert(has_text("Том 1: 1 ТиБ / чтение")&&has_text("Том 2: 1 ТиБ / чтение")&&has_text("Свободно: 512 Б")&&has_text("Занято: 1023,9 ГиБ"));
  select_fail_mock=true;
  assert(pointer(200,190)&&v.computer&&v.scope_uncertain&&!key(0x0f,0));
  assert(pointer(20,120)&&v.computer);
