@@ -711,6 +711,11 @@ int main(void){
  sty_ex_put64(places+24,1);sty_ex_put64(places+32,7);sty_ex_put64(places+40,8);sty_ex_put64(places+48,9);
  assert(sty_ex_places_decode(places,sizeof places,&decoded_places)&&decoded_places.ids[0]==9&&!decoded_places.ids[1]);
  sty_ex_put64(places+56,9);assert(!sty_ex_places_decode(places,sizeof places,&decoded_places));
+ sty_ex_put64(places+56,0);sty_put32(places,2);sty_ex_put64(places+24,8);sty_ex_put64(places+32,0);
+ assert(sty_ex_places_decode(places,sizeof places,&decoded_places)&&decoded_places.root==8&&decoded_places.profile==8&&!decoded_places.container);
+ sty_ex_put64(places+32,7);assert(!sty_ex_places_decode(places,sizeof places,&decoded_places));sty_ex_put64(places+32,0);
+ sty_ex_put64(places+96,19);assert(!sty_ex_places_decode(places,sizeof places,&decoded_places));sty_ex_put64(places+96,0);
+ sty_ex_put64(places+40,7);assert(!sty_ex_places_decode(places,sizeof places,&decoded_places));
  static uint8_t image_wire[STY_EX_SNAPSHOT_BYTES];struct sty_ex_image image_result;
  sty_put32(image_wire,5);sty_put32(image_wire+4,1024);sty_ex_put64(image_wire+8,9);
  sty_ex_put64(image_wire+16,1);sty_ex_put64(image_wire+24,19254);
