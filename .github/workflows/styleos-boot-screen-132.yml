@@ -1,0 +1,24 @@
+name: StyleOS 132 boot screen
+on:
+  push:
+    branches: [feature/styleos-users-sessions-132]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  boot-screen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tools/test_boot_screen_132.sh
+      - run: python3 tools/test_desktop_frame_852_host.py --output build/boot-screen-132/legacy --cc clang --sanitize
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: boot-screen-132
+          path: |
+            build/boot-screen-132/*.log
+            build/boot-screen-132/*-preview.ppm
