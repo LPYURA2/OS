@@ -1,11 +1,26 @@
 """S858 bounded EFI arena plus actual existing runtime entry and frame."""
 import re
+from pathlib import Path
 from runtime_entry_858_verify import verify as prior, POLICY as RUNTIME
 POLICY=b'STYLEOS S858 ARENA-POLICY bounded-efi=yes runtime-services=yes frame=yes reclaim=no irq=no dma-grant=no production-cr3=deny'
 ARENA_POLICY=b'STYLEOS S844 POLICY bounded-efi-arena=yes candidate-grants=no reclaim=no dma-grants=no production-cr3=deny'
 
+def owned_capacity():
+    # Trusted checked-out policy, not the UART's self-reported capacity.
+    root=Path(__file__).resolve().parents[1]/'include/styleos'
+    header=(root/'native_extent_policy.h').read_text()
+    arena=(root/'physical_arena_844.h').read_text()
+    def number(source,name):
+        matches=re.findall(r'^#define '+name+r' ([0-9]+)u$',source,re.M)
+        if len(matches)!=1:raise ValueError('invalid capacity policy: '+name)
+        return int(matches[0])
+    slots=number(arena,'S844_NATIVE_SLOTS')
+    pages=slots*sum(number(header,'STYLEOS_NATIVE_'+kind+'_PAGES') for kind in ('CODE','DATA','STACK'))
+    if slots!=32 or not 96<=pages<=32768:raise ValueError('invalid owned arena budget')
+    return slots,pages
+
 def verify(raw,rc,rva,reference,*,cold=False,host_quit=False,capacity=16,clean_boot=False):
-    if capacity!=16 and not (cold and capacity==96):return False,'unsupported arena capacity'
+    if capacity!=16 and not (cold and capacity==owned_capacity()[1]):return False,'unsupported arena capacity'
     try:
         lines=raw.splitlines()
         final=[x for x in lines if x.startswith(b'STYLEOS S858 ARENA')]

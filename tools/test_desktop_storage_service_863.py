@@ -8,7 +8,7 @@ from test_desktop_v0 import Desktop
 from test_desktop_interactive_863 import wait,prior,trace_check,recycle_site
 from test_desktop_frame_852_host import reference
 from desktop_switch_851_site import bp_site
-from runtime_arena_858_verify import verify as cold_prior
+from runtime_arena_858_verify import verify as cold_prior, owned_capacity
 from runtime_recycle_862_verify import verify as task_verify
 from irq_trace_accept_859 import HEADER
 from test import ROOT,firmware_path
@@ -577,7 +577,8 @@ def main():
         data=trace.read_bytes()
         if args.owned_shell:
             from runtime_mixed_863_verify import row
-            ok,obs=cold_prior(prefix,rc,site['rva'],ref,cold=True,host_quit=True,capacity=96,clean_boot=True)
+            native_slots,native_pages=owned_capacity()
+            ok,obs=cold_prior(prefix,rc,site['rva'],ref,cold=True,host_quit=True,capacity=native_pages,clean_boot=True)
             if not ok:raise ValueError('owned shell root '+str(obs))
             root=obs['active']['root']
             regs=json.loads((folder/'gate.json').read_text())['registers']
@@ -661,7 +662,7 @@ def main():
             ready=[x for x in lines if x.startswith(b'STYLEOS S863 READY ')]
             if len(direct)!=1 or len(ready)!=1 or lines.count(marker)!=1 or not lines.index(direct[0])<gate<lines.index(marker)<lines.index(ready[0]):raise ValueError('owned shell phase')
             native=[x for x in lines if x.startswith(b'STYLEOS NATIVE RUNTIME READY ')]
-            if len(native)!=1 or tuple(row(native[0],b'STYLEOS NATIVE RUNTIME READY',('slots','pages','root')).values())!=(32,96,root) or not lines.index(native[0])<lines.index(marker):raise ValueError('native runtime boot proof')
+            if len(native)!=1 or tuple(row(native[0],b'STYLEOS NATIVE RUNTIME READY',('slots','pages','root')).values())!=(native_slots,native_pages,root) or not lines.index(native[0])<lines.index(marker):raise ValueError('native runtime boot proof')
             r=row(ready[0],b'STYLEOS S863 READY',('root','dispatches','next-pid','next-window','input','x','y','writes'))
             if (r['root'],r['dispatches'],r['next-pid'],r['next-window'],r['input'])!=(root,0,1,1,3):raise ValueError('owned shell initial state')
             inputs=[x for x in lines if x.startswith(b'STYLEOS S863 EVENT ')]

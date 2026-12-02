@@ -477,6 +477,10 @@ int main(void){
  assert(!key(0x31,STY_MOD_CTRL)&&!secondary_pointer(200,180)&&edit_submissions==edits_before);
  assert(key(0x23,0)&&preview.hex&&render()&&has_text("48 65 6C 6C 6F 0A 57 6F 72 6C 64 21"));
  assert(key(0x01,0)&&!preview.active&&!preview.content.count&&v.selected==1);
+ assert(recent_count==1&&recent[0].id==v.rows[1].id&&recent[0].slot==v.active_volume);
+ assert(key(0x23,STY_MOD_CTRL)&&quick_recent&&render()&&has_text("Недавно просмотренные файлы"));
+ assert(key(0x02,0)&&!quick&&preview.active&&preview.status==STY_F_OK&&recent_count==1&&render());
+ assert(key(0x01,0)&&!preview.active);
  preview_bad_id=true;assert(key(0x1c,0)&&preview.status==STY_F_STALE&&!preview.content.count&&render());
  assert(key(0x01,0));preview_bad_id=false;
  preview_mock_len=256;memset(preview_mock_data,0xff,sizeof preview_mock_data);load();v.selected=1;
@@ -487,6 +491,12 @@ int main(void){
  preview_mock_len=0;load();v.selected=1;unsigned preview_serial=serial;
  assert(key(0x1c,0)&&preview.status==STY_F_FULL&&serial==preview_serial&&render());
  assert(key(0x01,0)&&!preview.active&&edit_submissions==edits_before);
+ assert(recent_count==1);
+ uint64_t saved_mount=recent[0].mount;recent[0].mount=99;
+ assert(key(0x23,STY_MOD_CTRL)&&key(0x02,0)&&!preview.active&&v.computer&&v.scope_uncertain);
+ assert(recent_count==1);recent[0].mount=saved_mount;
+ assert(key(0x23,STY_MOD_CTRL)&&pointer(540,150)&&!recent_count&&render()&&has_text("История пуста"));
+ assert(key(0x01,0)&&!quick);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;
