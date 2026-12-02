@@ -712,11 +712,9 @@ static bool sample69_session_ready(void){
  struct usr_runtime *u=(struct usr_runtime *)usr_global();
  if(!u||!u->ready)return false;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
- if(s132_configured){
-  sample69_session=s132_authenticated_session();
-  return sample69_session!=0;
- }
-#endif
+ sample69_session=s132_authenticated_session();
+ return sample69_session!=0;
+#else
  /* No login yet: local transient session, created only once. Never unlock
   * or substitute another user's selected session. */
  if(!u->selected_session){
@@ -725,6 +723,7 @@ static bool sample69_session_ready(void){
      usr_select(u,sample69_session)!=USR_OK)return false;
  }
  return u->selected_session==sample69_session;
+#endif
 }
 /* Count actual native leases, not VM RAM or estimated process sizes.
  * Kernel image, reserved tables, graphics and caches are outside this metric. */
