@@ -1217,8 +1217,74 @@ static struct pv64_geometry s132_geometry;
 static uint32_t s132_authenticated_session(void){
  return s132_configured?os132_bound_session(&s34_work.volume.objects,usr_global()):0;
 }
+/* Setup owns input until the durable account is ready. This transitional UI
+ * supports explicit passwordless creation only; no fabricated locale. */
+static void s132_setup_draw(const struct desktop_surface *s,const char *title,const char *value,const char *hint){
+ if(desk_setup_screen_132(s,title,value,hint)!=(size_t)s->width*s->height)fail("132-setup-render");
+}
+static unsigned s132_setup_key(void){
+ for(;;){struct desk_event e={0};if(!desk_input_next(&e)){__asm__ volatile("pause");continue;}
+  if(!e.mouse&&e.key==DESK_KEY_LANGUAGE)return e.key;
+  if(!e.mouse&&!(e.modifiers&(DESK_CTRL|DESK_ALT)))return e.key|((e.modifiers&DESK_SHIFT)?0x400u:0);
+ }
+}
+static uint8_t s132_setup_choice(const struct desktop_surface *s,const char *title){
+ s132_setup_draw(s,title,"1: RU    2: EN","Нажмите 1 или 2");
+ for(;;){unsigned key=s132_setup_key();if(key==2)return SP132_RU;if(key==3)return SP132_EN;}
+}
+static uint32_t s132_setup_character(unsigned key,bool russian){
+ static const char normal[]="\0\0" "1234567890-=\0\0" "qwertyuiop[]\0\0" "asdfghjkl;'`\0\\" "zxcvbnm,./\0\0\0 ";
+ static const uint16_t ru[0x3a]={[0x10]=0x439,0x446,0x443,0x43a,0x435,0x43d,0x433,0x448,0x449,0x437,0x445,0x44a,
+  [0x1e]=0x444,0x44b,0x432,0x430,0x43f,0x440,0x43e,0x43b,0x434,0x436,0x44d,0x451,
+  [0x2c]=0x44f,0x447,0x441,0x43c,0x438,0x442,0x44c,0x431,0x44e};
+ bool shift=(key&0x400u)!=0;key&=~0x400u;
+ if(russian&&key<sizeof ru/sizeof *ru&&ru[key])return shift?(ru[key]==0x451?0x401:ru[key]-32u):ru[key];
+ uint32_t c=key<sizeof normal-1?(uint8_t)normal[key]:0;
+ if(shift&&c>='a'&&c<='z')c-=32;
+ if(shift&&c=='=')c='+';
+ if(shift&&c=='-')c='_';
+ return c;
+}
+static void s132_setup_field(const struct desktop_surface *s,const char *title,char *value,size_t capacity,bool russian){
+ size_t n=0;value[0]=0;
+ for(;;){
+  s132_setup_draw(s,title,value,russian?"Enter - далее, Alt+Shift - язык":"Enter - далее, Backspace - удалить");
+  unsigned key=s132_setup_key();
+  if(key==0x1c||key==0x11c)return;
+  if(key==DESK_KEY_LANGUAGE){russian=!russian;continue;}
+  if(key==0x0e){if(n){do{--n;}while(n&&((uint8_t)value[n]&0xc0)==0x80);value[n]=0;}continue;}
+  uint32_t c=s132_setup_character(key,russian);
+  if(c>=32&&c<127&&n+1<capacity)value[n++]=(char)c;
+  else if(c>=0x400&&c<=0x4ff&&n+2<capacity){value[n++]=(char)(0xc0|(c>>6));value[n++]=(char)(0x80|(c&63));}
+  value[n]=0;
+ }
+}
+static void s132_setup(const struct desktop_surface *surface,struct po64_service *fs,struct os132_state *state,struct ac132_gate *gate){
+ struct sp132_preferences prefs=state->preferences;char name[AC132_NAME_MAX+1]={0};
+ const char *chosen=name;
+ if(state->phase==OS132_RESUME){
+  if(state->pending.identity.has_password){s132_setup_draw(surface,"Нужен пароль",state->pending.name,"Вход с паролем пока недоступен");fail("132-setup-password-resume");}
+  chosen=state->pending.name;
+  s132_setup_draw(surface,"Продолжить настройку",chosen,"Enter - восстановить профиль");
+  for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
+ }else{
+  char field[AC132_NAME_MAX+1];
+  prefs.language=s132_setup_choice(surface,"Язык системы");
+  prefs.keyboard=s132_setup_choice(surface,"Раскладка клавиатуры");
+  do{s132_setup_field(surface,"Код региона (2 буквы)",field,sizeof field,false);}while(!os132_setup_region(field,prefs.region));
+  do{s132_setup_field(surface,"Смещение UTC (минуты)",field,sizeof field,false);}while(!os132_setup_offset(field,&prefs.utc_offset_minutes));
+  do{s132_setup_field(surface,"Имя администратора",name,sizeof name,prefs.keyboard==SP132_RU);}while(!os132_setup_name(name));
+  s132_setup_draw(surface,"Создать без пароля",name,"Enter - создать постоянного пользователя");
+  for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
+ }
+ struct ac132_identity created;
+ const struct ac132_login login={chosen,{0,0}};
+ s863_shell_guard();
+ if(os132_finish(fs,state->snapshot,gate,0,0,&prefs,&login,&created)!=PO64_OK||os132_probe(fs,state)!=PO64_OK||state->phase!=OS132_READY)fail("132-setup-commit");
+ arch_puts("STYLEOS FIRST USER132 READY\n");
+}
 static void s132_login(const struct desktop_surface *surface){
- if(!s132_configured)return;
+ if(!s132_configured)fail("132-signed-user-pool-required");
  struct pv64_volume *v=&s34_work.volume;
  struct po64_service *fs=&v->objects;
  struct usr_runtime *u=(struct usr_runtime *)usr_global();
@@ -1227,13 +1293,14 @@ static void s132_login(const struct desktop_surface *surface){
  if(!u||!u->ready||u->selected_session||!s865_executor_idle()||!native_audit(0)||
     pv64_mount(v,&disk863.s.block,s132_generation,BLOCK_SHELL_OWNER,&s132_geometry,true,
        &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,S34_RUNS)!=PO64_OK||
-    fs->pair.sequence!=s132_sequence||os132_probe(fs,&state)!=PO64_OK||state.phase!=OS132_READY)
+    fs->pair.sequence!=s132_sequence||os132_probe(fs,&state)!=PO64_OK)
   fail("132-login-mount");
+ struct ac132_gate gate={0};
+ if(state.phase!=OS132_READY)s132_setup(surface,fs,&state,&gate);
  struct os132_selection selection,next;
  if(os132_select(fs,state.snapshot,0,&selection)!=PO64_OK)fail("132-login-empty");
  struct desk_welcome_132 view={.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};
  unsigned buttons=0;
- struct ac132_gate gate={0};
  for(;;){
   view.name=selection.account.name;view.previous=selection.ordinal!=0;
   enum po64_status rc=os132_select(fs,state.snapshot,selection.ordinal+1,&next);
@@ -1298,27 +1365,25 @@ static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
  const struct bs_backend backend={g,identity?identity:1,g->data.sectors,true,false,s34_read,s34_write,s34_flush};
  if(bs_attach(svc,&backend,&gen)!=BS_OK)return false;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
- /* Inspect the durable account state before any Data-wide mount exists.
-  * A configured system proceeds only to the protected login supervisor.
-  * Empty accounts still use the old engineering path until OOBE is wired. */
+ /* All signed installed states proceed only to the trusted supervisor. */
  enum os132_phase phase=0;
  enum po64_status inspected=os132_boot_inspect(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,
     &geometry,&s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,S34_RUNS,
     context->fs_sequence,&phase);
  arch_puts("STYLEOS USER SETUP132");field("status",inspected);field("phase",phase);arch_putc('\n');
- if(inspected!=PO64_OK||phase==OS132_RESUME){
+ if(inspected!=PO64_OK){
   enum po64_status closed=pv64_close(&s34_work.volume);
   enum bs_status detached=bs_detach(svc,gen);
   if(closed!=PO64_OK||detached!=BS_OK)fail("132-account-mount-retire");
   g->tagged=g->writable=false;
-  fail(inspected!=PO64_OK?"132-account-state-unavailable":"132-setup-resume-not-admitted");
+  fail("132-account-state-unavailable");
  }
- if(phase==OS132_READY){
+ if(phase==OS132_READY||phase==OS132_NEW||phase==OS132_RESUME){
   s132_geometry=geometry;s132_generation=gen;s132_sequence=context->fs_sequence;s132_configured=true;
   return true; /* no mount exposed before authenticated profile handoff */
  }
- if(phase!=OS132_NEW)fail("132-invalid-setup-phase");
-#endif
+ fail("132-invalid-setup-phase");
+#else
  enum po64_status mounted=pv130_mount_subtree(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,
     &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,
     S34_RUNS,(struct sfs64_inventory){0},3);
@@ -1332,6 +1397,7 @@ static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
  field("disk-sectors",g->ata.sectors);field("writable",g->writable);
  field("id-floor",s34_work.volume.objects.pair.id_floor);field("sequence",s34_work.volume.objects.pair.sequence);arch_putc('\n');
  return true;
+#endif
 }
 static void s39_admit(void){
  struct s34_guard *g=&s34_work.guard;
