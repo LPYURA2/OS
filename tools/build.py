@@ -695,7 +695,10 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
     paged_sources=['kernel/stylefs_'+s+'.c' for s in ('extent64','map64','alloc64','directory64','dircommit64','namespace64','inode_pages64','inode_root64','paged_pair64','paged_stream64')]
     if installed_stylefs:
         flags.append('-DSTYLEOS_INSTALLED_STYLEFS=1')
-        if clean_installed_stylefs:flags.append('-DSTYLEOS_CLEAN_INSTALLED_130=1')
+        if clean_installed_stylefs:
+            flags.append('-DSTYLEOS_CLEAN_INSTALLED_130=1')
+            paged_sources += ['kernel/initial_setup_132.c','kernel/system_preferences_132.c',
+                              'kernel/accounts_132.c','kernel/profile_session_132.c']
         flags += ['-I',str(ROOT / 'third_party/monocypher')]
         paged_sources += ['kernel/installed_disk.c','kernel/installed_update.c','boot/x86_64/trial_watchdog.c',
                           'kernel/installed_generation.c','kernel/installed_manifest.c','kernel/update_wizard_130.c',
