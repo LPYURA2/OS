@@ -15,4 +15,5 @@ struct rtc_owner_854 {
 };
 bool rtc_owner_init_854(struct rtc_owner_854 *, const struct rtc_port_ops_854 *, void *, bool known_exclusive, uint8_t initial);
 bool rtc_owner_read_854(struct rtc_owner_854 *, struct rtc_time_854 *);
+bool rtc_owner_calendar_132(struct rtc_owner_854 *,struct rtc_calendar_132 *);
 #endif
