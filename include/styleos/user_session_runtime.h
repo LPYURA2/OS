@@ -43,6 +43,7 @@ struct usr_runtime {
     struct ws_service *windows;
     uint32_t next_session;
     uint32_t selected_session;
+    uint64_t selection_epoch; /* changes on lock or switching; never reused */
     bool ready;
     struct usr_session *sessions;
     size_t session_capacity;
