@@ -1,0 +1,21 @@
+name: StyleOS 132 physical memory
+on:
+  push:
+    branches: [feature/styleos-users-sessions-132]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  physical-memory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tools/test_physical_memory_132.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physical-memory-132
+          path: build/physical-memory-132/*.log
