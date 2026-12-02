@@ -533,6 +533,11 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    if(token||address||size)return PO64_INVALID;
    return ex112_submit(q,pid,handle,root,6,0,value);
   }
+  if(op==EX131_VOLUME_SELECT&&address&&size==8){
+   const uint8_t *packet=(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,8);
+   if(!packet)return PO64_INVALID;
+   return ex156_submit_select(q,pid,handle,root,token,packet,8,value);
+  }
   if(op!=EX113_TAKE){
    if(address||size||(op==EX113_UP&&token))return PO64_INVALID;
    return ex112_submit(q,pid,handle,root,op==EX131_VOLUME_SELECT?EX131_VOLUME_SELECT_OP:op==EX127_PAGE?EX127_PAGE_OP:op==EX117_VOLUME?4u:(unsigned)(op-EX113_ROW+1),token,value);

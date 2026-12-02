@@ -55,6 +55,11 @@ static inline struct sty_reply sty_explorer_submit(unsigned op,uint64_t ordinal)
  if(op<STY_EX_ROW||(op>STY_EX_VOLUME&&op!=STY_EX_PAGE&&op!=STY_EX_VOLUME_SELECT)||(op==STY_EX_UP&&ordinal))return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(op==STY_EX_VOLUME_SELECT?0x14bu:op==STY_EX_PAGE?0x147u:op==STY_EX_VOLUME?0x144u:0x140u+op-1,ordinal,0,0);
 }
+/* Mount-bound selection; use a private DATA span, not a stack pointer. */
+static inline struct sty_reply sty_ex_select_mount(unsigned slot,const uint8_t *mount){
+ if(!mount||slot>=STY_EXPLORER_VOLUME_MAX||!sty_ex_le64(mount))return (struct sty_reply){STY_F_INVALID,0};
+ return sty_call(0x14bu,slot,(uintptr_t)mount,8);
+}
 enum { STY_EX_STATE_BYTES=4096 };
 /* Read-only list of actual profile folders; IDs are not capabilities. */
 struct sty_ex_places {uint64_t mount,sequence,root,container,profile,ids[7];};

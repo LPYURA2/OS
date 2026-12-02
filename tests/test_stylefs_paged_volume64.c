@@ -667,6 +667,29 @@ static void multi29(void){
  p=(struct pattern){11,UINT64_MAX,0};assert(po64_read(&a29.objects,101,grant,sink,&p)==PO64_OK&&p.seen==513);
  assert(po64_grant(&z29.objects,101,&zz,2,1,&grant)==PO64_OK);
  p=(struct pattern){22,UINT64_MAX,0};assert(po64_read(&z29.objects,101,grant,sink,&p)==PO64_OK&&p.seen==513);
+ /* Reconnect the same service repeatedly. Old catalog selections cannot
+  * access its new generation even when all historical slots are occupied. */
+ for(unsigned cycle=0;cycle<9;++cycle){
+  assert(ex112_submit(&q29,pid,16,65536,EX131_VOLUME_SELECT_OP,1,&id)==PO64_OK&&ex112_pump(&q29));
+  assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_OK);
+  assert(pv64_close(&a29)==PO64_OK&&bs_detach(&b,reconnect)==BS_OK);
+  assert(bs_attach(&b,&ba,&reconnect)==BS_OK);
+  assert(pv64_mount(&a29,&b,reconnect,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+  uint64_t old=q29.volumes[2].mount;
+  assert(ex131_admit_volume(&q29,&a29,0,1,false)==PO64_OK&&q29.volume_count==4);
+  unsigned slot=cycle?2:3;uint8_t expected[8];
+  sty_ex_put64(expected,old);
+  assert(ex156_submit_select(&q29,pid,16,65536,slot,expected,sizeof expected,&id)==PO64_OK&&ex112_pump(&q29));
+  assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_STALE&&q29.scope.fs==&z29.objects);
+  if(cycle){assert(ex112_submit(&q29,pid,16,65536,EX131_VOLUME_SELECT_OP,slot,&id)==PO64_OK&&ex112_pump(&q29));
+   assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_STALE);}
+  sty_ex_put64(expected,a29.objects.mount_id);
+  assert(ex156_submit_select(&q29,pid,17,65536,slot,expected,sizeof expected,&id)==PO64_DENIED);
+  assert(ex156_submit_select(&q29,pid,16,65536,slot,expected,sizeof expected,&id)==PO64_OK&&ex112_pump(&q29));
+  assert(ex112_take(&q29,pid,16,65536,id,receipt,sizeof receipt)==PO64_OK&&q29.scope.fs==&a29.objects&&!q29.scope.edit_allowed);
+  assert(ex111_row(&q29.scope,pid,16,65536,0,&row)==PO64_OK&&row.entry.key.name[0]=='a');
+ }
+ puts("EXPLORER156 RECONNECT PASS: nine repeated admissions, stale catalog rejected, no slot exhaustion");
  ex112_discard(&q29);assert(!q29.volume_count&&!q29.scope.active);
  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK&&grants()==0);
  puts("EXPLORER13129 MULTI VOLUME PASS: independent devices, same local IDs, scoped select, detach cancellation, stale reattach refusal, cold bytes");

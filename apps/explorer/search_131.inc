@@ -124,7 +124,7 @@ static bool global_step(void){
   if(search.scan_slot>=v.disk_count){search_stop();search.complete=true;return true;}
   unsigned slot=search.scan_slot;
   if(v.disk_status[slot]!=STY_F_OK){++search.unavailable;++search.scan_slot;return true;}
-  uint64_t rc=request(STY_EX_VOLUME_SELECT,slot,STY_EX_RECEIPT_BYTES);
+  uint64_t rc=select_mount(slot,v.disks[slot].mount);
   if(rc!=STY_F_OK){search_error(rc);return true;}
   if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&search.scan_root)){
    search_error(STY_F_CORRUPT);return true;
@@ -210,7 +210,7 @@ static bool sort_open(void){
 static bool global_locate(unsigned i){
  const struct search_hit *hit=&search.hits[i];
  struct sty_ex_receipt at;
- uint64_t rc=request(STY_EX_VOLUME_SELECT,hit->slot,STY_EX_RECEIPT_BYTES);
+ uint64_t rc=select_mount(hit->slot,hit->root.mount);
  if(rc!=STY_F_OK)goto fail;
  if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&at)){rc=STY_F_CORRUPT;goto fail;}
  if(!search_same(at,hit->root)){rc=STY_F_STALE;goto fail;}

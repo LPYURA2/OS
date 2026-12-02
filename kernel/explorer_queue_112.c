@@ -27,7 +27,7 @@ static void clear(struct ex112_queue *q){
  q->paused=q->pause_seen=false;
  q->file_request=q->file_staged=q->file_cancel=q->cross_request=q->replace_request=false;
  q->count=0;
- q->state=0;q->id=0;q->op=0;q->ordinal=0;q->result=PO64_INVALID;
+ q->state=0;q->id=0;q->op=0;q->ordinal=0;q->select_mount=0;q->result=PO64_INVALID;
  for(unsigned i=0;i<EX112_WIRE_BYTES;++i)q->wire[i]=0;
  for(unsigned i=0;i<EX120_EDIT_BYTES;++i)q->edit[i]=0;
 }
@@ -75,7 +75,7 @@ enum po64_status ex117_bind_volume(struct ex112_queue *q,struct pv64_volume *v,s
  if(!q||!v||!q->scope.active||q->scope.fs!=&v->objects||q->state||q->volume||
     !v->attached||!v->objects.active||(v->objects.writable?!!scratch:!scratch))return PO64_INVALID;
  q->volume=v;q->volume_ro_scratch=scratch;
- q->volumes[0]=(struct ex131_volume_slot){v,scratch,v->generation,q->scope.snapshot.mount,q->scope.dirs[0],q->scope.edit_allowed};
+ q->volumes[0]=(struct ex131_volume_slot){v,scratch,v->generation,q->scope.snapshot.mount,q->scope.dirs[0],q->scope.edit_allowed,false};
  q->volume_count=1;q->volume_selected=0;return PO64_OK;
 }
 /* This file lives inside the trusted profile. A user may remove it,
@@ -249,21 +249,33 @@ enum po64_status ex131_admit_volume(struct ex112_queue *q,struct pv64_volume *v,
  if(!q||!v||!root||!q->volume_count||q->volume_count>EX115_VOLUME_MAX||
     q->volume_selected>=q->volume_count)return PO64_INVALID;
  if(q->state)return PO64_BUSY;
- if(q->volume_count==EX115_VOLUME_MAX)return PO64_FULL;
  struct nf85_owner o=q->scope.owner;
  if(!authorized(q,o.pid,o.handle,o.root))return PO64_DENIED;
  if(!v->attached||!v->objects.active||!v->block||
     v->block!=q->volumes[0].volume->block||(v->objects.writable?!!scratch:!scratch)||
     !separate(q,sizeof *q,v,sizeof *v))return PO64_INVALID;
- /* A reattached device requires a new supervisor admission and a fresh
-  * slot. Keep old slots stale even when the pv64_volume object is reused. */
- for(unsigned i=0;i<q->volume_count;++i)if(q->volumes[i].volume==v&&
-    (slot_present(&q->volumes[i])||q->volumes[i].generation==v->generation))return PO64_DENIED;
+ /* Keep the primary profile slot reserved. Only reuse a stale slot
+  * belonging to the very same long-lived service (its mount IDs are
+  * monotonic). Different services can have equal local mount IDs. */
+ unsigned target=q->volume_count;
+ for(unsigned i=0;i<q->volume_count;++i)if(q->volumes[i].volume==v){
+  const struct ex131_volume_slot *a=&q->volumes[i];
+  if(slot_present(a)||a->generation==v->generation)return PO64_DENIED;
+  if(i&&i!=q->volume_selected&&v->generation>a->generation&&v->objects.mount_id>a->mount&&
+     target==q->volume_count)target=i;
+ }
+ /* Preserve historical slots while capacity remains; once full, a
+  * same-service detached slot can be reused without aliasing old IDs. */
+ if(q->volume_count<EX115_VOLUME_MAX)target=q->volume_count;
+ if(target>=EX115_VOLUME_MAX)return PO64_FULL;
  struct ex111_scope trial={0};
  enum po64_status rc=ex111_open(&trial,&v->objects,q->scope.users,o.pid,o.handle,o.root,root);
  if(rc!=PO64_OK)return rc;
  if(edit){rc=ex119_allow_edit(&trial,o.pid,o.handle,o.root);if(rc!=PO64_OK)return rc;}
- q->volumes[q->volume_count++]=(struct ex131_volume_slot){v,scratch,v->generation,trial.snapshot.mount,root,edit};
+ bool recycled=target<q->volume_count;
+ if(recycled&&q->cross_clip.active&&q->cross_clip.slot==target)q->cross_clip.active=false;
+ q->volumes[target]=(struct ex131_volume_slot){v,scratch,v->generation,trial.snapshot.mount,root,edit,recycled};
+ if(!recycled)++q->volume_count;
  return PO64_OK;
 }
 static enum po64_status volume_wire(struct ex112_queue *q,uint64_t at){
@@ -282,7 +294,7 @@ static enum po64_status volume_wire(struct ex112_queue *q,uint64_t at){
 static enum po64_status volume_select(struct ex112_queue *q,uint64_t at){
  if(at>=q->volume_count)return PO64_END;
  const struct ex131_volume_slot *a=&q->volumes[at];
- if(!slot_present(a))return PO64_STALE;
+ if(!slot_present(a)||(q->select_mount?q->select_mount!=a->mount:a->recycled))return PO64_STALE;
  struct nf85_owner o=q->scope.owner;
  struct ex111_scope trial={0};
  enum po64_status rc=ex111_open(&trial,&a->volume->objects,q->scope.users,o.pid,o.handle,o.root,a->root);
@@ -306,6 +318,17 @@ enum po64_status ex112_submit(struct ex112_queue *q,uint32_t p,uint64_t h,uint64
  if(q->serial==UINT64_MAX)return PO64_FULL;
  q->id=++q->serial;q->op=op;q->ordinal=ordinal;q->state=1;*id=q->id;
  return PO64_OK;
+}
+/* Exact catalog identity captured from the client's last listing. No
+ * change to its current scope until the supervisor validates the receipt. */
+enum po64_status ex156_submit_select(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,uint64_t slot,const uint8_t *packet,size_t n,uint64_t *id){
+ if(!q||!packet||n!=8||!id)return PO64_INVALID;
+ if(!authorized(q,p,h,r))return PO64_DENIED;
+ if(!external(q,packet,n)||!external(q,id,sizeof *id)||!separate(packet,n,id,sizeof *id))return PO64_INVALID;
+ uint64_t mount=get(packet,8);if(!mount)return PO64_INVALID;
+ enum po64_status rc=ex112_submit(q,p,h,r,EX131_VOLUME_SELECT_OP,slot,id);
+ if(rc==PO64_OK)q->select_mount=mount;
+ return rc;
 }
 enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,const uint8_t *packet,size_t n,uint64_t *id){
  if(!q||!packet||n!=EX120_EDIT_BYTES||!id)return PO64_INVALID;

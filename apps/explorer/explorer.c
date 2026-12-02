@@ -44,6 +44,16 @@ static uint64_t request(unsigned op,uint64_t ordinal,size_t n){
   (void)sty_yield();
  }
 }
+static uint64_t select_mount(unsigned slot,uint64_t mount){
+ /* Same packet storage is reused only after the submit has copied it. */
+ sty_ex_put64(wire,mount);
+ struct sty_reply q=sty_ex_select_mount(slot,wire);
+ if(q.status!=STY_F_OK)return q.status;
+ if(!q.value)return STY_F_CORRUPT;
+ for(;;){uint64_t rc=sty_explorer_take(q.value,wire,STY_EX_RECEIPT_BYTES).status;
+  if(rc!=STY_F_BUSY)return rc;
+  (void)sty_yield();}
+}
 static void thumbnails_reset(void);
 static void load(void){
  thumbnails_reset();
@@ -320,11 +330,12 @@ static void search_scope_changed(void){
  * Quick access retains metadata only, not a grant. */
 static bool open_volume(unsigned i){
  if(!v.computer||i>=v.disk_count||v.disk_status[i]!=STY_F_OK)return false;
- uint64_t rc=request(STY_EX_VOLUME_SELECT,i,STY_EX_RECEIPT_BYTES);
+ uint64_t expected_mount=v.disks[i].mount;
+ uint64_t rc=select_mount(i,expected_mount);
  struct sty_ex_receipt receipt;
  v.depth=v.trail=0;v.first=0;v.properties=false;v.root_id=0;
  if(clipboard.op!=STY_EX_MARK_COPY||clipboard.slot==i)clipboard=(struct edit_dialog){0};
- if(rc!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)){
+ if(rc!=STY_F_OK||!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)||receipt.mount!=expected_mount){
   clipboard=(struct edit_dialog){0};v.scope_uncertain=true;load();edit.result=rc==STY_F_OK?STY_F_CORRUPT:rc;edit.notice=true;return true;
  }
  v.location=receipt;v.active_volume=i;v.scope_uncertain=false;v.computer=false;load();return true;

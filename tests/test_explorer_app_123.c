@@ -48,6 +48,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   if(!allow_edit)return (struct sty_reply){STY_F_DENIED,0};
   op=0x145;phase=0;return (struct sty_reply){0,++serial};
  }
+ if(operation==0x14b&&length){assert(length==8&&p&&sty_ex_le64(p)==(tree_mock?1+arg:1));}
  if(operation==0x140||operation==0x141||operation==0x142||operation==0x144||operation==0x14b||operation==0x146||operation==0x147){
   op=(unsigned)operation;ordinal=(unsigned)arg;phase=0;return (struct sty_reply){0,++serial};
  }

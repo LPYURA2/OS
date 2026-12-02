@@ -7,8 +7,8 @@
  * Submit/take memory-only; pump may perform synchronous metadata I/O. */
 enum { EX112_WIRE_BYTES=296, EX120_EDIT_BYTES=320, EX120_RECEIPT_BYTES=24 };
 enum { EX127_PAGE_OP=7, EX127_PAGE_HEADER=32, EX127_PAGE_BYTES=EX127_PAGE_HEADER+PO64_PAGE_MAX*EX112_WIRE_BYTES };
-/* Fixed per-session admissions. Slots are never silently reused after
- * detach/remount. Each root and edit policy is supervisor-approved. */
+/* Fixed concurrent admissions, with guarded reuse of a stale slot for
+ * the same long-lived volume object and a fresh mount identity. */
 enum { EX131_VOLUME_SELECT_OP=8, EX140_PREVIEW_OP=9, EX153_STATE_LOAD=10, EX153_STATE_SAVE=11, EX154_PLACES=12, EX153_STATE_BYTES=4096 };
 /* Preview reads and verifies the whole bounded file before publishing a
  * slice. V1 requests a prefix; V2 uses the formerly reserved u32 offset.
@@ -23,7 +23,7 @@ struct ex131_volume_slot {
  struct pv64_volume *volume;
  struct sfs64_run *scratch;
  uint64_t generation,mount,root;
- bool edit;
+ bool edit,recycled;
 };
 struct ex112_queue {
  struct ex111_scope scope;
@@ -31,7 +31,7 @@ struct ex112_queue {
  struct sfs64_run *volume_ro_scratch;
  struct ex131_volume_slot volumes[EX115_VOLUME_MAX];
  unsigned volume_count,volume_selected;
- uint64_t serial,id,ordinal;
+ uint64_t serial,id,ordinal,select_mount;
  unsigned op,state;
  enum po64_status result;
  uint8_t wire[EX112_WIRE_BYTES];
@@ -69,9 +69,10 @@ struct ex112_queue {
 enum po64_status ex112_submit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,unsigned,uint64_t,uint64_t *);
 /* Supervisor binds exact mounted volume after successful scoped admission. */
 enum po64_status ex117_bind_volume(struct ex112_queue *,struct pv64_volume *,struct sfs64_run *);
-/* Supervisor only: append an independently mounted volume and approved root
- * to this exact live session. A fresh generation may be appended after
- * detach; the old slot is never rebound. No raw discovery or new grants. */
+/* Supervisor only: append or recycle a stale nonselected, nonprimary slot
+ * for the same volume object with a strictly newer mount and generation.
+ * Recycled slots require a mount-bound select. No raw discovery/grants. */
+enum po64_status ex156_submit_select(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,const uint8_t *,size_t,uint64_t *);
 enum po64_status ex131_admit_volume(struct ex112_queue *,struct pv64_volume *,struct sfs64_run *,uint64_t,bool);
 /* Submit copies exact validated command. No I/O or retained user address.
  * Operation 5 is edit; operation 6 is refresh via ordinary submit. */
