@@ -101,6 +101,10 @@ int main(void)
     CHECK(usr_select(&users,other)==USR_OK && dd_ipc_reconcile(&ipc,121));idle();
     CHECK(usr_select(&users,sid)==USR_OK);
     CHECK(dd_ipc_call(&ipc,a,DD_CALL_OFFER,g,input,5,122,&n)==DD_STALE);
+    CHECK(dd_ipc_gesture(&ipc,a.window,b.window,123,8)==DD_OK);
+    g=event(a,DD_REQUEST_TEXT);
+    CHECK(usr_lock(&users)==USR_OK&&usr_select(&users,sid)==USR_OK);
+    CHECK(dd_ipc_call(&ipc,a,DD_CALL_OFFER,g,input,5,124,&n)==DD_STALE);idle();
     /* Malformed notification records must also fail the runtime audit. */
     ev=(struct nwc_event){.kind=NWC_DEEP_DROP,.code=DD_TEXT_OFFER,.size=8,.bytes={1}};
     CHECK(nwc_drop_event_valid(&ev));
