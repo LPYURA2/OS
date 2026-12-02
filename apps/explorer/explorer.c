@@ -324,9 +324,9 @@ static void search_scope_changed(void){
   * visible. Require explicit selection before ordinary navigation. */
  v.scope_uncertain=true;clipboard=(struct edit_dialog){0};
 }
-/* Slots are kernel-admitted, never guessed physical drive names. A
- * successful different-volume switch preserves only a copy ticket.
- * Ordinary path and move tickets never cross a scope boundary.
+/* Slots are kernel-admitted, never guessed physical drive names.
+ * COPY/CUT metadata can survive browsing other admitted volumes;
+ * the broker still validates the exact source snapshot and grant.
  * Quick access retains metadata only, not a grant. */
 static bool open_volume(unsigned i){
  if(!v.computer||i>=v.disk_count||v.disk_status[i]!=STY_F_OK)return false;

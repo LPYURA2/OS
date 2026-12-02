@@ -34,6 +34,14 @@ jobs:
             grep -F 'EXPLORER13133 REPLACE PASS' "build/explorer-117/$cc.log"
             grep -F 'EXPLORER13134 HIDDEN STAGING PASS' "build/explorer-117/$cc.log"
             grep -F 'EXPLORER13134 RESERVED STAGING PASS' "build/explorer-117/$cc.log"
+            if [[ "${GITHUB_REF_NAME}" == feature/styleos-explorer-131 ]]; then
+              grep -F 'EXPLORER162 CROSS MOVE PASS' "build/explorer-117/$cc.log"
+              grep -F 'EXPLORER162 SOURCE FAILURE PASS' "build/explorer-117/$cc.log"
+              grep -F 'EXPLORER163 CROSS TREE MOVE PASS' "build/explorer-117/$cc.log"
+              "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_stylefs_paged_edit64.c kernel/{stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c -o "build/explorer-117/$cc-edit"
+              "build/explorer-117/$cc-edit" | tee "build/explorer-117/$cc-edit.log"
+              grep -F 'EXPLORER163 TREE REMOVE PASS' "build/explorer-117/$cc-edit.log"
+            fi
           done
       - uses: actions/upload-artifact@v4
         if: always()

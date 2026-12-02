@@ -522,7 +522,11 @@ static void cross30(void){
  assert(ex112_take(&q30,pid,16,65536,request,receipt,sizeof receipt)==PO64_UNCERTAIN&&writes==fail);
  fail=0;ex112_discard(&q30);
  assert(pv64_close(&a29)==PO64_OK&&pv64_close(&z29)==PO64_OK);
+ /* A failed backend write quarantines that device generation. Simulate
+  * a genuine cold re-admission, not just another filesystem mount. */
+ assert(bs_detach(&b,ga)==BS_OK);
  memcpy(disk,durable,sizeof disk);memcpy(second_disk,second_durable,sizeof second_disk);
+ assert(bs_attach(&b,&ba,&ga)==BS_OK);
  assert(pv64_mount(&a29,&b,ga,8,&geom,false,&w,nodes,128,current,0,128)==PO64_OK);
  assert(pv64_mount(&z29,&b,gz,10,&geom,false,&w29,nodes29,128,runs29,0,128)==PO64_OK);
  assert(po64_snapshot(&a29.objects,&sa)==PO64_OK&&po159_lookup(&a29.objects,sa,&fault_src,&checkrow)==PO64_OK&&checkrow.entry.target==move_id);
