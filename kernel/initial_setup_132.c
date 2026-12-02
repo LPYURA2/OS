@@ -1,0 +1,70 @@
+#include <styleos/initial_setup_132.h>
+static enum po64_status directory(struct po64_service *fs,struct po64_snapshot s,uint64_t parent,const char *name,uint64_t *id){
+ struct sd64_key k={.parent=parent};while(name[k.length]){k.name[k.length]=(uint8_t)name[k.length];++k.length;}
+ struct po64_row r;enum po64_status rc=po159_lookup(fs,s,&k,&r);
+ if(rc==PO64_END)return PO64_CORRUPT;
+ if(rc!=PO64_OK)return rc;
+ if(r.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
+ *id=r.entry.target;return PO64_OK;
+}
+static bool equal(const struct sp132_preferences *a,const struct sp132_preferences *b){
+ return a->language==b->language&&a->keyboard==b->keyboard&&a->region[0]==b->region[0]&&a->region[1]==b->region[1]&&a->utc_offset_minutes==b->utc_offset_minutes;
+}
+enum po64_status os132_probe(struct po64_service *fs,struct os132_state *out){
+ if(!fs||!out)return PO64_INVALID;
+ if(fs->namespace_root)return PO64_DENIED;
+ struct os132_state t={0};enum po64_status rc=po64_snapshot(fs,&t.snapshot);
+ if(rc!=PO64_OK)return rc;
+ uint64_t data,users;
+ rc=directory(fs,t.snapshot,1,"Data",&data);if(rc!=PO64_OK)return rc;
+ rc=directory(fs,t.snapshot,data,"Users",&users);if(rc!=PO64_OK)return rc;
+ (void)users;
+ struct sp132_receipt receipt;
+ rc=sp132_read(fs,&t.preferences,&receipt);
+ if(rc!=PO64_OK&&rc!=PO64_END)return rc;
+ t.has_preferences=rc==PO64_OK;
+ bool any=false,admin=false,one_pending=false;
+ for(uint64_t i=0;;i++){
+  struct ac132_summary row;rc=ac132_list(fs,t.snapshot,i,&row);
+  if(rc==PO64_END)break;
+  if(rc!=PO64_OK)return rc;
+  if(!any&&!row.ready&&row.identity.role==AC132_ADMIN){one_pending=true;t.pending=row;}
+  else one_pending=false;
+  any=true;
+  if(row.ready&&row.identity.role==AC132_ADMIN)admin=true;
+  if(i==UINT64_MAX)return PO64_CORRUPT;
+ }
+ if(!po64_snapshot_available(fs,t.snapshot))return PO64_STALE;
+ if(!any)t.phase=OS132_NEW;
+ else if(t.has_preferences&&admin)t.phase=OS132_READY;
+ else if(t.has_preferences&&one_pending)t.phase=OS132_RESUME;
+ else return PO64_CORRUPT;
+ if(t.phase!=OS132_RESUME)t.pending=(struct ac132_summary){0};
+ *out=t;return PO64_OK;
+}
+enum po64_status os132_finish(struct po64_service *fs,struct po64_snapshot expected,
+ struct ac132_gate *gate,uint64_t now,const struct ac132_crypto *crypto,const struct sp132_preferences *p,
+ const struct ac132_login *login,struct ac132_identity *out){
+ if(!fs||!gate||!login||!login->name||!out||!sp132_valid(p)||login->password.length>AC132_PASSWORD_MAX||(!login->password.bytes&&login->password.length))return PO64_INVALID;
+ if(fs->namespace_root||!fs->writable)return PO64_DENIED;
+ struct os132_state state;enum po64_status rc=os132_probe(fs,&state);
+ if(rc!=PO64_OK)return rc;
+ if(state.snapshot.mount!=expected.mount||state.snapshot.sequence!=expected.sequence)return PO64_STALE;
+ if(state.phase==OS132_READY)return PO64_DENIED;
+ struct ac132_identity created;
+ if(state.phase==OS132_RESUME){
+  if(!equal(&state.preferences,p))return PO64_DENIED;
+  /* Exactly one pending first administrator, so another login cannot
+   * complete a different account. Authentication applies retry policy. */
+  rc=ac132_resume(fs,gate,now,crypto,login,&created);
+  if(rc==PO64_OK&&created.account_id!=state.pending.identity.account_id)return PO64_CORRUPT;
+ }else{
+  struct sp132_preferences old;struct sp132_receipt receipt;
+  rc=sp132_read(fs,&old,&receipt);if(rc!=PO64_OK&&rc!=PO64_END)return rc;
+  rc=sp132_commit(fs,receipt,p);if(rc!=PO64_OK)return rc;
+  rc=ac132_create(fs,gate,now,crypto,0,login,AC132_ADMIN,&created);
+ }
+ if(rc!=PO64_OK)return rc;
+ if(created.role!=AC132_ADMIN||!created.account_id||!created.profile_id)return PO64_CORRUPT;
+ *out=created;return PO64_OK;
+}
