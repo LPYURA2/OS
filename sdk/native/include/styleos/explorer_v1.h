@@ -56,6 +56,17 @@ static inline struct sty_reply sty_explorer_submit(unsigned op,uint64_t ordinal)
  return sty_call(op==STY_EX_VOLUME_SELECT?0x14bu:op==STY_EX_PAGE?0x147u:op==STY_EX_VOLUME?0x144u:0x140u+op-1,ordinal,0,0);
 }
 enum { STY_EX_STATE_BYTES=4096 };
+/* Read-only list of actual profile folders; IDs are not capabilities. */
+struct sty_ex_places {uint64_t mount,sequence,root,container,profile,ids[7];};
+static inline struct sty_reply sty_ex_places_submit(void){return sty_call(0x14eu,2,0,0);}
+static inline bool sty_ex_places_decode(const uint8_t *p,size_t n,struct sty_ex_places *out){
+ if(!p||!out||n!=STY_EXPLORER_ROW_BYTES||sty_le32(p)!=1||sty_le32(p+4))return false;
+ struct sty_ex_places a={.mount=sty_ex_le64(p+8),.sequence=sty_ex_le64(p+16),.root=sty_ex_le64(p+24),.container=sty_ex_le64(p+32),.profile=sty_ex_le64(p+40)};
+ if(!a.mount||!a.sequence||!a.root||a.container<2||a.profile<2||a.root==a.container||a.root==a.profile||a.container==a.profile)return false;
+ for(unsigned i=0;i<7;++i){uint64_t id=sty_ex_le64(p+48+8*i);if(id&&(id<2||id==a.root||id==a.container||id==a.profile))return false;for(unsigned j=0;j<i;++j)if(id&&id==a.ids[j])return false;a.ids[i]=id;}
+ for(size_t i=104;i<n;++i)if(p[i])return false;
+ *out=a;return true;
+}
 static inline struct sty_reply sty_ex_state_load(void){return sty_call(0x14eu,0,0,0);}
 static inline struct sty_reply sty_ex_state_save(const uint8_t *p,size_t n){
  if(!p||n!=STY_EX_STATE_BYTES)return (struct sty_reply){STY_F_INVALID,0};

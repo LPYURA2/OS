@@ -232,6 +232,12 @@ enum { KNOWN_COUNT=sizeof known_names/sizeof known_names[0], KNOWN_PAGES=64 };
 static struct {uint64_t id,ordinal;} known[KNOWN_COUNT];
 static struct sty_ex_receipt known_at;
 static uint64_t known_status;
+static struct sty_ex_places profile_places;
+static bool known_profile;
+static uint64_t state_take(struct sty_reply,size_t);
+static bool reopen_root(unsigned,uint64_t,uint64_t);
+static bool recent_locate(uint64_t,unsigned,uint64_t);
+static bool pin_unavailable(void);
 static bool known_match(const struct sty_explorer_row *row,unsigned i){
  if(row->kind!=2)return false;
  const uint8_t *s=(const uint8_t *)known_names[i];
@@ -241,10 +247,20 @@ static bool known_match(const struct sty_explorer_row *row,unsigned i){
  return true;
 }
 static bool known_show(void){
- if(v.computer||v.scope_uncertain||v.properties||edit.op||search.active||v.status!=STY_F_OK)return false;
- quick=quick_known=true;quick_recent=false;edit.notice=false;
+ if(v.scope_uncertain||v.properties||edit.op||search.active||v.status!=STY_F_OK)return false;
+ if(v.computer&&!state_available)return false;
+ quick=quick_known=true;quick_recent=false;edit.notice=false;known_profile=false;
  known_at=v.location;known_status=STY_F_OK;
  for(unsigned i=0;i<KNOWN_COUNT;++i)known[i].id=0;
+ if(state_available){
+  known_status=state_take(sty_ex_places_submit(),STY_EXPLORER_ROW_BYTES);
+  if(known_status==STY_F_OK){
+   if(!sty_ex_places_decode(packets.snapshot,STY_EXPLORER_ROW_BYTES,&profile_places)||profile_places.mount!=state_mount||profile_places.root!=state_root){known_status=STY_F_CORRUPT;return true;}
+   known_profile=true;for(unsigned i=0;i<KNOWN_COUNT;++i)known[i].id=profile_places.ids[i];return true;
+  }
+  /* Never fall back to another profile by guessing a name. */
+  return true;
+ }
  uint64_t cursor=0;
  for(unsigned page=0;page<KNOWN_PAGES;++page){
   struct sty_ex_receipt at;unsigned count;
@@ -267,6 +283,21 @@ static bool known_show(void){
 static bool known_open(unsigned i){
  if(!quick||!quick_known||i>=KNOWN_COUNT||!known[i].id)return false;
  quick=quick_known=false;
+ if(known_profile){
+  const uint64_t target=known[i].id;
+  if(!reopen_root(0,profile_places.mount,profile_places.root))return true;
+  if(i!=KNOWN_COUNT-1){
+   if(!recent_locate(profile_places.container,2,0))return true;
+   change_directory(false);
+   if(v.status!=STY_F_OK||v.location.directory!=profile_places.container)return pin_unavailable();
+   if(!recent_locate(profile_places.profile,2,0))return true;
+   change_directory(false);
+   if(v.status!=STY_F_OK||v.location.directory!=profile_places.profile)return pin_unavailable();
+  }
+  if(!recent_locate(target,2,0))return true;
+  if(!known_match(&v.rows[v.selected],i)){v.status=STY_F_STALE;v.count=0;return true;}
+  change_directory(false);return true;
+ }
  if(v.computer||v.scope_uncertain||v.depth>=DEPTH||!search_same(v.location,known_at)){
   edit.result=STY_F_STALE;edit.notice=true;return true;
  }
@@ -1027,7 +1058,7 @@ static const char *status(void){
  if(preview.active)return preview.id||preview.confirm?"Проверка / только чтение":preview.status==STY_F_OK?"Проверенный снимок / только чтение":"Снимок / только чтение";
  if(context_menu)return "Контекстное меню / Esc: закрыть";
  if(actions)return "1–9: действие / Esc: закрыть";
- if(quick)return quick_recent?(state_available?"Недавние файлы / профиль":"Недавние файлы этой сессии"):quick_known?"Реальные папки текущего каталога":state_available?"Закрепления / профиль":"Закрепления до закрытия приложения";
+ if(quick)return quick_recent?(state_available?"Недавние файлы / профиль":"Недавние файлы этой сессии"):quick_known?(known_profile?"Стандартные папки профиля":"Реальные папки текущего каталога"):state_available?"Закрепления / профиль":"Закрепления до закрытия приложения";
  if(search.active)return search.sort?"Сортировка текущей папки":search.global?"Поиск по доступным томам":"Поиск: только текущая папка";
  if(edit.notice&&edit.result!=STY_F_OK)return edit_status();
  if(clipboard.op)return clipboard.op==STY_EX_MARK_MOVE?"Выбран для переноса: Ctrl+V":"Выбран для копирования: Ctrl+V";
@@ -1081,7 +1112,7 @@ static bool render(void){
    }
    label(188,350,434,t->accent,t->body,"Ctrl+H: закрепления");
   }else if(quick_known){
-   label(188,114,434,t->fg,t->body,"Стандартные папки текущего каталога");
+   label(188,114,434,t->fg,t->body,known_profile?"Стандартные папки профиля":"Стандартные папки текущего каталога");
    unsigned shown=0;
    for(unsigned i=0;i<KNOWN_COUNT;++i)if(known[i].id){
     struct sty_text_run *r=line(188,144+i*26,434,t->fg,t->body);

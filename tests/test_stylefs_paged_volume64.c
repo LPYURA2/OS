@@ -515,6 +515,42 @@ static void state153(void){
  ex112_discard(&queue);assert(pv64_close(&a29)==PO64_OK&&grants()==0);
  puts("EXPLORER153 STATE PASS: atomic create/replace, cold mount, exact profile, lock, unrelated file refusal");
 }
+static void places154(void){
+ memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
+ writes=fail=0;uint64_t gen=0;struct bs_backend be={0,1,N,true,false,rd,wr,fl};
+ assert(bs_attach(&b,&be,&gen)==BS_OK);provision29(gen,7,&w,nodes,current);
+ struct pv64_geometry geom={0,N,D,I,1};
+ assert(pv64_mount(&a29,&b,gen,8,&geom,true,&w,nodes,128,current,previous,128)==PO64_OK);
+ struct po64_service *s=&a29.objects;struct po64_snapshot at;
+ struct sd64_key u={.parent=1,.length=5,.name="Users"},p={.parent=2,.length=1,.name="1"};
+ const char *names[]={"Документы","Проекты","Музыка","Изображения","Видео","Загрузки","Обновления"};
+ assert(po64_snapshot(s,&at)==PO64_OK&&po64_mkdir(s,at,&u,0)==PO64_OK);
+ assert(po64_snapshot(s,&at)==PO64_OK&&po64_mkdir(s,at,&p,0)==PO64_OK);
+ for(unsigned i=0;i<7;++i){
+  struct sd64_key key={.parent=i==6?1:3};key.length=(uint16_t)strlen(names[i]);memcpy(key.name,names[i],key.length);
+  assert(po64_snapshot(s,&at)==PO64_OK&&po64_mkdir(s,at,&key,0)==PO64_OK);
+ }
+ static struct pr_table processes;static struct ws_service windows;static struct usr_runtime users;
+ static struct ex112_queue queue;
+ pr_init(&processes);ws_init(&windows);assert(usr_init(&users,&processes,&windows)==USR_OK);
+ uint32_t sid=0,pid=0;assert(usr_create(&users,1,&sid)==USR_OK&&usr_select(&users,sid)==USR_OK);
+ struct pr_admission spec={PR_NATIVE_USER,0,16,65536,4096,"Explorer"};
+ assert(pr_admit(&processes,&spec,&pid)==PR_OK&&usr_bind(&users,sid,pid,16)==USR_OK);
+ assert(ex111_open(&queue.scope,s,&users,pid,16,65536,1)==PO64_OK&&ex117_bind_volume(&queue,&a29,0)==PO64_OK);
+ uint64_t id=0;unsigned before=writes;
+ assert(ex154_submit_places(&queue,pid,16,65536,&id)==PO64_DENIED);
+ assert(ex153_bind_state(&queue,3)==PO64_OK&&ex154_bind_places(&queue,4)==PO64_DENIED&&ex154_bind_places(&queue,2)==PO64_OK);
+ assert(ex154_submit_places(&queue,pid,17,65536,&id)==PO64_DENIED);
+ assert(ex154_submit_places(&queue,pid,16,65536,&id)==PO64_OK&&ex112_pump(&queue));
+ uint8_t wire[EX112_WIRE_BYTES];struct sty_ex_places got={0};
+ assert(ex112_take(&queue,pid,16,65536,id,wire,sizeof wire)==PO64_OK&&sty_ex_places_decode(wire,sizeof wire,&got));
+ assert(got.root==1&&got.container==2&&got.profile==3&&got.mount==queue.scope.snapshot.mount);
+ for(unsigned i=0;i<7;++i)assert(got.ids[i]==4+i);
+ wire[104]=1;assert(!sty_ex_places_decode(wire,sizeof wire,&got));wire[104]=0;
+ assert(writes==before&&usr_lock(&users)==USR_OK&&ex154_submit_places(&queue,pid,16,65536,&id)==PO64_DENIED);
+ ex112_discard(&queue);assert(!queue.state_container&&pv64_close(&a29)==PO64_OK&&grants()==0);
+ puts("EXPLORER154 PLACES PASS: seven real profile directories, exact session, no new grants or writes");
+}
 static void multi29(void){
  memset(&b,0,sizeof b);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
  memset(second_disk,0,sizeof second_disk);memset(second_durable,0,sizeof second_durable);
@@ -710,6 +746,7 @@ int main(void){
  multi29();
  cross30();
  state153();
+ places154();
 #endif
  return 0;
 }

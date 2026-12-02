@@ -627,6 +627,11 @@ int main(void){
  saved_state[STY_EX_STATE_BYTES-1]=0;
  sty_ex_put64(saved_state+STATE_HEADER+STATE_IDS+8,7);
  assert(!state_decode(saved_state)&&pins[0].ids[1]==8);
+ uint8_t places[STY_EXPLORER_ROW_BYTES]={0};struct sty_ex_places decoded_places={0};
+ sty_put32(places,1);sty_ex_put64(places+8,43);sty_ex_put64(places+16,2);
+ sty_ex_put64(places+24,1);sty_ex_put64(places+32,7);sty_ex_put64(places+40,8);sty_ex_put64(places+48,9);
+ assert(sty_ex_places_decode(places,sizeof places,&decoded_places)&&decoded_places.ids[0]==9&&!decoded_places.ids[1]);
+ sty_ex_put64(places+56,9);assert(!sty_ex_places_decode(places,sizeof places,&decoded_places));
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

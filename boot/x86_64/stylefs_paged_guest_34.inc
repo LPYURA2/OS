@@ -483,7 +483,7 @@ enum po64_status s113_explorer_offer(uint32_t pid,uint64_t handle,uint64_t root,
   if(session&&session->account_id==1&&
      draft129_find(q->scope.fs,q->scope.snapshot,directory,"Users",&users)==PO64_OK&&users.entry.kind==SD64_DIRECTORY&&
      draft129_find(q->scope.fs,q->scope.snapshot,users.entry.target,"1",&profile)==PO64_OK&&profile.entry.kind==SD64_DIRECTORY)
-   (void)ex153_bind_state(q,profile.entry.target);
+   if(ex153_bind_state(q,profile.entry.target)==PO64_OK)(void)ex154_bind_places(q,users.entry.target);
  }
 #endif
  if(rc!=PO64_OK)ex112_discard(q);
@@ -511,6 +511,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    return ex131_progress(q,pid,handle,root,token,out,(size_t)size);
   }
   if(op==EX153_STATE){
+   if(token==2){if(address||size)return PO64_INVALID;return ex154_submit_places(q,pid,handle,root,value);}
    if(token>1||(token?(!address||size!=EX153_STATE_BYTES):(address||size)))return PO64_INVALID;
    const uint8_t *packet=token?(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size):0;
    if(token&&!packet)return PO64_INVALID;

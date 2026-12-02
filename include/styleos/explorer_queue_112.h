@@ -9,7 +9,7 @@ enum { EX112_WIRE_BYTES=296, EX120_EDIT_BYTES=320, EX120_RECEIPT_BYTES=24 };
 enum { EX127_PAGE_OP=7, EX127_PAGE_HEADER=32, EX127_PAGE_BYTES=EX127_PAGE_HEADER+PO64_PAGE_MAX*EX112_WIRE_BYTES };
 /* Fixed per-session admissions. Slots are never silently reused after
  * detach/remount. Each root and edit policy is supervisor-approved. */
-enum { EX131_VOLUME_SELECT_OP=8, EX140_PREVIEW_OP=9, EX153_STATE_LOAD=10, EX153_STATE_SAVE=11, EX153_STATE_BYTES=4096 };
+enum { EX131_VOLUME_SELECT_OP=8, EX140_PREVIEW_OP=9, EX153_STATE_LOAD=10, EX153_STATE_SAVE=11, EX154_PLACES=12, EX153_STATE_BYTES=4096 };
 /* Preview reads and verifies the whole bounded file before publishing a
  * slice. V1 requests a prefix; V2 uses the formerly reserved u32 offset.
  * No file handle, arbitrary path or unverified bytes escape. */
@@ -59,7 +59,7 @@ struct ex112_queue {
  bool paused,pause_seen; /* queue-owned, not durable */
  bool search_poll; /* authenticated read-only application worker */
  struct po64_service *state_fs;
- uint64_t state_mount,state_parent,state_root,state_id,state_revision;
+ uint64_t state_mount,state_parent,state_root,state_id,state_revision,state_container;
  bool state_loaded;
 };
 enum po64_status ex112_submit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,unsigned,uint64_t,uint64_t *);
@@ -76,6 +76,9 @@ enum po64_status ex140_submit_preview(struct ex112_queue *,uint32_t,uint64_t,uin
 /* Supervisor chooses a profile directory on the trusted primary volume.
  * State is untrusted metadata, never a path or capability supplied by the app. */
 enum po64_status ex153_bind_state(struct ex112_queue *,uint64_t);
+/* Trusted installed supervisor binds the parent of the profile. */
+enum po64_status ex154_bind_places(struct ex112_queue *,uint64_t);
+enum po64_status ex154_submit_places(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t *);
 enum po64_status ex153_submit_state(struct ex112_queue *,uint32_t,uint64_t,uint64_t,bool,const uint8_t *,size_t,uint64_t *);
 bool ex112_pump(struct ex112_queue *);
 enum po64_status ex112_take(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
