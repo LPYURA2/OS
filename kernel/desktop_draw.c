@@ -286,6 +286,71 @@ size_t desk_boot_screen_132(const struct desktop_surface *surface,enum desk_boot
     boot_stage=stage;desk_draw_init(surface);
     return desk_present(&(struct desk_damage){.all=true},boot_scene);
 }
+static struct desk_welcome_132 welcome132;
+static struct desk_box welcome_box(int w,int h,int x,int y,int bw,int bh){
+    return (struct desk_box){x*w/1024,y*h/768,bw*w/1024,bh*h/768};
+}
+static void welcome_text(int x,int y,int w,const char *label,uint32_t color,unsigned size,bool right){
+    struct desk_box b=welcome_box(width,height,x,y,w,32);
+    desk_text_scaled(b.x,b.y,b.w,label,color,size,false,right);
+}
+static void welcome_scene132(void){
+    const uint32_t fg=0xe7ebf1,muted=0xa7b0be,amber=0xe9ab58;
+    desk_wallpaper();
+    struct desk_box logo=welcome_box(width,height,29,39,20,20);
+    desk_fill(logo.x,logo.y+logo.h/2,logo.w/2,logo.h/2,fg);
+    desk_fill(logo.x+logo.w/2,logo.y,logo.w/2,logo.h/2,fg);
+    welcome_text(60,40,120,"StyleOS",fg,20,false);
+    if(welcome132.clock){
+        char t[]={ '0'+welcome132.hour/10,'0'+welcome132.hour%10,':','0'+welcome132.minute/10,'0'+welcome132.minute%10,0};
+        welcome_text(850,40,145,t,fg,28,true);
+    }
+    boot_centered(height*202/768,"Добро пожаловать",28,fg);
+    welcome_text(373,265,279,"Выберите пользователя",muted,15,false);
+    struct desk_box row=welcome_box(width,height,373,289,279,51);
+    desk_round(row,0x243040);desk_outline(row,amber);
+    welcome_text(391,305,220,welcome132.name,fg,20,false);
+    if(welcome132.previous)welcome_text(339,305,25,"<",amber,22,false);
+    if(welcome132.next)welcome_text(665,305,25,">",amber,22,false);
+    if(welcome132.password)welcome_text(373,365,279,"Вход с паролем пока недоступен",muted,16,false);
+    struct desk_box button=welcome_box(width,height,373,421,279,45);
+    desk_round(button,welcome132.password?0x344256:amber);
+    boot_centered(button.y+(button.h-18)/2,"Войти",18,welcome132.password?muted:0x20232b);
+    desk_line(welcome132.pointer_x,welcome132.pointer_y,welcome132.pointer_x+8,welcome132.pointer_y+12,fg);
+    desk_line(welcome132.pointer_x,welcome132.pointer_y,welcome132.pointer_x,welcome132.pointer_y+12,fg);
+    desk_line(welcome132.pointer_x,welcome132.pointer_y+12,welcome132.pointer_x+8,welcome132.pointer_y+12,fg);
+}
+static bool welcome_valid(const struct desktop_surface *s,const struct desk_welcome_132 *view){
+    return view&&view->name&&desktop_surface_valid(s)&&s->width>=800&&s->height>=600&&
+       (!view->clock||(view->hour<=23&&view->minute<=59))&&view->pointer_x>=0&&view->pointer_y>=0&&
+       (unsigned)view->pointer_x<s->width&&(unsigned)view->pointer_y<s->height;
+}
+size_t desk_welcome_screen_132(const struct desktop_surface *s,const struct desk_welcome_132 *view){
+    if(!welcome_valid(s,view))return 0;
+    welcome132=*view;desk_draw_init(s);
+    size_t count=desk_present(&(struct desk_damage){.all=true},welcome_scene132);
+    welcome132=(struct desk_welcome_132){0};return count;
+}
+size_t desk_welcome_move_132(const struct desktop_surface *s,const struct desk_welcome_132 *view,int old_x,int old_y){
+    if(!welcome_valid(s,view)||old_x<0||old_y<0||(unsigned)old_x>=s->width||(unsigned)old_y>=s->height||
+       (old_x==view->pointer_x&&old_y==view->pointer_y))return 0;
+    struct desk_damage damage={0};
+    desk_damage_add(&damage,(struct desk_box){old_x,old_y,9,13});
+    desk_damage_add(&damage,(struct desk_box){view->pointer_x,view->pointer_y,9,13});
+    welcome132=*view;desk_draw_init(s);
+    size_t count=desk_present(&damage,welcome_scene132);
+    welcome132=(struct desk_welcome_132){0};return count;
+}
+static bool welcome_inside(struct desk_box b,int x,int y){return x>=b.x&&x-b.x<b.w&&y>=b.y&&y-b.y<b.h;}
+enum desk_welcome_action desk_welcome_hit_132(const struct desktop_surface *s,int x,int y){
+    if(!desktop_surface_valid(s)||s->width<800||s->height<600||x<0||y<0||(unsigned)x>=s->width||(unsigned)y>=s->height)return DESK_WELCOME_NONE;
+    int w=(int)s->width,h=(int)s->height;
+    if(welcome_inside(welcome_box(w,h,329,289,40,51),x,y))return DESK_WELCOME_PREVIOUS;
+    if(welcome_inside(welcome_box(w,h,657,289,40,51),x,y))return DESK_WELCOME_NEXT;
+    if(welcome_inside(welcome_box(w,h,373,421,279,45),x,y))return DESK_WELCOME_ENTER;
+    return DESK_WELCOME_NONE;
+}
+
 #endif
 
 static void app_icon(int x, int y, int size, unsigned app)
