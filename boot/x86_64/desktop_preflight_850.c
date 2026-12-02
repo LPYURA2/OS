@@ -1174,6 +1174,16 @@ void s863_shell_observe(const struct desk_event *ev,unsigned x,unsigned y,unsign
 #endif
 }
 #endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Only the already audited supervisor root can paint the startup surface. */
+static size_t boot_screen132(const struct desktop_surface *s,enum desk_boot_stage stage,uint64_t root,const struct s842_cache *cache){
+ if(!desktop_surface_valid(s)||s->bytes>composed.gop.mapping.bytes||read_cr3()!=root||(flags()&0x200)||!same_cache(cache))fail("132-boot-screen-context");
+ size_t count=desk_boot_screen_132(s,stage);
+ if(count!=(size_t)s->width*s->height||read_cr3()!=root||(flags()&0x200)||!same_cache(cache))fail("132-boot-screen-write");
+ arch_puts("STYLEOS BOOT SCREEN");field("stage",stage);field("writes",count);arch_putc('\n');
+ return count;
+}
+#endif
 static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cache *cache,const struct s846_guard *guard,const struct desktop_surface *s,uint64_t gdt,uint64_t idt,uint64_t tss,uint64_t rsp0,uint16_t limit,uint16_t selector){
  uint16_t cs,tr;uint64_t rsp,cr0;__asm__ volatile("mov %%cs,%0;str %1;mov %%rsp,%2;mov %%cr0,%3":"=r"(cs),"=r"(tr),"=r"(rsp),"=r"(cr0));
  uint64_t cr4=reg4(),target=composed.built.root,bridge_pa=(uintptr_t)bridge;
@@ -1214,6 +1224,9 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
 #else
  arch_puts("STYLEOS S851 POLICY own-root=yes descriptors-live=yes ist-mapped=yes firmware-return=no probes=absent\n");
 #endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ boot_screen132(s,DESK_BOOT_KERNEL,target,cache);
+#endif
 #if (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
  /* Reuse the existing EFI reservation and full S842/S850 tree audits.
   * This checks the live owned root before touching any external pages. */
@@ -1242,7 +1255,11 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
  if(s->width!=1280||s->height!=800||s->stride!=1280||s->format!=DESKTOP_BGR_BYTES||
     s->bytes!=UINT64_C(4096000)||composed.gop.mapping.bytes<s->bytes||
     !identity((uintptr_t)desk_first_frame_852,PG_EXEC)||read_cr3()!=target)fail("852-frame-contract");
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ size_t writes=boot_screen132(s,DESK_BOOT_SERVICES,target,cache);
+#else
  size_t writes=desk_first_frame_852(s);
+#endif
  if(writes!=(size_t)s->width*s->height||read_cr3()!=target||flags()&0x200)fail("852-frame-write");
  __asm__ volatile("mfence":::"memory");
  const volatile uint32_t *fb=(const volatile uint32_t *)s->base;
@@ -1283,6 +1300,9 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
 #endif
 #endif
  shell_boundary863();
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ boot_screen132(s,DESK_BOOT_STORAGE,target,cache);
+#endif
 #if (defined(STYLEOS_TEST_DESKTOP_STORAGE_SERVICE_863) || defined(STYLEOS_OWNED_SHELL_865))
  disk_admit863();
 #endif
@@ -1306,6 +1326,9 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
  arch_puts("STYLEOS S863 POLICY q35-tcg=yes polled-input=yes storage=no clock=no reset=no dma-grant=no production-cr3=deny\n");
 #endif
  #ifdef STYLEOS_OWNED_SHELL_865
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ boot_screen132(s,DESK_BOOT_INTERFACE,target,cache);
+#endif
  if(!native_boot(p,cache,guard,allocator858))fail("native-runtime-boot");
  arch_puts("STYLEOS S865 SHELL-ONLY fixture-launch=deny\n");
  #endif
