@@ -82,6 +82,32 @@ int main(int argc,char **argv){
  before=writes;assert(ac132_create(fs,&g,3010,&c,&bob,&eve,AC132_ADMIN,&out)==PO64_DENIED&&writes==before);eq(b,out);
  assert(ac132_create(fs,&g,3010,&c,&alias,&alias,AC132_ADMIN,&out)==PO64_DENIED&&writes==before);
  assert(ac132_create(fs,&g,3010,&c,&alias,&carol,AC132_ADMIN,&out)==PO64_OK&&out.role==AC132_ADMIN);
+ struct po64_snapshot snapshot;struct ac132_summary summary={0};
+ assert(po64_snapshot(fs,&snapshot)==PO64_OK);
+ unsigned seen=0;for(uint64_t i=0;;i++){
+  enum po64_status rc=ac132_list(fs,snapshot,i,&summary);if(rc==PO64_END)break;
+  assert(rc==PO64_OK&&summary.ready&&summary.identity.account_id&&summary.identity.profile_id);
+  if(summary.identity.account_id==a.account_id){assert(!strcmp(summary.name,"Алиса"));seen|=1;}
+  if(summary.identity.account_id==b.account_id){assert(!strcmp(summary.name,"Bob"));seen|=2;}
+  if(summary.identity.account_id==out.account_id){assert(!strcmp(summary.name,"Carol"));seen|=4;}
+ }
+ assert(seen==7);uint64_t carol_id=out.account_id;
+ before=writes;
+ assert(ac132_change_role(fs,&g,3010,&c,&bob,"Bob",b.account_id,AC132_ADMIN)==PO64_DENIED&&writes==before);
+ assert(ac132_change_role(fs,&g,3010,&c,&alias,"Carol",b.account_id,AC132_STANDARD)==PO64_STALE&&writes==before);
+ assert(ac132_change_role(fs,&g,3010,&c,&alias,"Carol",carol_id,AC132_STANDARD)==PO64_OK);
+ assert(ac132_list(fs,snapshot,0,&summary)==PO64_STALE);
+ before=writes;assert(ac132_change_role(fs,&g,3010,&c,&alias,"Алиса",a.account_id,AC132_STANDARD)==PO64_DENIED&&writes==before);
+ assert(ac132_change_role(fs,&g,3010,&c,&alias,"Bob",b.account_id,AC132_ADMIN)==PO64_OK);b.role=AC132_ADMIN;
+ assert(ac132_change_role(fs,&g,3010,&c,&bob,"Алиса",a.account_id,AC132_STANDARD)==PO64_OK);a.role=AC132_STANDARD;
+ struct ac132_login new_alice={"Алиса",{(const uint8_t *)"new password",12}};
+ before=writes;assert(ac132_change_password(fs,&g,3010,&bad,&alias,new_alice.password)==PO64_BUSY&&writes==before);
+ assert(ac132_change_password(fs,&g,3010,&c,&alias,new_alice.password)==PO64_OK);
+ assert(ac132_authenticate(fs,&g,3010,&c,&alias,&out)==PO64_DENIED);
+ assert(ac132_authenticate(fs,&g,4010,&c,&new_alice,&out)==PO64_OK);eq(a,out);
+ assert(ac132_change_password(fs,&g,4010,&c,&new_alice,alice.password)==PO64_OK);
+ assert(ac132_change_password(fs,&g,4010,0,&bob,(struct ac132_secret){0})==PO64_OK);
+ puts("AC132 listing, stale receipt, password rotation, admin promotion and last-admin protection PASS");
  close_volume();cold(false);g=(struct ac132_gate){0};
  assert(ac132_authenticate(fs,&g,0,&c,&alice,&out)==PO64_OK);eq(a,out);
  assert(ac132_authenticate(fs,&g,0,0,&bob,&out)==PO64_OK);eq(b,out);
