@@ -25,7 +25,8 @@ bool rt858_validate(const struct rt858_expected *e,const struct rt858_live *v){
 static bool empty(uint64_t root){
  const struct dpr_service *d=dpr_global_state();const struct usr_runtime *u=usr_global();const struct nwc_service *n=nwc_global();
  if(!d||!u||!n||d->dispatcher.safe_root!=root||d->dispatcher.registry!=pr_global()||d->windows!=ws_global()||d->dispatcher.current!=-1||d->dispatcher.dispatches||d->dispatcher.next||pr_snapshot(pr_global(),0,0,true)||ws_snapshot(ws_global(),0,0)||!u->ready||u->processes!=pr_global()||u->windows!=ws_global()||u->selected_session||u->next_session!=1||!n->ready||n->registry!=pr_global()||n->sessions!=u||n->windows!=ws_global()||nwc_port_count(n))return false;
- for(unsigned i=0;i<USR_MAX_SESSIONS;i++)if(u->sessions[i].id||u->sessions[i].account_id||u->sessions[i].state!=USR_CLOSED)return false;
+ if(u->sessions!=u->inline_sessions||u->session_capacity!=USR_INLINE_SESSIONS)return false;
+ for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id||u->sessions[i].account_id||u->sessions[i].state!=USR_CLOSED)return false;
  for(unsigned i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid||u->owners[i].session_id||u->owners[i].scheduler_handle)return false;
  for(unsigned i=0;i<NWC_PORTS;i++)if(n->ports[i].window_id||n->ports[i].owner_pid||n->ports[i].length||n->ports[i].has_tile)return false;
  for(unsigned i=0;i<PS_MAX_SLOTS;i++)if(d->dispatcher.slots[i].pid||d->dispatcher.slots[i].handle||d->dispatcher.slots[i].user_root)return false;
@@ -97,12 +98,15 @@ bool rt864_services_boundary(uint64_t live_root){
  /* Validate existing user/window capabilities at every safe point. A missing
   * optional binding is allowed; a stale or duplicated binding never is. */
  unsigned active=0;
- for(unsigned i=0;i<USR_MAX_SESSIONS;i++){
+ if(!u->sessions||u->session_capacity<USR_INLINE_SESSIONS||
+    (u->sessions==u->inline_sessions)!=(u->session_capacity==USR_INLINE_SESSIONS)||
+    (u->sessions!=u->inline_sessions&&(!u->allocator.allocate||!u->allocator.release)))return false;
+ for(size_t i=0;i<u->session_capacity;i++){
   const struct usr_session *s=&u->sessions[i];
   if(!s->id){if(s->account_id||s->state!=USR_CLOSED)return false;continue;}
   if(!s->account_id||s->id>=u->next_session||(s->state!=USR_ACTIVE&&s->state!=USR_LOCKED))return false;
   if(s->state==USR_ACTIVE){if(s->id!=u->selected_session)return false;++active;}
-  for(unsigned j=0;j<i;j++)if(u->sessions[j].id&&(u->sessions[j].id==s->id||u->sessions[j].account_id==s->account_id))return false;
+  for(size_t j=0;j<i;j++)if(u->sessions[j].id&&(u->sessions[j].id==s->id||u->sessions[j].account_id==s->account_id))return false;
  }
  if(!u->next_session||active!=(u->selected_session?1u:0u))return false;
  for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
