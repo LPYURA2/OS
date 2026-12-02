@@ -12,4 +12,5 @@ struct rtc_cmos_bus_854 {
 };
 bool rtc_cmos_read_854(const struct rtc_cmos_bus_854 *bus, void *ctx,
                        struct rtc_time_854 *out);
+bool rtc_cmos_calendar_132(const struct rtc_cmos_bus_854 *,void *,struct rtc_calendar_132 *);
 #endif
