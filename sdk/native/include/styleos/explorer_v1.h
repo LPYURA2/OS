@@ -65,9 +65,13 @@ enum { STY_EX_STATE_BYTES=4096 };
 struct sty_ex_places {uint64_t mount,sequence,root,container,profile,ids[7];};
 static inline struct sty_reply sty_ex_places_submit(void){return sty_call(0x14eu,2,0,0);}
 static inline bool sty_ex_places_decode(const uint8_t *p,size_t n,struct sty_ex_places *out){
- if(!p||!out||n!=STY_EXPLORER_ROW_BYTES||sty_le32(p)!=1||sty_le32(p+4))return false;
+ if(!p||!out||n!=STY_EXPLORER_ROW_BYTES||sty_le32(p+4))return false;
+ uint32_t version=sty_le32(p);
+ if(version!=1&&version!=2)return false;
  struct sty_ex_places a={.mount=sty_ex_le64(p+8),.sequence=sty_ex_le64(p+16),.root=sty_ex_le64(p+24),.container=sty_ex_le64(p+32),.profile=sty_ex_le64(p+40)};
- if(!a.mount||!a.sequence||!a.root||a.container<2||a.profile<2||a.root==a.container||a.root==a.profile||a.container==a.profile)return false;
+ if(!a.mount||!a.sequence||!a.root||a.profile<2)return false;
+ if(version==1){if(a.container<2||a.root==a.container||a.root==a.profile||a.container==a.profile)return false;}
+ else if(a.container||a.root!=a.profile||sty_ex_le64(p+96))return false;
  for(unsigned i=0;i<7;++i){uint64_t id=sty_ex_le64(p+48+8*i);if(id&&(id<2||id==a.root||id==a.container||id==a.profile))return false;for(unsigned j=0;j<i;++j)if(id&&id==a.ids[j])return false;a.ids[i]=id;}
  for(size_t i=104;i<n;++i)if(p[i])return false;
  *out=a;return true;
