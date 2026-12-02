@@ -20,12 +20,13 @@ static uint32_t add(enum pr_type type,uint64_t handle,uint32_t parent,
 }
 static size_t allocated;
 static bool fail_alloc;
-static void *allocate(void *ctx,size_t n){(void)ctx;if(fail_alloc)return 0;void *p=malloc(n);if(p)allocated+=n;return p;}
+static size_t alloc_budget=SIZE_MAX;
+static void *allocate(void *ctx,size_t n){(void)ctx;if(fail_alloc||n>alloc_budget)return 0;void *p=malloc(n);if(p)allocated+=n;return p;}
 static void release(void *ctx,void *p,size_t n){(void)ctx;assert(p&&allocated>=n);allocated-=n;free(p);}
 static void scaling(void){
     struct usr_runtime u={0};struct pr_table p;struct ws_service w;
     pr_init(&p);ws_init(&w);assert(usr_init(&u,&p,&w)==USR_OK);
-    assert(usr_set_allocator(&u,(struct usr_allocator){0,allocate,release})==USR_OK);
+    assert(usr_set_allocator(&u,(struct usr_allocator){0,allocate,release,0})==USR_OK);
     uint32_t ids[257];
     for(size_t i=0;i<4;i++)assert(usr_create(&u,i+1,&ids[i])==USR_OK);
     fail_alloc=true;uint32_t unchanged=99;
@@ -45,9 +46,25 @@ static void scaling(void){
     assert(!allocated&&u.next_session==100258);
     puts("USER SESSION SCALE PASS: 257 concurrent records, OOM atomic, 100000 create/close cycles, released heap");
 }
+static void constrained_growth(void){
+    struct usr_runtime u={0};struct pr_table p;struct ws_service w;
+    pr_init(&p);ws_init(&w);assert(usr_init(&u,&p,&w)==USR_OK);
+    assert(usr_set_allocator(&u,(struct usr_allocator){0,allocate,release,0})==USR_OK);
+    uint32_t ids[6];for(unsigned i=0;i<4;i++)assert(usr_create(&u,i+1,&ids[i])==USR_OK);
+    alloc_budget=5*sizeof(struct usr_session);
+    assert(usr_create(&u,5,&ids[4])==USR_OK&&u.session_capacity==5);
+    uint32_t sentinel=99;assert(usr_create(&u,6,&sentinel)==USR_FULL&&sentinel==99&&u.next_session==6);
+    alloc_budget=6*sizeof(struct usr_session);
+    assert(usr_create(&u,6,&ids[5])==USR_OK&&u.session_capacity==6);
+    for(unsigned i=0;i<6;i++)assert(usr_find(&u,ids[i])->account_id==i+1);
+    for(unsigned i=0;i<6;i++)assert(usr_close(&u,ids[i])==USR_OK);
+    assert(!allocated);alloc_budget=SIZE_MAX;
+    puts("USER SESSION exact-size growth fallback PASS");
+}
 int main(void)
 {
     scaling();
+    constrained_growth();
     pr_init(&processes); ws_init(&windows);
     assert(usr_global()==0);
     assert(usr_init(&service,&processes,&windows)==USR_OK);
