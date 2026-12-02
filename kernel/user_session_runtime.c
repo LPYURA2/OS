@@ -140,13 +140,17 @@ enum usr_status usr_select(struct usr_runtime *s,uint32_t id)
     if(!s || !s->ready || !id) return USR_INVALID;
     struct usr_session *t=session_mut(s,id);
     if(!t) return USR_MISSING;
-    if(s->selected_session && s->selected_session!=id){
+    if(s->selected_session==id)return t->state==USR_ACTIVE?USR_OK:USR_STALE;
+    if(t->state!=USR_LOCKED)return USR_STALE;
+    if(s->selection_epoch==UINT64_MAX)return USR_EXHAUSTED;
+    if(s->selected_session){
         struct usr_session *old=session_mut(s,s->selected_session);
         if(!old || old->state!=USR_ACTIVE) return USR_STALE;
         old->state=USR_LOCKED;
     }
     t->state=USR_ACTIVE;
     s->selected_session=id;
+    ++s->selection_epoch;
     return USR_OK;
 }
 enum usr_status usr_lock(struct usr_runtime *s)
@@ -155,8 +159,10 @@ enum usr_status usr_lock(struct usr_runtime *s)
     if(!s->selected_session) return USR_MISSING;
     struct usr_session *t=session_mut(s,s->selected_session);
     if(!t || t->state!=USR_ACTIVE) return USR_STALE;
+    if(s->selection_epoch==UINT64_MAX)return USR_EXHAUSTED;
     t->state=USR_LOCKED;
     s->selected_session=0;
+    ++s->selection_epoch;
     return USR_OK;
 }
 enum usr_status usr_close(struct usr_runtime *s,uint32_t id)
