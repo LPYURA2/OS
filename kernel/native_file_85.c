@@ -9,9 +9,13 @@ static bool sep(const void *a,size_t n,const void *b,size_t m){
 static bool ready(const struct nf85_service *s){
  return s&&s->ready&&s->fs&&s->sessions&&s->sessions->ready&&s->sessions->processes;
 }
+static bool session_storage_sep(const struct usr_runtime *u,const void *p,size_t n){
+ return u->sessions&&u->session_capacity<=SIZE_MAX/sizeof(*u->sessions)&&
+  sep(p,n,u->sessions,u->session_capacity*sizeof(*u->sessions));
+}
 static bool external_span(const struct nf85_service *s,const void *p,size_t n){
  return sep(p,n,s,sizeof *s)&&sep(p,n,s->fs,sizeof *s->fs)&&
-  sep(p,n,s->sessions,sizeof *s->sessions)&&
+  sep(p,n,s->sessions,sizeof *s->sessions)&&session_storage_sep(s->sessions,p,n)&&
   sep(p,n,s->sessions->processes,sizeof *s->sessions->processes);
 }
 static bool owner(const struct nf85_service *s,uint32_t pid,uint64_t handle,uint64_t root,
@@ -49,7 +53,7 @@ static struct nf85_grant *find(struct nf85_service *s,struct nf85_owner o,uint64
 enum po64_status nf85_start(struct nf85_service *s,struct po64_service *fs,const struct usr_runtime *u){
  if(!s||!fs||!u||s->ready||!fs->active||!u->ready||!u->processes||
     !sep(s,sizeof *s,fs,sizeof *fs)||!sep(s,sizeof *s,u,sizeof *u)||
-    !sep(s,sizeof *s,u->processes,sizeof *u->processes))return PO64_INVALID;
+    !sep(s,sizeof *s,u->processes,sizeof *u->processes)||!session_storage_sep(u,s,sizeof *s))return PO64_INVALID;
  /* A second broker must never adopt preexisting reserved-principal grants. */
  for(unsigned i=0;i<PO64_HANDLES;++i)
   if(fs->handles[i].token&&(fs->handles[i].principal>>63))return PO64_DENIED;
