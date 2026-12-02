@@ -14,7 +14,8 @@ static uint64_t file_mock_bytes;
 static uint8_t last_edit[STY_EX_EDIT_BYTES],last_preview[STY_EX_PREVIEW_REQUEST];
 static unsigned preview_mock_len;
 static uint8_t preview_mock_data[STY_EX_VERIFY_MAX];
-static bool preview_bad_id,preview_bad_late,bmp_names;
+static bool preview_bad_id,preview_bad_late,bmp_names,preview_mock_cancel;
+static uint64_t preview_mock_total;
 static unsigned patch_count,drop_offers,drop_accepts,drop_finishes,drop_cancels;
 static bool drop_finish_fail;
 static uint8_t offered_text[STY_DROP_TEXT_MAX];static unsigned offered_count;
@@ -24,7 +25,7 @@ static void put_row(uint8_t *p,unsigned i){
  memset(p,0,STY_EXPLORER_ROW_BYTES);
  p[0]=1;p[4]=i?1:2;p[8]=1;p[16]=(uint8_t)(i+2);p[40]=common_names?'x':(uint8_t)(reverse_names?'k'-i:'a'+i);
  if(common_names){p[8]=2;p[41]=(uint8_t)('a'+i);}
- if(i){p[32]=1;sty_ex_put64(p+24,preview_mock_len?preview_mock_len:UINT64_C(1099511627776));}
+ if(i){p[32]=1;sty_ex_put64(p+24,preview_mock_total?preview_mock_total:preview_mock_len?preview_mock_len:UINT64_C(1099511627776));}
  if(tree_mock&&dir)p[16]=40;
  if(bmp_names&&i){p[8]=5;p[41]='.';p[42]='b';p[43]='m';p[44]='p';}
  if(known_mock&&!dir&&(i==0||i==8||i==9)){
@@ -39,7 +40,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  if(operation==0x14d){
   assert(length==sizeof last_preview&&!arg);
   memcpy(last_preview,p,sizeof last_preview);
-  op=0x14d;phase=0;return (struct sty_reply){0,++serial};
+  op=0x14d;phase=0;preview_mock_cancel=false;return (struct sty_reply){0,++serial};
  }
  if(operation==0x145){
   ++edit_submissions;assert(length==STY_EX_EDIT_BYTES&&arg==0);
@@ -52,21 +53,25 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  }
  if(operation==0x148){
   assert(arg==serial&&length==40);memset(p,0,length);p[0]=1;p[32]=2;
+  if(op==0x14d){p[8]=1;p[32]=1;sty_ex_put64(p+24,preview_mock_total?preview_mock_total:preview_mock_len);return (struct sty_reply){0,0};}
   if(edit.revision){p[8]=1;sty_ex_put64(p+16,file_mock_bytes);sty_ex_put64(p+24,UINT64_MAX);}
   else{p[4]=1;p[8]=3;p[24]=12;}return (struct sty_reply){0,0};
  }
  if(operation==0x14a){assert(arg==serial&&!address&&length<=1);transfer_mock_pause=length!=0;return (struct sty_reply){0,0};}
- if(operation==0x149){assert(arg==serial&&!address&&!length);transfer_mock_cancel=true;edit_response=STY_F_CANCELLED;return (struct sty_reply){0,0};}
+ if(operation==0x149){assert(arg==serial&&!address&&!length);if(op==0x14d){preview_mock_cancel=true;return (struct sty_reply){0,0};}transfer_mock_cancel=true;edit_response=STY_F_CANCELLED;return (struct sty_reply){0,0};}
  if(operation==0x143){
   assert(arg==serial);
   if(!phase++)return (struct sty_reply){STY_F_BUSY,0};
   if(op==0x14d){
-   assert(length==STY_EX_SNAPSHOT_BYTES&&sty_le32(last_preview)==3&&!sty_le32(last_preview+4));
-   unsigned count=preview_mock_len;if(count>STY_EX_SNAPSHOT_PREFIX)count=STY_EX_SNAPSHOT_PREFIX;
-   memset(p,0,length);p[0]=3;sty_put32(p+4,count);
+   unsigned version=sty_le32(last_preview);
+   assert(length==STY_EX_SNAPSHOT_BYTES&&(version==3||version==4)&&!sty_le32(last_preview+4));
+   if(preview_mock_cancel)return (struct sty_reply){STY_F_CANCELLED,0};
+   uint64_t total=preview_mock_total?preview_mock_total:preview_mock_len;
+   unsigned count=total>STY_EX_SNAPSHOT_PREFIX?STY_EX_SNAPSHOT_PREFIX:(unsigned)total;
+   memset(p,0,length);p[0]=(uint8_t)version;sty_put32(p+4,count);
    sty_ex_put64(p+8,sty_ex_le64(last_preview+40)+(preview_bad_id?1:0));
    sty_ex_put64(p+16,sty_ex_le64(last_preview+48));
-   sty_ex_put64(p+24,preview_mock_len);memcpy(p+40,preview_mock_data,count);
+   sty_ex_put64(p+24,total);memcpy(p+40,preview_mock_data,count);
    if(preview_bad_late&&count<STY_EX_SNAPSHOT_PREFIX)p[length-1]=1;
    return (struct sty_reply){0,0};
   }
@@ -542,7 +547,9 @@ int main(void){
  assert(key(0x01,0));preview_bad_late=false;
  preview_mock_len=8193;memset(preview_mock_data,'x',sizeof preview_mock_data);load();v.selected=1;
  uint64_t prior_preview=serial;
- assert(key(0x1c,0)&&preview.status==STY_F_OK&&preview.content.total==8193&&preview.content.count==4096&&serial==prior_preview+1&&render());
+ assert(key(0x1c,0)&&preview.id&&preview.status==STY_F_BUSY&&render()&&!preview.content.count);
+ assert(!preview_step()&&preview.id);
+ assert(preview_step()&&!preview.id&&preview.status==STY_F_OK&&preview.content.total==8193&&preview.content.count==4096&&serial==prior_preview+1&&render());
  assert(has_text("Начало файла / PgUp / PgDn / Esc"));
  assert(!drop_event(&gesture)&&drop_offers==1); /* Never export a partial file as full text. */
  assert(key(0x01,0));
@@ -583,9 +590,16 @@ int main(void){
  assert(key(0x1c,0)&&!search.len&&drop_cancels==3);drop_finish_fail=false;
  assert(drop_event(&offer)&&key(0x1c,0)&&search.len==1&&search.query[0]=='b'&&drop_accepts==2&&drop_finishes==2);
  assert(key(0x01,0)&&!search.active&&edit_submissions==edits_before);
- preview_mock_len=0;load();v.selected=1;unsigned preview_serial=serial;
- assert(key(0x1c,0)&&preview.status==STY_F_FULL&&serial==preview_serial&&render());
- assert(key(0x01,0)&&!preview.active&&edit_submissions==edits_before);
+ preview_mock_len=0;load();v.selected=1;uint64_t preview_serial=serial;
+ assert(key(0x1c,0)&&preview.confirm&&!preview.id&&serial==preview_serial&&render());
+ assert(key(0x01,0)&&!preview.active&&serial==preview_serial);
+ preview_mock_total=UINT64_C(1099511627776);load();v.selected=1;
+ assert(key(0x1c,0)&&preview.confirm&&key(0x1c,0)&&preview.id&&sty_le32(last_preview)==4);
+ assert(!preview_step()&&preview.id&&key(0x01,0)&&preview.cancelling&&preview_mock_cancel);
+ assert(preview_step()&&!preview.active&&!preview.content.count&&edit_submissions==edits_before);
+ assert(key(0x1c,0)&&preview.confirm&&key(0x1c,0)&&preview.id);
+ assert(!preview_step()&&preview_step()&&!preview.id&&preview.status==STY_F_OK&&preview.content.total==preview_mock_total&&preview.content.count==4096);
+ assert(key(0x01,0));preview_mock_total=0;
  assert(recent_count==1);
  uint64_t saved_mount=recent[0].mount;recent[0].mount=99;
  assert(key(0x23,STY_MOD_CTRL)&&key(0x02,0)&&!preview.active&&v.computer&&v.scope_uncertain);

@@ -1443,6 +1443,26 @@ int main(void){
   assert(ex112_pump(&q)&&!q.preview_reader.active&&!service.busy&&!q.preview_token);
   assert(ex112_take(&q,peer,32,131072,req,whole,sizeof whole)==PO64_STALE&&whole[0]==0xa5);
   b.devices[0].recovery=false;
+  /* Explicit V4 is still scoped read-only and cancellable even without edit grants. */
+  assert(sty_ex_verify_encode(preq,sizeof preq,actual_at,0,2,2));
+  assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK);
+  assert(ex131_poll_input(&q,peer,32,131072));
+  assert(ex131_cancel(&q,peer,32,131072,req+1)==PO64_DENIED);
+  nr=reads;assert(ex131_cancel(&q,peer,32,131072,req)==PO64_OK&&reads==nr);
+  assert(ex112_pump(&q)&&!q.preview_reader.active&&!q.preview_token&&reads==nr);
+  whole[0]=0xa5;assert(ex112_take(&q,peer,32,131072,req,whole,sizeof whole)==PO64_CANCELLED&&whole[0]==0xa5);
+  assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&ex112_pump(&q)&&q.preview_reader.active);
+  uint8_t verify_progress[EX131_PROGRESS_BYTES];struct sty_ex_progress vp;
+  nr=reads;assert(ex131_progress(&q,peer,32,131072,req,verify_progress,sizeof verify_progress)==PO64_OK&&reads==nr);
+  assert(sty_ex_progress_decode(verify_progress,sizeof verify_progress,&vp)&&vp.bytes_total==513&&!vp.bytes_done);
+  assert(ex131_cancel(&q,peer,32,131072,req)==PO64_OK&&reads==nr&&q.preview_reader.active);
+  assert(ex112_pump(&q)&&!q.preview_reader.active&&!q.preview_token&&!service.busy&&reads==nr);
+  assert(ex112_take(&q,peer,32,131072,req,whole,sizeof whole)==PO64_CANCELLED&&whole[0]==0xa5);
+  assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&ex112_pump(&q)&&ex112_pump(&q));
+  assert(ex112_take(&q,peer,32,131072,req,whole,sizeof whole)==PO64_OK&&sty_le32(whole)==4);
+  assert(sty_ex_snapshot_decode(whole,sizeof whole,&summary)&&summary.total==513&&summary.count==513);
+  for(unsigned i=0;i<summary.count;++i)assert(whole[40+i]==byte(55,i));
+  puts("EXPLORER152 explicit verification, exact progress and cancel PASS");
   puts("EXPLORER151 verified streaming snapshot, lock and media loss PASS");
   puts("EXPLORER140 scoped verified prefix, identity refusal and no leaked grant PASS");
   ex112_discard(&q);

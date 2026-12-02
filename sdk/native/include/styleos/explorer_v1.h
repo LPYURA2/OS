@@ -135,11 +135,17 @@ static inline bool sty_ex_snapshot_encode(uint8_t *p,size_t n,struct sty_ex_rece
  if(!sty_ex_preview_encode(p,n,at,ordinal,id,revision))return false;
  sty_put32(p,3);return true;
 }
+static inline bool sty_ex_verify_encode(uint8_t *p,size_t n,struct sty_ex_receipt at,uint64_t ordinal,uint64_t id,uint64_t revision){
+ if(!sty_ex_snapshot_encode(p,n,at,ordinal,id,revision))return false;
+ sty_put32(p,4);return true;
+}
 struct sty_ex_snapshot {uint64_t id,revision,total;unsigned count;};
 static inline bool sty_ex_snapshot_decode(const uint8_t *p,size_t n,struct sty_ex_snapshot *out){
- if(!p||!out||n!=STY_EX_SNAPSHOT_BYTES||sty_le32(p)!=3||sty_ex_le64(p+32))return false;
+ if(!p||!out||n!=STY_EX_SNAPSHOT_BYTES||sty_ex_le64(p+32))return false;
+ unsigned version=sty_le32(p);
+ if(version!=3&&version!=4)return false;
  struct sty_ex_snapshot v={sty_ex_le64(p+8),sty_ex_le64(p+16),sty_ex_le64(p+24),sty_le32(p+4)};
- if(v.id<2||!v.revision||v.total>STY_EX_SNAPSHOT_VERIFY_MAX||
+ if(v.id<2||!v.revision||(version==3&&v.total>STY_EX_SNAPSHOT_VERIFY_MAX)||
     v.count!=(v.total<STY_EX_SNAPSHOT_PREFIX?v.total:STY_EX_SNAPSHOT_PREFIX))return false;
  for(unsigned i=v.count;i<STY_EX_SNAPSHOT_PREFIX;++i)if(p[40+i])return false;
  *out=v;return true;

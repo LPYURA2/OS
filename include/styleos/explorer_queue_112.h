@@ -14,8 +14,9 @@ enum { EX131_VOLUME_SELECT_OP=8, EX140_PREVIEW_OP=9 };
  * slice. V1 requests a prefix; V2 uses the formerly reserved u32 offset.
  * No file handle, arbitrary path or unverified bytes escape. */
 enum { EX140_REQUEST_BYTES=56, EX140_PREVIEW_MAX=256, EX140_VERIFY_MAX=4096 };
-/* V3 verifies up to 64 KiB using the existing sector-budgeted reader,
- * retaining only the first 4 KiB. No provisional bytes leave the queue. */
+/* V3 verifies up to 64 KiB. Explicit V4 verification uses the same
+ * sector-budgeted reader without that preview policy limit. Both retain
+ * only 4 KiB and publish nothing before the whole-file CRC is verified. */
 enum { EX151_PREFIX=4096, EX151_VERIFY_MAX=65536, EX151_PACKET_BYTES=40+EX151_PREFIX };
 
 struct ex131_volume_slot {
@@ -37,6 +38,7 @@ struct ex112_queue {
  uint8_t edit[EX120_EDIT_BYTES];
  struct pp96_reader preview_reader;
  uint64_t preview_token,preview_seen;
+ bool preview_cancel;
  uint8_t preview_packet[EX151_PACKET_BYTES];
  struct po64_row rows[PO64_PAGE_MAX];
  size_t count;
@@ -70,8 +72,8 @@ enum po64_status ex120_submit_edit(struct ex112_queue *,uint32_t,uint64_t,uint64
 enum po64_status ex140_submit_preview(struct ex112_queue *,uint32_t,uint64_t,uint64_t,const uint8_t *,size_t,uint64_t *);
 bool ex112_pump(struct ex112_queue *);
 enum po64_status ex112_take(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
-/* True only for the exact live owner of an outstanding directory paste,
- * including its unconsumed terminal receipt. No I/O or state change. */
+/* True for the exact live owner of a pending worker or its terminal
+ * receipt. No I/O or state change. */
 enum po64_status ex135_search_poll(struct ex112_queue *,uint32_t,uint64_t,uint64_t,bool);
 bool ex131_poll_input(const struct ex112_queue *,uint32_t,uint64_t,uint64_t);
 enum { EX131_PROGRESS_BYTES=40 };

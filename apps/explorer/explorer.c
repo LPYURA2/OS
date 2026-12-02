@@ -371,10 +371,10 @@ static bool pin_open(unsigned i){
 struct preview_data {unsigned count;uint64_t total;uint8_t data[STY_EX_VERIFY_MAX];};
 static struct {
  struct preview_data content;
- uint64_t status;
- unsigned page,next;
+ uint64_t status,id,bytes_done;
+ unsigned page,next,version;
  uint16_t starts[STY_EX_VERIFY_MAX/7+2];
- bool active,hex,image;
+ bool active,hex,image,confirm,cancelling;
 } preview;
 struct bmp_view {unsigned width,height,stride,offset,bpp;bool top_down;};
 static struct bmp_view bmp;
@@ -443,37 +443,79 @@ static void preview_wipe(void){
 }
 static void preview_close(void){
  preview_wipe();
- preview.active=preview.image=false;preview.page=preview.next=0;
+ preview.active=preview.image=preview.confirm=preview.cancelling=false;
+ preview.id=preview.bytes_done=0;preview.version=0;preview.page=preview.next=0;
  bmp=(struct bmp_view){0};
  for(unsigned i=0;i<256;++i)bmp_pixels[i]=0;
  for(unsigned i=0;i<sizeof bmp_patch;++i)bmp_patch[i]=0;
 }
-static uint64_t read_snapshot(unsigned index){
+static struct sty_reply snapshot_submit(unsigned index,unsigned version){
  preview_wipe();
- if(index>=v.count||v.rows[index].kind!=1||v.first>UINT64_MAX-index)return STY_F_INVALID;
+ if(index>=v.count||v.rows[index].kind!=1||v.first>UINT64_MAX-index)return (struct sty_reply){STY_F_INVALID,0};
  const struct sty_explorer_row *r=&v.rows[index];
- if(r->bytes>STY_EX_SNAPSHOT_VERIFY_MAX)return STY_F_FULL;
- if(!sty_ex_snapshot_encode(preview_request,sizeof preview_request,v.location,v.first+index,r->id,r->revision))return STY_F_INVALID;
+ if(version==3&&r->bytes>STY_EX_SNAPSHOT_VERIFY_MAX)return (struct sty_reply){STY_F_FULL,0};
+ bool encoded=version==4?sty_ex_verify_encode(preview_request,sizeof preview_request,v.location,v.first+index,r->id,r->revision):
+  sty_ex_snapshot_encode(preview_request,sizeof preview_request,v.location,v.first+index,r->id,r->revision);
+ if(!encoded)return (struct sty_reply){STY_F_INVALID,0};
  struct sty_reply q=sty_ex_preview_submit(preview_request,sizeof preview_request);
  for(unsigned i=0;i<sizeof preview_request;++i)preview_request[i]=0;
- if(q.status==STY_F_OK){
-  if(!q.value)q.status=STY_F_CORRUPT;
-  else do{
-   q.status=sty_explorer_take(q.value,packets.snapshot,sizeof packets.snapshot).status;
-   if(q.status==STY_F_BUSY)(void)sty_yield();
-  }while(q.status==STY_F_BUSY);
- }
+ if(q.status==STY_F_OK&&!q.value)q.status=STY_F_CORRUPT;
+ return q;
+}
+static uint64_t snapshot_take(uint64_t id,unsigned index,unsigned version){
+ uint64_t rc=sty_explorer_take(id,packets.snapshot,sizeof packets.snapshot).status;
+ if(rc==STY_F_BUSY)return rc;
  struct sty_ex_snapshot result;
- if(q.status==STY_F_OK){
-  if(!sty_ex_snapshot_decode(packets.snapshot,sizeof packets.snapshot,&result)||
-     result.id!=r->id||result.revision!=r->revision||result.total!=r->bytes)q.status=STY_F_STALE;
+ if(rc==STY_F_OK){
+  const struct sty_explorer_row *r=&v.rows[index];
+  if(sty_le32(packets.snapshot)!=version||!sty_ex_snapshot_decode(packets.snapshot,sizeof packets.snapshot,&result)||
+     result.id!=r->id||result.revision!=r->revision||result.total!=r->bytes)rc=STY_F_STALE;
   else{
    for(unsigned i=0;i<result.count;++i)preview.content.data[i]=packets.snapshot[40+i];
    preview.content.count=result.count;preview.content.total=result.total;
   }
  }
  for(unsigned i=0;i<sizeof packets.snapshot;++i)packets.snapshot[i]=0;
- return q.status;
+ return rc;
+}
+/* Automatic tiny thumbnails and small files keep their bounded fast path. */
+static uint64_t read_snapshot(unsigned index){
+ struct sty_reply q=snapshot_submit(index,3);
+ if(q.status!=STY_F_OK)return q.status;
+ uint64_t rc;
+ do{rc=snapshot_take(q.value,index,3);if(rc==STY_F_BUSY)(void)sty_yield();}while(rc==STY_F_BUSY);
+ return rc;
+}
+static void preview_finish(void){
+ if(preview.status==STY_F_OK){
+  preview.image=bmp_decode(&preview.content,&bmp);
+  preview.hex=!preview_is_text(&preview.content)&&!preview.image;
+  recent_record(&v.rows[v.selected]);
+ }
+}
+static bool preview_begin(unsigned version){
+ preview.confirm=false;preview.version=version;
+ struct sty_reply q=snapshot_submit(v.selected,version);
+ preview.status=q.status;
+ if(q.status==STY_F_OK){preview.id=q.value;preview.status=STY_F_BUSY;}
+ return true;
+}
+static bool preview_step(void){
+ if(!preview.id)return false;
+ uint64_t rc=snapshot_take(preview.id,v.selected,preview.version);
+ if(rc==STY_F_BUSY){
+  struct sty_ex_progress p;
+  if(sty_ex_progress(preview.id,progress_wire,sizeof progress_wire).status==STY_F_OK&&
+     sty_ex_progress_decode(progress_wire,sizeof progress_wire,&p)&&p.sequence==v.location.sequence&&
+     p.bytes_total==v.rows[v.selected].bytes&&p.bytes_done>=preview.bytes_done&&
+     p.bytes_done-preview.bytes_done>=65536){
+   preview.bytes_done=p.bytes_done;return true;
+  }
+  return false;
+ }
+ preview.id=0;
+ if(preview.cancelling){preview_close();return true;}
+ preview.status=rc;preview_finish();return true;
 }
 static bool open_selected(void){
  if(v.computer||v.properties||v.scope_uncertain||v.status!=STY_F_OK||v.selected>=v.count)return false;
@@ -484,12 +526,11 @@ static bool open_selected(void){
  }
  if(r->kind!=1||v.first>UINT64_MAX-v.selected)return false;
  preview_close();preview.active=true;preview.hex=false;preview.starts[0]=0;
- preview.status=read_snapshot(v.selected);
- if(preview.status==STY_F_OK){
-  preview.image=bmp_decode(&preview.content,&bmp);
-  preview.hex=!preview_is_text(&preview.content)&&!preview.image;recent_record(r);
+ if(r->bytes>STY_EX_SNAPSHOT_VERIFY_MAX){
+  preview.confirm=true;preview.status=STY_F_BUSY;return true;
  }
- return true;
+ if(r->bytes>STY_EX_VERIFY_MAX)return preview_begin(3);
+ preview.status=read_snapshot(v.selected);preview_finish();return true;
 }
 static bool bmp_name(const struct sty_explorer_row *r){
  if(r->kind!=1||r->name_bytes<5||r->bytes<54||r->bytes>STY_EX_VERIFY_MAX)return false;
@@ -567,6 +608,18 @@ static bool recent_open(unsigned i){
  return open_selected();
 }
 static bool preview_key(uint32_t code){
+ if(preview.confirm){
+  if(code==0x1c)return preview_begin(4);
+  if(code==0x01||code==0x0e){preview_close();return true;}
+  return false;
+ }
+ if(preview.id){
+  if((code==0x01||code==0x0e)&&!preview.cancelling){
+   uint64_t rc=sty_ex_cancel(preview.id).status;
+   if(rc==STY_F_OK||rc==STY_F_END){preview.cancelling=true;return true;}
+  }
+  return false;
+ }
  if(code==0x01||code==0x0e){preview_close();return true;}
  if(preview.status!=STY_F_OK)return false;
  if(code==0x23){
@@ -758,6 +811,18 @@ static void preview_render(const struct theme *t){
  const struct sty_explorer_row *a=&v.rows[v.selected];
  struct sty_text_run *r=line(196,116,420,t->fg,t->panel);
  r->count=clipped(r,literal(r,0,"Просмотр: "),a->name,a->name_bytes);
+ if(preview.confirm){
+  label(196,164,420,t->accent,t->panel,"Нужна проверка всего файла");
+  label(196,196,420,t->fg,t->panel,"Большой файл: проверка может быть долгой");
+  label(196,336,420,t->fg,t->panel,"Enter: проверить                  Esc: закрыть");return;
+ }
+ if(preview.id){
+  label(196,164,420,t->accent,t->panel,preview.cancelling?"Отмена проверки...":"Проверка содержимого...");
+  r=line(196,196,420,t->fg,t->panel);
+  r->count=decimal(r,literal(r,0,"Байт: "),preview.bytes_done);
+  r->count=decimal(r,literal(r,r->count," / "),a->bytes);
+  label(196,336,420,t->fg,t->panel,"Esc: отменить");return;
+ }
  if(preview.status!=STY_F_OK){
   label(196,164,420,t->accent,t->panel,preview.status==STY_F_FULL?"Файл слишком большой для просмотра":
    preview.status==STY_F_STALE?"Файл изменился или том отключён":
@@ -835,7 +900,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
 }
 static const char *status(void){
  if(drop_pending)return "Deep Drop: Enter — принять текст / Esc — отклонить";
- if(preview.active)return "Проверенный снимок / только чтение";
+ if(preview.active)return preview.id||preview.confirm?"Проверка / только чтение":preview.status==STY_F_OK?"Проверенный снимок / только чтение":"Снимок / только чтение";
  if(context_menu)return "Контекстное меню / Esc: закрыть";
  if(actions)return "1–9: действие / Esc: закрыть";
  if(quick)return quick_recent?"Недавние файлы этой сессии":quick_known?"Реальные папки текущего каталога":"Закрепления до закрытия приложения";
@@ -1311,7 +1376,11 @@ static bool text_event(const struct sty_event *ev){
 static bool pointer(int32_t x,int32_t y){
  if(x<0||y<0||x>=WIDTH||y>=HEIGHT||drop_pending)return false;
  if(preview.active){
-  if(y>=326&&y<358&&x>=184&&x<630)return preview_key(x<300?0x149:x<410?0x151:x<515?0x23:0x01);
+  if(y>=326&&y<358&&x>=184&&x<630){
+   if(preview.confirm)return preview_key(x<515?0x1c:0x01);
+   if(preview.id)return preview_key(0x01);
+   return preview_key(x<300?0x149:x<410?0x151:x<515?0x23:0x01);
+  }
   return false;
  }
  if(transfer_id)return y>=294&&y<326&&(x>=196&&x<372?transfer_cancel():x>=380&&x<616&&transfer_pause());
@@ -1392,7 +1461,7 @@ void explorer_main(void){
   if(!render())return;
   for(;;){
    uint64_t s=sty_window_input(0,input,sizeof input);
-   if(s==STY_EMPTY){if(transfer_step()||search_step())break;(void)sty_yield();continue;}
+   if(s==STY_EMPTY){if(preview_step()||transfer_step()||search_step())break;(void)sty_yield();continue;}
    if(s!=STY_OK)return;
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
