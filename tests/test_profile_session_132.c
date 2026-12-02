@@ -1,5 +1,6 @@
 #include <styleos/profile_session_132.h>
 #include <styleos/explorer_scope_111.h>
+#include <styleos/explorer_volume_115.h>
 #include <sys/random.h>
 #include <stdlib.h>
 #include <styleos/stylefs_paged_volume64.h>
@@ -58,6 +59,17 @@ static struct sd64_key key(uint64_t parent,const char *name){struct sd64_key k={
 static struct po64_row find(struct po64_service *fs,uint64_t parent,const char *name){struct po64_snapshot s;struct po64_row r;struct sd64_key k=key(parent,name);assert(po64_snapshot(fs,&s)==PO64_OK);assert(po159_lookup(fs,s,&k,&r)==PO64_OK);return r;}
 static bool source(void *ctx,uint64_t at,uint8_t *p,size_t n){memcpy(p,(const char*)ctx+at,n);return true;}
 static bool sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){memcpy((char*)ctx+at,p,n);return true;}
+/* Capacity describes the whole admitted volume, never a private profile. */
+static uint64_t le64(const uint8_t *p){uint64_t x=0;for(unsigned i=0;i<8;i++)x|=(uint64_t)p[i]<<(8*i);return x;}
+static uint64_t pool_free(void){
+ struct po64_snapshot s;uint8_t wire[EX117_VOLUME_BYTES]={0};
+ unsigned before=writes;
+ assert(po64_snapshot(&volume.objects,&s)==PO64_OK);
+ assert(ex117_volume_wire(&volume,s,0,wire,sizeof wire)==PO64_OK);
+ assert(le64(wire+24)==(uint64_t)N*512&&le64(wire+32)==(uint64_t)N*512);
+ assert(le64(wire+40)<=F*512u&&le64(wire+48)<=le64(wire+40)&&writes==before);
+ return le64(wire+40);
+}
 static uint32_t app(uint32_t sid,uint64_t handle){struct pr_admission a={PR_NATIVE_USER,0,handle,handle*4096,0,"Explorer"};uint32_t pid=0;assert(pr_admit(&processes,&a,&pid)==PR_OK);assert(usr_bind(&u,sid,pid,handle)==USR_OK);return pid;}
 int main(void){
  format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
@@ -69,11 +81,16 @@ int main(void){
  struct po64_snapshot old,s;struct po64_row ar,br,tmp;struct sd64_key ak=key(ad,"private"),bk=key(bd,"private"),dest=key(bd,"stolen");
  assert(po64_snapshot(fs,&s)==PO64_OK&&po64_create_file(fs,s,&ak,5,source,"ALICE",&ar)==PO64_OK);
  assert(po64_snapshot(fs,&s)==PO64_OK&&po64_create_file(fs,s,&bk,3,source,"BOB",&br)==PO64_OK);
+ uint64_t whole_free=pool_free();
  assert(po64_snapshot(fs,&old)==PO64_OK);uint64_t token=0;
  assert(po64_grant(fs,55,&bk,br.entry.target,br.revision,&token)==PO64_OK);
  pr_init(&processes);ws_init(&windows);assert(usr_init(&u,&processes,&windows)==USR_OK);
  uint32_t sa=99,sb=0;assert(ac132_enter_session(fs,&u,&gate,0,0,&wrong,&sa)==PO64_DENIED&&sa==99&&!u.selected_session&&!fs->namespace_root);
  assert(ac132_enter_session(fs,&u,&gate,1000,0,&alice,&sa)==PO64_OK&&sa!=99&&u.selected_session==sa&&fs->namespace_root==a.profile_id);
+ assert(pool_free()==whole_free);
+ uint8_t stale_wire[EX117_VOLUME_BYTES];memset(stale_wire,0xa5,sizeof stale_wire);
+ assert(ex117_volume_wire(&volume,old,0,stale_wire,sizeof stale_wire)==PO64_STALE);
+ for(unsigned i=0;i<sizeof stale_wire;i++)assert(stale_wire[i]==0xa5);
  assert(!po64_snapshot_available(fs,old));char buf[8]={0};assert(po64_read(fs,55,token,sink,buf)!=PO64_OK&&!buf[0]);
  assert(po64_snapshot(fs,&s)==PO64_OK);assert(po64_child_at(fs,s,users,0,&tmp)==PO64_DENIED);
  assert(po64_child_at(fs,s,b.profile_id,0,&tmp)==PO64_DENIED);assert(po159_lookup(fs,s,&bk,&tmp)==PO64_DENIED);
@@ -98,9 +115,17 @@ int main(void){
  uint32_t pb=app(sb,11);assert(ex111_open(&scope,fs,&u,pb,11,45056,b.profile_id)==PO64_OK);
  assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&ak,&tmp)==PO64_DENIED);
  assert(po159_lookup(fs,s,&bk,&tmp)==PO64_OK&&tmp.entry.target==br.entry.target);
+ assert(pool_free()==whole_free);
+ uint8_t extra[4096];memset(extra,0x42,sizeof extra);
+ struct sd64_key extra_key=key(bd,"shared-space-test");
+ assert(po64_create_file(fs,s,&extra_key,sizeof extra,source,extra,&tmp)==PO64_OK);
+ uint64_t after_free=pool_free();assert(after_free==whole_free-sizeof extra);
  assert(usr_lock(&u)==USR_OK);ex111_close(&scope);close_volume();cold(true);
  uint32_t again=0;assert(ac132_enter_session(fs,&u,&gate,1000,0,&alice,&again)==PO64_OK&&again==sa);
  assert(usr_visible_windows(&u,0,0)==1&&pr_is_live(&processes,pb));
+ assert(pool_free()==after_free);
+ assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&extra_key,&tmp)==PO64_DENIED);
+ printf("PROFILE132 shared pool: total=%llu free before=%llu after other user=%llu; no repartition or quota PASS\n",(unsigned long long)N*512,(unsigned long long)whole_free,(unsigned long long)after_free);
  assert(ex111_open(&scope,fs,&u,pa,10,40960,a.profile_id)==PO64_OK);
  assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&ak,&tmp)==PO64_OK&&tmp.entry.target==ar.entry.target);
  assert(usr_select(&u,sb)==USR_OK);struct ex111_scope foreign={0};
