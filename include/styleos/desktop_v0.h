@@ -30,6 +30,12 @@ int desk_text(int x, int y, int right, const char *string, uint32_t rgb);
 /* Same licensed bitmap font, scaled within a bounded text rectangle. */
 void desk_text_scaled(int x,int y,int w,const char *,uint32_t,unsigned pixels,bool bold,bool right);
 #endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Render only after the supervisor has admitted the real framebuffer.
+ * Stages describe work actually entered, not elapsed-time estimates. */
+enum desk_boot_stage { DESK_BOOT_KERNEL=1, DESK_BOOT_SERVICES, DESK_BOOT_STORAGE, DESK_BOOT_INTERFACE };
+size_t desk_boot_screen_132(const struct desktop_surface *, enum desk_boot_stage);
+#endif
 int desk_glyph(int x, int y, int right, uint32_t cp, uint32_t rgb);
 uint32_t desk_utf8(const char *s, size_t remaining, size_t *used);
 void desk_icon(int x, int y, int size, unsigned icon, uint32_t rgb);
