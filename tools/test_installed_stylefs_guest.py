@@ -212,14 +212,38 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
             if mode=="pool-fresh":
                 require(single_pool and len(parts)==3,"fresh single-pool geometry")
                 wait(d,b"STYLEOS SYSTEM EXPLORER READY")
-                d.key("f7")
+                pointer={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",ready)}
+                d.x,d.y=pointer["x"],pointer["y"]
+                d.click(50,60) # actual desktop Explorer shortcut
                 grant=wait(d,b"STYLEOS SYSTEM EXPLORER GRANT ")
                 launch=wait(d,b"STYLEOS TEA69 LAUNCHED ")
-                require(re.search(rb"pid=(0x[0-9a-f]+)",grant)[1]==re.search(rb"pid=(0x[0-9a-f]+)",launch)[1],"wrong Explorer owner")
+                owner=re.search(rb"pid=(0x[0-9a-f]+)",grant)[1]
+                require(owner==re.search(rb"pid=(0x[0-9a-f]+)",launch)[1],"wrong Explorer owner")
                 wait(d,b"STYLEOS TEA70 PARK ")
-                d.screen("fresh-native-explorer")
+                deadline=time.monotonic()+40
+                while time.monotonic()<deadline:
+                    try:
+                        frame=d.screen("fresh-native-explorer")
+                        frame.check(700,420,"171f2c")
+                        frame.check(90,285,"101822")
+                        for y in (229,261,293):
+                            require(frame.contains_color(268,y,234,20,bytes.fromhex("f3f0e9")),"real root rows not visible")
+                        break
+                    except (AssertionError,RuntimeError,ValueError):
+                        time.sleep(.1)
+                else:raise RuntimeError("installed native Explorer frame missing")
+                d.click(700,420)
                 d.key("esc")
-                wait(d,b"STYLEOS TEA69 RETIRED ")
+                retired=wait(d,b"STYLEOS TEA69 RETIRED ")
+                require(b"pid="+owner in retired,"wrong retired Explorer")
+                d.key("f7")
+                second=wait(d,b"STYLEOS TEA69 LAUNCHED ",occurrence=2)
+                require(re.search(rb"pid=(0x[0-9a-f]+)",second)[1]!=owner,"relaunch reused PID")
+                wait(d,b"STYLEOS SYSTEM EXPLORER GRANT ",occurrence=2)
+                wait(d,b"STYLEOS TEA70 PARK ",occurrence=2)
+                d.click(700,420)
+                d.key("esc")
+                wait(d,b"STYLEOS TEA69 RETIRED ",occurrence=2)
                 keys(d,["f2","ret"])
                 wait(d,b"SFS42 ENTER DIRECTORY")
                 d.screen("fresh-desktop")

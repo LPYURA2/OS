@@ -2032,7 +2032,13 @@ static void desktop_shell_step(void *opaque)
     else if(shell_action>=4&&shell_action<=8){apply_window_action(shell_action);shell_refreshed=true;}
     else if(shell_action>=9&&shell_action<=20){
         menu=false;
-        if(shell_action==9)show_folder(DESK_ROOT);
+        if(shell_action==9){
+#if defined(STYLEOS_CLEAN_INSTALLED_130) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
+            if(!s865_launch_system_explorer())arch_puts("STYLEOS SYSTEM EXPLORER LAUNCH REFUSED\n");
+#else
+            show_folder(DESK_ROOT);
+#endif
+        }
         else if(shell_action==10)open_window(ABOUT);
         else if(shell_action==11)open_window(TASKS);
         else if(shell_action==12)shell_reboot_request();

@@ -256,7 +256,7 @@ def main(out, kernel):
         "No embedded sample packages, no fixture user files.\n"
         "QEMU Q35/OVMF, development CI signing key; not production Secure Boot.\n"
         "Extract with GNU tar --sparse -xzf styleos-clean-installed-20gb.tar.gz.\n"
-        "Native Explorer.tea is embedded in the signed generation; F7 opens it.\n"
+        "Native Explorer.tea is embedded in the signed generation; desktop shortcut or F7 opens it.\n"
         "The existing recovery file interface remains available with F2.\n")
     subprocess.run(["tar","--sparse","-czf",str(out/"styleos-clean-installed-20gb.tar.gz"),
                     "-C",str(out),release.name,public.name,"BUILD-NOTES.txt"],check=True)
