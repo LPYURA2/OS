@@ -31,10 +31,17 @@ static bool native_extent_binding(void){
  }
  return true;
 }
+static bool native_session_storage(void){
+ const struct usr_runtime *u=usr_global();
+ if(!u||!u->sessions||u->session_capacity>SIZE_MAX/sizeof(*u->sessions))return false;
+ return u->sessions==u->inline_sessions?
+  s844_session_matches(native_arena,0,0):
+  s844_session_matches(native_arena,u->sessions,u->session_capacity*sizeof(*u->sessions));
+}
 static bool native_audit(void *unused){
  (void)unused;
  return native_extent_binding()&&native_arena&&native_evidence&&read_cr3()==composed.built.root&&!(flags()&0x200)&&same_cache(&native_cache)&&
-  rt875_roots_audit_sparse_frozen(base861,&native_cache,&frozen861,native_evidence,native_arena,native_leases,native_extents,&native_guard,&composed,native_roots);
+  native_session_storage()&&rt875_roots_audit_sparse_frozen(base861,&native_cache,&frozen861,native_evidence,native_arena,native_leases,native_extents,&native_guard,&composed,native_roots);
 }
 /* Quiescent published-process accounting, distinct from the transitional
  * detached-root audit. No partial admission or terminal lease retirement
@@ -46,7 +53,7 @@ static bool native_accounting(void){
     !runtime860||runtime860->dispatcher.registry!=pr_global()||
     runtime860->dispatcher.current!=-1)return false;
  unsigned used=0,total=0,count=0;
- if(!s844_count(native_arena,&used)||!native_extent_binding())return false;
+ if(!s844_native_count(native_arena,&used)||!native_session_storage()||!native_extent_binding())return false;
  for(unsigned i=0;i<S846_ROOT_COUNT;++i){
   const struct rt862_bank_slot *slot=&bank862.slots[i];
   const struct s844_lease l=native_leases[i];
@@ -115,11 +122,24 @@ static bool native_release(void *unused,unsigned id,uint64_t root,uint64_t gener
  native_wipe(&native_extents[id],sizeof native_extents[id]);
  return native_audit(0);
 }
+/* No session backing is accessed by a child root. Only the safe-root
+ * supervisor allocates/retires it, never a syscall-selected address. */
+static bool session_alloc_context(void *ctx){
+ return ctx==native_arena&&native_ready&&runtime860&&runtime860->dispatcher.current==-1&&
+        read_cr3()==composed.built.root&&!(flags()&0x200);
+}
+static void *session_allocate(void *ctx,size_t n){
+ return session_alloc_context(ctx)?s844_session_allocate(ctx,n):0;
+}
+static void session_release(void *ctx,void *p,size_t n){
+ if(!session_alloc_context(ctx)||!s844_session_release(ctx,p,n))fail("session-storage-release");
+}
 static bool native_boot(struct pg_experiment *p,const struct s842_cache *cache,const struct s846_guard *guard,struct s844_arena *arena){
  if(native_ready||!p||!p->evidence||!cache||!guard||!arena||!base861)return false;
  native_arena=arena;native_evidence=p->evidence;native_guard=*guard;native_cache=*cache;
  if(!native_audit(0)||!s865_executor_boot(composed.built.root,base861->lapic,native_audit,0))return false;
  native_ready=true;
+ if(usr_set_allocator((struct usr_runtime *)usr_global(),(struct usr_allocator){arena,session_allocate,session_release})!=USR_OK||!native_audit(0))return false;
  arch_puts("STYLEOS NATIVE RUNTIME READY");field("slots",S846_ROOT_COUNT);field("pages",S844_PAGES);field("root",read_cr3());arch_putc('\n');
  return true;
 }
@@ -738,7 +758,8 @@ static void sample70_resources(unsigned phase,uint32_t pid){
  for(unsigned i=0;i<PR_MAX_PROCESSES;++i)if(u->owners[i].pid)++owners;
  unsigned actual=0;
  for(unsigned i=0;i<S846_ROOT_COUNT;++i)if(native_leases[i].generation)actual+=native_leases[i].pages;
- if(used!=actual)fail("sample70-page-account");
+ unsigned native_used=0;
+ if(!s844_native_count(native_arena,&native_used)||native_used!=actual)fail("sample70-page-account");
  arch_puts("STYLEOS TEA70 RESOURCES");field("phase",phase);field("pid",pid);
  field("resident",resident);field("pages",used);field("owners",owners);
  field("windows",ws_snapshot(windows,0,0));field("ports",nwc_port_count(ports));arch_putc('\n');
