@@ -60,6 +60,9 @@ bool s844_init(struct s844_arena *a,uint64_t base){
  if(!a||((uintptr_t)a%_Alignof(struct s844_arena))||a->ready||!base_ok(base)||!separated(a,base))return false;
  /* Do not materialize a whole arena-sized aggregate on a kernel stack. */
  for(unsigned i=0;i<S844_PAGES;++i)a->slots[i]=(struct s844_lease){0};
+#ifdef STYLEOS_OWNED_SHELL_865
+ for(unsigned i=0;i<2;i++){a->session_storage[i]=(struct s844_lease){0};a->session_bytes[i]=0;}
+#endif
  a->base=base;a->next=1;a->ready=true;return true;
 }
 bool s844_count(const struct s844_arena *a,unsigned *out){
@@ -99,7 +102,7 @@ bool s844_stats(const struct s844_arena *a,struct s844_stats *out){
  }
  *out=s;return true;
 }
-bool s844_acquire(struct s844_arena *a,uint32_t owner,uint32_t pages,struct s844_lease *out){
+static bool acquire(struct s844_arena *a,uint32_t owner,uint32_t pages,struct s844_lease *out){
 #ifdef STYLEOS_KERNEL_CAPACITY_32
  arena_mask used;
 #else
@@ -126,6 +129,13 @@ bool s844_acquire(struct s844_arena *a,uint32_t owner,uint32_t pages,struct s844
  }
  return false;
 }
+#define S844_SESSION_OWNER UINT32_C(0x13270001)
+bool s844_acquire(struct s844_arena *a,uint32_t owner,uint32_t pages,struct s844_lease *out){
+#ifdef STYLEOS_OWNED_SHELL_865
+ if(owner==S844_SESSION_OWNER)return false;
+#endif
+ return acquire(a,owner,pages,out);
+}
 bool s844_lease_live(const struct s844_arena *a,struct s844_lease v){
 #ifdef STYLEOS_KERNEL_CAPACITY_32
  arena_mask used;
@@ -137,7 +147,7 @@ bool s844_lease_live(const struct s844_arena *a,struct s844_lease v){
  const struct s844_lease *s=&a->slots[(v.pa-a->base)/P];
  return s->pa==v.pa&&s->generation==v.generation&&s->owner==v.owner&&s->pages==v.pages;
 }
-bool s844_release(struct s844_arena *a,uint32_t owner,struct s844_lease v){
+static bool release(struct s844_arena *a,uint32_t owner,struct s844_lease v){
 #ifdef STYLEOS_KERNEL_CAPACITY_32
  arena_mask used;
 #else
@@ -150,6 +160,77 @@ bool s844_release(struct s844_arena *a,uint32_t owner,struct s844_lease v){
  if(s->pa!=v.pa||s->generation!=v.generation||s->owner!=owner||s->pages!=v.pages)return false;
  zero(v.pa,v.pages);a->slots[i]=(struct s844_lease){0};return true;
 }
+bool s844_release(struct s844_arena *a,uint32_t owner,struct s844_lease v){
+#ifdef STYLEOS_OWNED_SHELL_865
+ if(owner==S844_SESSION_OWNER)return false;
+#endif
+ return release(a,owner,v);
+}
+#ifdef STYLEOS_OWNED_SHELL_865
+static bool same_lease(struct s844_lease a,struct s844_lease b){
+ return a.pa==b.pa&&a.generation==b.generation&&a.owner==b.owner&&a.pages==b.pages;
+}
+static unsigned rounded(size_t bytes){
+ if(!bytes||bytes>S844_BYTES)return 0;
+ return (unsigned)((bytes-1)/P+1);
+}
+static bool session_pages(const struct s844_arena *a,unsigned *out){
+ unsigned total=0;
+ if(!s844_count(a,&total))return false;
+ unsigned pages=0,records=0;
+ for(unsigned i=0;i<2;i++){
+  struct s844_lease l=a->session_storage[i];
+  if(!l.generation){if(l.pa||l.owner||l.pages||a->session_bytes[i])return false;continue;}
+  if(l.owner!=S844_SESSION_OWNER||!s844_lease_live(a,l)||rounded(a->session_bytes[i])!=l.pages||
+     (i&&a->session_storage[0].generation==l.generation))return false;
+  pages+=l.pages;++records;
+ }
+ unsigned found=0;
+ for(unsigned i=0;i<S844_PAGES;i++)if(a->slots[i].owner==S844_SESSION_OWNER){
+  if(!same_lease(a->slots[i],a->session_storage[0])&&!same_lease(a->slots[i],a->session_storage[1]))return false;
+  ++found;
+ }
+ if(found!=records||pages>total)return false;
+ *out=pages;return true;
+}
+void *s844_session_allocate(struct s844_arena *a,size_t bytes){
+ unsigned used,pages=rounded(bytes);
+ if(!pages||!session_pages(a,&used))return 0;
+ unsigned i=0;while(i<2&&a->session_storage[i].generation)++i;
+ if(i==2)return 0;
+ struct s844_lease l;
+ if(!acquire(a,S844_SESSION_OWNER,pages,&l))return 0;
+ a->session_storage[i]=l;a->session_bytes[i]=bytes;return (void *)(uintptr_t)l.pa;
+}
+bool s844_session_release(struct s844_arena *a,void *p,size_t bytes){
+ unsigned used,pages=rounded(bytes);
+ if(!p||!pages||!session_pages(a,&used))return false;
+ for(unsigned i=0;i<2;i++){
+  struct s844_lease l=a->session_storage[i];
+  if(l.pa!=(uintptr_t)p||l.pages!=pages||a->session_bytes[i]!=bytes)continue;
+  if(!release(a,S844_SESSION_OWNER,l))return false;
+  a->session_storage[i]=(struct s844_lease){0};a->session_bytes[i]=0;return true;
+ }
+ return false;
+}
+bool s844_session_matches(const struct s844_arena *a,const void *p,size_t bytes){
+ unsigned used;
+ if(!session_pages(a,&used))return false;
+ if(!p)return !bytes&&!used;
+ unsigned pages=rounded(bytes);
+ if(!pages||used!=pages)return false;
+ unsigned matches=0;
+ for(unsigned i=0;i<2;i++)if(a->session_storage[i].pa==(uintptr_t)p&&a->session_storage[i].pages==pages&&a->session_bytes[i]==bytes)++matches;
+ return matches==1;
+}
+bool s844_native_count(const struct s844_arena *a,unsigned *out){
+ unsigned session,total;struct boot_range r,m;
+ if(!session_pages(a,&session)||!s844_count(a,&total)||!object(out,sizeof *out,&r)||
+    (uintptr_t)out%_Alignof(unsigned)||!object(a,sizeof *a,&m)||overlap(r,m)||
+    overlap(r,(struct boot_range){a->base,a->base+S844_BYTES}))return false;
+ *out=total-session;return true;
+}
+#endif
 static uint64_t le(const unsigned char *p,unsigned n){
  uint64_t v=0;for(unsigned i=0;i<n;i++)v|=(uint64_t)p[i]<<(8u*i);return v;
 }
