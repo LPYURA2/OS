@@ -79,6 +79,7 @@ int main(int argc,char **argv){
  memcpy(baseline,durable,sizeof durable);writes=0;
  struct po64_snapshot old=state.snapshot;
  struct usr_runtime u={0};struct pr_table p;struct ws_service w;pr_init(&p);ws_init(&w);assert(usr_init(&u,&p,&w)==USR_OK);
+ assert(!os132_bound_session(fs,&u));
  uint32_t sid=99;assert(os132_enter(fs,&u,&gate,0,0,&first,&sid)==PO64_DENIED&&sid==99&&!u.selected_session);
  struct os132_selection selection={0},other={0};
  assert(os132_select(fs,state.snapshot,0,&selection)==PO64_DENIED&&!selection.account.identity.account_id);
@@ -104,7 +105,9 @@ int main(int argc,char **argv){
  /* The display name is not trusted when authorizing the selected ID. */
  selection.account.name[0]='X';
  assert(os132_enter_selected(fs,&u,&gate,0,0,&selection,0,first.password,&sid)==PO64_OK&&sid!=99&&u.selected_session==sid&&fs->namespace_root==a.profile_id);
- assert(usr_lock(&u)==USR_OK);close_volume();cold(true);gate=(struct ac132_gate){0};
+ assert(os132_bound_session(fs,&u)==sid);
+ fs->namespace_account=b.account_id;assert(!os132_bound_session(fs,&u));fs->namespace_account=a.account_id;
+ assert(usr_lock(&u)==USR_OK&&!os132_bound_session(fs,&u));close_volume();cold(true);gate=(struct ac132_gate){0};
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY&&state.preferences.utc_offset_minutes==60);
  assert(ac132_authenticate(fs,&gate,0,0,&first,&out)==PO64_OK);eq(a,out);
  uint32_t previous_sid=sid;
@@ -112,7 +115,8 @@ int main(int argc,char **argv){
  assert(os132_select(fs,state.snapshot,other.ordinal,&other)==PO64_OK);
  assert(os132_enter_selected(fs,&u,&gate,0,0,&other,previous_sid,second.password,&sid)==PO64_DENIED&&sid==previous_sid&&!u.selected_session);
  assert(os132_enter_selected(fs,&u,&gate,0,0,&selection,previous_sid,first.password,&sid)==PO64_OK&&sid==previous_sid&&u.selected_session==sid&&fs->namespace_root==a.profile_id);
- assert(os132_probe(fs,&state)==PO64_DENIED);assert(usr_lock(&u)==USR_OK);close_volume();
+ assert(os132_bound_session(fs,&u)==sid);
+ assert(os132_probe(fs,&state)==PO64_DENIED);assert(usr_lock(&u)==USR_OK&&!os132_bound_session(fs,&u));close_volume();
  puts("OOBE132: boot read-only inspection and retirement, first administrator, real account selection, stale selection refusal, exact locked session, immediate and cold login PASS");fflush(stdout);
  printf("OOBE132: %u write positions in setup transaction\n",cuts);fflush(stdout);
  if(argc==1)return 0;
