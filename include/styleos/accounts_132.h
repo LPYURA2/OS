@@ -29,4 +29,12 @@ enum po64_status ac132_resume(struct po64_service *,struct ac132_gate *,uint64_t
 enum po64_status ac132_authenticate(struct po64_service *,struct ac132_gate *,uint64_t,
  const struct ac132_crypto *,const struct ac132_login *,struct ac132_identity *);
 /* No password or verifier is returned. Output unchanged on failure. */
+/* Trusted login/setup enumeration at exact snapshot; never returns secrets. */
+struct ac132_summary {struct ac132_identity identity; bool ready; char name[AC132_NAME_MAX+1];};
+enum po64_status ac132_list(struct po64_service *,struct po64_snapshot,uint64_t,struct ac132_summary *);
+/* Reauthenticate own account; empty replacement removes password. */
+enum po64_status ac132_change_password(struct po64_service *,struct ac132_gate *,uint64_t,const struct ac132_crypto *,const struct ac132_login *,struct ac132_secret);
+/* Reauthenticate admin, verify target ID, preserve last ready admin. Runtime
+ * must invalidate cached privilege decisions before admitting commands. */
+enum po64_status ac132_change_role(struct po64_service *,struct ac132_gate *,uint64_t,const struct ac132_crypto *,const struct ac132_login *,const char *,uint64_t,enum ac132_role);
 #endif
