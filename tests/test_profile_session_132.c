@@ -1,6 +1,8 @@
 #include <styleos/profile_session_132.h>
 #include <styleos/explorer_scope_111.h>
 #include <styleos/explorer_volume_115.h>
+#include <styleos/explorer_queue_112.h>
+#include <styleos/explorer_v1.h>
 #include <sys/random.h>
 #include <stdlib.h>
 #include <styleos/stylefs_paged_volume64.h>
@@ -71,6 +73,32 @@ static uint64_t pool_free(void){
  return le64(wire+40);
 }
 static uint32_t app(uint32_t sid,uint64_t handle){struct pr_admission a={PR_NATIVE_USER,0,handle,handle*4096,0,"Explorer"};uint32_t pid=0;assert(pr_admit(&processes,&a,&pid)==PR_OK);assert(usr_bind(&u,sid,pid,handle)==USR_OK);return pid;}
+static struct ex112_queue profile_queue;
+static uint8_t packet[EX153_STATE_BYTES],readback[EX153_STATE_BYTES];
+static void profile_ui(uint32_t pid,uint64_t handle,uint64_t root,uint64_t profile,uint64_t foreign,uint64_t doc,unsigned theme,bool fresh){
+ struct po64_service *fs=&volume.objects;struct ex112_queue *q=&profile_queue;
+ assert(ex111_open(&q->scope,fs,&u,pid,handle,root,profile)==PO64_OK);
+ assert(ex117_bind_volume(q,&volume,0)==PO64_OK);
+ assert(ex153_bind_state(q,foreign)==PO64_DENIED);
+ assert(ex153_bind_state(q,doc)==PO64_DENIED);
+ assert(ex153_bind_state(q,profile)==PO64_OK);
+ assert(ex154_bind_places(q,foreign)==PO64_DENIED&&ex154_bind_places(q,profile)==PO64_OK);
+ uint64_t id=0;uint8_t wire[EX112_WIRE_BYTES];struct sty_ex_places places;
+ assert(ex154_submit_places(q,pid,handle,root,&id)==PO64_OK&&ex112_pump(q));
+ assert(ex112_take(q,pid,handle,root,id,wire,sizeof wire)==PO64_OK);
+ assert(sty_le32(wire)==2&&sty_ex_places_decode(wire,sizeof wire,&places));
+ assert(places.root==profile&&places.profile==profile&&!places.container&&places.ids[0]==doc&&!places.ids[6]);
+ for(unsigned i=0;i<6;i++)assert(places.ids[i]&&places.ids[i]!=foreign);
+ assert(ex153_submit_state(q,pid,handle,root,false,0,0,&id)==PO64_OK&&ex112_pump(q));
+ assert(ex112_take(q,pid,handle,root,id,readback,sizeof readback)==(fresh?PO64_END:PO64_OK));
+ if(fresh){
+  memset(packet,0,sizeof packet);sty_put32(packet,UINT32_C(0x31535845));sty_put32(packet+4,2);sty_ex_put64(packet+8,profile);sty_put32(packet+16,theme);
+  sty_ex_put64(packet+8,foreign);assert(ex153_submit_state(q,pid,handle,root,true,packet,sizeof packet,&id)==PO64_INVALID);sty_ex_put64(packet+8,profile);
+  assert(ex153_submit_state(q,pid,handle,root,true,packet,sizeof packet,&id)==PO64_OK&&ex112_pump(q));
+  uint8_t receipt[EX120_RECEIPT_BYTES];assert(ex112_take(q,pid,handle,root,id,receipt,sizeof receipt)==PO64_OK);
+ }else assert(sty_ex_le64(readback+8)==profile&&sty_le32(readback+16)==theme);
+ ex112_discard(q);assert(!q->scope.active&&!q->state_fs);
+}
 int main(void){
  format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
  struct ac132_login alice={"Alice",{0}},bob={"Bob",{0}},wrong={"Unknown",{0}};
@@ -107,6 +135,7 @@ int main(void){
  assert(ex119_allow_edit(&scope,pa,10,40960)==PO64_OK);
  uint32_t win=0;assert(ws_open_app(&windows,&processes,pa,"Explorer",(struct ws_bounds){0,0,320,240},&win)==WS_OK);
  assert(usr_visible_windows(&u,0,0)==1);
+ profile_ui(pa,10,40960,a.profile_id,b.profile_id,ad,1,true);whole_free=pool_free();
  assert(ac132_enter_session(fs,&u,&gate,1000,0,&bob,&sb)==PO64_BUSY);
  assert(usr_lock(&u)==USR_OK&&usr_visible_windows(&u,0,0)==0&&!ex111_authorized(&scope,pa,10,40960));
  ex111_close(&scope);close_volume();cold(true);
@@ -116,6 +145,8 @@ int main(void){
  assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&ak,&tmp)==PO64_DENIED);
  assert(po159_lookup(fs,s,&bk,&tmp)==PO64_OK&&tmp.entry.target==br.entry.target);
  assert(pool_free()==whole_free);
+ profile_ui(pb,11,45056,b.profile_id,a.profile_id,bd,2,true);whole_free=pool_free();
+ assert(po64_snapshot(fs,&s)==PO64_OK);
  uint8_t extra[4096];memset(extra,0x42,sizeof extra);
  struct sd64_key extra_key=key(bd,"shared-space-test");
  assert(po64_create_file(fs,s,&extra_key,sizeof extra,source,extra,&tmp)==PO64_OK);
@@ -128,9 +159,11 @@ int main(void){
  printf("PROFILE132 shared pool: total=%llu free before=%llu after other user=%llu; no repartition or quota PASS\n",(unsigned long long)N*512,(unsigned long long)whole_free,(unsigned long long)after_free);
  assert(ex111_open(&scope,fs,&u,pa,10,40960,a.profile_id)==PO64_OK);
  assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&ak,&tmp)==PO64_OK&&tmp.entry.target==ar.entry.target);
+ profile_ui(pa,10,40960,a.profile_id,b.profile_id,ad,1,false);
  assert(usr_select(&u,sb)==USR_OK);struct ex111_scope foreign={0};
  assert(ex111_open(&foreign,fs,&u,pb,11,45056,a.profile_id)==PO64_DENIED);
  assert(!ex111_authorized(&scope,pa,10,40960));
  assert(usr_lock(&u)==USR_OK);ex111_close(&scope);close_volume();
+ puts("PROFILE132 Explorer personal places, separate persistent state, foreign profile refusal PASS");
  puts("AC132 profile scope: real account login, revoke old token, foreign read/write/copy/delete denied, lock/switch/resume, preserved windows PASS");return 0;
 }
