@@ -22,7 +22,7 @@ int main(void)
     assert(ps_next(&s, &slot, &pid) == PS_OK && slot == 0 && pid == a);
     assert(pr_find(&registry, a)->state == PR_RUNNING);
     assert(ps_next(&s, &slot, &pid) == PS_STATE);
-    uint32_t serial = registry.change_serial;
+    uint64_t serial = registry.change_serial;
     assert(ps_accept(&s, 0, 11, 0x2000, 0x9999, PS_YIELD) == PS_EVIDENCE);
     assert(ps_accept(&s, 0, 11, 0x3000, 0x1000, PS_YIELD) == PS_EVIDENCE);
     assert(ps_accept(&s, 0, 12, 0x2000, 0x1000, PS_YIELD) == PS_EVIDENCE);
