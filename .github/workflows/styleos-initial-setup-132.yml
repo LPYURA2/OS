@@ -1,0 +1,26 @@
+name: StyleOS 132 initial setup
+on:
+  push:
+    branches: [feature/styleos-users-sessions-132]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  initial-setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tools/test_initial_setup_132.sh
+      - run: |
+          set -o pipefail
+          for cc in gcc clang; do
+            build/initial-setup-132/$cc --write-cuts | tee build/initial-setup-132/$cc-cuts.log
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: initial-setup-132
+          path: build/initial-setup-132/*.log
