@@ -137,7 +137,8 @@ static bool edit_finish(uint64_t result,bool admitted){
   if(edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)clipboard=edit;
   else clipboard=(struct edit_dialog){0};
  }else if(result==STY_F_STALE||result==STY_F_UNCERTAIN||result==STY_F_CANCELLED)clipboard=(struct edit_dialog){0};
- bool partial_tree=result==STY_F_CANCELLED&&(edit.op==STY_EX_PASTE||edit.op==STY_EX_CROSS_PASTE)&&!edit.revision;
+ bool partial_tree=(result==STY_F_CANCELLED||result==STY_F_UNCERTAIN||result==STY_F_STALE)&&
+  (edit.op==STY_EX_PASTE||edit.op==STY_EX_CROSS_PASTE)&&!edit.revision;
  edit=(struct edit_dialog){.result=result,.notice=true,.partial_tree=partial_tree};
  if(result==STY_F_OK)v.first=0;
  load();return true;
@@ -226,9 +227,9 @@ static const char *edit_status(void){
  case STY_F_OK:return "Операция завершена";
  case STY_F_INVALID:return "Недопустимое имя или операция";
  case STY_F_DENIED:return "Нет разрешения на изменение";
- case STY_F_STALE:return "Данные изменились — F5";
+ case STY_F_STALE:return edit.partial_tree?"Копия не завершена — заново выберите источник":"Данные изменились — F5";
  case STY_F_FULL:return "Недостаточно места или ресурсов";
- case STY_F_UNCERTAIN:return "Не завершено — проверить том (F5)";
+ case STY_F_UNCERTAIN:return edit.partial_tree?"Неполная копия скрыта — проверить том":"Не завершено — проверить том (F5)";
  case STY_F_BUSY:return "Служба занята";
  case STY_F_IO:return "Ошибка дисковой операции";
  case STY_F_CANCELLED:return edit.skipped?"Объект пропущен":edit.partial_tree?"Отменено; неполная копия скрыта":"Копирование отменено";

@@ -41,7 +41,9 @@ static uint64_t request(unsigned op,uint64_t ordinal,size_t n){
   (void)sty_yield();
  }
 }
+static void thumbnails_reset(void);
 static void load(void){
+ thumbnails_reset();
  v.count=0;v.selected=0;v.more=false;
  if(v.computer){
   v.disk_count=0;v.disk_cursor=0;v.status=STY_F_END;
@@ -374,6 +376,18 @@ static struct {
 struct bmp_view {unsigned width,height,stride,offset,bpp;bool top_down;};
 static struct bmp_view bmp;
 static uint32_t bmp_pixels[256];
+/* 8x8 source samples per visible row; compositor cells are 16x16.
+ * Only real verified BMPs populate the cache; never a fake picture.
+ * No disk I/O on selection-only redraw, F5/navigation invalidate it. */
+static struct {bool valid;uint32_t rgb[64];} thumbnails[ROWS];
+static bool thumbnails_dirty=true;
+static void thumbnails_reset(void){
+ thumbnails_dirty=true;
+ for(unsigned i=0;i<ROWS;++i){
+  thumbnails[i].valid=false;
+  for(unsigned j=0;j<64;++j)thumbnails[i].rgb[j]=0;
+ }
+}
 static uint8_t bmp_patch[STY_PATCH_BYTES];
 /* Real, bounded uncompressed BMP (24/32-bit BI_RGB). Reject malformed
  * dimensions, layout and truncation before sampling any pixels. */
@@ -431,23 +445,17 @@ static void preview_close(void){
  for(unsigned i=0;i<256;++i)bmp_pixels[i]=0;
  for(unsigned i=0;i<sizeof bmp_patch;++i)bmp_patch[i]=0;
 }
-static bool open_selected(void){
- if(v.computer||v.properties||v.scope_uncertain||v.status!=STY_F_OK||v.selected>=v.count)return false;
- const struct sty_explorer_row *r=&v.rows[v.selected];
- if(r->kind==2){
-  if(v.depth>=DEPTH)return false;
-  change_directory(false);return true;
- }
- if(r->kind!=1||v.first>UINT64_MAX-v.selected)return false;
- preview_close();preview.active=true;preview.hex=false;preview.starts[0]=0;
- preview.status=STY_F_FULL;
- if(r->bytes>STY_EX_VERIFY_MAX)return true;
- preview.status=STY_F_INVALID;
+static uint64_t read_snapshot(unsigned index){
+ preview_wipe();
+ if(index>=v.count||v.rows[index].kind!=1||v.first>UINT64_MAX-index)return STY_F_INVALID;
+ const struct sty_explorer_row *r=&v.rows[index];
+ if(r->bytes>STY_EX_VERIFY_MAX)return STY_F_FULL;
+ uint64_t result=STY_F_INVALID;
  /* Read each verified slice against the SAME immutable directory receipt.
   * Publish nothing until every slice has been received and validated. */
  unsigned offset=0;
  do{
-  if(!sty_ex_preview_slice_encode(preview_request,sizeof preview_request,v.location,v.first+v.selected,r->id,r->revision,offset)){preview.status=STY_F_INVALID;break;}
+  if(!sty_ex_preview_slice_encode(preview_request,sizeof preview_request,v.location,v.first+index,r->id,r->revision,offset)){result=STY_F_INVALID;break;}
   struct sty_reply q=sty_ex_preview_submit(preview_request,sizeof preview_request);
   for(unsigned i=0;i<sizeof preview_request;++i)preview_request[i]=0;
   if(q.status==STY_F_OK){
@@ -467,14 +475,65 @@ static bool open_selected(void){
    }
   }
   for(unsigned i=0;i<STY_EX_PREVIEW_BYTES;++i)wire[i]=0;
-  preview.status=q.status;
+  result=q.status;
   if(q.status!=STY_F_OK)break;
  }while(offset<r->bytes);
- if(preview.status==STY_F_OK&&offset==r->bytes){
+ if(result==STY_F_OK&&offset==r->bytes){
   preview.content.count=offset;preview.content.total=r->bytes;
+ }else{preview_wipe();if(result==STY_F_OK)result=STY_F_CORRUPT;}
+ return result;
+}
+static bool open_selected(void){
+ if(v.computer||v.properties||v.scope_uncertain||v.status!=STY_F_OK||v.selected>=v.count)return false;
+ const struct sty_explorer_row *r=&v.rows[v.selected];
+ if(r->kind==2){
+  if(v.depth>=DEPTH)return false;
+  change_directory(false);return true;
+ }
+ if(r->kind!=1||v.first>UINT64_MAX-v.selected)return false;
+ preview_close();preview.active=true;preview.hex=false;preview.starts[0]=0;
+ preview.status=read_snapshot(v.selected);
+ if(preview.status==STY_F_OK){
   preview.image=bmp_decode(&preview.content,&bmp);
   preview.hex=!preview_is_text(&preview.content)&&!preview.image;recent_record(r);
- }else{preview_wipe();if(preview.status==STY_F_OK)preview.status=STY_F_CORRUPT;}
+ }
+ return true;
+}
+static bool bmp_name(const struct sty_explorer_row *r){
+ if(r->kind!=1||r->name_bytes<5||r->bytes<54||r->bytes>STY_EX_VERIFY_MAX)return false;
+ const uint8_t *p=r->name+r->name_bytes-4;
+ return p[0]=='.'&&(p[1]=='b'||p[1]=='B')&&(p[2]=='m'||p[2]=='M')&&(p[3]=='p'||p[3]=='P');
+}
+static void thumbnails_prepare(void){
+ if(!thumbnails_dirty)return;
+ thumbnails_dirty=false;
+ for(unsigned i=0;i<v.count;++i){
+  if(!bmp_name(&v.rows[i]))continue;
+  uint64_t result=read_snapshot(i);
+  if(result==STY_F_STALE||result==STY_F_DENIED||result==STY_F_UNCERTAIN){
+   /* If a snapshot/owner is no longer valid, publish none of its images. */
+   preview_wipe();thumbnails_reset();thumbnails_dirty=false;return;
+  }
+  struct bmp_view b;
+  if(result==STY_F_OK&&bmp_decode(&preview.content,&b)){
+   for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x)
+    thumbnails[i].rgb[y*8+x]=bmp_sample(&preview.content,&b,x*8,y*8);
+   thumbnails[i].valid=true;
+  }
+  preview_wipe();(void)sty_yield();
+ }
+}
+static bool thumbnails_publish(uint32_t generation){
+ for(unsigned k=0;k<v.count;++k)if(thumbnails[k].valid){
+  unsigned x=(184+(k%TILE_COLS)*TILE_W+112+15)&~15u;
+  unsigned y=(144+(k/TILE_COLS)*TILE_H+8+15)&~15u;
+  for(unsigned j=0;j<16;++j)for(unsigned i=0;i<16;++i)
+   bmp_pixels[j*16+i]=thumbnails[k].rgb[(j/2)*8+i/2];
+  if(!sty_patch_encode(bmp_patch,sizeof bmp_patch,generation,x,y,16,16,bmp_pixels))return false;
+  struct sty_reply q=sty_window_patch(0,bmp_patch,sizeof bmp_patch);
+  if(q.status!=STY_OK||!q.value||q.value>UINT32_MAX)return false;
+  generation=(uint32_t)q.value;
+ }
  return true;
 }
 /* Re-find stable object ID, then re-read the visible page before acting.
@@ -615,7 +674,7 @@ static unsigned row_at(int32_t x,int32_t y){
 }
 static bool toggle_view(void){
  if(v.computer||v.properties||v.status!=STY_F_OK)return false;
- v.tiles=!v.tiles;return true;
+ v.tiles=!v.tiles;thumbnails_reset();return true;
 }
 static bool secondary_pointer(int32_t x,int32_t y){
  if(x<184||x>=630||y<110||y>=370||v.computer||v.properties||v.status!=STY_F_OK||edit.op||search.active||quick||preview.active||transfer_id)return false;
@@ -804,6 +863,9 @@ static const char *status(void){
 }
 static bool render(void){
  const struct theme *t=&palettes[v.warm?1:0];
+ const bool tile_images=v.tiles&&!v.computer&&!v.properties&&!preview.active&&!quick&&!actions&&
+  !context_menu&&!search.active&&!edit.op&&!transfer_id&&v.status==STY_F_OK;
+ if(tile_images)thumbnails_prepare();
  nr=nt=0;overflow=false;
  rect(0,0,WIDTH,HEIGHT,t->body);
  rect(0,0,WIDTH,32,t->bar);rect(0,32,WIDTH,36,t->panel);
@@ -1038,7 +1100,7 @@ static bool render(void){
    unsigned x=184+(i%TILE_COLS)*TILE_W,y=144+(i/TILE_COLS)*TILE_H;
    uint32_t bg=i==v.selected?t->selection:t->panel;
    rect(x,y,140,96,bg);
-   struct sty_text_run *r=line(x+8,y+8,124,t->accent,bg);r->count=tile_kind(r,a);
+   struct sty_text_run *r=line(x+8,y+8,tile_images&&thumbnails[i].valid?96:124,t->accent,bg);r->count=tile_kind(r,a);
    r=line(x+8,y+36,124,t->fg,bg);r->count=clipped(r,0,a->name,a->name_bytes);
    r=line(x+8,y+64,124,t->fg,bg);r->count=size_label(r,a);
   }
@@ -1068,7 +1130,16 @@ static bool render(void){
  struct sty_reply composed=sty_window_text(0,text,n);
  if(composed.status!=STY_OK)return false;
  if(preview.active&&preview.image){
-  if(!composed.value||composed.value>UINT32_MAX||!bmp_publish((uint32_t)composed.value))return false;
+  if(!composed.value||composed.value>UINT32_MAX||!bmp_publish((uint32_t)composed.value)){
+   /* Full frame replacement clears any partial raster cells. */
+   preview.image=false;preview.hex=true;preview.page=0;return render();
+  }
+ }
+ if(tile_images){
+  bool any=false;for(unsigned i=0;i<v.count;++i)if(thumbnails[i].valid)any=true;
+  if(any&&(!composed.value||composed.value>UINT32_MAX||!thumbnails_publish((uint32_t)composed.value))){
+   thumbnails_reset();thumbnails_dirty=false;return render();
+  }
  }
  return true;
 }
@@ -1240,7 +1311,7 @@ static bool key(uint32_t code, uint32_t modifiers)
  * In an actual text field insert once; elsewhere interpret the key as
  * a command (sort/menu digits) without accidentally inserting it. */
 static bool text_event(const struct sty_event *ev){
- if(drop_pending||transfer_id||ev->modifiers&(STY_MOD_CTRL|STY_MOD_ALT))return false;
+ if(drop_pending||transfer_id||preview.active||ev->modifiers&(STY_MOD_CTRL|STY_MOD_ALT))return false;
  if(search.active&&!search.sort)return search_text(ev->bytes,ev->size);
  if(edit.op)return edit_text(ev->bytes,ev->size);
  return ev->code&&key(ev->code,ev->modifiers);

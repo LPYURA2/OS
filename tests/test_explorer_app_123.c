@@ -14,7 +14,7 @@ static uint64_t file_mock_bytes;
 static uint8_t last_edit[STY_EX_EDIT_BYTES],last_preview[STY_EX_PREVIEW_REQUEST];
 static unsigned preview_mock_len;
 static uint8_t preview_mock_data[STY_EX_VERIFY_MAX];
-static bool preview_bad_id,preview_bad_late;
+static bool preview_bad_id,preview_bad_late,bmp_names;
 static unsigned patch_count,drop_offers,drop_accepts,drop_finishes,drop_cancels;
 static bool drop_finish_fail;
 static uint8_t offered_text[STY_DROP_TEXT_MAX];static unsigned offered_count;
@@ -26,6 +26,7 @@ static void put_row(uint8_t *p,unsigned i){
  if(common_names){p[8]=2;p[41]=(uint8_t)('a'+i);}
  if(i){p[32]=1;sty_ex_put64(p+24,preview_mock_len?preview_mock_len:UINT64_C(1099511627776));}
  if(tree_mock&&dir)p[16]=40;
+ if(bmp_names&&i){p[8]=5;p[41]='.';p[42]='b';p[43]='m';p[44]='p';}
  if(known_mock&&!dir&&(i==0||i==8||i==9)){
   const char *name=i==0?"Документы":i==8?"Проекты":"Музыка";
   size_t len=strlen(name);memset(p+40,0,256);memcpy(p+40,name,len);p[8]=(uint8_t)len;
@@ -105,7 +106,12 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  }
  if(operation==STY_PATCH){
   assert(length==STY_PATCH_BYTES&&sty_le32(p)==1&&sty_le32(p+4)==2+patch_count);
-  assert(sty_le32(p+8)==368+(patch_count%4)*16&&sty_le32(p+12)==192+(patch_count/4)*16);
+  if(preview.active)assert(sty_le32(p+8)==368+(patch_count%4)*16&&sty_le32(p+12)==192+(patch_count/4)*16);
+  else{
+   unsigned i=patch_count+1;
+   assert(sty_le32(p+8)==((184+(i%TILE_COLS)*TILE_W+112+15)&~15u));
+   assert(sty_le32(p+12)==((144+(i/TILE_COLS)*TILE_H+8+15)&~15u));
+  }
   ++patch_count;return (struct sty_reply){0,2+patch_count};
  }
  if(operation==STY_DROP_OFFER){assert(arg==9&&length<=sizeof offered_text);memcpy(offered_text,p,length);offered_count=(unsigned)length;++drop_offers;return (struct sty_reply){0,10};}
@@ -552,6 +558,15 @@ int main(void){
  assert(key(0x23,0)&&!preview.image&&preview.hex&&render()&&!patch_count);
  assert(key(0x23,0)&&preview.image&&render()&&patch_count==16);
  assert(key(0x01,0)&&!preview.image&&!bmp_pixels[0]);
+ /* Actual thumbnail pixels use the verified broker snapshot, never file
+  * extension alone. No preview history change, no extra reads on selection. */
+ bmp_names=true;load();
+ unsigned history_before=recent_count;uint64_t reads_before=serial;
+ assert(toggle_view()&&v.tiles&&render()&&patch_count==ROWS-1&&serial>reads_before);
+ assert(thumbnails[1].valid&&thumbnails[1].rgb[0]==0x00ff00&&recent_count==history_before);
+ reads_before=serial;v.selected=2;assert(render()&&serial==reads_before&&patch_count==ROWS-1);
+ preview_bad_id=true;load();assert(render()&&!patch_count&&!thumbnails[1].valid);
+ preview_bad_id=false;bmp_names=false;assert(toggle_view()&&!v.tiles);load();v.selected=1;
  b[18]=255;load();v.selected=1;
  assert(key(0x1c,0)&&!preview.image&&preview.hex&&render()&&!patch_count);assert(key(0x01,0));
  /* Text offer cannot change the filesystem or search until explicit consent. */

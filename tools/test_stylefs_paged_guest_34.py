@@ -444,7 +444,8 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 while time.monotonic()<deadline and proc.poll() is None:
                                     lines=complete_lines(uart.read_bytes())
                                     rows=records(lines,b"STYLEOS NATIVE TEXT-CALL",("pid","gen","root","window","bytes","status","generation"))
-                                    if len(rows)>old and rows[-1][1]["pid"]==pid_num and rows[-1][1]["status"]==0 and rows[-1][1]["bytes"]==12+expected_runs*280:
+                                    parks=records(lines,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                    if len(rows)>old and rows[-1][1]["pid"]==pid_num and rows[-1][1]["status"]==0 and rows[-1][1]["bytes"]==12+expected_runs*280 and any(i>rows[-1][0] and v["pid"]==pid_num for i,v in parks):
                                         d.screen(label);return
                                     time.sleep(.05)
                                 raise RuntimeError("missing Explorer navigation frame: "+label)
@@ -456,14 +457,26 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                             def checked_key(key, expect_frame):
                                 old=complete_lines(uart.read_bytes())
                                 old_frames=len(records(old,text_marker,text_keys))
-                                old_parks=sum(line.startswith(b"STYLEOS TEA70 PARK") for line in old)
+                                # Drain the previous frame before sending a new key.
+                                deadline=time.monotonic()+20
+                                while time.monotonic()<deadline:
+                                    old=complete_lines(uart.read_bytes())
+                                    previous=records(old,text_marker,text_keys)
+                                    parks=records(old,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                    if previous and any(i>previous[-1][0] and v["pid"]==pid_num for i,v in parks):break
+                                    time.sleep(.025)
+                                else:raise RuntimeError("previous Explorer frame did not park")
+                                old_frames=len(previous)
                                 d.key(key)
                                 deadline=time.monotonic()+20
                                 while time.monotonic()<deadline:
                                     log=complete_lines(uart.read_bytes())
-                                    if sum(line.startswith(b"STYLEOS TEA70 PARK") for line in log)>old_parks:break
-                                    time.sleep(.05)
-                                else:raise RuntimeError("Explorer did not park after "+key)
+                                    tail=log[len(old):]
+                                    frames=records(tail,text_marker,text_keys)
+                                    parks=records(tail,b"STYLEOS TEA70 PARK",("pid","gen"))
+                                    if len(frames)==int(expect_frame) and any(v["pid"]==pid_num and (not frames or i>frames[-1][0]) for i,v in parks):break
+                                    time.sleep(.025)
+                                else:raise RuntimeError("Explorer did not produce expected frame/park after "+key)
                                 frames=records(log,text_marker,text_keys)[old_frames:]
                                 require(len(frames)==int(expect_frame),"unexpected frames after "+key)
                                 if frames:require(frames[0][1]["pid"]==pid_num and frames[0][1]["status"]==0,"frame owner")
