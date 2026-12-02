@@ -2,6 +2,7 @@
 #include <styleos/explorer_scope_111.h>
 #include <styleos/explorer_volume_115.h>
 #include <styleos/explorer_queue_112.h>
+#include <styleos/native_file_85.h>
 #include <styleos/explorer_v1.h>
 #include <sys/random.h>
 #include <stdlib.h>
@@ -74,6 +75,7 @@ static uint64_t pool_free(void){
 }
 static uint32_t app(uint32_t sid,uint64_t handle){struct pr_admission a={PR_NATIVE_USER,0,handle,handle*4096,0,"Explorer"};uint32_t pid=0;assert(pr_admit(&processes,&a,&pid)==PR_OK);assert(usr_bind(&u,sid,pid,handle)==USR_OK);return pid;}
 static struct ex112_queue profile_queue;
+static struct nf85_service native_files;
 static uint8_t packet[EX153_STATE_BYTES],readback[EX153_STATE_BYTES];
 static void profile_ui(uint32_t pid,uint64_t handle,uint64_t root,uint64_t profile,uint64_t foreign,uint64_t doc,unsigned theme,bool fresh){
  struct po64_service *fs=&volume.objects;struct ex112_queue *q=&profile_queue;
@@ -160,9 +162,20 @@ int main(void){
  assert(ex111_open(&scope,fs,&u,pa,10,40960,a.profile_id)==PO64_OK);
  assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&ak,&tmp)==PO64_OK&&tmp.entry.target==ar.entry.target);
  profile_ui(pa,10,40960,a.profile_id,b.profile_id,ad,1,false);
+ assert(nf85_start(&native_files,fs,&u)==PO64_OK);
+ uint64_t native_token=0;size_t bytes=99;uint8_t content[8]={0};
+ assert(nf85_grant_read(&native_files,pa,10,40960,&bk,br.entry.target,br.revision,&native_token)==PO64_DENIED&&!native_token);
+ assert(nf85_grant_read(&native_files,pa,10,40960,&ak,ar.entry.target,ar.revision,&native_token)==PO64_OK);
+ assert(nf85_read(&native_files,pa,10,40960,native_token,content,sizeof content,&bytes)==PO64_OK&&bytes==5&&!memcmp(content,"ALICE",5));
  assert(usr_select(&u,sb)==USR_OK);struct ex111_scope foreign={0};
  assert(ex111_open(&foreign,fs,&u,pb,11,45056,a.profile_id)==PO64_DENIED);
  assert(!ex111_authorized(&scope,pa,10,40960));
+ uint64_t denied=99;assert(nf85_grant_read(&native_files,pb,11,45056,&ak,ar.entry.target,ar.revision,&denied)==PO64_DENIED&&denied==99);
+ assert(nf85_read(&native_files,pb,11,45056,native_token,content,sizeof content,&bytes)==PO64_DENIED);
+ assert(nf85_read(&native_files,pa,10,40960,native_token,content,sizeof content,&bytes)==PO64_DENIED);
+ assert(usr_select(&u,sa)==USR_OK);
+ assert(nf85_close(&native_files,pa,10,40960,native_token)==PO64_OK);
+ puts("PROFILE132 generic native file broker rejects mismatched profile and session PASS");
  assert(usr_lock(&u)==USR_OK);ex111_close(&scope);close_volume();
  puts("PROFILE132 Explorer personal places, separate persistent state, foreign profile refusal PASS");
  puts("AC132 profile scope: real account login, revoke old token, foreign read/write/copy/delete denied, lock/switch/resume, preserved windows PASS");return 0;
