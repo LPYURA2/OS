@@ -24,15 +24,14 @@ static bool owner(const struct nf85_service *s,uint32_t pid,uint64_t handle,uint
  const struct pr_entry *p=pr_find(s->sessions->processes,pid);
  if(!p||p->type!=PR_NATIVE_USER||!pr_is_live(s->sessions->processes,pid)||
     p->scheduler_handle!=handle||p->page_root!=root)return false;
- for(unsigned i=0;i<PR_MAX_PROCESSES;++i){
-  const struct usr_owner *o=&s->sessions->owners[i];
-  if(o->pid!=pid||o->scheduler_handle!=handle)continue;
-  const struct usr_session *u=usr_find(s->sessions,o->session_id);
-  if(!u||u->state==USR_CLOSED||(selected&&(u->state!=USR_ACTIVE||
-      s->sessions->selected_session!=u->id)))return false;
-  *out=(struct nf85_owner){pid,u->id,handle,root};return true;
- }
- return false;
+ struct usr_principal u;
+ if(usr_resolve_principal(s->sessions,pid,handle,selected,&u)!=USR_OK)return false;
+ /* Cleanup still resolves parked owners; interactive requests must also
+  * match the authenticated volume. Legacy unbound mounts remain unchanged. */
+ if(selected&&(s->fs->namespace_account||s->fs->namespace_session)&&
+    (!s->fs->namespace_root||u.account_id!=s->fs->namespace_account||
+     u.session_id!=s->fs->namespace_session))return false;
+ *out=(struct nf85_owner){pid,u.session_id,handle,root};return true;
 }
 static bool same(struct nf85_owner a,struct nf85_owner b){
  return a.pid==b.pid&&a.session==b.session&&a.handle==b.handle&&a.root==b.root;
