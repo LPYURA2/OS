@@ -3,6 +3,7 @@ from uart_receipts import complete_lines
 import hashlib,json,time
 from test_desktop_v0 import Frame
 from runtime_mixed_863_verify import row
+from runtime_arena_858_verify import owned_capacity
 
 EVENT=b'STYLEOS S863 EVENT '
 KEYS=('root','n','batch','mouse','key','dx','dy','buttons','modifiers','x','y','active','ru','restarts','text','text-hash','text-dirty','note-session','writes')
@@ -229,7 +230,7 @@ def verify(folder,lines,root):
     for (_,m),(_,r) in zip(memory,resources):
         base=(m['image'],m['arena'],m['ungranted'])
         if fixed is None:fixed=base
-        if (m['phase'],m['pid'])!=(r['phase'],r['pid']) or base!=fixed or not m['image'] or not m['ungranted'] or any(x%4096 for x in base) or m['arena']!=96*4096 or m['leased']!=r['pages']*4096 or m['leased']+m['arena-free']!=m['arena']:
+        if (m['phase'],m['pid'])!=(r['phase'],r['pid']) or base!=fixed or not m['image'] or not m['ungranted'] or any(x%4096 for x in base) or m['arena']!=owned_capacity()[1]*4096 or m['leased']!=r['pages']*4096 or m['leased']+m['arena-free']!=m['arena']:
             raise ValueError('native memory extent reconciliation')
     (folder/'native-memory-extents.json').write_text(json.dumps({
         'scope':'disjoint attested boot image and native arena; ungranted conventional candidates are not free allocator RAM; excludes unclassified firmware/MMIO and other mappings',

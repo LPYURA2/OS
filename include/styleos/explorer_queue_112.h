@@ -11,7 +11,8 @@ enum { EX127_PAGE_OP=7, EX127_PAGE_HEADER=32, EX127_PAGE_BYTES=EX127_PAGE_HEADER
  * detach/remount. Each root and edit policy is supervisor-approved. */
 enum { EX131_VOLUME_SELECT_OP=8, EX140_PREVIEW_OP=9 };
 /* Preview reads and verifies the whole bounded file before publishing a
- * prefix. No file handle, arbitrary path or unverified bytes escape. */
+ * slice. V1 requests a prefix; V2 uses the formerly reserved u32 offset.
+ * No file handle, arbitrary path or unverified bytes escape. */
 enum { EX140_REQUEST_BYTES=56, EX140_PREVIEW_MAX=256, EX140_VERIFY_MAX=4096 };
 
 struct ex131_volume_slot {

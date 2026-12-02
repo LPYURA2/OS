@@ -363,25 +363,32 @@ static bool pin_open(unsigned i){
 
 /* Explicit, bounded, read-only snapshot preview. The current directory,
  * selected object and copy ticket are not changed by opening or closing it. */
+struct preview_data {unsigned count;uint64_t total;uint8_t data[STY_EX_VERIFY_MAX];};
 static struct {
- struct sty_ex_preview content;
+ struct preview_data content;
  uint64_t status;
  unsigned page,next;
- uint16_t starts[40];
+ uint16_t starts[STY_EX_VERIFY_MAX/7+2];
  bool active,hex;
 } preview;
 static uint8_t preview_request[STY_EX_PREVIEW_REQUEST];
-static bool preview_is_text(const struct sty_ex_preview *p){
+static bool preview_is_text(const struct preview_data *p){
  for(unsigned i=0;i<p->count;){
   uint32_t cp;size_t n;
   if(!sty_utf8_next(p->data+i,p->count-i,&cp,&n)||
      (cp<32&&cp!=9&&cp!=10&&cp!=13)||(cp>=127&&cp<=159))return false;
+  uint32_t advance;
+  if(cp!=9&&cp!=10&&cp!=13&&!sty_glyph_advance(cp,&advance))return false;
   i+=(unsigned)n;
  }
  return true;
 }
+static void preview_wipe(void){
+ for(unsigned i=0;i<sizeof preview.content.data;++i)preview.content.data[i]=0;
+ preview.content.count=0;preview.content.total=0;
+}
 static void preview_close(void){
- preview.content=(struct sty_ex_preview){0};
+ preview_wipe();
  preview.active=false;preview.page=preview.next=0;
 }
 static bool open_selected(void){
@@ -396,24 +403,38 @@ static bool open_selected(void){
  preview.status=STY_F_FULL;
  if(r->bytes>STY_EX_VERIFY_MAX)return true;
  preview.status=STY_F_INVALID;
- if(!sty_ex_preview_encode(preview_request,sizeof preview_request,v.location,v.first+v.selected,r->id,r->revision))return true;
- struct sty_reply q=sty_ex_preview_submit(preview_request,sizeof preview_request);
- for(unsigned i=0;i<sizeof preview_request;++i)preview_request[i]=0;
- if(q.status==STY_F_OK){
-  if(!q.value)q.status=STY_F_CORRUPT;
-  else do{
-   q.status=sty_explorer_take(q.value,wire,STY_EX_PREVIEW_BYTES).status;
-   if(q.status==STY_F_BUSY)(void)sty_yield();
-  }while(q.status==STY_F_BUSY);
- }
- if(q.status==STY_F_OK){
-  if(!sty_ex_preview_decode(wire,STY_EX_PREVIEW_BYTES,&preview.content)||
-     preview.content.id!=r->id||preview.content.revision!=r->revision||preview.content.total!=r->bytes){
-   preview.content=(struct sty_ex_preview){0};q.status=STY_F_STALE;
-  }else {preview.hex=!preview_is_text(&preview.content);recent_record(r);}
- }
- for(unsigned i=0;i<STY_EX_PREVIEW_BYTES;++i)wire[i]=0;
- preview.status=q.status;return true;
+ /* Read each verified slice against the SAME immutable directory receipt.
+  * Publish nothing until every slice has been received and validated. */
+ unsigned offset=0;
+ do{
+  if(!sty_ex_preview_slice_encode(preview_request,sizeof preview_request,v.location,v.first+v.selected,r->id,r->revision,offset)){preview.status=STY_F_INVALID;break;}
+  struct sty_reply q=sty_ex_preview_submit(preview_request,sizeof preview_request);
+  for(unsigned i=0;i<sizeof preview_request;++i)preview_request[i]=0;
+  if(q.status==STY_F_OK){
+   if(!q.value)q.status=STY_F_CORRUPT;
+   else do{
+    q.status=sty_explorer_take(q.value,wire,STY_EX_PREVIEW_BYTES).status;
+    if(q.status==STY_F_BUSY)(void)sty_yield();
+   }while(q.status==STY_F_BUSY);
+  }
+  struct sty_ex_preview chunk;
+  if(q.status==STY_F_OK){
+   if(!sty_ex_preview_decode(wire,STY_EX_PREVIEW_BYTES,&chunk)||
+      chunk.id!=r->id||chunk.revision!=r->revision||chunk.total!=r->bytes||chunk.offset!=offset)q.status=STY_F_STALE;
+   else{
+    for(unsigned i=0;i<chunk.count;++i)preview.content.data[offset+i]=chunk.data[i];
+    offset+=chunk.count;
+   }
+  }
+  for(unsigned i=0;i<STY_EX_PREVIEW_BYTES;++i)wire[i]=0;
+  preview.status=q.status;
+  if(q.status!=STY_F_OK)break;
+ }while(offset<r->bytes);
+ if(preview.status==STY_F_OK&&offset==r->bytes){
+  preview.content.count=offset;preview.content.total=r->bytes;
+  preview.hex=!preview_is_text(&preview.content);recent_record(r);
+ }else{preview_wipe();if(preview.status==STY_F_OK)preview.status=STY_F_CORRUPT;}
+ return true;
 }
 /* Re-find stable object ID, then re-read the visible page before acting.
  * No arbitrary directory ID is ever passed to the broker. */
@@ -458,7 +479,7 @@ static bool preview_key(uint32_t code){
  if(preview.status!=STY_F_OK)return false;
  if(code==0x23&&preview_is_text(&preview.content)){preview.hex=!preview.hex;preview.page=0;return true;}
  if(code==0x149&&preview.page){--preview.page;return true;}
- if(code==0x151&&preview.next<preview.content.count&&preview.page+1<40){
+ if(code==0x151&&preview.next<preview.content.count&&preview.page+1<sizeof preview.starts/sizeof preview.starts[0]){
   preview.starts[++preview.page]=(uint16_t)preview.next;return true;
  }
  return false;
@@ -572,7 +593,7 @@ static unsigned clipped(struct sty_text_run *r,unsigned at,const uint8_t *p,size
  return at;
 }
 static unsigned preview_line(struct sty_text_run *r,unsigned pos){
- const struct sty_ex_preview *p=&preview.content;
+ const struct preview_data *p=&preview.content;
  if(preview.hex){
   static const char digits[]="0123456789ABCDEF";
   /* 12 bytes fit the actual proportional font in the 420px pane. */
@@ -610,7 +631,7 @@ static void preview_render(const struct theme *t){
    preview.status==STY_F_DENIED?"Чтение запрещено":"Не удалось прочитать файл");
   label(196,336,420,t->fg,t->panel,"Esc: закрыть");return;
  }
- const struct sty_ex_preview *p=&preview.content;
+ const struct preview_data *p=&preview.content;
  r=line(196,140,420,t->accent,t->panel);
  r->count=decimal(r,literal(r,0,preview.hex?"HEX / Байт: ":"Текст / Байт: "),p->count);
  r->count=decimal(r,literal(r,r->count," / "),p->total);

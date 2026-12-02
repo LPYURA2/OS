@@ -13,8 +13,8 @@ static bool transfer_mock_cancel,transfer_mock_pause;
 static uint64_t file_mock_bytes;
 static uint8_t last_edit[STY_EX_EDIT_BYTES],last_preview[STY_EX_PREVIEW_REQUEST];
 static unsigned preview_mock_len;
-static uint8_t preview_mock_data[256];
-static bool preview_bad_id;
+static uint8_t preview_mock_data[STY_EX_VERIFY_MAX];
+static bool preview_bad_id,preview_bad_late;
 static void put_row(uint8_t *p,unsigned i){
  if(shift_folder)i=i==8?0:i==0?8:i;
  if(dir&&child_file)i=1;
@@ -58,10 +58,13 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   if(!phase++)return (struct sty_reply){STY_F_BUSY,0};
   if(op==0x14d){
    assert(length==STY_EX_PREVIEW_BYTES);
-   memset(p,0,length);p[0]=1;sty_put32(p+4,preview_mock_len);
-   sty_ex_put64(p+8,sty_ex_le64(last_preview+40)+(preview_bad_id?1:0));
+   unsigned offset=sty_le32(last_preview+4);
+   assert(offset<=preview_mock_len);
+   unsigned count=preview_mock_len-offset;if(count>STY_EX_PREVIEW_MAX)count=STY_EX_PREVIEW_MAX;
+   memset(p,0,length);p[0]=(uint8_t)sty_le32(last_preview);sty_put32(p+4,count);
+   sty_ex_put64(p+8,sty_ex_le64(last_preview+40)+(preview_bad_id||(preview_bad_late&&offset)?1:0));
    sty_ex_put64(p+16,sty_ex_le64(last_preview+48));
-   sty_ex_put64(p+24,preview_mock_len);memcpy(p+40,preview_mock_data,preview_mock_len);
+   sty_ex_put64(p+24,preview_mock_len);sty_ex_put64(p+32,offset);memcpy(p+40,preview_mock_data+offset,count);
    return (struct sty_reply){0,0};
   }
   if(op==0x145){
@@ -494,6 +497,14 @@ int main(void){
  assert(key(0x151,0)&&render()&&preview.next==168);
  assert(key(0x149,0)&&render()&&preview.next==84);
  assert(pointer(590,340)&&!preview.active);
+ preview_mock_len=513;memset(preview_mock_data,0xff,sizeof preview_mock_data);preview_mock_data[512]=0x42;load();v.selected=1;
+ assert(key(0x1c,0)&&preview.status==STY_F_OK&&preview.content.count==513&&preview.content.data[512]==0x42&&render());
+ while(preview.next<preview.content.count)assert(key(0x151,0)&&render());
+ assert(preview.next==513&&has_text("FF FF FF FF FF FF FF FF 42"));
+ assert(key(0x01,0)&&!preview.active&&!preview.content.data[512]);
+ preview_bad_late=true;
+ assert(key(0x1c,0)&&preview.status==STY_F_STALE&&!preview.content.count&&!preview.content.data[0]&&render());
+ assert(key(0x01,0));preview_bad_late=false;
  preview_mock_len=0;load();v.selected=1;unsigned preview_serial=serial;
  assert(key(0x1c,0)&&preview.status==STY_F_FULL&&serial==preview_serial&&render());
  assert(key(0x01,0)&&!preview.active&&edit_submissions==edits_before);

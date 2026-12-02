@@ -159,7 +159,10 @@ enum po64_status ex140_submit_preview(struct ex112_queue *q,uint32_t p,uint64_t 
  if(!external(q,packet,n)||!external(q,id,sizeof *id)||!separate(packet,n,id,sizeof *id))return PO64_INVALID;
  if(q->state)return PO64_BUSY;
  if(q->search_poll)return PO64_DENIED;
- if(get(packet,4)!=1||get(packet+4,4)||get(packet+40,8)<2||!get(packet+48,8))return PO64_INVALID;
+ uint64_t version=get(packet,4),offset=get(packet+4,4);
+ if((version!=1&&version!=2)||(version==1&&offset)||
+    offset>=EX140_VERIFY_MAX||offset%EX140_PREVIEW_MAX||
+    get(packet+40,8)<2||!get(packet+48,8))return PO64_INVALID;
  if(get(packet+8,8)!=q->scope.snapshot.mount||get(packet+16,8)!=q->scope.snapshot.sequence||
     get(packet+24,8)!=q->scope.dirs[q->scope.depth-1])return PO64_STALE;
  if(q->serial==UINT64_MAX)return PO64_FULL;
@@ -167,11 +170,12 @@ enum po64_status ex140_submit_preview(struct ex112_queue *q,uint32_t p,uint64_t 
  q->id=++q->serial;q->op=EX140_PREVIEW_OP;q->ordinal=get(packet+32,8);q->state=1;*id=q->id;
  return PO64_OK;
 }
-struct preview_sink {uint8_t *out;uint64_t total,seen;};
+struct preview_sink {uint8_t *out;uint64_t total,seen,offset;};
 static bool preview_collect(void *opaque,uint64_t at,const uint8_t *data,size_t n){
  struct preview_sink *s=opaque;
  if(at!=s->seen||at>s->total||n>s->total-at)return false;
- for(size_t i=0;i<n&&at+i<EX140_PREVIEW_MAX;++i)s->out[at+i]=data[i];
+ for(size_t i=0;i<n;++i)
+  if(at+i>=s->offset&&at+i-s->offset<EX140_PREVIEW_MAX)s->out[at+i-s->offset]=data[i];
  s->seen+=n;return true;
 }
 static enum po64_status preview_read(struct ex112_queue *q,struct nf85_owner o){
@@ -181,6 +185,8 @@ static enum po64_status preview_read(struct ex112_queue *q,struct nf85_owner o){
  if(row.entry.target!=get(q->edit+40,8)||row.revision!=get(q->edit+48,8))return PO64_STALE;
  if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
  if(row.bytes>EX140_VERIFY_MAX)return PO64_FULL;
+ uint64_t offset=get(q->edit+4,4);
+ if(offset&&offset>=row.bytes)return PO64_INVALID;
  struct po64_service *fs=q->scope.fs;
  /* Temporary read-only token, never exposed to the client or retained
   * across supervisor calls. The normal native broker owns high-bit IDs. */
@@ -188,13 +194,15 @@ static enum po64_status preview_read(struct ex112_queue *q,struct nf85_owner o){
  uint64_t token=0;
  rc=po64_grant(fs,principal,&row.entry.key,row.entry.target,row.revision,&token);
  if(rc!=PO64_OK)return rc;
- struct preview_sink sink={q->wire+40,row.bytes,0};
+ struct preview_sink sink={q->wire+40,row.bytes,0,offset};
  rc=po64_read(fs,principal,token,preview_collect,&sink);
  enum po64_status retired=po64_revoke(fs,principal,token);
  if(rc!=PO64_OK)return rc;
  if(retired!=PO64_OK||sink.seen!=row.bytes)return PO64_UNCERTAIN;
- put(q->wire,1,4);put(q->wire+4,row.bytes<EX140_PREVIEW_MAX?row.bytes:EX140_PREVIEW_MAX,4);
+ uint64_t remaining=row.bytes-offset;
+ put(q->wire,get(q->edit,4),4);put(q->wire+4,remaining<EX140_PREVIEW_MAX?remaining:EX140_PREVIEW_MAX,4);
  put(q->wire+8,row.entry.target,8);put(q->wire+16,row.revision,8);put(q->wire+24,row.bytes,8);
+ put(q->wire+32,offset,8);
  return PO64_OK;
 }
 static enum po64_status cross_start(struct ex112_queue *q,const uint8_t *p,unsigned len){

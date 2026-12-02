@@ -1398,6 +1398,19 @@ int main(void){
   assert(ex112_take(&q,peer,32,131072,req,packet,sizeof packet)==PO64_OK&&reads==nr);
   assert(sty_ex_preview_decode(packet,sizeof packet,&preview)&&preview.total==513&&preview.count==256&&preview.id==2&&preview.revision==2);
   for(unsigned i=0;i<preview.count;++i)assert(preview.data[i]==byte(55,i));
+  /* Version 2 reaches every byte, including the final one-byte slice. */
+  for(unsigned offset=256;offset<=512;offset+=256){
+   assert(sty_ex_preview_slice_encode(preq,sizeof preq,actual_at,0,2,2,offset));
+   assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&ex112_pump(&q));
+   assert(ex112_take(&q,peer,32,131072,req,packet,sizeof packet)==PO64_OK);
+   assert(sty_ex_preview_decode(packet,sizeof packet,&preview)&&preview.offset==offset&&preview.count==(offset==512?1:256));
+   for(unsigned j=0;j<preview.count;++j)assert(preview.data[j]==byte(55,offset+j));
+  }
+  assert(!sty_ex_preview_slice_encode(preq,sizeof preq,actual_at,0,2,2,1));
+  assert(sty_ex_preview_slice_encode(preq,sizeof preq,actual_at,0,2,2,768));
+  assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&ex112_pump(&q));
+  packet[0]=0xab;
+  assert(ex112_take(&q,peer,32,131072,req,packet,sizeof packet)==PO64_INVALID&&packet[0]==0xab);
   assert(sty_ex_preview_encode(preq,sizeof preq,actual_at,0,2,1));
   assert(ex140_submit_preview(&q,peer,32,131072,preq,sizeof preq,&req)==PO64_OK&&ex112_pump(&q));
   packet[0]=0xab;
