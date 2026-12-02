@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 #include <styleos/installed_disk.h>
+#include <styleos/system_preferences_132.h>
 #include <styleos/pool_generation_130.h>
 #include <styleos/installed_manifest.h>
 #include <errno.h>
@@ -488,7 +489,50 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
            (unsigned long long)report.free_after,(unsigned long long)report.retired_sectors);
     return true;
 }
+/* Private fresh-image installer only. No writable unrestricted mount of
+ * an existing signed generation or pending update is admitted here. */
+static bool initial_preferences(struct image disk,bool create,char **args){
+    struct sp132_preferences wanted={0},actual;
+    wanted.language=!strcmp(args[0],"en")?SP132_EN:!strcmp(args[0],"ru")?SP132_RU:0;
+    wanted.keyboard=!strcmp(args[1],"en")?SP132_EN:!strcmp(args[1],"ru")?SP132_RU:0;
+    if(strlen(args[2])!=2)return false;
+    wanted.region[0]=(uint8_t)args[2][0];wanted.region[1]=(uint8_t)args[2][1];
+    char *end;errno=0;long offset=strtol(args[3],&end,10);
+    if(errno||end==args[3]||*end||offset< -720||offset>840)return false;
+    wanted.utc_offset_minutes=(int16_t)offset;
+    if(!sp132_valid(&wanted))return false;
+    struct installed_pool_disk pool;struct pv64_geometry g;bool redundant=false;
+    if(!installed_pool_open(read_sector,&disk,disk.sectors,&pool)||!pool.redundant||
+       !installed_volume_open(read_sector,&disk,&pool.part[IP130_POOL],&g,&redundant)||!redundant)return false;
+    if(create){
+        uint8_t sector[512];const struct installed_part *control=&pool.part[IP130_CONTROL];
+        for(uint64_t i=0;i<control->sectors;i++){
+            if(!read_sector(&disk,control->first+i,sector))return false;
+            for(size_t j=0;j<sizeof sector;j++)if(sector[j])return false;
+        }
+    }
+    struct image image={disk.fd,pool.part[IP130_POOL].first,pool.part[IP130_POOL].sectors};
+    struct bs_backend be={&image,1,image.sectors,create,false,read_sector,create?write_sector:NULL,create?flush:NULL};
+    uint64_t generation=0;struct pv64_volume v={0};
+    if(bs_attach(&block,&be,&generation)!=BS_OK)return false;
+    bool ok=pv64_mount(&v,&block,generation,1,&g,create,&work,nodes,PG130_NODES,runs,create?previous:NULL,PG130_RUNS)==PO64_OK;
+    struct sp132_receipt receipt;
+    if(ok&&create){
+        struct po64_snapshot snap;struct po64_row system,entry;struct sd64_key k=key(1,"System");
+        ok=po64_snapshot(&v.objects,&snap)==PO64_OK&&po159_lookup(&v.objects,snap,&k,&system)==PO64_OK&&
+           system.entry.kind==SD64_DIRECTORY&&po64_child_at(&v.objects,snap,system.entry.target,0,&entry)==PO64_END&&
+           sp132_read(&v.objects,&actual,&receipt)==PO64_END&&sp132_commit(&v.objects,receipt,&wanted)==PO64_OK;
+    }
+    if(ok)ok=sp132_read(&v.objects,&actual,&receipt)==PO64_OK&&actual.language==wanted.language&&
+       actual.keyboard==wanted.keyboard&&actual.region[0]==wanted.region[0]&&actual.region[1]==wanted.region[1]&&
+       actual.utc_offset_minutes==wanted.utc_offset_minutes;
+    bool closed=pv64_close(&v)==PO64_OK;bool detached=bs_detach(&block,generation)==BS_OK;
+    if(ok&&closed&&detached)printf("POOL SYSTEM PREFERENCES %s verified\n",create?"created":"cold");
+    return ok&&closed&&detached;
+}
 int main(int argc,char **argv){
+    bool prefs_create=argc==7&&!strcmp(argv[1],"provision-pool-preferences");
+    bool prefs_verify=argc==7&&!strcmp(argv[1],"verify-pool-preferences");
     bool empty_format=argc>=3&&argc<=4&&!strcmp(argv[1],"provision-empty");
     bool empty_verify=argc>=3&&argc<=4&&!strcmp(argv[1],"verify-empty");
     bool format=empty_format||(argc>=4&&argc<=5&&!strcmp(argv[1],"provision"));
@@ -516,7 +560,7 @@ int main(int argc,char **argv){
         bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
         if(!known)return 2;
     }
-    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user)return 2;
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -524,6 +568,7 @@ int main(int argc,char **argv){
     if(errno||*end||fd<0||fd>INT32_MAX||fstat((int)fd,&st)||!S_ISREG(st.st_mode)||
        st.st_size<=0||st.st_size%512)return 2;
     struct image disk={(int)fd,0,(uint64_t)st.st_size/512};
+    if(prefs_create||prefs_verify)return initial_preferences(disk,prefs_create,argv+3)?0:1;
     if(pool_user)return pool_user_package(disk,argv[3],argc==5?argv[4]:NULL,
         (!strcmp(argv[1],"put-pool-user-package")||!strcmp(argv[1],"put-pool-bad-package"))?0u:
         !strcmp(argv[1],"install-pool-user-package")?1u:!strcmp(argv[1],"rewrite-pool-user-package")?3u:2u,
