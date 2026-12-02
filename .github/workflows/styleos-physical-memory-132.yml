@@ -14,8 +14,11 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/test_physical_memory_132.sh
+      - run: bash tools/test_physical_claim_132.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: physical-memory-132
-          path: build/physical-memory-132/*.log
+          path: |
+            build/physical-memory-132/*.log
+            build/physical-claim-132/*.log
