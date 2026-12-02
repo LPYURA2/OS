@@ -296,7 +296,7 @@ static bool known_open(unsigned i){
  if(known_profile){
   const uint64_t target=known[i].id;
   if(!reopen_root(0,profile_places.mount,profile_places.root))return true;
-  if(i!=KNOWN_COUNT-1){
+  if(i!=KNOWN_COUNT-1&&profile_places.container){
    if(!recent_locate(profile_places.container,2,0))return true;
    change_directory(false);
    if(v.status!=STY_F_OK||v.location.directory!=profile_places.container)return pin_unavailable();
