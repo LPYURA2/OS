@@ -290,6 +290,10 @@ static uint64_t bytes64(const unsigned char *p){uint64_t v=0;for(unsigned i=0;i<
 #if (defined(STYLEOS_TEST_RUNTIME_ROOTS_861) || defined(STYLEOS_OWNED_SHELL_865))
 #include "runtime_roots_861.inc"
 #ifdef STYLEOS_OWNED_SHELL_865
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static bool s132_configured;
+static uint32_t s132_authenticated_session(void);
+#endif
 #include "native_runtime_865.inc"
 #endif
 #endif
@@ -1352,6 +1356,9 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
  boot_screen132(s,DESK_BOOT_INTERFACE,target,cache);
 #endif
  if(!native_boot(p,cache,guard,allocator858))fail("native-runtime-boot");
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ s132_login(s);
+#endif
  arch_puts("STYLEOS S865 SHELL-ONLY fixture-launch=deny\n");
  #endif
  desktop_v0_run(s);
