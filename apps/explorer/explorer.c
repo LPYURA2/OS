@@ -1107,7 +1107,20 @@ static const char *status(void){
  default:return "Данные недоступны";
  }
 }
+/* The installed sidebar is a navigation surface, not a second catalog.
+ * Every click resolves the currently admitted profile using known_show.
+ * Retain the diagnostic layout only in packages with no profile grant. */
+enum { SIDEBAR_TOP=184,SIDEBAR_STEP=26 };
+static bool profile_sidebar(void){
+ return state_profile&&!quick&&!preview.active&&!actions&&!context_menu&&!search.active&&!edit.op&&!transfer_id;
+}
+static bool sidebar_open(unsigned i){
+ if(i>=KNOWN_COUNT||!profile_sidebar()||!known_show())return false;
+ if(known_status!=STY_F_OK||!known[i].id)return true; /* real missing/unavailable state */
+ return known_open(i);
+}
 static bool render(void){
+ const bool sidebar=profile_sidebar();
  const struct theme *t=&palettes[v.warm?1:0];
  const bool tile_images=v.tiles&&!v.computer&&!v.properties&&!preview.active&&!quick&&!actions&&
   !context_menu&&!search.active&&!edit.op&&!transfer_id&&v.status==STY_F_OK;
@@ -1131,6 +1144,10 @@ static bool render(void){
  label(320,76,306,t->fg,t->bar,"Тема    Поиск    Сортировка    Вид");
  label(12,116,150,t->fg,v.computer?t->panel:t->selection,"Каталог");
  label(12,152,150,t->fg,v.computer?t->selection:t->panel,"Мой компьютер");
+ if(sidebar)for(unsigned i=0;i<KNOWN_COUNT;++i){
+  bool current=known_profile&&known[i].id&&!v.computer&&v.location.mount==profile_places.mount&&v.location.directory==known[i].id;
+  label(12,SIDEBAR_TOP+4+i*SIDEBAR_STEP,150,current?t->accent:t->fg,t->panel,known_names[i]);
+ }
  if(preview.active)preview_render(t);
  else if(quick){
   label(12,188,150,t->fg,t->selection,"Быстрый доступ");
@@ -1304,10 +1321,12 @@ static bool render(void){
   r->count=literal(r,0,"Размер: ");
   if(a->kind==1){r->count=decimal(r,r->count,a->bytes);r->count=literal(r,r->count," Б");}
   else r->count=literal(r,r->count,"—");
-  r=line(386,240,232,t->fg,t->panel);r->count=decimal(r,literal(r,0,"ID: "),a->id);
-  r=line(386,272,232,t->fg,t->panel);
-  r->count=a->kind==1?decimal(r,literal(r,0,"Ревизия: "),a->revision):literal(r,0,"Ревизия: —");
-  label(386,304,232,t->accent,t->panel,"Даты: недоступны в SDK");
+  if(!sidebar){
+   r=line(386,240,232,t->fg,t->panel);r->count=decimal(r,literal(r,0,"ID: "),a->id);
+   r=line(386,272,232,t->fg,t->panel);
+   r->count=a->kind==1?decimal(r,literal(r,0,"Ревизия: "),a->revision):literal(r,0,"Ревизия: —");
+   label(386,304,232,t->accent,t->panel,"Даты: недоступны в SDK");
+  }else label(386,272,232,t->accent,t->panel,"Даты пока не сохранены");
   struct folder_label folder=current_folder();
   r=line(386,332,232,t->fg,t->panel);
   r->count=location_label(r,literal(r,0,"Папка: "),v.active_volume,&folder);
@@ -1347,15 +1366,21 @@ static bool render(void){
    unsigned x=184+(i%TILE_COLS)*TILE_W,y=144+(i/TILE_COLS)*TILE_H;
    uint32_t bg=i==v.selected?t->selection:t->panel;
    rect(x,y,140,96,bg);
-   struct sty_text_run *r=line(x+8,y+8,tile_images&&thumbnails[i].valid?96:124,t->accent,bg);r->count=tile_kind(r,a);
-   r=line(x+8,y+36,124,t->fg,bg);r->count=clipped(r,0,a->name,a->name_bytes);
-   r=line(x+8,y+64,124,t->fg,bg);r->count=size_label(r,a);
+   if(sidebar){
+    struct sty_text_run *r=line(x+8,y+8,tile_images&&thumbnails[i].valid?96:124,t->fg,bg);
+    r->count=clipped(r,0,a->name,a->name_bytes);
+    r=line(x+8,y+64,124,t->accent,bg);r->count=search_kind_size(r,a);
+   }else{
+    struct sty_text_run *r=line(x+8,y+8,tile_images&&thumbnails[i].valid?96:124,t->accent,bg);r->count=tile_kind(r,a);
+    r=line(x+8,y+36,124,t->fg,bg);r->count=clipped(r,0,a->name,a->name_bytes);
+    r=line(x+8,y+64,124,t->fg,bg);r->count=size_label(r,a);
+   }
   }
  }else if(!v.computer){
   rect(184,110,446,28,t->bar);
   label(188,114,234,t->fg,t->bar,"Имя");
-  label(426,114,72,t->fg,t->bar,"Тип");
-  label(502,114,126,t->fg,t->bar,"Размер");
+  if(sidebar)label(426,114,202,t->fg,t->bar,"Тип / размер");
+  else{label(426,114,72,t->fg,t->bar,"Тип");label(502,114,126,t->fg,t->bar,"Размер");}
   if(v.status==STY_F_OK&&!v.count)label(188,150,434,t->fg,t->body,"Пустая папка");
   if(v.status==STY_F_OK)for(unsigned i=0;i<v.count;++i){
    const struct sty_explorer_row *a=&v.rows[i];
@@ -1363,9 +1388,11 @@ static bool render(void){
    uint32_t bg=i==v.selected?t->selection:t->body;
    struct sty_text_run *r=line(188,y,234,t->fg,bg);
    r->count=clipped(r,0,a->name,a->name_bytes);
-   label(426,y,72,t->fg,bg,a->kind==2?"Папка":"Файл");
-   r=line(502,y,126,t->fg,bg);
-   r->count=size_label(r,a);
+   if(sidebar){r=line(426,y,202,t->fg,bg);r->count=search_kind_size(r,a);}
+   else{
+    label(426,y,72,t->fg,bg,a->kind==2?"Папка":"Файл");
+    r=line(502,y,126,t->fg,bg);r->count=size_label(r,a);
+   }
   }
  }
  label(12,375,616,t->fg,t->bar,status());
@@ -1631,6 +1658,7 @@ static bool pointer(int32_t x,int32_t y){
  if(y<32&&x>=340)return actions_open();
  if(y<32&&x>=120){quick=true;quick_known=quick_recent=false;return true;}
  if(x<174&&y>=112&&y<176){if(y<144)root();else computer();return true;}
+ if(x<174&&y>=SIDEBAR_TOP&&y<SIDEBAR_TOP+KNOWN_COUNT*SIDEBAR_STEP&&profile_sidebar())return sidebar_open((unsigned)(y-SIDEBAR_TOP)/SIDEBAR_STEP);
  if(v.computer&&x>=184&&x<630&&y>=112&&y<360){
   unsigned i=v.disk_count==1?0:(unsigned)(y-112)/62;
   if(i>=v.disk_count)return false;

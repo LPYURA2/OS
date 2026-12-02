@@ -4,6 +4,7 @@
 #include "../apps/explorer/explorer.c"
 static unsigned op,ordinal,dir,phase;
 static bool shift_folder,child_file,multi_mock,detached_mock,select_fail_mock,tree_mock,poll_mock,known_mock;
+static unsigned places_calls;
 static unsigned mock_slot;
 static uint64_t serial;
 static bool fail_row,allow_edit,bad_receipt,common_names,reverse_names,changed_receipt;
@@ -43,6 +44,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   memcpy(last_preview,p,sizeof last_preview);
   op=0x14d;phase=0;preview_mock_cancel=false;return (struct sty_reply){0,++serial};
  }
+ if(operation==0x14e&&arg==2){assert(!address&&!length);++places_calls;op=0x154;phase=0;return (struct sty_reply){0,++serial};}
  if(operation==0x14e&&arg==3){assert(length==sizeof last_lookup);memcpy(last_lookup,p,length);++lookup_calls;op=0x14e;phase=0;return (struct sty_reply){0,++serial};}
  if(operation==0x145){
   ++edit_submissions;assert(length==STY_EX_EDIT_BYTES&&arg==0);
@@ -77,6 +79,12 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
    sty_ex_put64(p+24,total);memcpy(p+40,preview_mock_data,count);
    if(preview_bad_late&&count<STY_EX_SNAPSHOT_PREFIX)p[length-1]=1;
    return (struct sty_reply){0,0};
+  }
+  if(op==0x154){
+   assert(length==296);memset(p,0,length);sty_put32(p,1);
+   sty_ex_put64(p+8,state_mount);sty_ex_put64(p+16,1);sty_ex_put64(p+24,state_root);
+   sty_ex_put64(p+32,100);sty_ex_put64(p+40,101);
+   return (struct sty_reply){0,0}; /* no folders: must not guess or enter */
   }
   if(op==0x14e){
    assert(length==296);
@@ -503,6 +511,17 @@ int main(void){
  typ.bytes=1536;sz.count=size_label(&sz,&typ);
  expected_sz.count=literal(&expected_sz,0,"1,5 КиБ");
  assert(sz.count==expected_sz.count&&!memcmp(sz.cp,expected_sz.cp,sz.count*sizeof sz.cp[0]));
+ /* The installed profile sidebar fits the real 32-run compositor budget
+  * for full lists, tiles and properties without an artificial row limit. */
+ state_profile=true;state_mount=v.location.mount;state_root=v.root_id;
+ assert(profile_sidebar()&&render()&&nt<=STY_TEXT_RUNS&&has_text("Документы")&&has_text("Обновления"));
+ assert(toggle_view()&&render()&&nt<=STY_TEXT_RUNS&&has_text("Музыка"));
+ assert(toggle_view()&&!v.tiles);
+ properties();assert(render()&&nt<=STY_TEXT_RUNS&&has_text("Обновления"));properties();
+ unsigned calls_before=places_calls;
+ assert(pointer(40,SIDEBAR_TOP+4)&&places_calls==calls_before+1&&quick_known&&!known[0].id);
+ assert(!v.depth&&key(0x01,0)&&!quick);
+ state_profile=false;
  /* Discover actual standard directory names, including beyond one page.
   * A regular file named like a standard folder is never exposed as one. */
  known_mock=true;v.first=0;load();

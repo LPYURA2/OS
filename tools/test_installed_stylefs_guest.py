@@ -291,8 +291,8 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                 if mode=="pool-profile":
                     receipt(10,10,3) # absent settings is PO64_END
                     theme("171f2c","profile-default")
-                    d.key("ctrl-j");receipt(12,0,3,settle=True)
-                    d.key("1")
+                    # Installed profile sidebar, exact client origin (80,80).
+                    d.click(100,80+184+8);receipt(12,0,3)
                     receipt(2,0,5);receipt(2,0,6);receipt(2,0,9,settle=True)
                     d.key("ctrl-d");receipt(11,0,9,settle=True)
                     d.click(410,160);receipt(11,0,9,occurrence=2,settle=True)
@@ -303,8 +303,8 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
                     d.key("alt-1")
                     receipt(2,0,5);receipt(2,0,6);receipt(2,0,9,settle=True)
                 # From inside Documents, go to the actual system Updates folder.
-                d.key("ctrl-j");receipt(12,0,9,settle=True)
-                d.key("7");receipt(2,0,7,settle=True)
+                d.click(100,80+184+6*26+8);receipt(12,0,9)
+                receipt(2,0,7,settle=True)
                 d.screen("profile-updates")
                 d.key("esc")
                 retired=wait(d,b"STYLEOS TEA69 RETIRED ")
