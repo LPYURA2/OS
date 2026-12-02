@@ -68,3 +68,11 @@ enum po64_status os132_finish(struct po64_service *fs,struct po64_snapshot expec
  if(created.role!=AC132_ADMIN||!created.account_id||!created.profile_id)return PO64_CORRUPT;
  *out=created;return PO64_OK;
 }
+enum po64_status os132_enter(struct po64_service *fs,struct usr_runtime *u,struct ac132_gate *gate,uint64_t now,
+ const struct ac132_crypto *crypto,const struct ac132_login *login,uint32_t *session){
+ if(!fs||!u||!gate||!login||!session)return PO64_INVALID;
+ struct os132_state state;enum po64_status rc=os132_probe(fs,&state);
+ if(rc!=PO64_OK)return rc;
+ if(state.phase!=OS132_READY)return PO64_DENIED;
+ return ac132_enter_session(fs,u,gate,now,crypto,login,session);
+}
