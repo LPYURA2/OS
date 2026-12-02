@@ -1,0 +1,64 @@
+#define _GNU_SOURCE
+#include <styleos/physical_memory_132.h>
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+static _Alignas(4096) unsigned char small[16*4096],other[8*4096];
+static struct pm132_page meta[16],meta2[8];
+static void small_tests(void){
+ struct pm132 a={0};struct pm132_region r[]={{0x100000,16,small,meta,sizeof meta},{0x100000000,8,other,meta2,sizeof meta2}};
+ memset(meta,0x55,sizeof meta);r[1].pa=r[0].pa;assert(!pm132_init(&a,r,2)&&!a.ready&&meta[0].owner==0x55555555);r[1].pa=0x100000000;
+ r[1].mapping=small;assert(!pm132_init(&a,r,2)&&!a.ready);r[1].mapping=other;
+ r[1].ledger=meta;assert(!pm132_init(&a,r,2)&&!a.ready);r[1].ledger=meta2;
+ r[1].ledger_bytes=1;assert(!pm132_init(&a,r,2)&&!a.ready);r[1].ledger_bytes=sizeof meta2;
+ memset(small,0xa5,sizeof small);memset(other,0x5a,sizeof other);
+ assert(pm132_init(&a,r,2));assert(!pm132_init(&a,r,2));
+ struct pm132_stats s;assert(pm132_stats(&a,&s)&&s.total==24&&s.free==24&&s.largest_run==16);
+ struct pm132_lease l,m,out={123,456,7,8};
+ assert(!pm132_acquire(&a,1,17,&out)&&out.pa==123&&a.next==1);
+ assert(!pm132_acquire(&a,1,1,(void*)small)&&a.used==0);
+ assert(pm132_acquire(&a,1,16,&l)&&l.pa==r[0].pa&&pm132_live(&a,l));
+ assert(pm132_acquire(&a,2,8,&m)&&m.pa==r[1].pa&&pm132_live(&a,m));
+ assert(pm132_stats(&a,&s)&&s.used==24&&s.free==0);
+ for(size_t i=0;i<sizeof small;i++)assert(!small[i]);
+ for(size_t i=0;i<sizeof other;i++)assert(!other[i]);
+ memset(small,0x77,sizeof small);memset(other,0x99,sizeof other);
+ struct pm132_lease bad=l;bad.pages--;assert(!pm132_release(&a,1,bad)&&small[0]==0x77);
+ bad=l;bad.pa+=4096;bad.pages--;assert(!pm132_release(&a,1,bad)&&small[0]==0x77);
+ assert(!pm132_release(&a,2,l)&&small[0]==0x77);
+ meta[1].generation++;assert(!pm132_release(&a,1,l)&&!pm132_stats(&a,&s));meta[1].generation--;
+ assert(pm132_release(&a,1,l)&&!pm132_live(&a,l));
+ assert(pm132_acquire(&a,1,16,&bad)&&bad.generation!=l.generation&&bad.pa==l.pa&&!pm132_release(&a,1,l));
+ assert(other[0]==0x99&&pm132_release(&a,1,bad)&&pm132_release(&a,2,m));
+ assert(pm132_stats(&a,&s)&&s.free==24&&s.used==0);
+ struct pm132_lease one[24];for(unsigned i=0;i<24;i++)assert(pm132_acquire(&a,i+1,1,&one[i]));
+ for(unsigned i=0;i<24;i+=2)assert(pm132_release(&a,i+1,one[i]));
+ assert(pm132_stats(&a,&s)&&s.free==12&&s.largest_run==1&&!pm132_acquire(&a,1,2,&out));
+ for(unsigned i=1;i<24;i+=2)assert(pm132_release(&a,i+1,one[i]));
+ a.next=UINT32_MAX;assert(pm132_acquire(&a,1,1,&l)&&pm132_acquire(&a,1,1,&m)&&m.generation==UINT64_C(4294967296));
+ assert(pm132_release(&a,1,l)&&pm132_release(&a,1,m));
+ a.next=UINT64_MAX;assert(!pm132_acquire(&a,1,1,&out)&&a.used==0);
+ puts("PM132: disjoint ranges, invalid admission, exact leases, stale/double/foreign refusal, fragmentation, generation boundary PASS");
+}
+static void large_tests(void){
+ /* Sparse host mappings: model 4 GiB total admitted pages across a physical
+  * hole, without claiming physical RAM or touching all 4 GiB. */
+ const size_t bytes=(size_t)2<<30,pages=bytes/4096;
+ struct pm132_region r[2];struct pm132 a={0};
+ for(unsigned i=0;i<2;i++){
+  void *v=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0);assert(v!=MAP_FAILED);
+  struct pm132_page *m=calloc(pages,sizeof(*m));assert(m);
+  r[i]=(struct pm132_region){i?UINT64_C(0x100000000):UINT64_C(0x100000),pages,v,m,pages*sizeof(*m)};
+ }
+ assert(pm132_init(&a,r,2));struct pm132_stats s;assert(pm132_stats(&a,&s)&&s.total==1048576&&s.free==s.total&&s.largest_run==pages);
+ struct pm132_lease l;assert(pm132_acquire(&a,1,16384,&l)&&l.pages==16384); /* 64 MiB Argon2 scratch-sized allocation */
+ assert(pm132_stats(&a,&s)&&s.used==16384&&s.free==1032192);
+ unsigned char *v=r[0].mapping;assert(v[0]==0&&v[64*1024*1024-1]==0);v[0]=42;v[64*1024*1024-1]=43;
+ assert(pm132_release(&a,1,l)&&!v[0]&&!v[64*1024*1024-1]);
+ assert(pm132_stats(&a,&s)&&s.free==1048576&&s.used==0);
+ for(unsigned i=0;i<2;i++){assert(!munmap(r[i].mapping,bytes));free(r[i].ledger);}
+ printf("PM132: 4 GiB sparse host mapping, %llu pages, 64 MiB allocation and scrub/release PASS\n",(unsigned long long)s.total);
+}
+int main(void){small_tests();large_tests();return 0;}
