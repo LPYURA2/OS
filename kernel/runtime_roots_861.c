@@ -38,7 +38,11 @@ static bool sparse(const struct s842_root *base,const struct s842_cache *cache,
      !apart((uintptr_t)extents,S846_ROOT_COUNT*sizeof *extents,arena->base,S844_BYTES)||
      !apart((uintptr_t)extents,S846_ROOT_COUNT*sizeof *extents,(uintptr_t)leases,S846_ROOT_COUNT*sizeof *leases)||
      !apart((uintptr_t)extents,S846_ROOT_COUNT*sizeof *extents,(uintptr_t)roots,S846_ROOT_COUNT*sizeof *roots)))return false;
+#ifdef STYLEOS_OWNED_SHELL_865
+ if(!(extents?s844_native_count(arena,&used):s844_count(arena,&used)))return false;
+#else
  if(!s844_count(arena,&used))return false;
+#endif
  const struct s846_root *set[S846_ROOT_COUNT];
  for(unsigned i=0;i<S846_ROOT_COUNT;i++){
   if(!leases[i].generation){
