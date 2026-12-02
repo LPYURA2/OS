@@ -50,6 +50,31 @@ int main(void)
     assert(ws_open_package_dialog(&windows,"Install",WS_INSTALL_REVIEWED,rect,&install)==WS_OK);
     assert(usr_visible_windows(&service,winrows,WS_MAX_WINDOWS)==2);
     assert(usr_visible_windows(&service,winrows,1)==2 && winrows[0].id==win_a);
+    struct usr_principal principal={0};
+    assert(usr_resolve_principal(&service,a,10,true,&principal)==USR_OK);
+    assert(principal.account_id==12 && principal.session_id==alice);
+    assert(usr_resolve_principal(&service,a,99,true,&principal)==USR_DENIED);
+    assert(principal.account_id==12 && principal.session_id==alice);
+    assert(usr_resolve_principal(&service,k,9,false,&principal)==USR_DENIED);
+    /* Simulate stale trusted ownership evidence, before reconcile runs. */
+    struct usr_owner *stale=0;
+    for(unsigned i=0;i<PR_MAX_PROCESSES;++i)
+        if(service.owners[i].pid==a) stale=&service.owners[i];
+    assert(stale);
+    stale->scheduler_handle=99;
+    assert(usr_visible_windows(&service,winrows,WS_MAX_WINDOWS)==1 &&
+           winrows[0].id==win_b);
+    size_t stale_total=123;
+    assert(usr_processes(&service,a,rows,PR_MAX_PROCESSES,&stale_total)==USR_DENIED);
+    assert(stale_total==123);
+    assert(usr_resolve_principal(&service,a,10,false,&principal)==USR_DENIED);
+    assert(usr_resolve_principal(&service,a,99,false,&principal)==USR_DENIED);
+    uint32_t stale_child=add(PR_NATIVE_USER,15,a,"StaleChild.tea");
+    assert(usr_bind(&service,alice,stale_child,15)==USR_DENIED);
+    assert(pr_transition(&processes,stale_child,15,PR_EXITED)==PR_OK);
+    assert(pr_reap(&processes,stale_child,15)==PR_OK);
+    stale->scheduler_handle=10;
+    assert(usr_visible_windows(&service,winrows,WS_MAX_WINDOWS)==2);
     size_t total=99;
     assert(usr_processes(&service,0,rows,PR_MAX_PROCESSES,&total)==USR_INVALID);
     assert(usr_processes(&service,k,rows,PR_MAX_PROCESSES,&total)==USR_DENIED);
@@ -58,6 +83,9 @@ int main(void)
     assert(rows[0].state==PR_READY && !strcmp(rows[0].label,"Editor.tea"));
     assert(usr_select(&service,bob)==USR_OK);
     assert(usr_find(&service,alice)->state==USR_LOCKED);
+    assert(usr_resolve_principal(&service,a,10,true,&principal)==USR_DENIED);
+    assert(usr_resolve_principal(&service,a,10,false,&principal)==USR_OK);
+    assert(principal.account_id==12 && principal.session_id==alice);
     assert(usr_visible_windows(&service,winrows,WS_MAX_WINDOWS)==0);
     assert(ws_compositor_restart(&windows)==2);
     uint32_t b2=add(PR_NATIVE_USER,13,0,"Documents.tea");
@@ -74,6 +102,9 @@ int main(void)
     assert(usr_bind(&service,bob,cross,14)==USR_DENIED);
     assert(usr_close(&service,bob)==USR_BUSY);
     assert(usr_lock(&service)==USR_OK);
+    assert(usr_resolve_principal(&service,b2,13,true,&principal)==USR_DENIED);
+    assert(usr_resolve_principal(&service,b2,13,false,&principal)==USR_OK);
+    assert(principal.account_id==34 && principal.session_id==bob);
     assert(usr_visible_windows(&service,winrows,WS_MAX_WINDOWS)==0);
     assert(usr_close(&service,bob)==USR_BUSY); /* live member */
     assert(usr_select(&service,alice)==USR_OK);
