@@ -14,7 +14,7 @@ static bool live(const struct pr_entry *p)
 const struct usr_session *usr_find(const struct usr_runtime *s, uint32_t id)
 {
     if (!s || !s->ready || !id) return 0;
-    for (unsigned i=0;i<USR_MAX_SESSIONS;++i)
+    for (size_t i=0;i<s->session_capacity;++i)
         if (s->sessions[i].id == id) return &s->sessions[i];
     return 0;
 }
@@ -55,7 +55,41 @@ enum usr_status usr_init(struct usr_runtime *s,struct pr_table *p,
     if (pr_snapshot(p,0,0,true) || ws_snapshot(w,0,0)) return USR_BUSY;
     clear(s,sizeof(*s));
     s->processes=p; s->windows=w; s->next_session=1; s->ready=true;
+    s->sessions=s->inline_sessions; s->session_capacity=USR_INLINE_SESSIONS;
     return USR_OK;
+}
+enum usr_status usr_set_allocator(struct usr_runtime *s,struct usr_allocator a)
+{
+    if(!s || !s->ready || !a.allocate || !a.release) return USR_INVALID;
+    if(s->next_session!=1 || s->allocator.allocate) return USR_BUSY;
+    s->allocator=a; return USR_OK;
+}
+static struct usr_session *grow(struct usr_runtime *s)
+{
+    if(!s->allocator.allocate || s->session_capacity>SIZE_MAX/sizeof(struct usr_session)/2) return 0;
+    size_t n=s->session_capacity*2, bytes=n*sizeof(struct usr_session);
+    struct usr_session *v=s->allocator.allocate(s->allocator.context,bytes);
+    if(!v) return 0;
+    clear(v,bytes);
+    for(size_t i=0;i<s->session_capacity;i++) v[i]=s->sessions[i];
+    size_t old=s->session_capacity;
+    if(s->sessions!=s->inline_sessions)
+        s->allocator.release(s->allocator.context,s->sessions,old*sizeof(*v));
+    else clear(s->inline_sessions,sizeof s->inline_sessions);
+    s->sessions=v;s->session_capacity=n;
+    return &v[old];
+}
+static void release_if_inline_fits(struct usr_runtime *s)
+{
+    if(s->sessions==s->inline_sessions) return;
+    size_t count=0;
+    for(size_t i=0;i<s->session_capacity;i++) if(s->sessions[i].id) ++count;
+    if(count>USR_INLINE_SESSIONS) return;
+    clear(s->inline_sessions,sizeof s->inline_sessions);
+    size_t j=0;
+    for(size_t i=0;i<s->session_capacity;i++) if(s->sessions[i].id) s->inline_sessions[j++]=s->sessions[i];
+    s->allocator.release(s->allocator.context,s->sessions,s->session_capacity*sizeof(*s->sessions));
+    s->sessions=s->inline_sessions;s->session_capacity=USR_INLINE_SESSIONS;
 }
 enum usr_status usr_create(struct usr_runtime *s,uint64_t account_id,
                            uint32_t *session_id)
@@ -63,11 +97,12 @@ enum usr_status usr_create(struct usr_runtime *s,uint64_t account_id,
     if(!s || !s->ready || !session_id || !account_id) return USR_INVALID;
     if(!s->next_session || s->next_session==UINT32_MAX) return USR_EXHAUSTED;
     struct usr_session *free_slot=0;
-    for(unsigned i=0;i<USR_MAX_SESSIONS;++i){
+    for(size_t i=0;i<s->session_capacity;++i){
         struct usr_session *t=&s->sessions[i];
         if(t->id && t->account_id==account_id) return USR_BUSY;
         if(!t->id && !free_slot) free_slot=t;
     }
+    if(!free_slot) free_slot=grow(s);
     if(!free_slot) return USR_FULL;
     free_slot->id=s->next_session++;
     free_slot->account_id=account_id;
@@ -109,6 +144,7 @@ enum usr_status usr_close(struct usr_runtime *s,uint32_t id)
         if(s->owners[i].pid && s->owners[i].session_id==id)
             return USR_BUSY; /* must reconcile, never silently kill an app */
     clear(t,sizeof(*t));
+    release_if_inline_fits(s);
     return USR_OK;
 }
 enum usr_status usr_bind(struct usr_runtime *s,uint32_t sid,
