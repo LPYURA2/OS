@@ -35,6 +35,16 @@ void desk_text_scaled(int x,int y,int w,const char *,uint32_t,unsigned pixels,bo
  * Stages describe work actually entered, not elapsed-time estimates. */
 enum desk_boot_stage { DESK_BOOT_KERNEL=1, DESK_BOOT_SERVICES, DESK_BOOT_STORAGE, DESK_BOOT_INTERFACE };
 size_t desk_boot_screen_132(const struct desktop_surface *, enum desk_boot_stage);
+/* Configured-user welcome view. No fictitious notifications/network state. */
+struct desk_welcome_132 {
+    const char *name; bool previous,next,password,clock;
+    unsigned hour,minute; int pointer_x,pointer_y;
+};
+enum desk_welcome_action { DESK_WELCOME_NONE,DESK_WELCOME_PREVIOUS,DESK_WELCOME_NEXT,DESK_WELCOME_ENTER };
+size_t desk_welcome_screen_132(const struct desktop_surface *,const struct desk_welcome_132 *);
+size_t desk_welcome_move_132(const struct desktop_surface *,const struct desk_welcome_132 *,int old_x,int old_y);
+enum desk_welcome_action desk_welcome_hit_132(const struct desktop_surface *,int,int);
+
 #endif
 int desk_glyph(int x, int y, int right, uint32_t cp, uint32_t rgb);
 uint32_t desk_utf8(const char *s, size_t remaining, size_t *used);
