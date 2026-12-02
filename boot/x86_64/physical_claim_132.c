@@ -1,0 +1,87 @@
+#include "physical_claim_132.h"
+#define P BOOT_MEMORY_PAGE
+#define WB UINT64_C(8)
+#define ALLOWED (UINT64_C(0x1f)|UINT64_C(0x4000))
+typedef EFI_STATUS (EFIAPI *alloc_fn)(uint32_t,uint32_t,UINTN,uint64_t *);
+typedef EFI_STATUS (EFIAPI *free_fn)(uint64_t,UINTN);
+static bool overlap(struct boot_range a,struct boot_range b){return a.start<b.end&&b.start<a.end;}
+static bool range_ok(struct boot_range r){return r.start>=0x100000u&&r.start<r.end&&!((r.start|r.end)&(P-1));}
+static bool obj(const void *p,size_t size,struct boot_range *r){uintptr_t a=(uintptr_t)p;if(!a||!size||size>UINTPTR_MAX-a)return false;*r=(struct boot_range){a,a+size};return true;}
+static uint64_t le(const unsigned char *p,unsigned n){uint64_t v=0;for(unsigned i=0;i<n;i++)v|=(uint64_t)p[i]<<(8*i);return v;}
+static bool desc(const unsigned char *p,struct boot_range *r){uint64_t a=le(p+8,8),n=le(p+24,8);if((a&(P-1))||!n||n>(UINT64_MAX-a)/P)return false;*r=(struct boot_range){a,a+n*P};return true;}
+static bool metadata_pages(uint64_t pages,uint64_t *meta){
+ /* One ledger entry for every managed page, excluding its own storage.
+  * ceil(total / (entries_per_page + 1)) minimizes reserved metadata. */
+ const uint64_t per=P/sizeof(struct pm132_page);
+ if(pages<2||P%sizeof(struct pm132_page))return false;
+ *meta=pages/(per+1)+(pages%(per+1)!=0);
+ return *meta<pages;
+}
+EFI_STATUS pm132_efi_unclaim(struct efi_boot_services *bs,struct pm132_claim *r,size_t n){
+ if(!bs||!bs->free_pages||!r||!n||n>SIZE_MAX/sizeof(*r)||(uintptr_t)r%_Alignof(struct pm132_claim))return EFI_INVALID_PARAMETER;
+ for(size_t i=0;i<n;i++)if(r[i].held){if(!range_ok(r[i].range))return EFI_INVALID_PARAMETER;for(size_t j=0;j<i;j++)if(r[j].held&&overlap(r[i].range,r[j].range))return EFI_INVALID_PARAMETER;}
+ EFI_STATUS result=EFI_SUCCESS;
+ for(size_t i=n;i>0;i--)if(r[i-1].held){struct boot_range v=r[i-1].range;EFI_STATUS st=((free_fn)bs->free_pages)(v.start,(v.end-v.start)/P);if(st==EFI_SUCCESS)r[i-1].held=false;else result=EFI_ABORTED;}
+ return result;
+}
+EFI_STATUS pm132_efi_claim(struct efi_boot_services *bs,struct pm132_claim *r,size_t n,void *map,UINTN *map_bytes){
+ struct boot_range claims,buffer,len,services;
+ if(!bs||!bs->allocate_pages||!bs->free_pages||!bs->get_memory_map||!r||!n||n>SIZE_MAX/sizeof(*r)||
+    !map_bytes||(uintptr_t)map_bytes%_Alignof(UINTN)||(uintptr_t)r%_Alignof(struct pm132_claim)||(uintptr_t)map%_Alignof(struct efi_memory_descriptor)||
+    !obj(r,n*sizeof(*r),&claims)||!obj(map_bytes,sizeof(*map_bytes),&len)||!obj(map,*map_bytes,&buffer)||!obj(bs,sizeof(*bs),&services)||
+    overlap(claims,buffer)||overlap(claims,len)||overlap(claims,services)||overlap(buffer,len)||overlap(buffer,services)||overlap(len,services))return EFI_INVALID_PARAMETER;
+ for(size_t i=0;i<n;i++){
+  uint64_t meta;struct boot_range v=r[i].range;
+  if(r[i].held||!range_ok(v)||!metadata_pages((v.end-v.start)/P,&meta)||overlap(v,claims)||overlap(v,buffer)||overlap(v,len)||overlap(v,services))return EFI_INVALID_PARAMETER;
+  for(size_t j=0;j<i;j++)if(overlap(v,r[j].range))return EFI_INVALID_PARAMETER;
+ }
+ UINTN size=*map_bytes,key=0,stride=0;uint32_t version=0;
+ EFI_STATUS status=bs->get_memory_map(&size,map,&key,&stride,&version);
+ if(status==EFI_BUFFER_TOO_SMALL){*map_bytes=size;return status;}
+ if(status!=EFI_SUCCESS)return status;
+ if(!size||size>*map_bytes||version!=1||stride<40||stride>4096||(stride&7)||size%stride)return EFI_INVALID_PARAMETER;
+ const unsigned char *raw=map;
+ for(size_t i=0;i<size;i+=stride){struct boot_range v;if(!desc(raw+i,&v))return EFI_INVALID_PARAMETER;for(size_t j=0;j<i;j+=stride){struct boot_range w;if(!desc(raw+j,&w)||overlap(v,w))return EFI_INVALID_PARAMETER;}}
+ for(size_t i=0;i<n;i++){
+  bool found=false;for(size_t j=0;j<size;j+=stride){struct boot_range v;if(!desc(raw+j,&v))return EFI_INVALID_PARAMETER;uint64_t attr=le(raw+j+32,8);
+   if(v.start<=r[i].range.start&&r[i].range.end<=v.end&&le(raw+j,4)==7&&(attr&WB)&&!(attr&~ALLOWED))found=true;
+  }
+  if(!found)return EFI_INVALID_PARAMETER;
+ }
+ for(size_t i=0;i<n;i++){
+  uint64_t address=r[i].range.start,pages=(r[i].range.end-address)/P;
+  status=((alloc_fn)bs->allocate_pages)(2,EFI_LOADER_DATA,pages,&address); /* AllocateAddress */
+  if(status==EFI_SUCCESS){
+   if(address!=r[i].range.start){/* Broken firmware contract. Never publish a usable claim. */
+    /* Unknown ownership: never free an unexpected address. Caller must
+     * abort this boot; previously exact claims are still rolled back. */
+    status=EFI_ABORTED;break;
+   }
+   r[i].held=true;
+  }else break;
+ }
+ if(status!=EFI_SUCCESS){if(pm132_efi_unclaim(bs,r,n)!=EFI_SUCCESS)return EFI_ABORTED;return status;}
+ return EFI_SUCCESS;
+}
+bool pm132_efi_regions(const struct boot_memory_evidence *e,const struct boot_info *b,const struct pm132_claim *c,const struct pm132_mapping *m,size_t n,const struct pm132_tables *t,struct pm132_region *out){
+ struct boot_range output,claims,maps,table,control,ev,info,normalized,source;
+ if(!e||!b||!e->map||!n||n>SIZE_MAX/sizeof(*out)||n>SIZE_MAX/sizeof(*c)||n>SIZE_MAX/sizeof(*m)||
+    (uintptr_t)out%_Alignof(struct pm132_region)||(uintptr_t)c%_Alignof(struct pm132_claim)||
+    !obj(out,n*sizeof(*out),&output)||!obj(c,n*sizeof(*c),&claims)||!obj(m,n*sizeof(*m),&maps)||
+    !pm132_map_audit(t,m,n)||!obj(t,sizeof(*t),&control)||!obj(t->table,t->capacity*P,&table)||
+    !obj(e,sizeof(*e),&ev)||!obj(b,sizeof(*b),&info)||!obj(e->map,sizeof(*e->map),&normalized)||
+    !obj((const void*)(uintptr_t)b->memory_map,b->memory_map_size,&source)||
+    overlap(output,claims)||overlap(output,maps)||overlap(output,table)||overlap(output,control)||
+    overlap(output,ev)||overlap(output,info)||overlap(output,normalized)||overlap(output,source))return false;
+ for(size_t i=0;i<n;i++){
+  struct boot_range desc,virtual={m[i].va,m[i].va+m[i].bytes};uint64_t attr,meta;
+  if(!c[i].held||!range_ok(c[i].range)||m[i].pa!=c[i].range.start||m[i].bytes!=c[i].range.end-c[i].range.start||
+     !metadata_pages(m[i].bytes/P,&meta)||overlap(output,virtual)||overlap(claims,virtual)||overlap(maps,virtual)||overlap(table,virtual)||overlap(control,virtual)||
+     !pm132_efi_reserved_proof(e,b,c[i].range,&desc,&attr)||(attr&~ALLOWED))return false;
+ }
+ for(size_t i=0;i<n;i++){
+  uint64_t meta=0,pages=m[i].bytes/P;(void)metadata_pages(pages,&meta);
+  out[i]=(struct pm132_region){m[i].pa+meta*P,pages-meta,(void*)(uintptr_t)(m[i].va+meta*P),(struct pm132_page*)(uintptr_t)m[i].va,(size_t)(meta*P)};
+ }
+ return true;
+}
