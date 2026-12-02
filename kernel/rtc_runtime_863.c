@@ -67,3 +67,14 @@ bool rtc_runtime_read_863(struct rtc_runtime_863 *r,struct rtc_time_854 *out)
     if(!ok||!live)return false;
     *out=t;return true;
 }
+
+bool rtc_runtime_calendar_132(struct rtc_runtime_863 *r,struct rtc_calendar_132 *out){
+    if(!r||!out||!r->bound||r->busy||r->quarantined||r->owner.quarantined)return false;
+    r->busy=true;struct rtc_calendar_132 t;
+    bool ok=guard(r)&&rtc_owner_calendar_132(&r->owner,&t);
+    bool live=guard(r);
+    if(r->owner.held||r->owner.quarantined){r->quarantined=true;live=false;}
+    r->busy=false;
+    if(!ok||!live)return false;
+    *out=t;return true;
+}
