@@ -1,0 +1,31 @@
+#ifndef STYLEOS_PHYSICAL_MEMORY_132_H
+#define STYLEOS_PHYSICAL_MEMORY_132_H
+#include <styleos/boot_memory.h>
+#include <stdbool.h>
+/* Trusted kernel-only allocator. Regions must already be exclusively owned,
+ * mapped RW/NX WB and excluded from user roots; this API DOES NOT grant RAM
+ * from diagnostic firmware candidates. Metadata is external, supervisor-only.
+ * Single CPU / serialized caller, no relocation while leases are live. */
+struct pm132_page { uint64_t generation; uint32_t owner, pages; };
+struct pm132_region {
+ uint64_t pa, pages;
+ void *mapping;
+ struct pm132_page *ledger;
+ size_t ledger_bytes;
+};
+struct pm132 { const struct pm132_region *regions; size_t count; uint64_t next, total, used; bool ready; };
+struct pm132_lease { uint64_t pa, generation; uint32_t owner, pages; };
+struct pm132_stats { uint64_t total, used, free, largest_run; };
+/* Region descriptors immutable while allocator active. Metadata storage must
+ * cover one ledger entry per page. No compile-time region or total page cap. */
+bool pm132_init(struct pm132 *,const struct pm132_region *,size_t);
+bool pm132_acquire(struct pm132 *,uint32_t owner,uint32_t pages,struct pm132_lease *);
+bool pm132_live(const struct pm132 *,struct pm132_lease);
+bool pm132_release(struct pm132 *,uint32_t owner,struct pm132_lease);
+bool pm132_stats(const struct pm132 *,struct pm132_stats *);
+/* Shared post-ExitBootServices evidence check for an explicitly reserved
+ * LoaderData range. NOT a transfer: caller still needs actual allocation
+ * receipt, ownership of live dependencies and audited supervisor mappings. */
+bool pm132_efi_reserved_proof(const struct boot_memory_evidence *,const struct boot_info *,
+ struct boot_range,struct boot_range *,uint64_t *);
+#endif
