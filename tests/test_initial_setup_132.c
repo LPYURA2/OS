@@ -122,8 +122,33 @@ static void protected_setup(void){
  assert(os132_enter_selected(fs,&u,&gate,1000,&crypto,&pick,0,account.password,&sid)==PO64_OK&&sid&&os132_bound_session(fs,&u)==sid);
  assert(pm132_release(&pool,owner,l));for(size_t i=0;i<AC132_WORK_BYTES;i++)assert(!memory[i]);
  struct pm132_stats stats;assert(pm132_stats(&pool,&stats)&&stats.free==pages&&!stats.used);
- assert(fs->namespace_root==identity.profile_id&&usr_lock(&u)==USR_OK&&!os132_bound_session(fs,&u));close_volume();
- free(ledger);free(memory);puts("OOBE132 protected setup, cold login, wrong password, retry interval, PM132 release/wipe PASS");
+ assert(fs->namespace_root==identity.profile_id);
+ uint64_t seq=0;uint32_t locked=0,previous_sid=sid;
+ assert(os132_leave(&volume,&u,false,&seq,&locked)==PO64_OK&&locked==sid&&!volume.attached);
+ open_volume(true);assert(fs->pair.sequence==seq&&os132_probe(fs,&state)==PO64_OK);
+ assert(os132_select(fs,state.snapshot,0,&pick)==PO64_OK&&pick.account.identity.account_id==identity.account_id);
+ assert(pm132_acquire(&pool,owner,(uint32_t)pages,&l));
+ assert(os132_enter_selected(fs,&u,&gate,1000,&crypto,&pick,locked,wrong,&sid)==PO64_DENIED&&!u.selected_session&&sid==previous_sid);
+ assert(pm132_release(&pool,owner,l));
+ assert(os132_enter_selected(fs,&u,&gate,1999,0,&pick,locked,account.password,&sid)==PO64_BUSY);
+ assert(pm132_acquire(&pool,owner,(uint32_t)pages,&l));
+ assert(os132_enter_selected(fs,&u,&gate,2000,&crypto,&pick,locked,account.password,&sid)==PO64_OK&&sid==previous_sid&&os132_bound_session(fs,&u)==sid);
+ assert(pm132_release(&pool,owner,l));for(size_t i=0;i<AC132_WORK_BYTES;i++)assert(!memory[i]);
+ assert(os132_leave(&volume,&u,true,&seq,&locked)==PO64_OK&&!locked&&!usr_find(&u,sid));
+ open_volume(true);assert(os132_probe(fs,&state)==PO64_OK);
+ assert(os132_select(fs,state.snapshot,0,&pick)==PO64_OK);
+ struct ac132_identity created={0};const struct ac132_login new_user={"Second protected",{(const uint8_t*)"fixture second",14}};
+ assert(pm132_acquire(&pool,owner,(uint32_t)pages,&l));
+ assert(os132_create_selected(fs,&u,&gate,2000,&crypto,&pick,account.password,&new_user,AC132_STANDARD,&created)==PO64_OK&&created.has_password&&created.role==AC132_STANDARD);
+ assert(pm132_release(&pool,owner,l));for(size_t i=0;i<AC132_WORK_BYTES;i++)assert(!memory[i]);
+ close_volume();cold(true);assert(os132_probe(fs,&state)==PO64_OK);
+ for(uint64_t i=0;i<2;i++){assert(os132_select(fs,state.snapshot,i,&pick)==PO64_OK);if(pick.account.identity.account_id==created.account_id)break;}
+ assert(pick.account.identity.account_id==created.account_id);
+ assert(pm132_acquire(&pool,owner,(uint32_t)pages,&l));
+ assert(os132_enter_selected(fs,&u,&gate,2000,&crypto,&pick,0,new_user.password,&sid)==PO64_OK&&sid!=previous_sid&&fs->namespace_root==created.profile_id);
+ assert(pm132_release(&pool,owner,l));for(size_t i=0;i<AC132_WORK_BYTES;i++)assert(!memory[i]);
+ assert(os132_leave(&volume,&u,true,&seq,&locked)==PO64_OK&&!locked);assert(bs_detach(&block,gen)==BS_OK);
+ free(ledger);free(memory);puts("OOBE132 protected setup, cold login, wrong password, retry interval, protected unlock, administrator reauth/create, other account login, PM132 release/wipe PASS");
 }
 int main(int argc,char **argv){
  if(argc==2&&!strcmp(argv[1],"--protected")){protected_setup();return 0;}
@@ -150,12 +175,21 @@ int main(int argc,char **argv){
  assert(os132_select(fs,state.snapshot,0,&selection)==PO64_OK&&selection.account.identity.account_id==a.account_id);
  assert(os132_select(fs,state.snapshot,1,&other)==PO64_END&&!other.account.identity.account_id);
  struct os132_selection stale=selection;
- struct ac132_identity b;assert(ac132_create(fs,&gate,0,0,&first,&second,AC132_STANDARD,&b)==PO64_OK);
+ struct ac132_identity b;assert(os132_create_selected(fs,&u,&gate,0,0,&selection,first.password,&second,AC132_STANDARD,&b)==PO64_OK);
  assert(os132_enter_selected(fs,&u,&gate,0,0,&stale,0,first.password,&sid)==PO64_STALE&&sid==99);
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY);
  assert(os132_select(fs,state.snapshot,0,&selection)==PO64_OK);
  assert(os132_select(fs,state.snapshot,1,&other)==PO64_OK);
  if(selection.account.identity.account_id!=a.account_id){struct os132_selection t=selection;selection=other;other=t;}
+ assert(selection.account.identity.account_id==a.account_id&&other.account.identity.account_id==b.account_id);
+ const struct ac132_login third={"Third",{0,0}};struct ac132_identity added={0};before=writes;
+ assert(os132_create_selected(fs,&u,&gate,0,0,&stale,first.password,&third,AC132_ADMIN,&added)==PO64_STALE&&!added.account_id&&writes==before);
+ struct os132_selection forged=other;forged.account.identity.role=AC132_ADMIN;
+ assert(os132_create_selected(fs,&u,&gate,0,0,&forged,second.password,&third,AC132_ADMIN,&added)==PO64_DENIED&&!added.account_id&&writes==before);
+ assert(os132_create_selected(fs,&u,&gate,0,0,&selection,first.password,&third,AC132_ADMIN,&added)==PO64_OK&&added.role==AC132_ADMIN);
+ assert(os132_probe(fs,&state)==PO64_OK);
+ /* The new administrator changes ordering; re-enumerate stable IDs. */
+ for(uint64_t i=0;i<3;i++){struct os132_selection item;assert(os132_select(fs,state.snapshot,i,&item)==PO64_OK);if(item.account.identity.account_id==a.account_id)selection=item;if(item.account.identity.account_id==b.account_id)other=item;}
  assert(selection.account.identity.account_id==a.account_id&&other.account.identity.account_id==b.account_id);
  stale=selection;stale.account.identity.account_id=b.account_id;
  assert(os132_enter_selected(fs,&u,&gate,0,0,&stale,0,first.password,&sid)==PO64_STALE&&sid==99);
@@ -164,7 +198,17 @@ int main(int argc,char **argv){
  assert(os132_enter_selected(fs,&u,&gate,0,0,&selection,0,first.password,&sid)==PO64_OK&&sid!=99&&u.selected_session==sid&&fs->namespace_root==a.profile_id);
  assert(os132_bound_session(fs,&u)==sid);
  fs->namespace_account=b.account_id;assert(!os132_bound_session(fs,&u));fs->namespace_account=a.account_id;
- assert(usr_lock(&u)==USR_OK&&!os132_bound_session(fs,&u));close_volume();cold(true);gate=(struct ac132_gate){0};
+ struct pr_admission app={PR_NATIVE_USER,0,77,0x10000,0,"Explorer"};uint32_t pid=0,win=0;
+ assert(pr_admit(&p,&app,&pid)==PR_OK&&usr_bind(&u,sid,pid,77)==USR_OK);
+ assert(ws_open_app(&w,&p,pid,"Explorer",(struct ws_bounds){0,0,320,240},&win)==WS_OK);
+ uint64_t seq=0,prior_mount=fs->mount_id;uint32_t locked=0;before=writes;
+ assert(os132_leave(&volume,&u,true,&seq,&locked)==PO64_BUSY&&os132_bound_session(fs,&u)==sid&&!seq&&!locked);
+ fs->busy=true;assert(os132_leave(&volume,&u,false,&seq,&locked)==PO64_BUSY&&!seq&&!locked);fs->busy=false;
+ assert(os132_leave(&volume,&u,false,&seq,&locked)==PO64_OK&&locked==sid&&!volume.attached&&!fs->active&&!os132_bound_session(fs,&u));
+ assert(!usr_visible_windows(&u,0,0)&&pr_is_live(&p,pid)&&writes==before);
+ for(unsigned i=0;i<BS_GRANTS;i++)assert(!block.grants[i].token);
+ assert(os132_leave(&volume,&u,false,&seq,&locked)==PO64_DENIED);
+ open_volume(true);assert(fs->pair.sequence==seq&&fs->mount_id!=prior_mount);
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY&&state.preferences.utc_offset_minutes==60);
  assert(ac132_authenticate(fs,&gate,0,0,&first,&out)==PO64_OK);eq(a,out);
  uint32_t previous_sid=sid;
@@ -173,7 +217,17 @@ int main(int argc,char **argv){
  assert(os132_enter_selected(fs,&u,&gate,0,0,&other,previous_sid,second.password,&sid)==PO64_DENIED&&sid==previous_sid&&!u.selected_session);
  assert(os132_enter_selected(fs,&u,&gate,0,0,&selection,previous_sid,first.password,&sid)==PO64_OK&&sid==previous_sid&&u.selected_session==sid&&fs->namespace_root==a.profile_id);
  assert(os132_bound_session(fs,&u)==sid);
- assert(os132_probe(fs,&state)==PO64_DENIED);assert(usr_lock(&u)==USR_OK&&!os132_bound_session(fs,&u));close_volume();
+ assert(os132_probe(fs,&state)==PO64_DENIED&&usr_visible_windows(&u,0,0)==1&&pr_is_live(&p,pid));
+ assert(os132_leave(&volume,&u,true,&seq,&locked)==PO64_BUSY);
+ assert(pr_transition(&p,pid,77,PR_EXITED)==PR_OK);
+ (void)usr_reconcile(&u);assert(pr_reap(&p,pid,77)==PR_OK);
+ assert(os132_leave(&volume,&u,true,&seq,&locked)==PO64_OK&&!locked&&!usr_find(&u,sid)&&!volume.attached);
+ open_volume(true);assert(os132_probe(fs,&state)==PO64_OK);
+ assert(os132_select(fs,state.snapshot,other.ordinal,&other)==PO64_OK&&other.account.identity.account_id==b.account_id);
+ uint32_t bob_sid=0;assert(os132_enter_selected(fs,&u,&gate,0,0,&other,0,second.password,&bob_sid)==PO64_OK&&bob_sid!=sid&&fs->namespace_root==b.profile_id);
+ assert(!usr_visible_windows(&u,0,0)&&os132_leave(&volume,&u,true,&seq,&locked)==PO64_OK&&!locked);
+ assert(bs_detach(&block,gen)==BS_OK);
+ puts("SESSION132: administrator creation, ordinary-user refusal, live-owner logout refusal, lock/remount/unlock preserving window and PID, logout/new user PASS");
  puts("OOBE132: boot read-only inspection and retirement, first administrator, real account selection, stale selection refusal, exact locked session, immediate and cold login PASS");fflush(stdout);
  printf("OOBE132: %u write positions in setup transaction\n",cuts);fflush(stdout);
  if(argc==1)return 0;
