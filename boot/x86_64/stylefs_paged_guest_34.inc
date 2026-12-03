@@ -1217,6 +1217,8 @@ static struct pv64_geometry s132_geometry;
 /* Defaults are obtained from the durable setup record before narrowing
  * the mount. Personal settings can affect presentation, never authorization. */
 static struct sp132_preferences s132_defaults;
+static struct ac132_gate s132_gate;
+static const struct desktop_surface *s132_surface;
 static uint32_t s132_authenticated_session(void){
  return s132_configured?os132_bound_session(&s34_work.volume.objects,usr_global()):0;
 }
@@ -1288,10 +1290,11 @@ static bool s132_auth_clock(uint64_t *ms){uint64_t ns=desk_pointer_clock();if(!n
 static void s132_notice(const struct desktop_surface *s,const char *label){
  s132_setup_draw(s,label,"","Enter - продолжить");for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
 }
-static bool s132_secret_field(const struct desktop_surface *s,const char *title,uint8_t *value,size_t *length,bool russian){
+static bool s132_secret_field(const struct desktop_surface *s,const char *title,uint8_t *value,size_t *length,bool russian,const char *lock_name){
  size_t n=0;bool overflow=false;s132_secret_clear(value,AC132_PASSWORD_MAX);*length=0;
  for(;;){char mask[25]={0};for(size_t i=0;i<n&&i<24;i++)mask[i]='*';
-  s132_setup_draw(s,title,mask,overflow?"Слишком длинный пароль, Backspace":"Enter - далее, Esc - отмена, Alt+Shift - язык");
+  if(lock_name){if(desk_lock_screen_132(s,lock_name,mask,true)!=(size_t)s->width*s->height)fail("132-lock-render");}
+  else s132_setup_draw(s,title,mask,overflow?"Слишком длинный пароль, Backspace":"Enter - далее, Esc - отмена, Alt+Shift - язык");
   unsigned key=s132_setup_key();
   if(key==1){s132_secret_clear(value,AC132_PASSWORD_MAX);return false;}
   if((key==0x1c||key==0x11c)&&n&&!overflow){*length=n;return true;}
@@ -1323,8 +1326,8 @@ static void s132_setup(const struct desktop_surface *surface,struct po64_service
   struct ac132_crypto crypto={0};
   if(protected){
    if(!s132_auth_clock(&now)){s132_notice(surface,"Системные часы недоступны");continue;}
-   if(!s132_secret_field(surface,"Пароль",password,&n,prefs.keyboard==SP132_RU))continue;
-   if(state->phase==OS132_NEW){bool ok=s132_secret_field(surface,"Повторите пароль",confirm,&nn,prefs.keyboard==SP132_RU)&&n==nn;
+   if(!s132_secret_field(surface,"Пароль",password,&n,prefs.keyboard==SP132_RU,0))continue;
+   if(state->phase==OS132_NEW){bool ok=s132_secret_field(surface,"Повторите пароль",confirm,&nn,prefs.keyboard==SP132_RU,0)&&n==nn;
     unsigned diff=0;for(size_t i=0;i<n;i++)diff|=password[i]^confirm[i];s132_secret_clear(confirm,sizeof confirm);
     if(!ok||diff){s132_secret_clear(password,sizeof password);s132_notice(surface,"Пароли не совпадают");continue;}}
    if(!s132_auth_clock(&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Память авторизации недоступна");continue;}
@@ -1346,70 +1349,157 @@ static void s132_setup(const struct desktop_surface *surface,struct po64_service
  if(os132_probe(fs,state)!=PO64_OK||state->phase!=OS132_READY)fail("132-setup-commit");
  arch_puts("STYLEOS FIRST USER132 READY\n");
 }
-static void s132_login(const struct desktop_surface *surface){
+static bool s132_enter_pick(const struct desktop_surface *surface,struct po64_service *fs,struct usr_runtime *u,
+ const struct os132_state *state,const struct os132_selection *selection,uint32_t locked){
+ bool protected=selection->account.identity.has_password;uint8_t password[AC132_PASSWORD_MAX]={0};size_t n=0;
+ uint64_t now=0;struct ac132_crypto crypto={0};uint32_t sid=0;
+ if(protected){
+  if(!s132_secret_field(surface,"Пароль",password,&n,state->preferences.keyboard==SP132_RU,locked?selection->account.name:0))return false;
+  if(!s132_auth_clock(&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Авторизация недоступна");return false;}
+ }else if(!s132_auth_clock(&now)&&(s132_gate.last_ms||s132_gate.failures)){s132_notice(surface,"Системные часы недоступны");return false;}
+ s863_shell_guard();enum po64_status rc=os132_enter_selected(fs,u,&s132_gate,now,protected?&crypto:0,selection,locked,(struct ac132_secret){password,n},&sid);
+ s132_secret_clear(password,sizeof password);
+ if(protected&&!s132_pool_crypto_end())fail("132-auth-memory-retire");
+ if(rc==PO64_BUSY||rc==PO64_DENIED){s132_notice(surface,rc==PO64_BUSY?"Повторите попытку позже":"Неверный пароль");return false;}
+ if(rc!=PO64_OK||s132_authenticated_session()!=sid||!s42_load(fs->namespace_root,0)||!native_audit(0))fail("132-login-admission");
+ arch_puts("STYLEOS AUTHENTICATED PROFILE132 READY\n");return true;
+}
+static void s132_create_user(const struct desktop_surface *surface,struct po64_service *fs,struct usr_runtime *u,
+ const struct os132_state *state,const struct os132_selection *selection){
+ if(selection->account.identity.role!=AC132_ADMIN){s132_notice(surface,"Выберите администратора");return;}
+ bool ru=state->preferences.keyboard==SP132_RU;
+ char name[AC132_NAME_MAX+1];s132_setup_field(surface,"Имя нового пользователя",name,sizeof name,ru);
+ if(!os132_setup_name(name)){s132_notice(surface,"Недопустимое имя");return;}
+ s132_setup_draw(surface,"Тип учётной записи","1: Обычный    2: Администратор","1 / 2, Esc - отмена");
+ enum ac132_role role=0;for(;;){unsigned k=s132_setup_key();if(k==1)return;if(k==2||k==3){role=k==2?AC132_STANDARD:AC132_ADMIN;break;}}
+ s132_setup_draw(surface,"Защита нового пользователя","1: Без пароля    2: Пароль","1 / 2, Esc - отмена");
+ bool protected=false;for(;;){unsigned k=s132_setup_key();if(k==1)return;if(k==2||k==3){protected=k==3;break;}}
+ uint8_t password[AC132_PASSWORD_MAX]={0},confirm[AC132_PASSWORD_MAX]={0},admin[AC132_PASSWORD_MAX]={0};size_t n=0,nn=0,na=0;
+ struct ac132_crypto crypto={0};bool acquired=false;uint64_t now=0;const char *message="Создание отменено";
+ if(protected){
+  if(!s132_secret_field(surface,"Новый пароль",password,&n,ru,0)||!s132_secret_field(surface,"Повторите пароль",confirm,&nn,ru,0))goto done;
+  unsigned diff=0;for(size_t i=0;i<n;i++)diff|=password[i]^confirm[i];
+  if(n!=nn||diff){message="Пароли не совпадают";goto done;}
+ }
+ s132_secret_clear(confirm,sizeof confirm);
+ if(selection->account.identity.has_password){if(!s132_secret_field(surface,"Пароль администратора",admin,&na,ru,0))goto done;}
+ else {s132_setup_draw(surface,"Подтвердите создание",selection->account.name,"Enter - подтвердить, Esc - отмена");for(;;){unsigned k=s132_setup_key();if(k==1)goto done;if(k==0x1c||k==0x11c)break;}}
+ if(!s132_auth_clock(&now)&&(protected||na||s132_gate.last_ms||s132_gate.failures)){message="Системные часы недоступны";goto done;}
+ if(protected||na){if(!s132_pool_crypto_begin(&crypto)){message="Память авторизации недоступна";goto done;}acquired=true;crypto.entropy=s132_random;}
+ struct ac132_login new_user={name,{password,n}};struct ac132_identity identity;
+ enum po64_status rc=os132_create_selected(fs,u,&s132_gate,now,acquired?&crypto:0,selection,(struct ac132_secret){admin,na},&new_user,role,&identity);
+ message=rc==PO64_OK?"Пользователь создан":rc==PO64_BUSY?"Повторите попытку позже":"Не удалось создать пользователя";
+ if(rc!=PO64_OK&&rc!=PO64_BUSY&&rc!=PO64_DENIED&&rc!=PO64_INVALID&&rc!=PO64_FULL){
+  s132_secret_clear(password,sizeof password);s132_secret_clear(admin,sizeof admin);if(acquired&&!s132_pool_crypto_end())fail("132-auth-memory-retire");fail("132-create-user-storage");
+ }
+ done:s132_secret_clear(password,sizeof password);s132_secret_clear(confirm,sizeof confirm);s132_secret_clear(admin,sizeof admin);
+ if(acquired&&!s132_pool_crypto_end())fail("132-auth-memory-retire");
+ s132_notice(surface,message);
+}
+static void s132_login(const struct desktop_surface *surface,uint32_t locked){
  if(!s132_configured)fail("132-signed-user-pool-required");
- struct pv64_volume *v=&s34_work.volume;
- struct po64_service *fs=&v->objects;
- struct usr_runtime *u=(struct usr_runtime *)usr_global();
- struct os132_state state;
+ s132_surface=surface;
+ struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
+ struct usr_runtime *u=(struct usr_runtime *)usr_global();struct os132_state state;
  s863_shell_guard();
  if(!u||!u->ready||u->selected_session||!s865_executor_idle()||!native_audit(0)||
     pv64_mount(v,&disk863.s.block,s132_generation,BLOCK_SHELL_OWNER,&s132_geometry,true,
        &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,S34_RUNS)!=PO64_OK||
-    fs->pair.sequence!=s132_sequence||os132_probe(fs,&state)!=PO64_OK)
-  fail("132-login-mount");
+    fs->pair.sequence!=s132_sequence||os132_probe(fs,&state)!=PO64_OK)fail("132-login-mount");
  desk_pointer_clock_init();
- struct ac132_gate gate={0};
- if(state.phase!=OS132_READY)s132_setup(surface,fs,&state,&gate);
+ if(locked&&state.phase!=OS132_READY)fail("132-lock-state");
+ if(state.phase!=OS132_READY)s132_setup(surface,fs,&state,&s132_gate);
  s132_defaults=state.preferences;
  struct os132_selection selection,next;
  if(os132_select(fs,state.snapshot,0,&selection)!=PO64_OK)fail("132-login-empty");
- struct desk_welcome_132 view={.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};
- unsigned buttons=0;
+ if(locked){
+  const struct usr_session *session=usr_find(u,locked);
+  if(!session||session->state!=USR_LOCKED)fail("132-lock-session");
+  while(selection.account.identity.account_id!=session->account_id){if(selection.ordinal==UINT64_MAX||os132_select(fs,state.snapshot,selection.ordinal+1,&selection)!=PO64_OK)fail("132-lock-account");}
+  for(;;){
+   if(!selection.account.identity.has_password){
+    if(desk_lock_screen_132(surface,selection.account.name,"",false)!=(size_t)surface->width*surface->height)fail("132-lock-render");
+    for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
+   }
+   if(s132_enter_pick(surface,fs,u,&state,&selection,locked))return;
+  }
+ }
+ struct desk_welcome_132 view={.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};unsigned buttons=0;
  for(;;){
   view.name=selection.account.name;view.previous=selection.ordinal!=0;
   enum po64_status rc=os132_select(fs,state.snapshot,selection.ordinal+1,&next);
   if(rc!=PO64_OK&&rc!=PO64_END)fail("132-login-enumeration");
-  view.next=rc==PO64_OK;view.password=selection.account.identity.has_password;
-  view.clock=desk_clock(&view.hour,&view.minute);
+  view.next=rc==PO64_OK;view.password=selection.account.identity.has_password;view.clock=desk_clock(&view.hour,&view.minute);
   if(desk_welcome_screen_132(surface,&view)!=(size_t)surface->width*surface->height)fail("132-login-render");
   for(;;){
-   struct desk_event event={0};
-   if(!desk_input_next(&event)){__asm__ volatile("pause");continue;}
-   enum desk_welcome_action action=DESK_WELCOME_NONE;
-   int old_x=view.pointer_x,old_y=view.pointer_y;
-   if(event.mouse){
-    int x=view.pointer_x+event.dx,y=view.pointer_y+event.dy;
+   struct desk_event event={0};if(!desk_input_next(&event)){__asm__ volatile("pause");continue;}
+   enum desk_welcome_action action=DESK_WELCOME_NONE;int old_x=view.pointer_x,old_y=view.pointer_y;
+   if(event.mouse){int x=view.pointer_x+event.dx,y=view.pointer_y+event.dy;
     view.pointer_x=x<0?0:x>=(int)surface->width?(int)surface->width-1:x;
     view.pointer_y=y<0?0:y>=(int)surface->height?(int)surface->height-1:y;
-    if((event.buttons&1)&&!(buttons&1))action=desk_welcome_hit_132(surface,view.pointer_x,view.pointer_y);
-    buttons=event.buttons;
+    if((event.buttons&1)&&!(buttons&1))action=desk_welcome_hit_132(surface,view.pointer_x,view.pointer_y);buttons=event.buttons;
    }else if(!event.modifiers){
     if(event.key==0x148||event.key==0x14b)action=DESK_WELCOME_PREVIOUS;
     else if(event.key==0x150||event.key==0x14d)action=DESK_WELCOME_NEXT;
     else if(event.key==0x1c||event.key==0x11c)action=DESK_WELCOME_ENTER;
+    else if(event.key==0x152)action=DESK_WELCOME_CREATE;
    }
    if(action==DESK_WELCOME_NEXT&&view.next){selection=next;break;}
-   if(action==DESK_WELCOME_PREVIOUS&&view.previous){
-    if(os132_select(fs,state.snapshot,selection.ordinal-1,&selection)!=PO64_OK)fail("132-login-previous");
-    break;
-   }
-   if(action==DESK_WELCOME_ENTER){
-    uint8_t password[AC132_PASSWORD_MAX]={0};size_t n=0;uint64_t now=0;struct ac132_crypto crypto={0};uint32_t sid=0;
-    if(view.password){
-     if(!s132_secret_field(surface,"Пароль",password,&n,state.preferences.keyboard==SP132_RU))break;
-     if(!s132_auth_clock(&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Авторизация недоступна");break;}
-    }else if(!s132_auth_clock(&now)&&(gate.last_ms||gate.failures)){s132_notice(surface,"Системные часы недоступны");break;}
-    s863_shell_guard();enum po64_status rc=os132_enter_selected(fs,u,&gate,now,view.password?&crypto:0,&selection,0,(struct ac132_secret){password,n},&sid);
-    s132_secret_clear(password,sizeof password);
-    if(view.password&&!s132_pool_crypto_end())fail("132-auth-memory-retire");
-    if(rc==PO64_BUSY||rc==PO64_DENIED){s132_notice(surface,rc==PO64_BUSY?"Повторите попытку позже":"Неверный пароль");break;}
-    if(rc!=PO64_OK||s132_authenticated_session()!=sid||!s42_load(fs->namespace_root,0)||!native_audit(0))fail("132-login-admission");
-    arch_puts("STYLEOS AUTHENTICATED PROFILE132 READY\n");return;
-   }
+   if(action==DESK_WELCOME_PREVIOUS&&view.previous){if(os132_select(fs,state.snapshot,selection.ordinal-1,&selection)!=PO64_OK)fail("132-login-previous");break;}
+   if(action==DESK_WELCOME_CREATE){s132_create_user(surface,fs,u,&state,&selection);if(os132_probe(fs,&state)!=PO64_OK||state.phase!=OS132_READY||os132_select(fs,state.snapshot,0,&selection)!=PO64_OK)fail("132-create-user-refresh");break;}
+   if(action==DESK_WELCOME_ENTER){if(s132_enter_pick(surface,fs,u,&state,&selection,0))return;break;}
    if(event.mouse)(void)desk_welcome_move_132(surface,&view,old_x,old_y);
   }
  }
+}
+/* Called only at a serialized shell boundary, before consuming more input
+ * or dispatching a native task. No in-flight file transaction is abandoned.
+ * Parked apps keep process/window identity; old mount grants expire. */
+bool s132_session_transition(bool logout){
+ struct s34_guard *g=&s34_work.guard;struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
+ struct usr_runtime *u=(struct usr_runtime*)usr_global();struct nf89_queue *q=&s34_work.native_queue;struct ex112_queue *ex=&s34_work.explorer;
+ s863_shell_guard();
+ if(!s132_surface||!s132_authenticated_session()||!s865_executor_idle()||!native_audit(0)||
+    !g->tagged||!g->writable||g->denied||g->pool_worker||g->pool_probe||g->journal_only||g->update_scope||
+    g->ata.busy||g->ata.pending_flush||g->ata.quarantined||fs->busy||fs->reader||fs->writer||fs->copy||
+    disk863.s.block.busy||s34_work.native_files.busy||q->busy||q->read97_id||q->write99_id||ex->state||ex->preview_reader.active||
+    ex->file.writer.active||ex->cross.active||s34_work.native_streams.write.state!=NF100_IDLE||s34_work.native_streams.read.state!=NF101_IDLE)return false;
+ for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state!=NF89_FREE)return false;
+ if(logout&&desk_sessions_has_unsaved(desk_sessions_global()))return false;
+ uint32_t sid=s132_authenticated_session();uint64_t root=fs->namespace_root;
+ struct ex111_scope scope=ex->scope;
+ if(scope.active&&(!ex111_authorized(&scope,scope.owner.pid,scope.owner.handle,scope.owner.root)||scope.owner.session!=sid))return false;
+ uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;unsigned depth=s34_work.depth;
+ uint32_t locked=0;uint64_t seq=0;enum po64_status rc=os132_leave(v,u,logout,&seq,&locked);
+ if(rc!=PO64_OK){if(!s132_authenticated_session())fail("132-session-retire");return false;}
+ ex112_discard(ex);if(ex->scope.active)fail("132-session-explorer-retire");
+ (void)nf85_reconcile(&s34_work.native_files);
+ s34_work.root_view=(struct dp41_view){0};s34_work.depth=0;s46_cancel();s132_sequence=seq;
+ s132_login(s132_surface,locked);
+ if(!logout){
+  if(s132_authenticated_session()!=sid||fs->namespace_root!=root)fail("132-lock-wrong-profile");
+  if(parent&&s42_load(parent,first))s34_work.depth=depth;
+  else if(!s42_load(root,0))fail("132-lock-view");
+  if(scope.active){
+   const struct nf85_owner o=scope.owner;
+   if(s113_explorer_offer(o.pid,o.handle,o.root,root)!=PO64_OK||
+      (scope.edit_allowed&&s120_explorer_allow_edit(o.pid,o.handle,o.root)!=PO64_OK))fail("132-lock-explorer-rebind");
+   for(unsigned d=1;d<scope.depth;d++){
+    bool found=false;for(uint64_t i=0;;i++){struct po64_row row;rc=ex111_row(&ex->scope,o.pid,o.handle,o.root,i,&row);
+     if(rc==PO64_END)break;if(rc!=PO64_OK)fail("132-lock-explorer-path");
+     if(row.entry.target==scope.dirs[d]&&row.entry.kind==SD64_DIRECTORY){if(ex111_enter(&ex->scope,o.pid,o.handle,o.root,i)!=PO64_OK)fail("132-lock-explorer-enter");found=true;break;}
+     if(i==UINT64_MAX)break;
+    }if(!found)fail("132-lock-explorer-missing");
+   }
+  }
+ }
+ return true;
+}
+bool s132_rebind_text(const struct po64_row *row,uint64_t *mount){
+ struct po64_service *fs=&s34_work.volume.objects;struct po64_snapshot snap;struct po64_row now;
+ if(!row||!mount||!s132_authenticated_session()||po64_snapshot(fs,&snap)!=PO64_OK||
+    po159_lookup(fs,snap,&row->entry.key,&now)!=PO64_OK||now.entry.target!=row->entry.target||now.revision!=row->revision||now.entry.kind!=SD64_FILE)return false;
+ *mount=snap.mount;return true;
 }
 #endif
 static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
