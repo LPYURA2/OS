@@ -1,7 +1,7 @@
 name: StyleOS 132 physical memory
 on:
   push:
-    branches: [feature/styleos-users-sessions-132]
+    branches: [feature/styleos-users-sessions-132, feature/styleos-users-sessions-132-24]
   workflow_dispatch:
 permissions:
   contents: read
