@@ -17,6 +17,12 @@ enum po64_status sp132_read(struct po64_service *,struct sp132_preferences *,str
 /* Exact compare-and-swap. No retry after uncertain durability. Successful
  * writes are visible to the next read, without any restart or cached copy. */
 enum po64_status sp132_commit(struct po64_service *,struct sp132_receipt,const struct sp132_preferences *);
+/* Personal preferences use a distinct record inside an already authenticated
+ * profile mount. Never accept an account ID or path supplied by a native app.
+ * Absent personal preferences inherit the supervisor's system defaults.
+ * Same receipt/CAS contract as the system record. */
+enum po64_status sp132_profile_read(struct po64_service *,struct sp132_preferences *,struct sp132_receipt *);
+enum po64_status sp132_profile_commit(struct po64_service *,struct sp132_receipt,const struct sp132_preferences *);
 /* Gregorian civil time helpers, UTC epoch seconds, years 1970..9999.
  * Not a hardware clock, does not claim RTC writes or DST support. */
 struct sp132_date { uint16_t year; uint8_t month,day,hour,minute,second; };
