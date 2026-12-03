@@ -24,10 +24,16 @@ static bool decode(const uint8_t b[SP132_BYTES],struct sp132_preferences *p){
 static struct sd64_key key(uint64_t parent,const char *name){
  struct sd64_key k={.parent=parent};while(name[k.length]){k.name[k.length]=(uint8_t)name[k.length];++k.length;}return k;
 }
-static enum po64_status locate(struct po64_service *fs,struct po64_snapshot *snap,struct sd64_key *k,struct po64_row *row){
+static enum po64_status locate(struct po64_service *fs,struct po64_snapshot *snap,struct sd64_key *k,struct po64_row *row,bool personal){
  if(!fs)return PO64_INVALID;
- if(fs->namespace_root)return PO64_DENIED;
+ if(personal?(!fs->namespace_root||!fs->namespace_account||!fs->namespace_session):fs->namespace_root!=0)return PO64_DENIED;
  enum po64_status rc=po64_snapshot(fs,snap);if(rc!=PO64_OK)return rc;
+ if(personal){
+  *k=key(fs->namespace_root,".style-preferences");
+  rc=po159_lookup(fs,*snap,k,row);
+  if(rc==PO64_OK&&(row->entry.kind!=SD64_FILE||row->bytes!=SP132_BYTES||!row->revision))return PO64_CORRUPT;
+  return rc;
+ }
  struct sd64_key system=key(1,"System");struct po64_row dir;
  rc=po159_lookup(fs,*snap,&system,&dir);
  if(rc==PO64_END)return PO64_CORRUPT;
@@ -60,20 +66,20 @@ static enum po64_status read_row(struct po64_service *fs,const struct po64_row *
  if(b.seen!=SP132_BYTES||!decode(b.data,out))return PO64_CORRUPT;
  return PO64_OK;
 }
-enum po64_status sp132_read(struct po64_service *fs,struct sp132_preferences *out,struct sp132_receipt *receipt){
+static enum po64_status read_preferences(struct po64_service *fs,struct sp132_preferences *out,struct sp132_receipt *receipt,bool personal){
  if(!out||!receipt)return PO64_INVALID;
  struct po64_snapshot snap;struct sd64_key k;struct po64_row row;
- enum po64_status rc=locate(fs,&snap,&k,&row);
+ enum po64_status rc=locate(fs,&snap,&k,&row,personal);
  if(rc==PO64_END){*receipt=(struct sp132_receipt){snap.mount,0,0};return rc;}
  if(rc!=PO64_OK)return rc;
  struct sp132_preferences candidate;
  rc=read_row(fs,&row,&candidate);if(rc!=PO64_OK)return rc;
  *out=candidate;*receipt=(struct sp132_receipt){snap.mount,row.entry.target,row.revision};return PO64_OK;
 }
-enum po64_status sp132_commit(struct po64_service *fs,struct sp132_receipt expected,const struct sp132_preferences *p){
+static enum po64_status commit_preferences(struct po64_service *fs,struct sp132_receipt expected,const struct sp132_preferences *p,bool personal){
  if(!sp132_valid(p)||!expected.mount||(!expected.object!=!expected.revision))return PO64_INVALID;
  struct po64_snapshot snap;struct sd64_key k;struct po64_row row;
- enum po64_status rc=locate(fs,&snap,&k,&row);
+ enum po64_status rc=locate(fs,&snap,&k,&row,personal);
  if(rc!=PO64_OK&&rc!=PO64_END)return rc;
  if(snap.mount!=expected.mount)return PO64_STALE;
  if(!fs->writable)return PO64_DENIED;
@@ -93,6 +99,10 @@ enum po64_status sp132_commit(struct po64_service *fs,struct sp132_receipt expec
  if(rc!=PO64_OK&&fs->active)(void)po64_revoke(fs,SP132_OWNER,token);
  return rc;
 }
+enum po64_status sp132_read(struct po64_service *fs,struct sp132_preferences *out,struct sp132_receipt *receipt){return read_preferences(fs,out,receipt,false);}
+enum po64_status sp132_commit(struct po64_service *fs,struct sp132_receipt expected,const struct sp132_preferences *p){return commit_preferences(fs,expected,p,false);}
+enum po64_status sp132_profile_read(struct po64_service *fs,struct sp132_preferences *out,struct sp132_receipt *receipt){return read_preferences(fs,out,receipt,true);}
+enum po64_status sp132_profile_commit(struct po64_service *fs,struct sp132_receipt expected,const struct sp132_preferences *p){return commit_preferences(fs,expected,p,true);}
 static bool leap(unsigned y){return y%4==0&&(y%100!=0||y%400==0);}
 static unsigned month_days(unsigned y,unsigned m){
  static const uint8_t days[]={31,28,31,30,31,30,31,31,30,31,30,31};
