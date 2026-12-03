@@ -22,6 +22,15 @@ static EFI_STATUS EFIAPI release(uint64_t a,UINTN pages){++frees;if(fail_free)re
 static void reset(void){fw[0]=(struct efi_memory_descriptor){.type=7,.physical_start=0x200000,.number_of_pages=258,.attribute=8};fw[1]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x100000000),.number_of_pages=513,.attribute=8};fw[2]=(struct efi_memory_descriptor){.type=7,.physical_start=0x800000,.number_of_pages=5,.attribute=8};allocations=frees=fail_at=0;fail_free=wrong_address=false;}
 int main(void){
  reset();struct efi_boot_services bs={.allocate_pages=(void*)alloc,.free_pages=(void*)release,.get_memory_map=getmap};
+ struct pm132_claim aligned={0};struct efi_memory_descriptor alignmap[3];UINTN ac=sizeof alignmap;
+ fw[1].number_of_pages=512;
+ assert(pm132_efi_claim_aligned(&bs,&aligned,2u*1024u*1024u,2u*1024u*1024u,alignmap,&ac)==EFI_SUCCESS&&aligned.held&&aligned.range.start==UINT64_C(0x100000000));
+ assert(pm132_efi_unclaim(&bs,&aligned,1)==EFI_SUCCESS&&!aligned.held);
+ reset();fw[1].type=6;assert(pm132_efi_claim_aligned(&bs,&aligned,2u*1024u*1024u,2u*1024u*1024u,alignmap,&ac)==EFI_OUT_OF_RESOURCES&&!aligned.held&&!allocations);
+ reset();assert(pm132_efi_claim_aligned(&bs,&aligned,4096,2u*1024u*1024u,alignmap,&ac)==EFI_INVALID_PARAMETER&&!allocations);
+ assert(pm132_efi_claim_aligned(&bs,(struct pm132_claim*)alignmap,2u*1024u*1024u,2u*1024u*1024u,alignmap,&ac)==EFI_INVALID_PARAMETER);
+ reset();fw[1].number_of_pages=512;fail_at=1;assert(pm132_efi_claim_aligned(&bs,&aligned,2u*1024u*1024u,2u*1024u*1024u,alignmap,&ac)==EFI_OUT_OF_RESOURCES&&!aligned.held&&allocations==1);
+ reset();puts("PM132 aligned firmware selection, unavailable range, invalid size, alias, failed reservation PASS");
  struct pm132_claim claims[]={{{0x200000,0x200000+258*P},false},{{UINT64_C(0x100000000),UINT64_C(0x100000000)+513*P},false}};
  struct efi_memory_descriptor snapshot[3];UINTN n=sizeof snapshot-1;
  assert(pm132_efi_claim(&bs,claims,2,snapshot,&n)==EFI_BUFFER_TOO_SMALL&&n==sizeof snapshot&&!allocations);
