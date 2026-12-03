@@ -57,4 +57,12 @@ bool os132_setup_offset(const char *,int16_t *);
 bool os132_setup_name(const char *);
 /* Set-1 key with 0x400 shift bit; UTF-8 bytes for the supported RU/EN layouts. */
 size_t os132_setup_key_utf8(unsigned key,bool russian,uint8_t out[3]);
+/* Serialized supervisor transition. Logout refuses live process owners;
+ * lock preserves them. All filesystem cursors must already be idle.
+ * On a retirement error the session stays locked; never resume the old UI. */
+enum po64_status os132_leave(struct pv64_volume *,struct usr_runtime *,bool logout,uint64_t *sequence,uint32_t *locked);
+/* Account creation from the signed-in selection screen requires a fresh
+ * administrator selection and reauthentication, not a UI-supplied role. */
+enum po64_status os132_create_selected(struct po64_service *,struct usr_runtime *,struct ac132_gate *,uint64_t,
+ const struct ac132_crypto *,const struct os132_selection *,struct ac132_secret,const struct ac132_login *,enum ac132_role,struct ac132_identity *);
 #endif
