@@ -1217,8 +1217,7 @@ static struct pv64_geometry s132_geometry;
 static uint32_t s132_authenticated_session(void){
  return s132_configured?os132_bound_session(&s34_work.volume.objects,usr_global()):0;
 }
-/* Setup owns input until the durable account is ready. This transitional UI
- * supports explicit passwordless creation only; no fabricated locale. */
+/* Setup owns input until the durable account is ready; no fabricated locale. */
 static void s132_setup_draw(const struct desktop_surface *s,const char *title,const char *value,const char *hint){
  if(desk_setup_screen_132(s,title,value,hint)!=(size_t)s->width*s->height)fail("132-setup-render");
 }
@@ -1259,28 +1258,79 @@ static void s132_setup_field(const struct desktop_surface *s,const char *title,c
   value[n]=0;
  }
 }
+/* Only the supervisor owns password input and workspace. No password is
+ * passed to the renderer or the desktop event channel. */
+static void s132_secret_clear(void *ptr,size_t bytes){volatile unsigned char *p=ptr;while(bytes--)*p++=0;}
+static bool s132_random(void *ctx,uint8_t *out,size_t bytes){
+ (void)ctx;uint32_t a,b,c,d;__asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"0"(1),"2"(0));
+ if(!(c&(1u<<30)))return false;
+ for(size_t i=0;i<bytes;){uint64_t word=0;unsigned char ok=0;
+  for(unsigned attempt=0;attempt<10&&!ok;attempt++)__asm__ volatile("rdrand %0;setc %1":"=r"(word),"=qm"(ok)::"cc");
+  if(!ok){s132_secret_clear(out,bytes);return false;}
+  for(unsigned j=0;j<8&&i<bytes;j++,i++)out[i]=(uint8_t)(word>>(8*j));
+  s132_secret_clear(&word,sizeof word);
+ }
+ return true;
+}
+static bool s132_auth_clock(uint64_t *ms){uint64_t ns=desk_pointer_clock();if(!ns)return false;*ms=(ns-1)/1000000u;return true;}
+static void s132_notice(const struct desktop_surface *s,const char *label){
+ s132_setup_draw(s,label,"","Enter - продолжить");for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
+}
+static bool s132_secret_field(const struct desktop_surface *s,const char *title,uint8_t *value,size_t *length,bool russian){
+ size_t n=0;bool overflow=false;s132_secret_clear(value,AC132_PASSWORD_MAX);*length=0;
+ for(;;){char mask[25]={0};for(size_t i=0;i<n&&i<24;i++)mask[i]='*';
+  s132_setup_draw(s,title,mask,overflow?"Слишком длинный пароль, Backspace":"Enter - далее, Esc - отмена, Alt+Shift - язык");
+  unsigned key=s132_setup_key();
+  if(key==1){s132_secret_clear(value,AC132_PASSWORD_MAX);return false;}
+  if((key==0x1c||key==0x11c)&&n&&!overflow){*length=n;return true;}
+  if(key==DESK_KEY_LANGUAGE){russian=!russian;continue;}
+  if(key==0x0e){if(overflow){overflow=false;continue;}if(n){do{--n;uint8_t c=value[n];value[n]=0;if((c&0xc0)!=0x80)break;}while(n);}continue;}
+  uint32_t c=s132_setup_character(key,russian);size_t add=c>=32&&c<127?1:c>=0x400&&c<=0x4ff?2:0;
+  if(!add)continue;if(overflow||add>AC132_PASSWORD_MAX-n){overflow=true;continue;}
+  if(add==1)value[n++]=(uint8_t)c;else{value[n++]=(uint8_t)(0xc0|(c>>6));value[n++]=(uint8_t)(0x80|(c&63));}
+ }
+}
 static void s132_setup(const struct desktop_surface *surface,struct po64_service *fs,struct os132_state *state,struct ac132_gate *gate){
  struct sp132_preferences prefs=state->preferences;char name[AC132_NAME_MAX+1]={0};
- const char *chosen=name;
- if(state->phase==OS132_RESUME){
-  if(state->pending.identity.has_password){s132_setup_draw(surface,"Нужен пароль",state->pending.name,"Вход с паролем пока недоступен");fail("132-setup-password-resume");}
-  chosen=state->pending.name;
-  s132_setup_draw(surface,"Продолжить настройку",chosen,"Enter - восстановить профиль");
-  for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
- }else{
+ const char *chosen=name;bool protected=false;
+ if(state->phase==OS132_RESUME){chosen=state->pending.name;protected=state->pending.identity.has_password;}
+ else{
   char field[AC132_NAME_MAX+1];
   prefs.language=s132_setup_choice(surface,"Язык системы");
   prefs.keyboard=s132_setup_choice(surface,"Раскладка клавиатуры");
   do{s132_setup_field(surface,"Код региона (2 буквы)",field,sizeof field,false);}while(!os132_setup_region(field,prefs.region));
   do{s132_setup_field(surface,"Смещение UTC (минуты)",field,sizeof field,false);}while(!os132_setup_offset(field,&prefs.utc_offset_minutes));
   do{s132_setup_field(surface,"Имя администратора",name,sizeof name,prefs.keyboard==SP132_RU);}while(!os132_setup_name(name));
-  s132_setup_draw(surface,"Создать без пароля",name,"Enter - создать постоянного пользователя");
-  for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
  }
- struct ac132_identity created;
- const struct ac132_login login={chosen,{0,0}};
- s863_shell_guard();
- if(os132_finish(fs,state->snapshot,gate,0,0,&prefs,&login,&created)!=PO64_OK||os132_probe(fs,state)!=PO64_OK||state->phase!=OS132_READY)fail("132-setup-commit");
+ for(;;){
+  if(state->phase==OS132_NEW){s132_setup_draw(surface,"Защита учётной записи","1: Без пароля    2: Пароль","Нажмите 1 или 2");
+   for(;;){unsigned k=s132_setup_key();if(k==2||k==3){protected=k==3;break;}}
+  }
+  uint8_t password[AC132_PASSWORD_MAX]={0},confirm[AC132_PASSWORD_MAX]={0};size_t n=0,nn=0;uint64_t now=0;
+  struct ac132_crypto crypto={0};
+  if(protected){
+   if(!s132_auth_clock(&now)){s132_notice(surface,"Системные часы недоступны");continue;}
+   if(!s132_secret_field(surface,"Пароль",password,&n,prefs.keyboard==SP132_RU))continue;
+   if(state->phase==OS132_NEW){bool ok=s132_secret_field(surface,"Повторите пароль",confirm,&nn,prefs.keyboard==SP132_RU)&&n==nn;
+    unsigned diff=0;for(size_t i=0;i<n;i++)diff|=password[i]^confirm[i];s132_secret_clear(confirm,sizeof confirm);
+    if(!ok||diff){s132_secret_clear(password,sizeof password);s132_notice(surface,"Пароли не совпадают");continue;}}
+   if(!s132_auth_clock(&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Память авторизации недоступна");continue;}
+   crypto.entropy=s132_random;
+  }else{
+   s132_setup_draw(surface,state->phase==OS132_NEW?"Создать без пароля":"Продолжить настройку",chosen,"Enter - подтвердить");
+   for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
+   if(!s132_auth_clock(&now)&&(gate->last_ms||gate->failures)){s132_notice(surface,"Системные часы недоступны");continue;}
+  }
+  struct ac132_identity created;const struct ac132_login login={chosen,{password,n}};
+  s863_shell_guard();enum po64_status rc=os132_finish(fs,state->snapshot,gate,now,protected?&crypto:0,&prefs,&login,&created);
+  s132_secret_clear(password,sizeof password);
+  if(protected&&!s132_pool_crypto_end())fail("132-auth-memory-retire");
+  if(rc==PO64_OK)break;
+  if(rc!=PO64_BUSY&&rc!=PO64_DENIED)fail("132-setup-commit");
+  if(os132_probe(fs,state)!=PO64_OK||state->phase==OS132_READY)fail("132-setup-reprobe");
+  s132_notice(surface,rc==PO64_BUSY?"Авторизация временно недоступна":"Не удалось подтвердить пароль");
+ }
+ if(os132_probe(fs,state)!=PO64_OK||state->phase!=OS132_READY)fail("132-setup-commit");
  arch_puts("STYLEOS FIRST USER132 READY\n");
 }
 static void s132_login(const struct desktop_surface *surface){
@@ -1295,6 +1345,7 @@ static void s132_login(const struct desktop_surface *surface){
        &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,S34_RUNS)!=PO64_OK||
     fs->pair.sequence!=s132_sequence||os132_probe(fs,&state)!=PO64_OK)
   fail("132-login-mount");
+ desk_pointer_clock_init();
  struct ac132_gate gate={0};
  if(state.phase!=OS132_READY)s132_setup(surface,fs,&state,&gate);
  struct os132_selection selection,next;
@@ -1329,15 +1380,18 @@ static void s132_login(const struct desktop_surface *surface){
     if(os132_select(fs,state.snapshot,selection.ordinal-1,&selection)!=PO64_OK)fail("132-login-previous");
     break;
    }
-   if(action==DESK_WELCOME_ENTER&&!view.password){
-    uint32_t sid=0;
-    /* Only genuinely passwordless stored accounts are admitted here.
-     * Protected accounts remain disabled until owned KDF memory is wired. */
-    s863_shell_guard();
-    if(os132_enter_selected(fs,u,&gate,0,0,&selection,0,(struct ac132_secret){0,0},&sid)!=PO64_OK||
-       s132_authenticated_session()!=sid||!s42_load(fs->namespace_root,0)||!native_audit(0))fail("132-login-admission");
-    arch_puts("STYLEOS AUTHENTICATED PROFILE132 READY\n");
-    return;
+   if(action==DESK_WELCOME_ENTER){
+    uint8_t password[AC132_PASSWORD_MAX]={0};size_t n=0;uint64_t now=0;struct ac132_crypto crypto={0};uint32_t sid=0;
+    if(view.password){
+     if(!s132_secret_field(surface,"Пароль",password,&n,state.preferences.keyboard==SP132_RU))break;
+     if(!s132_auth_clock(&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Авторизация недоступна");break;}
+    }else if(!s132_auth_clock(&now)&&(gate.last_ms||gate.failures)){s132_notice(surface,"Системные часы недоступны");break;}
+    s863_shell_guard();enum po64_status rc=os132_enter_selected(fs,u,&gate,now,view.password?&crypto:0,&selection,0,(struct ac132_secret){password,n},&sid);
+    s132_secret_clear(password,sizeof password);
+    if(view.password&&!s132_pool_crypto_end())fail("132-auth-memory-retire");
+    if(rc==PO64_BUSY||rc==PO64_DENIED){s132_notice(surface,rc==PO64_BUSY?"Повторите попытку позже":"Неверный пароль");break;}
+    if(rc!=PO64_OK||s132_authenticated_session()!=sid||!s42_load(fs->namespace_root,0)||!native_audit(0))fail("132-login-admission");
+    arch_puts("STYLEOS AUTHENTICATED PROFILE132 READY\n");return;
    }
    if(event.mouse)(void)desk_welcome_move_132(surface,&view,old_x,old_y);
   }
