@@ -1176,6 +1176,9 @@ static bool s130_pool_recovery_retired(void){
     !p->work.writer.active&&s130_block_retired(&disk863.s.block)&&
     s130_block_retired(&p->work.block);
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+extern void desk132_end_profile(void);
+#endif
 bool s130_reboot_installed(void){
  s863_shell_guard();
  struct s34_guard *g=&s34_work.guard;
@@ -1198,10 +1201,20 @@ bool s130_reboot_installed(void){
  if(recovery){
   for(unsigned i=0;i<NF85_HANDLES;i++)if(s34_work.native_files.grants[i].token)return false;
  }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ struct usr_runtime *users=(struct usr_runtime*)usr_global();
+ if(!recovery&&(!s132_configured||!native_audit(0)||os132_machine_ready(&s34_work.volume,users)!=PO64_OK))return false;
+#endif
  g->live->ops=0;
  if(!s34_live(g)||!s34_begin(g,S34_FLUSH,0)||!ata48_sync_clean(&g->ata)||
     g->ata.pending_flush||g->ata.quarantined||
     !same_cache(&shell_cache863)||!shell_fixture863())return false;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(!recovery){
+  if(os132_machine_retire(&s34_work.volume,users)!=PO64_OK||!s130_block_retired(&disk863.s.block))fail("132-restart-retire");
+  g->tagged=g->writable=false;
+ }
+#endif
  /* ICH9 RST_CNT in the QEMU Q35 model, not an arbitrary physical
   * hardware port or firmware callback. Guest initiates the actual reset.
   * No further disk I/O if the reset request does not complete. */
@@ -1446,6 +1459,12 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
    }
    if(action==DESK_WELCOME_NEXT&&view.next){selection=next;break;}
    if(action==DESK_WELCOME_PREVIOUS&&view.previous){if(os132_select(fs,state.snapshot,selection.ordinal-1,&selection)!=PO64_OK)fail("132-login-previous");break;}
+   if(action==DESK_WELCOME_RESTART){
+    s132_setup_draw(surface,"Перезагрузка","Завершить работу и перезагрузить ПК","Enter - подтвердить, Esc - отмена");
+    for(;;){unsigned k=s132_setup_key();if(k==1)break;if(k==0x1c||k==0x11c){
+     if(!s130_reboot_installed())s132_notice(surface,"Перезагрузка недоступна");break;
+    }}break;
+   }
    if(action==DESK_WELCOME_CREATE){s132_create_user(surface,fs,u,&state,&selection);if(os132_probe(fs,&state)!=PO64_OK||state.phase!=OS132_READY||os132_select(fs,state.snapshot,0,&selection)!=PO64_OK)fail("132-create-user-refresh");break;}
    if(action==DESK_WELCOME_ENTER){if(s132_enter_pick(surface,fs,u,&state,&selection,0))return;break;}
    if(event.mouse)(void)desk_welcome_move_132(surface,&view,old_x,old_y);
@@ -1475,6 +1494,7 @@ bool s132_session_transition(bool logout){
  ex112_discard(ex);if(ex->scope.active)fail("132-session-explorer-retire");
  (void)nf85_reconcile(&s34_work.native_files);
  s34_work.root_view=(struct dp41_view){0};s34_work.depth=0;s46_cancel();s132_sequence=seq;
+ if(logout)desk132_end_profile();
  s132_login(s132_surface,locked);
  if(!logout){
   if(s132_authenticated_session()!=sid||fs->namespace_root!=root)fail("132-lock-wrong-profile");
