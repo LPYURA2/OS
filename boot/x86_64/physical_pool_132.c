@@ -1,0 +1,70 @@
+#include "physical_pool_132.h"
+#include "exit_boot.h"
+#include <styleos/accounts_132.h>
+#include <styleos/arch.h>
+#define P BOOT_MEMORY_PAGE
+static struct pm132_claim receipt;
+static bool admitted,started;
+static struct pm132 allocator;
+static struct pm132_region region;
+/* Round the required data+ledger capacity to one large-page boundary.
+ * No fixed image allocation and no speculative writes to firmware RAM. */
+static uint64_t reserve_bytes(void){
+ uint64_t pages=AC132_WORK_BYTES/P;
+ uint64_t meta=(pages*sizeof(struct pm132_page)+P-1)/P;
+ return ((pages+meta)*P+PG_LARGE_PAGE-1)&~(PG_LARGE_PAGE-1);
+}
+EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
+ if(!bs||!bs->allocate_pool||!bs->free_pool||!bs->get_memory_map||receipt.held)return EFI_INVALID_PARAMETER;
+ UINTN size=0,key=0,stride=0;uint32_t version=0;
+ EFI_STATUS rc=bs->get_memory_map(&size,0,&key,&stride,&version);
+ if(rc!=EFI_BUFFER_TOO_SMALL)return rc==EFI_SUCCESS?EFI_INVALID_PARAMETER:rc;
+ for(unsigned attempt=0;attempt<STYLEOS_EBS_MAX_ATTEMPTS;attempt++){
+  if(!size||stride<40||stride>4096||size>STYLEOS_MAX_MEMORY_MAP-stride*8)return EFI_INVALID_PARAMETER;
+  UINTN capacity=size+stride*8;void *map=0;
+  rc=bs->allocate_pool(EFI_LOADER_DATA,capacity,&map);
+  if(rc!=EFI_SUCCESS||!map)return rc==EFI_SUCCESS?EFI_OUT_OF_RESOURCES:rc;
+  size=capacity;
+  rc=pm132_efi_claim_aligned(bs,&receipt,reserve_bytes(),PG_LARGE_PAGE,map,&size);
+  EFI_STATUS freed=bs->free_pool(map);
+  if(freed!=EFI_SUCCESS)return EFI_ABORTED;
+  if(rc!=EFI_BUFFER_TOO_SMALL)return rc;
+ }
+ return EFI_OUT_OF_RESOURCES;
+}
+bool s132_pool_admit(const struct boot_memory_evidence *e,const struct boot_info *b,struct boot_range *out){
+ if(!out||admitted||started)return false;
+ if(!receipt.held){*out=(struct boot_range){0};return true;}
+ struct boot_range d;uint64_t attr;
+ if((receipt.range.start|receipt.range.end)&(PG_LARGE_PAGE-1)||receipt.range.end-receipt.range.start!=reserve_bytes()||
+    !pm132_efi_reserved_proof(e,b,receipt.range,&d,&attr)||(attr&~UINT64_C(0x401f)))return false;
+ admitted=true;*out=receipt.range;return true;
+}
+/* Caller has just activated the exact audited S850 supervisor root with WB
+ * MTRR/PAT and IRQs disabled; children omit PG_KERNEL_LARGE mappings. */
+bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
+ uint64_t live,flags;__asm__ volatile("mov %%cr3,%0;pushfq;popq %1":"=r"(live),"=r"(flags));
+ if(!plan||!root||live!=root||plan->tables_pa!=root||(flags&0x200)||started)return false;
+ if(!receipt.held)return !admitted;
+ if(!admitted)return false;
+ unsigned found=0;
+ for(size_t i=0;i<plan->count;i++){
+  const struct pg_mapping *m=&plan->maps[i];
+  if(m->flags!= (PG_WRITE|PG_KERNEL_LARGE))continue;
+  if(m->va!=receipt.range.start||m->pa!=m->va||m->bytes!=reserve_bytes())return false;
+  ++found;
+ }
+ if(found!=1)return false;
+ for(uint64_t a=receipt.range.start;a<receipt.range.end;a+=PG_LARGE_PAGE){
+  struct pg_lookup p,q;
+  if(pg_lookup(plan,a,&p)!=PG_OK||pg_lookup(plan,a+PG_LARGE_PAGE-1,&q)!=PG_OK||
+     p.pa!=a||q.pa!=a+PG_LARGE_PAGE-1||p.flags!=(PG_WRITE|PG_KERNEL_LARGE)||q.flags!=p.flags)return false;
+ }
+ const uint64_t pages=reserve_bytes()/P,per=P/sizeof(struct pm132_page);
+ const uint64_t meta=pages/(per+1)+(pages%(per+1)!=0);
+ uint64_t base=receipt.range.start+meta*P;
+ region=(struct pm132_region){base,pages-meta,(void*)(uintptr_t)base,(struct pm132_page*)(uintptr_t)receipt.range.start,(size_t)(meta*P)};
+ if(region.pages<AC132_WORK_BYTES/P||!pm132_init(&allocator,&region,1))return false;
+ struct pm132_stats stats;if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages)return false;
+ started=true;arch_puts("STYLEOS PM132 SUPERVISOR POOL READY\n");return true;
+}
