@@ -1231,19 +1231,6 @@ static uint8_t s132_setup_choice(const struct desktop_surface *s,const char *tit
  s132_setup_draw(s,title,"1: RU    2: EN","Нажмите 1 или 2");
  for(;;){unsigned key=s132_setup_key();if(key==2)return SP132_RU;if(key==3)return SP132_EN;}
 }
-static uint32_t s132_setup_character(unsigned key,bool russian){
- static const char normal[]="\0\0" "1234567890-=\0\0" "qwertyuiop[]\0\0" "asdfghjkl;'`\0\\" "zxcvbnm,./\0\0\0 ";
- static const uint16_t ru[0x3a]={[0x10]=0x439,0x446,0x443,0x43a,0x435,0x43d,0x433,0x448,0x449,0x437,0x445,0x44a,
-  [0x1e]=0x444,0x44b,0x432,0x430,0x43f,0x440,0x43e,0x43b,0x434,0x436,0x44d,0x451,
-  [0x2c]=0x44f,0x447,0x441,0x43c,0x438,0x442,0x44c,0x431,0x44e};
- bool shift=(key&0x400u)!=0;key&=~0x400u;
- if(russian&&key<sizeof ru/sizeof *ru&&ru[key])return shift?(ru[key]==0x451?0x401:ru[key]-32u):ru[key];
- uint32_t c=key<sizeof normal-1?(uint8_t)normal[key]:0;
- if(shift&&c>='a'&&c<='z')c-=32;
- if(shift&&c=='=')c='+';
- if(shift&&c=='-')c='_';
- return c;
-}
 static void s132_setup_field(const struct desktop_surface *s,const char *title,char *value,size_t capacity,bool russian){
  size_t n=0;value[0]=0;
  for(;;){
@@ -1252,9 +1239,8 @@ static void s132_setup_field(const struct desktop_surface *s,const char *title,c
   if(key==0x1c||key==0x11c)return;
   if(key==DESK_KEY_LANGUAGE){russian=!russian;continue;}
   if(key==0x0e){if(n){do{--n;}while(n&&((uint8_t)value[n]&0xc0)==0x80);value[n]=0;}continue;}
-  uint32_t c=s132_setup_character(key,russian);
-  if(c>=32&&c<127&&n+1<capacity)value[n++]=(char)c;
-  else if(c>=0x400&&c<=0x4ff&&n+2<capacity){value[n++]=(char)(0xc0|(c>>6));value[n++]=(char)(0x80|(c&63));}
+  uint8_t bytes[3];size_t count=os132_setup_key_utf8(key,russian,bytes);
+  if(count<capacity-n)for(size_t i=0;i<count;i++)value[n++]=(char)bytes[i];
   value[n]=0;
  }
 }
@@ -1285,9 +1271,10 @@ static bool s132_secret_field(const struct desktop_surface *s,const char *title,
   if((key==0x1c||key==0x11c)&&n&&!overflow){*length=n;return true;}
   if(key==DESK_KEY_LANGUAGE){russian=!russian;continue;}
   if(key==0x0e){if(overflow){overflow=false;continue;}if(n){do{--n;uint8_t c=value[n];value[n]=0;if((c&0xc0)!=0x80)break;}while(n);}continue;}
-  uint32_t c=s132_setup_character(key,russian);size_t add=c>=32&&c<127?1:c>=0x400&&c<=0x4ff?2:0;
-  if(!add)continue;if(overflow||add>AC132_PASSWORD_MAX-n){overflow=true;continue;}
-  if(add==1)value[n++]=(uint8_t)c;else{value[n++]=(uint8_t)(0xc0|(c>>6));value[n++]=(uint8_t)(0x80|(c&63));}
+  uint8_t bytes[3]={0};size_t add=os132_setup_key_utf8(key,russian,bytes);
+  if(add){if(overflow||add>AC132_PASSWORD_MAX-n)overflow=true;
+   else for(size_t i=0;i<add;i++)value[n++]=bytes[i];}
+  s132_secret_clear(bytes,sizeof bytes);
  }
 }
 static void s132_setup(const struct desktop_surface *surface,struct po64_service *fs,struct os132_state *state,struct ac132_gate *gate){
