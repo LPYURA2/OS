@@ -102,6 +102,45 @@ static void profile_ui(uint32_t pid,uint64_t handle,uint64_t root,uint64_t profi
  }else assert(sty_ex_le64(readback+8)==profile&&sty_le32(readback+16)==theme);
  ex112_discard(q);assert(!q->scope.active&&!q->state_fs);
 }
+/* Exercise ordinary Explorer operations through the same authenticated scope
+ * used by the desktop broker, not an unrestricted filesystem fixture. */
+static uint64_t visible_row(struct ex111_scope *scope,const char *name,struct po64_row *row){
+ size_t len=strlen(name);
+ for(uint64_t i=0;;i++){
+  assert(ex111_row(scope,scope->owner.pid,scope->owner.handle,scope->owner.root,i,row)==PO64_OK);
+  if(row->entry.key.length==len&&!memcmp(row->entry.key.name,name,len))return i;
+ }
+}
+static void personal_workflow(struct po64_service *fs,uint32_t pid,uint64_t handle,uint64_t root,uint64_t profile,uint64_t doc,const char *payload,size_t length){
+ struct ex111_scope scope={0};struct po64_row row;
+ assert(ex111_open(&scope,fs,&u,pid,handle,root,profile)==PO64_OK);
+ assert(ex119_allow_edit(&scope,pid,handle,root)==PO64_OK);
+ uint64_t ordinal=visible_row(&scope,"Документы",&row);assert(row.entry.target==doc);
+ assert(ex111_enter(&scope,pid,handle,root,ordinal)==PO64_OK);
+ assert(ex119_edit(&scope,pid,handle,root,EX119_DIRECTORY,0,0,0,0,(const uint8_t *)"Projects",8)==PO64_OK);
+ ordinal=visible_row(&scope,"private",&row);uint64_t original=row.entry.target;
+ assert(ex119_edit(&scope,pid,handle,root,EX131_MARK_COPY,ordinal,original,row.revision,0,(const uint8_t *)"private",7)==PO64_OK);
+ uint64_t revision=row.revision,source_ordinal=ordinal;
+ ordinal=visible_row(&scope,"Projects",&row);
+ assert(ex111_enter(&scope,pid,handle,root,ordinal)==PO64_OK);
+ assert(ex119_edit(&scope,pid,handle,root,EX131_PASTE,source_ordinal,original,revision,0,(const uint8_t *)"copy",4)==PO64_OK);
+ ordinal=visible_row(&scope,"copy",&row);uint64_t copy=row.entry.target;
+ assert(copy!=original&&row.bytes==length);
+ assert(ex119_edit(&scope,pid,handle,root,EX119_RENAME,ordinal,copy,row.revision,0,(const uint8_t *)"Saved",5)==PO64_OK);
+ ordinal=visible_row(&scope,"Saved",&row);assert(row.entry.target==copy);
+ uint64_t token=0;char buf[8]={0};
+ assert(length<=sizeof buf&&po64_grant(fs,55,&row.entry.key,copy,row.revision,&token)==PO64_OK);
+ assert(po64_read(fs,55,token,sink,buf)==PO64_OK&&!memcmp(buf,payload,length));assert(po64_revoke(fs,55,token)==PO64_OK);
+ assert(ex119_edit(&scope,pid,handle,root,EX119_MOVE_UP,ordinal,copy,row.revision,1,(const uint8_t *)"Saved",5)==PO64_OK);
+ assert(ex111_up(&scope,pid,handle,root)==PO64_OK);
+ ordinal=visible_row(&scope,"Projects",&row);
+ assert(ex119_edit(&scope,pid,handle,root,EX119_DELETE,ordinal,row.entry.target,row.revision,0,0,0)==PO64_OK);
+ ordinal=visible_row(&scope,"Saved",&row);assert(row.entry.target==copy);
+ assert(ex119_edit(&scope,pid,handle,root,EX119_FILE,0,0,0,0,(const uint8_t *)"Empty",5)==PO64_OK);
+ ordinal=visible_row(&scope,"Empty",&row);assert(!row.bytes);
+ assert(ex119_edit(&scope,pid,handle,root,EX119_DELETE,ordinal,row.entry.target,row.revision,0,0,0)==PO64_OK);
+ ex111_close(&scope);
+}
 int main(void){
  format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
  struct ac132_login alice={"Alice",{0}},bob={"Bob",{0}},wrong={"Unknown",{0}};
@@ -153,6 +192,8 @@ int main(void){
  assert(sp132_profile_commit(fs,receipt,&personal)==PO64_OK);
  assert(sp132_profile_read(fs,&personal,&alice_receipt)==PO64_OK&&personal.keyboard==SP132_RU);
  before=writes;assert(sp132_profile_commit(fs,alice_receipt,&personal)==PO64_OK&&writes==before);
+ personal_workflow(fs,pa,10,40960,a.profile_id,ad,"ALICE",5);
+ struct sd64_key saved_a=key(ad,"Saved"),saved_b=key(bd,"Saved");
  whole_free=pool_free();
  assert(ac132_enter_session(fs,&u,&gate,1000,0,&bob,&sb)==PO64_BUSY);
  assert(usr_lock(&u)==USR_OK&&usr_visible_windows(&u,0,0)==0&&!ex111_authorized(&scope,pa,10,40960));
@@ -168,6 +209,8 @@ int main(void){
  assert(sp132_profile_commit(fs,alice_receipt,&defaults)==PO64_STALE);
  assert(sp132_profile_commit(fs,receipt,&defaults)==PO64_OK);
  assert(sp132_profile_read(fs,&personal,&bob_receipt)==PO64_OK&&personal.keyboard==SP132_EN&&bob_receipt.object!=alice_receipt.object);
+ personal_workflow(fs,pb,11,45056,b.profile_id,bd,"BOB",3);
+ assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&saved_a,&tmp)==PO64_DENIED);
  whole_free=pool_free();
  assert(po64_snapshot(fs,&s)==PO64_OK);
  uint8_t extra[4096];memset(extra,0x42,sizeof extra);
@@ -178,6 +221,13 @@ int main(void){
  uint32_t again=0;assert(ac132_enter_session(fs,&u,&gate,1000,0,&alice,&again)==PO64_OK&&again==sa);
  assert(usr_visible_windows(&u,0,0)==1&&pr_is_live(&processes,pb));
  assert(pool_free()==after_free);
+ assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&saved_b,&tmp)==PO64_DENIED);
+ assert(po159_lookup(fs,s,&saved_a,&tmp)==PO64_OK&&tmp.bytes==5);
+ uint64_t saved_token=0;char saved_data[8]={0};
+ assert(po64_grant(fs,55,&saved_a,tmp.entry.target,tmp.revision,&saved_token)==PO64_OK);
+ assert(po64_read(fs,55,saved_token,sink,saved_data)==PO64_OK&&!memcmp(saved_data,"ALICE",5));
+ assert(po64_revoke(fs,55,saved_token)==PO64_OK);
+ puts("PROFILE132 ordinary Explorer create/copy/rename/move/delete, separate same-name files and cold data PASS");
  assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&extra_key,&tmp)==PO64_DENIED);
  printf("PROFILE132 shared pool: total=%llu free before=%llu after other user=%llu; no repartition or quota PASS\n",(unsigned long long)N*512,(unsigned long long)whole_free,(unsigned long long)after_free);
  assert(ex111_open(&scope,fs,&u,pa,10,40960,a.profile_id)==PO64_OK);
