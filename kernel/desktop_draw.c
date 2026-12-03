@@ -312,10 +312,10 @@ static void welcome_scene132(void){
     welcome_text(391,305,220,welcome132.name,fg,20,false);
     if(welcome132.previous)welcome_text(339,305,25,"<",amber,22,false);
     if(welcome132.next)welcome_text(665,305,25,">",amber,22,false);
-    if(welcome132.password)welcome_text(373,365,279,"Вход с паролем пока недоступен",muted,16,false);
+    if(welcome132.password)welcome_text(373,365,279,"Требуется пароль",muted,16,false);
     struct desk_box button=welcome_box(width,height,373,421,279,45);
-    desk_round(button,welcome132.password?0x344256:amber);
-    boot_centered(button.y+(button.h-18)/2,"Войти",18,welcome132.password?muted:0x20232b);
+    desk_round(button,amber);
+    boot_centered(button.y+(button.h-18)/2,"Войти",18,0x20232b);
     desk_line(welcome132.pointer_x,welcome132.pointer_y,welcome132.pointer_x+8,welcome132.pointer_y+12,fg);
     desk_line(welcome132.pointer_x,welcome132.pointer_y,welcome132.pointer_x,welcome132.pointer_y+12,fg);
     desk_line(welcome132.pointer_x,welcome132.pointer_y+12,welcome132.pointer_x+8,welcome132.pointer_y+12,fg);
