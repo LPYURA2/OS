@@ -334,8 +334,16 @@ def cold(d, a, b, protected=False):
     require(session(wait(d, SESSION, seconds=120, occurrence=6)) == bob, "switch did not retain Bob session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=5)
     explorer_transition(d, "RESUME", bpid, bob[2]); d.screen("bob-explorer-resumed")
-    close_resumed_explorer(d, bpid)
-    keys(d, "ctrl-alt-q"); welcome_ordinal(d, count + 6, 0)
+    # Sign out with Bob's Explorer open while Alice's process stays parked.
+    keys(d, "ctrl-alt-q"); view(d, "APPS_LOGOUT"); d.screen("logout-confirm"); keys(d, "esc")
+    wait(d, b"STYLEOS USER LOGOUT132 CANCELLED", seconds=120)
+    before = complete_serial_lines(d.uart.read_bytes())
+    require(not any(l.startswith(b"STYLEOS TEA69 RETIRED pid=" + bpid + b" ") for l in before),
+            "cancelled logout retired Bob's Explorer")
+    keys(d, "ctrl-alt-q"); view(d, "APPS_LOGOUT", 2); keys(d, "ret")
+    explorer_transition(d, "LOGOUT", bpid, bob[2]); welcome_ordinal(d, count + 6, 0)
+    require(not any(l.startswith(b"STYLEOS TEA69 RETIRED pid=" + apid + b" ")
+                    for l in complete_serial_lines(d.uart.read_bytes())), "logout retired Alice's parked Explorer")
     frame = d.screen("parked-restart")
     d.x, d.y = frame.w // 2, frame.h * 3 // 4
     d.click(950 * frame.w // 1024, 706 * frame.h // 768)

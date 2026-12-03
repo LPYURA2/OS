@@ -1717,6 +1717,28 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  if(switching&&!can_switch)return false;
  struct ex111_scope scope=ex->scope;
  if(scope.active&&(!ex111_authorized(&scope,scope.owner.pid,scope.owner.handle,scope.owner.root)||scope.owner.session!=sid))return false;
+ /* Sign out retires only this authenticated desktop, never parked peers. */
+ if(logout){
+  bool own_apps=false;
+  for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid&&u->owners[i].session_id==sid)own_apps=true;
+  if(own_apps){
+   if(!can_switch||!saved.owner.pid||!s132_terminal_apps_ready(u,true)||
+      os132_machine_storage_ready(v,u,true)!=PO64_OK)return false;
+   if(desk_terminal_screen_132(s132_surface,"Завершение сеанса","Приложения будут закрыты","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("132-logout-render");
+   arch_puts("STYLEOS USER VIEW132 APPS_LOGOUT\n");
+   for(;;){unsigned k=s132_setup_key();if(k==1){arch_puts("STYLEOS USER LOGOUT132 CANCELLED\n");return false;}if(k==0x1c||k==0x11c)break;}
+   /* The modal supervisor does not dispatch applications. Recheck before
+    * any irreversible action, then flush before retiring this sole owner. */
+   if(s132_authenticated_session()!=sid||!s132_terminal_apps_ready(u,true)||
+      os132_machine_storage_ready(v,u,true)!=PO64_OK)return false;
+   g->live->ops=0;
+   if(!s34_live(g)||!s34_begin(g,S34_FLUSH,0)||!ata48_sync_clean(&g->ata)||
+      g->ata.pending_flush||g->ata.quarantined)return false;
+   if(s865_native_stop(saved.owner.pid,saved.owner.handle,true)!=PS_OK||
+      ex->scope.active||!native_accounting()||!native_audit(0))fail("132-logout-app-retire");
+   arch_puts("STYLEOS USER EXPLORER132 LOGOUT");field("pid",saved.owner.pid);field("session",sid);arch_putc('\n');
+  }
+ }
  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;unsigned depth=s34_work.depth;
  uint32_t locked=0;uint64_t seq=0;enum po64_status rc=os132_leave(v,u,logout,&seq,&locked);
  if(rc!=PO64_OK){if(!s132_authenticated_session())fail("132-session-retire");return false;}

@@ -2165,7 +2165,8 @@ static void session_transition132(void){
     bool changed=false;
     if(!s132_session_transition(logout,switching,clean,&changed)){
         session_notice132=logout||switching?"Сохраните файлы и закройте приложения":"Дождитесь завершения файловых операций";
-        menu=true;shell_refreshed=true;return;
+        menu=true;shell_refreshed=true;
+        (void)desk_present(&(struct desk_damage){.all=true},draw);return;
     }
     menu=false;session_notice132=0;drag=-1;drag_moved=false;mouse_down=false;
     current_file_click.id=-1;last_file_click.at=0;second_file_click=false;
