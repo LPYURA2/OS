@@ -5,6 +5,7 @@
 #include "styleos/boot_memory.h"
 
 #define PG_PAGE 4096u
+#define PG_LARGE_PAGE (UINT64_C(512)*PG_PAGE)
 #define PG_TABLE_PAGES 32u
 #define PG_TABLE_BYTES (PG_PAGE * PG_TABLE_PAGES)
 #define PG_CONTROL_BYTES 4096u
@@ -16,7 +17,7 @@
 #define PG_WRITTEN UINT64_C(0xfedcba9876543210)
 
 enum pg_arch { PG_X86 = 1, PG_ARM = 2 };
-enum pg_flags { PG_WRITE = 1, PG_EXEC = 2, PG_DEVICE = 4 };
+enum pg_flags { PG_WRITE = 1, PG_EXEC = 2, PG_DEVICE = 4, PG_KERNEL_LARGE = 8 };
 enum pg_error { PG_OK, PG_ARGUMENT, PG_RANGE, PG_ALIGNMENT, PG_OVERFLOW,
     PG_CONFLICT, PG_CAPACITY, PG_WIDTH, PG_RIGHTS, PG_PROBE_MAPPED,
     PG_CONTEXT, PG_PLATFORM };
