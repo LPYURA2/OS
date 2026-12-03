@@ -68,6 +68,17 @@ uint32_t desk_sessions_restart_shell(struct desk_sessions *s)
     return new_pid;
 }
 
+bool desk_sessions_end_profile(struct desk_sessions *s)
+{
+    if(!s||!s->shell_pid||!s->next_pid||desk_sessions_has_unsaved(s))return false;
+    uint32_t next=s->next_pid,shell=s->shell_pid,restarts=s->shell_restarts;
+    volatile unsigned char *bytes=(volatile unsigned char*)s;
+    for(size_t i=0;i<sizeof *s;i++)bytes[i]=0;
+    s->next_pid=next;s->shell_pid=shell;s->shell_restarts=restarts;
+    s->editor.document=s->notes.document=-1;s->editor.notice=s->notes.notice="";
+    return true;
+}
+
 bool desk_sessions_has_unsaved(const struct desk_sessions *s)
 {
     return s && (s->editor.dirty || s->notes.dirty);
