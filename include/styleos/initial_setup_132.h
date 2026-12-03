@@ -55,4 +55,6 @@ uint32_t os132_bound_session(const struct po64_service *,const struct usr_runtim
 bool os132_setup_region(const char *,uint8_t out[2]);
 bool os132_setup_offset(const char *,int16_t *);
 bool os132_setup_name(const char *);
+/* Set-1 key with 0x400 shift bit; UTF-8 bytes for the supported RU/EN layouts. */
+size_t os132_setup_key_utf8(unsigned key,bool russian,uint8_t out[3]);
 #endif
