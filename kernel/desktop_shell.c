@@ -76,6 +76,12 @@ static char paged_note_name[SD64_NAME+1];
 #endif
 #endif
 static bool russian, shell_refreshed;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static unsigned session_action132;
+static const char *session_notice132;
+extern bool s132_session_transition(bool);
+extern bool s132_rebind_text(const struct po64_row *,uint64_t *);
+#endif
 /* No synthetic windows are created: the port registry is empty at boot. */
 static struct ndb_tracker native_view;
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -229,7 +235,13 @@ static struct desk_box work_area(void) { return (struct desk_box){0, 0, width, p
 static struct desk_box language_box(void)
 { return (struct desk_box){width - 102, panel_box().y + 8, 42, 37}; }
 static struct desk_box start_box(void) { return (struct desk_box){9, panel_box().y + 1, 153, 51}; }
-static struct desk_box menu_box(void) { return (struct desk_box){9, panel_box().y - 273, 313, 260}; }
+static struct desk_box menu_box(void) {
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    return (struct desk_box){9,panel_box().y-389,313,376};
+#else
+    return (struct desk_box){9,panel_box().y-273,313,260};
+#endif
+}
 #ifdef STYLEOS_OWNED_SHELL_865
 static unsigned legacy_task_count(void)
 {
@@ -933,6 +945,11 @@ static bool keyboard(unsigned key, unsigned mods)
 #ifdef STYLEOS_INSTALLED_STYLEFS
     if(update_keyboard(key,mods))return true;
 #endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(mods==(DESK_CTRL|DESK_ALT)&&(key==0x26||key==0x10)){
+        session_action132=key==0x26?1:2;return true;
+    }
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
     /* Until native close/activation IPC exists, do not close or switch
@@ -1123,7 +1140,11 @@ static void pick_file(int item)
 }
 
 static const struct desk_box desktop_shortcuts[] = {{28,38,80,84}, {28,142,80,84}, {28,246,80,84}};
-static const int menu_rows[] = {18, 62, 103, 163, 209};
+static const int menu_rows[] = {18, 62, 103, 163, 209
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+,253,297
+#endif
+};
 
 static struct desk_box shortcut_box(unsigned index)
 {
@@ -1337,6 +1358,10 @@ static void click(int x, int y)
         struct desk_box m = menu_box();
         if (contains(m, x, y)) {
             int d = y - m.y;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+            if(d>=247&&d<291){session_action132=1;return;}
+            if(d>=291&&d<335){session_action132=2;return;}
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
             unsigned command=d>=13&&d<58?0x301:d>=58&&d<98?0x302:
                 d>=98&&d<140?0x303:d>=156&&d<201?0x304:0x307;
@@ -1728,10 +1753,18 @@ static void draw(void)
         struct desk_box m = menu_box();
         desk_round(m, 0x1d2838);
         desk_outline(m, STROKE);
-        static const uint8_t symbols[] = {DESK_FILE_MANAGER, DESK_INFO, DESK_TASK, DESK_RESTART, DESK_POWER};
-        static const char *const labels[] = {"Файлы", "О системе", processes_name, "Перезагрузить", "Выключить"};
+        static const uint8_t symbols[] = {DESK_FILE_MANAGER, DESK_INFO, DESK_TASK, DESK_RESTART, DESK_POWER
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+            ,DESK_INFO,DESK_POWER
+#endif
+        };
+        static const char *const labels[] = {"Файлы", "О системе", processes_name, "Перезагрузить", "Выключить"
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+            ,"Заблокировать", "Выйти из сеанса"
+#endif
+        };
         desk_fill(m.x + 17, m.y + 147, m.w - 34, 1, STROKE);
-        for (int i = 0; i < 5; ++i) {
+        for (unsigned i = 0; i < sizeof menu_rows/sizeof *menu_rows; ++i) {
             int y = m.y + menu_rows[i];
             struct desk_box b = menu_highlight(m, (unsigned)i);
             if (i == 0 || (i != 4 && contains(b, mx, my))) desk_round(b, 0x76572f);
@@ -1740,6 +1773,9 @@ static void draw(void)
             desk_text(m.x + 76, y + 8, m.x + m.w - 10,
                       i == 0 ? app_name(FILES) : labels[i], i == 4 ? 0x7b8595 : LIGHT);
         }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+        if(session_notice132)desk_text_scaled(m.x+12,m.y+345,m.w-24,session_notice132,GOLD,14,false,false);
+#endif
     }
     struct desk_box target = drop_target(mx, my);
     if (target.w) desk_outline(target, GOLD);
@@ -2040,6 +2076,44 @@ static void open_system_explorer(void){
     arch_puts("STYLEOS SYSTEM EXPLORER FOCUSED\n");
 }
 #endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* This executes synchronously at the supervisor boundary; neither a parked
+ * application nor the old compositor receives login keystrokes. */
+static void session_transition132(void){
+    bool logout=session_action132==2;session_action132=0;
+    if(update_visible){session_notice132="Закройте окно обновлений";menu=true;shell_refreshed=true;return;}
+    if(!s132_session_transition(logout)){
+        session_notice132=logout?"Сохраните файлы и закройте приложения":"Дождитесь завершения файловых операций";
+        menu=true;shell_refreshed=true;return;
+    }
+    menu=false;session_notice132=0;drag=-1;drag_moved=false;mouse_down=false;
+    current_file_click.id=-1;last_file_click.at=0;second_file_click=false;
+    transfer.id=-1;transfer.lifted=false;native_input=(struct ndb_input){0};
+    native_drag_cancel();native_panel_press=native_secondary_down=false;
+    native_view=(struct ndb_tracker){0};native_panel=(struct ndb_task_panel){0};native_hover_drawn=(struct desk_box){0};
+    process_cancel();process_selected=0;process_notice=0;process_valid=false;process_dirty=true;
+    if(logout){
+        if(!desk_sessions_end_profile(desk_sessions_global()))arch_halt();
+        for(unsigned i=0;i<WINDOWS;i++)win[i]=(struct window){0};
+        order[0]=ABOUT;order[1]=TASKS;order[2]=NOTE_WINDOW;order[3]=NOTES;order[4]=FILES;
+        paged_editor_open=paged_note_open=false;paged_editor_mount=paged_note_mount=0;
+        paged_editor_row=(struct po64_row){0};paged_note_row=(struct po64_row){0};
+        for(size_t i=0;i<sizeof incoming;i++)incoming[i]=0;
+        for(size_t i=0;i<sizeof paged_editor_name;i++)paged_editor_name[i]=0;
+        for(size_t i=0;i<sizeof paged_note_name;i++)paged_note_name[i]=0;
+        current_folder=0;process_offset=process_tab=0;process_reply=(struct pa_reply){0};
+        for(size_t i=0;i<PA_MAX_ROWS;i++)process_rows[i]=process_next[i]=(struct pa_row){0};
+        initial_windows();(void)desk_sessions_start(desk_sessions_global(),DESK_SESSION_EXPLORER);
+    }else{
+        if(paged_editor_open)(void)s132_rebind_text(&paged_editor_row,&paged_editor_mount);
+        if(paged_note_open)(void)s132_rebind_text(&paged_note_row,&paged_note_mount);
+    }
+    if(!s132_profile_keyboard(&russian))russian=false;
+    (void)update_clock();mx=width/2;my=height*3/4;
+    shell_refreshed=true;
+    (void)desk_present(&(struct desk_damage){.all=true},draw);
+}
+#endif
 static void desktop_shell_step(void *opaque)
 {
     struct shell_cycle *cycle=opaque;
@@ -2113,7 +2187,13 @@ static void desktop_shell_step(void *opaque)
                       (active() == NOTES || active() == NOTE_WINDOW);
         else editor |= keyboard(e.key, e.modifiers) &&
                        (active() == NOTES || active() == NOTE_WINDOW);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+        if(session_action132)break;
+#endif
     }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(session_action132){session_transition132();return;}
+#endif
     if (++cycle->tick == 20000) { cycle->tick = 0; clock = update_clock(); }
 #if defined(STYLEOS_DESKTOP_V0) || (defined(STYLEOS_TEST_DESKTOP_INTERACTIVE_863) || defined(STYLEOS_OWNED_SHELL_865))
     if(captured||clock)desktop_kernel_boundary864();
