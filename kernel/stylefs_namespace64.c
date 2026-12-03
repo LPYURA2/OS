@@ -6,7 +6,7 @@ static bool disjoint(const void *a,size_t n,const void *b,size_t m){
 }
 static bool workspace_ok(struct dc64_state *s,struct dc64_edit_workspace *w){
  return disjoint(s,sizeof *s,w,sizeof *w)&&s->valid&&s->block&&s->epoch&&s->active<2&&
- disjoint(s,sizeof *s,s->block,sizeof *s->block)&&disjoint(w,sizeof *w,s->block,sizeof *s->block);
+ bs_external(s->block,s,sizeof *s)&&bs_external(s->block,w,sizeof *w);
 }
 static enum dc64_status leaf(struct dc64_state *s,struct dc64_edit_workspace *w,uint64_t page,unsigned *n){
  if(!s->count||page>(s->count-1)/SD64_FANOUT||
@@ -21,7 +21,7 @@ static enum dc64_status leaf(struct dc64_state *s,struct dc64_edit_workspace *w,
 }
 enum dc64_status dc64_entry_at(struct dc64_state *s,uint64_t ordinal,struct dc64_edit_workspace *w,struct sd64_record *out){
  if(!workspace_ok(s,w)||ordinal>=s->count||!disjoint(out,sizeof *out,s,sizeof *s)||
-    !disjoint(out,sizeof *out,w,sizeof *w)||!disjoint(out,sizeof *out,s->block,sizeof *s->block))return DC64_INVALID;
+    !disjoint(out,sizeof *out,w,sizeof *w)||!bs_external(s->block,out,sizeof *out))return DC64_INVALID;
  unsigned n=0;enum dc64_status rc=leaf(s,w,ordinal/SD64_FANOUT,&n);
  if(rc==DC64_OK)*out=w->records[ordinal%SD64_FANOUT];
  else s->valid=false;
@@ -68,7 +68,7 @@ static bool advance(void *ptr,uint64_t index,struct sd64_record *out){
 }
 static enum dc64_status apply(struct dc64_state *s,struct dc64_edit_workspace *w,const struct dc64_edit *e,bool hierarchy){
  if(!workspace_ok(s,w)||!disjoint(e,sizeof *e,s,sizeof *s)||
-    !disjoint(e,sizeof *e,w,sizeof *w)||!disjoint(e,sizeof *e,s->block,sizeof *s->block)||
+    !disjoint(e,sizeof *e,w,sizeof *w)||!bs_external(s->block,e,sizeof *e)||
     !sd64_key_valid(&e->entry.key)||!e->entry.target||
     (e->entry.kind!=SD64_FILE&&e->entry.kind!=SD64_DIRECTORY)||
     (e->op!=DC64_CREATE&&e->op!=DC64_REMOVE&&e->op!=DC64_RENAME)||
@@ -110,7 +110,7 @@ static bool graph_workspace(struct dc64_state *s,struct dc64_edit_workspace *w,s
  return workspace_ok(s,w)&&cap&&cap<=SIZE_MAX/sizeof *nodes&&
  disjoint(nodes,cap*sizeof *nodes,s,sizeof *s)&&
  disjoint(nodes,cap*sizeof *nodes,w,sizeof *w)&&
- disjoint(nodes,cap*sizeof *nodes,s->block,sizeof *s->block);
+ bs_external(s->block,nodes,cap*sizeof *nodes);
 }
 static void swap_node(struct dc64_node *a,struct dc64_node *b){struct dc64_node t=*a;*a=*b;*b=t;}
 static void sift(struct dc64_node *a,size_t n,size_t i){
@@ -175,7 +175,7 @@ enum dc64_status dc64_hierarchy_check(struct dc64_state *s,struct dc64_edit_work
 }
 enum dc64_status dc64_hierarchy_apply(struct dc64_state *s,struct dc64_edit_workspace *w,struct dc64_node *a,size_t cap,const struct dc64_edit *e){
  if(!graph_workspace(s,w,a,cap)||!disjoint(e,sizeof *e,s,sizeof *s)||
-    !disjoint(e,sizeof *e,w,sizeof *w)||!disjoint(e,sizeof *e,s->block,sizeof *s->block)||
+    !disjoint(e,sizeof *e,w,sizeof *w)||!bs_external(s->block,e,sizeof *e)||
     !disjoint(e,sizeof *e,a,cap*sizeof *a)||!sd64_key_valid(&e->entry.key)||
     e->entry.target<=1||(e->entry.kind!=SD64_FILE&&e->entry.kind!=SD64_DIRECTORY)||
     (e->op!=DC64_CREATE&&e->op!=DC64_REMOVE&&e->op!=DC64_RENAME)||
@@ -205,12 +205,12 @@ enum dc64_status dc64_resolve(struct dc64_state *s,struct dc64_edit_workspace *w
     !disjoint(object,sizeof *object,s,sizeof *s)||!disjoint(kind,sizeof *kind,s,sizeof *s)||
     !disjoint(object,sizeof *object,w,sizeof *w)||!disjoint(kind,sizeof *kind,w,sizeof *w)||
     !disjoint(object,sizeof *object,a,cap*sizeof *a)||!disjoint(kind,sizeof *kind,a,cap*sizeof *a)||
-    !disjoint(object,sizeof *object,s->block,sizeof *s->block)||
-    !disjoint(kind,sizeof *kind,s->block,sizeof *s->block))return DC64_INVALID;
+    !bs_external(s->block,object,sizeof *object)||
+    !bs_external(s->block,kind,sizeof *kind))return DC64_INVALID;
  if(count&&(!disjoint(parts,count*sizeof *parts,s,sizeof *s)||
     !disjoint(parts,count*sizeof *parts,w,sizeof *w)||
     !disjoint(parts,count*sizeof *parts,a,cap*sizeof *a)||
-    !disjoint(parts,count*sizeof *parts,s->block,sizeof *s->block)||
+    !bs_external(s->block,parts,count*sizeof *parts)||
     !disjoint(parts,count*sizeof *parts,object,sizeof *object)||
     !disjoint(parts,count*sizeof *parts,kind,sizeof *kind)))return DC64_INVALID;
  enum dc64_status rc=graph_collect(s,w,a,cap);

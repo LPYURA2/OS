@@ -16,4 +16,8 @@ void *s132_pool_session_allocate(size_t);
 bool s132_pool_session_release(void *,size_t);
 bool s132_pool_session_resize(void *,size_t,size_t);
 bool s132_pool_session_matches(const void *,size_t);
+/* Separate clients of the same admitted kernel metadata pool. */
+void *s132_pool_table_allocate(unsigned,size_t);
+bool s132_pool_table_release(unsigned,void *,size_t);
+bool s132_pool_table_resize(unsigned,void *,size_t,size_t);
 #endif

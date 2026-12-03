@@ -2,7 +2,9 @@
 #include <assert.h>
 #include <string.h>
 #include "../apps/explorer/explorer.c"
-static unsigned op,ordinal,dir,phase;
+static unsigned op,dir,phase;
+static uint64_t ordinal;
+static unsigned catalog_mock;
 static bool shift_folder,child_file,multi_mock,detached_mock,select_fail_mock,tree_mock,poll_mock,known_mock;
 static unsigned places_calls;
 static unsigned mock_slot;
@@ -54,7 +56,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  }
  if(operation==0x14b&&length){assert(length==8&&p&&sty_ex_le64(p)==(tree_mock?1+arg:1));}
  if(operation==0x140||operation==0x141||operation==0x142||operation==0x144||operation==0x14b||operation==0x146||operation==0x147){
-  op=(unsigned)operation;ordinal=(unsigned)arg;phase=0;return (struct sty_reply){0,++serial};
+  op=(unsigned)operation;ordinal=arg;phase=0;return (struct sty_reply){0,++serial};
  }
  if(operation==0x148){
   assert(arg==serial&&length==40);memset(p,0,length);p[0]=1;p[32]=2;
@@ -104,10 +106,12 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   if(op==0x146){dir=0;assert(length==24);memset(p,0,24);p[0]=p[8]=p[16]=1;return (struct sty_reply){0,0};}
   if(op==0x14b){assert(length==24);if(select_fail_mock)return (struct sty_reply){STY_F_STALE,0};dir=0;mock_slot=ordinal;memset(p,0,24);p[0]=tree_mock?(uint8_t)(1+mock_slot):1;p[8]=p[16]=1;return (struct sty_reply){0,0};}
   if(op==0x144){assert(length==64);
-   if(ordinal>=(multi_mock?2u:1u))return (struct sty_reply){STY_F_END,0};
+   unsigned total=catalog_mock?catalog_mock:multi_mock?2u:1u;
+   if(ordinal==STY_EXPLORER_VOLUME_COUNT){memset(p,0,length);p[0]=3;sty_put32(p+56,total);return (struct sty_reply){0,0};}
+   if(ordinal>=total)return (struct sty_reply){STY_F_END,0};
    if(detached_mock&&!ordinal)return (struct sty_reply){STY_F_STALE,0};
    memset(p,0,64);p[0]=p[8]=p[16]=1;
-   if(multi_mock){p[0]=2;p[56]=2;p[60]=(uint8_t)ordinal;}
+   if(total>1){p[0]=2;sty_put32(p+56,total);sty_put32(p+60,(unsigned)ordinal);}
    if(tree_mock)p[8]=(uint8_t)(1+ordinal);
    sty_ex_put64(p+24,UINT64_C(1099511627776));sty_ex_put64(p+32,UINT64_C(1099511627776));sty_ex_put64(p+40,512);sty_ex_put64(p+48,512);return (struct sty_reply){0,0};}
   if(op==0x147){
@@ -184,6 +188,15 @@ int main(void){
  assert(has_text("Всего на томе: 1 ТиБ")&&has_text("Свободно: 512 Б")&&has_text("Занято: 1023,9 ГиБ"));
  assert(!key(0x40,0)&&!v.warm);assert(pointer(326,80)&&v.warm&&render());
  assert(pointer(326,80)&&!v.warm&&render());key(0x0f,0);assert(!v.computer);
+ /* Real catalog size is independent of the four rendered rows. */
+ catalog_mock=11;tree_mock=true;computer();
+ assert(v.disk_count==11&&v.disk_loaded==4&&!v.disk_first&&render());
+ assert(key(0x151,0)&&v.disk_first==4&&v.disk_cursor==4&&v.disk_loaded==4&&render()&&has_text("Том 5: 1 ТиБ / чтение"));
+ assert(pointer(550,380)&&v.disk_first==8&&v.disk_loaded==3&&render()&&has_text("Том 11: 1 ТиБ / чтение"));
+ assert(key(0x148,0)&&v.disk_first==4&&v.disk_cursor==7&&render());
+ assert(key(0x150,0)&&v.disk_first==8&&v.disk_cursor==8&&render());
+ assert(pointer(200,245)&&!v.computer&&v.active_volume==10&&v.location.mount==11);
+ catalog_mock=0;tree_mock=false;computer();assert(open_volume(0));
  multi_mock=true;detached_mock=true;
  assert(key(0x0f,0)&&v.computer&&v.disk_count==2&&v.disk_status[0]==STY_F_STALE&&v.disk_status[1]==STY_F_OK&&v.disk_cursor==1&&render());
  assert(key(0x148,0)&&v.disk_cursor==0&&!key(0x1c,0));

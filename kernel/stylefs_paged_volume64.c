@@ -42,6 +42,7 @@ static enum po64_status mount_volume(struct pv64_volume *v,struct bs_service *b,
  const void *p[]={v,b,g,w,a,runs,previous};
  size_t n[]={sizeof *v,sizeof *b,sizeof *g,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,rcap*sizeof *previous};
  for(unsigned i=0;i<(write?7u:6u);i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PO64_INVALID;
+ for(unsigned i=0;i<(write?7u:6u);i++)if(i!=1&&!bs_external(b,p[i],n[i]))return PO64_INVALID;
  if(fence.count>PO130_HOLD_RUNS||(fence.count&&(!write||!fence.runs)))return PO64_INVALID;
  if(fence.count)for(unsigned i=0;i<7;i++)if(!sep(p[i],n[i],fence.runs,fence.count*sizeof *fence.runs))return PO64_INVALID;
  if(b->busy)return PO64_BUSY;
@@ -51,7 +52,7 @@ static enum po64_status mount_volume(struct pv64_volume *v,struct bs_service *b,
  uint64_t data=g->sectors-2-g->dir_sectors-g->inode_sectors;
  if(!g->data_start||g->data_start>=data)return PO64_INVALID;
  const struct bs_device *device=0;
- for(unsigned i=0;i<BS_DEVICES;i++)if(b->devices[i].generation==generation)device=&b->devices[i];
+ for(unsigned i=0;i<bs_device_capacity(b);i++)if(bs_device_at(b,i)->generation==generation)device=bs_device_at(b,i);
  if(!device)return PO64_STALE;
  if(device->recovery)return PO64_IO;
  if(g->start>=device->backend.sectors||g->sectors>device->backend.sectors-g->start)return PO64_INVALID;

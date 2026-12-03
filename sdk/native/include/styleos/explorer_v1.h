@@ -35,13 +35,21 @@ static inline bool sty_explorer_decode(const uint8_t *p,size_t n,struct sty_expl
  for(unsigned i=0;i<256;++i){if(i>=r.name_bytes&&p[40+i])return false;r.name[i]=p[40+i];}
  *out=r;return true;
 }
-enum { STY_EXPLORER_VOLUME_BYTES=64, STY_EXPLORER_VOLUME_MAX=4 };
+enum { STY_EXPLORER_VOLUME_BYTES=64 };
+/* Query the current session's admitted catalog count. The sentinel uses the
+ * existing 64-byte request channel; v1/v2 per-volume receipts are unchanged. */
+#define STY_EXPLORER_VOLUME_COUNT UINT64_MAX
+static inline bool sty_explorer_volume_count(const uint8_t *p,size_t n,unsigned *out){
+ if(!p||!out||n!=STY_EXPLORER_VOLUME_BYTES||sty_le32(p)!=3||!sty_le32(p+56))return false;
+ for(unsigned i=4;i<64;i++)if((i<56||i>=60)&&p[i])return false;
+ *out=sty_le32(p+56);return true;
+}
 struct sty_explorer_volume {uint64_t mount,sequence,volume_bytes,visible_block_bytes,free_bytes,largest_run_bytes;bool writable;unsigned slots,slot;};
 static inline bool sty_explorer_volume_decode(const uint8_t *p,size_t n,struct sty_explorer_volume *out){
  if(!p||!out||n!=STY_EXPLORER_VOLUME_BYTES||sty_le32(p+4)>1)return false;
  unsigned version=sty_le32(p),slots=sty_le32(p+56),slot=sty_le32(p+60);
  if(version==1){if(slots||slot)return false;slots=1;}
- else if(version!=2||slots<2||slots>STY_EXPLORER_VOLUME_MAX||slot>=slots)return false;
+ else if(version!=2||slots<2||slot>=slots)return false;
  struct sty_explorer_volume v={.mount=sty_ex_le64(p+8),.sequence=sty_ex_le64(p+16),
  .volume_bytes=sty_ex_le64(p+24),.visible_block_bytes=sty_ex_le64(p+32),
  .free_bytes=sty_ex_le64(p+40),.largest_run_bytes=sty_ex_le64(p+48),.writable=sty_le32(p+4)==1,.slots=slots,.slot=slot};
@@ -57,7 +65,7 @@ static inline struct sty_reply sty_explorer_submit(unsigned op,uint64_t ordinal)
 }
 /* Mount-bound selection; use a private DATA span, not a stack pointer. */
 static inline struct sty_reply sty_ex_select_mount(unsigned slot,const uint8_t *mount){
- if(!mount||slot>=STY_EXPLORER_VOLUME_MAX||!sty_ex_le64(mount))return (struct sty_reply){STY_F_INVALID,0};
+ if(!mount||!sty_ex_le64(mount))return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(0x14bu,slot,(uintptr_t)mount,8);
 }
 enum { STY_EX_STATE_BYTES=4096 };

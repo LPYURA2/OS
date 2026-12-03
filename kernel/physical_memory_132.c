@@ -139,15 +139,25 @@ static bool table_audit(const struct pm132_table_store *t){
   if(i&&t->leases[0].generation==l.generation)return false;
   used+=l.pages;
  }
- return used==s.used;
+ if(!t->shared)return used==s.used;
+ uint64_t owned=0;
+ for(size_t i=0;i<t->pool->count;i++){
+  const struct pm132_region *r=&t->pool->regions[i];
+  for(uint64_t j=0;j<r->pages;j++)if(r->ledger[j].owner==t->owner)++owned;
+ }
+ return used==owned;
 }
-bool pm132_table_start(struct pm132_table_store *t,struct pm132 *p,uint32_t owner){
+static bool table_start(struct pm132_table_store *t,struct pm132 *p,uint32_t owner,bool shared){
  struct pm132_stats s;
  if(!owner||!ready(p)||!output_ok(p,t,sizeof *t,_Alignof(struct pm132_table_store))||
-    t->pool||t->owner||!inventory(p,&s)||s.used)return false;
+    t->pool||t->owner||t->shared||!inventory(p,&s)||(!shared&&s.used))return false;
  for(unsigned i=0;i<2;i++)if(t->leases[i].generation||t->leases[i].pa||t->leases[i].owner||t->leases[i].pages||t->bytes[i])return false;
- t->pool=p;t->owner=owner;return true;
+ if(shared)for(size_t i=0;i<p->count;i++)for(uint64_t j=0;j<p->regions[i].pages;j++)
+  if(p->regions[i].ledger[j].owner==owner)return false;
+ t->pool=p;t->owner=owner;t->shared=shared;return true;
 }
+bool pm132_table_start(struct pm132_table_store *t,struct pm132 *p,uint32_t owner){return table_start(t,p,owner,false);}
+bool pm132_table_start_shared(struct pm132_table_store *t,struct pm132 *p,uint32_t owner){return table_start(t,p,owner,true);}
 void *pm132_table_allocate(struct pm132_table_store *t,size_t n){
  uint32_t pages=table_pages(n);if(!pages||!table_audit(t))return 0;
  for(unsigned i=0;i<2;i++)if(!t->leases[i].generation){

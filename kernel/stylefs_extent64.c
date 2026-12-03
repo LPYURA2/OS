@@ -35,12 +35,12 @@ static enum bs_status grant_length(struct bs_service *s,uint64_t owner,uint64_t 
 {
     if(!s||!owner||!token)return BS_INVALID;
     if(s->busy)return BS_BUSY;
-    for(unsigned i=0;i<BS_GRANTS;++i){
-        const struct bs_grant *g=&s->grants[i];
+    for(unsigned i=0;i<bs_grant_capacity(s);++i){
+        const struct bs_grant *g=bs_grant_at(s,i);
         if(g->token!=token)continue;
         if(g->owner!=owner||!(g->rights&right))return BS_DENIED;
-        if(g->device>=BS_DEVICES)return BS_STALE;
-        const struct bs_device *d=&s->devices[g->device];
+        if(g->device>=bs_device_capacity(s))return BS_STALE;
+        const struct bs_device *d=bs_device_at(s,g->device);
         if(!g->generation||d->generation!=g->generation)return BS_STALE;
         if(d->recovery)return BS_RECOVERY;
         if(!g->length||g->start>=d->backend.sectors||
@@ -56,8 +56,8 @@ static enum bs_status preflight(struct bs_service *s,uint64_t owner,uint64_t tok
     unsigned right,uint64_t *capacity)
 {
     if(!s||!span(completed,sizeof *completed)||
-       !disjoint(completed,sizeof *completed,s,sizeof *s)||
-       (length&&(!span(buffer,length)||!disjoint(buffer,length,s,sizeof *s)||
+       !bs_external(s,completed,sizeof *completed)||
+       (length&&(!span(buffer,length)||!bs_external(s,buffer,length)||
                  !disjoint(buffer,length,completed,sizeof *completed))))return BS_INVALID;
     *completed=0;
     enum bs_status r=grant_length(s,owner,token,right,capacity);

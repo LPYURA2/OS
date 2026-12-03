@@ -29,11 +29,11 @@ static bool plan(uint64_t count,uint64_t capacity,struct plan *p){
 }
 static bool grant(struct bs_service *b,uint64_t owner,uint64_t token,uint64_t n,bool write){
  if(!b||b->busy||!owner||!token||!geometry(n))return false;
- for(unsigned i=0;i<BS_GRANTS;i++){
-  const struct bs_grant *g=&b->grants[i];
+ for(unsigned i=0;i<bs_grant_capacity(b);i++){
+  const struct bs_grant *g=bs_grant_at(b,i);
   if(g->token!=token)continue;
-  if(g->owner!=owner||g->length!=n||g->device>=BS_DEVICES||!(g->rights&BS_READ)||(write&&!(g->rights&BS_WRITE)))return false;
-  const struct bs_device *d=&b->devices[g->device];
+  if(g->owner!=owner||g->length!=n||g->device>=bs_device_capacity(b)||!(g->rights&BS_READ)||(write&&!(g->rights&BS_WRITE)))return false;
+  const struct bs_device *d=bs_device_at(b,g->device);
   return g->generation&&d->generation==g->generation&&!d->recovery&&
    g->start<d->backend.sectors&&n<=d->backend.sectors-g->start&&
    (!write||(d->backend.writable&&!d->backend.system_media));
@@ -103,8 +103,8 @@ static void select_bank(struct dc64_state *s,unsigned bank,uint64_t epoch,uint64
 }
 static enum dc64_status mount_epoch(struct dc64_state *s,struct bs_service *b,uint64_t owner,
                              uint64_t token,uint64_t n,struct dc64_workspace *w,uint64_t wanted){
- if(!separate(s,sizeof *s,w,sizeof *w)||!separate(s,sizeof *s,b,sizeof *b)||
-    !separate(w,sizeof *w,b,sizeof *b))return DC64_INVALID;
+ if(!separate(s,sizeof *s,w,sizeof *w)||!bs_external(b,s,sizeof *s)||
+    !bs_external(b,w,sizeof *w))return DC64_INVALID;
  *s=(struct dc64_state){0};
  if(!grant(b,owner,token,n,false))return DC64_INVALID;
  s->block=b;s->owner=owner;s->token=token;s->sectors=n;
@@ -144,8 +144,8 @@ enum dc64_status dc64_provision(struct bs_service *b,uint64_t owner,uint64_t tok
 #endif
 enum dc64_status dc64_publish(struct dc64_state *s,struct dc64_workspace *w,uint64_t count,dc64_next next,void *ctx){
  if(!separate(s,sizeof *s,w,sizeof *w)||!s->valid||s->active>1||!s->epoch||
-    !separate(s,sizeof *s,s->block,sizeof *s->block)||
-    !separate(w,sizeof *w,s->block,sizeof *s->block)||
+    !bs_external(s->block,s,sizeof *s)||
+    !bs_external(s->block,w,sizeof *w)||
     !grant(s->block,s->owner,s->token,s->sectors,true)||(count&&!next))return DC64_INVALID;
  /* Reject a stale mounted writer before any destructive inactive-bank reuse.
   * A single serialized supervisor must still own the grant for this call. */

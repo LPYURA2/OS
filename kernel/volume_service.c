@@ -7,13 +7,13 @@ static enum bs_status grant_live(const struct sv_slot *v)
     const struct bs_service *b=v->block;
     if(!b||!v->token)return BS_STALE;
     if(b->busy)return BS_BUSY;
-    for(unsigned i=0;i<BS_GRANTS;++i){
-        const struct bs_grant *g=&b->grants[i];
+    for(unsigned i=0;i<bs_grant_capacity(b);++i){
+        const struct bs_grant *g=bs_grant_at(b,i);
         if(g->token!=v->token)continue;
-        if(g->owner!=v->owner||g->device>=BS_DEVICES||
+        if(g->owner!=v->owner||g->device>=bs_device_capacity(b)||
            g->rights!=(BS_READ|(v->writable?BS_WRITE:0))||
            g->length!=v->sectors)return BS_STALE;
-        const struct bs_device *d=&b->devices[g->device];
+        const struct bs_device *d=bs_device_at(b,g->device);
         if(!g->generation||d->generation!=g->generation)return BS_STALE;
         if(d->recovery)return BS_RECOVERY;
         return BS_OK;

@@ -12,12 +12,12 @@ static uint64_t get(const uint8_t *p,unsigned n){uint64_t v=0;for(unsigned i=0;i
 static void put(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
 static uint32_t crc(const uint8_t *p,size_t n){uint32_t c=UINT32_MAX;for(size_t i=0;i<n;i++){c^=p[i];for(unsigned b=0;b<8;b++)c=(c>>1)^((c&1)?UINT32_C(0xedb88320):0);}return ~c;}
 static const struct bs_grant *grant(struct bs_service *b,uint64_t owner,uint64_t token,uint64_t n,bool write){
- for(unsigned i=0;i<BS_GRANTS;i++){
-  const struct bs_grant *g=&b->grants[i];
+ for(unsigned i=0;i<bs_grant_capacity(b);i++){
+  const struct bs_grant *g=bs_grant_at(b,i);
   if(g->token!=token)continue;
-  if(g->owner!=owner||g->length!=n||g->device>=BS_DEVICES||
+  if(g->owner!=owner||g->length!=n||g->device>=bs_device_capacity(b)||
      !(g->rights&BS_READ)||(write&&!(g->rights&BS_WRITE)))return 0;
-  const struct bs_device *d=&b->devices[g->device];
+  const struct bs_device *d=bs_device_at(b,g->device);
   if(!g->generation||g->generation!=d->generation||d->recovery||
      g->start>=d->backend.sectors||n>d->backend.sectors-g->start||
      (write&&(!d->backend.writable||d->backend.system_media)))return 0;
@@ -39,6 +39,7 @@ static bool args(struct bs_service *b,const struct sp64_layout *l,struct sp64_wo
  if(!cap||cap>SIZE_MAX/sizeof *a)return false;
  const void *p[]={b,l,w,a,out};size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,sizeof *out};
  for(unsigned i=0;i<5;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return false;
+ for(unsigned i=0;i<5;i++)if(i!=0&&!bs_external(b,p[i],n[i]))return false;
  return true;
 }
 static void encode(uint8_t p[512],const struct sp64_layout *l,const struct spans *s,const struct sp64_pair *v){
@@ -230,10 +231,10 @@ enum sp64_status sp64_put_file(struct bs_service *b,const struct sp64_layout *l,
  sp64_source read,void *ctx,struct sp64_pair *out){
  if(!w||!cap||cap>SIZE_MAX/sizeof *a||!sd64_key_valid(key)||id<=1||
     revision==UINT64_MAX||(bytes&&!read)||
-    !sep(w,sizeof *w,b,sizeof *b)||!sep(w,sizeof *w,l,sizeof *l)||
+    !bs_external(b,w,sizeof *w)||!sep(w,sizeof *w,l,sizeof *l)||
     !sep(w,sizeof *w,a,cap*sizeof *a)||!sep(w,sizeof *w,out,sizeof *out)||
     !sep(key,sizeof *key,w,sizeof *w)||!sep(key,sizeof *key,a,cap*sizeof *a)||
-    !sep(key,sizeof *key,b,sizeof *b)||!sep(key,sizeof *key,l,sizeof *l)||
+    !bs_external(b,key,sizeof *key)||!sep(key,sizeof *key,l,sizeof *l)||
     !sep(key,sizeof *key,out,sizeof *out)||w->stream.active)return SP64_INVALID;
  struct sp64_pair current;
  enum sp64_status rc=sp64_prepare(b,l,&w->pair,a,cap,&current);
@@ -303,10 +304,10 @@ enum sp64_status sp64_edit(struct bs_service *b,const struct sp64_layout *l,
  struct sp64_edit_workspace *w,struct dc64_node *a,size_t cap,uint64_t expected,
  const struct dc64_edit *e,uint64_t rev,struct sp64_pair *out){
  if(!w||!cap||cap>SIZE_MAX/sizeof *a||!expected||
-    !sep(w,sizeof *w,b,sizeof *b)||!sep(w,sizeof *w,l,sizeof *l)||
+    !bs_external(b,w,sizeof *w)||!sep(w,sizeof *w,l,sizeof *l)||
     !sep(w,sizeof *w,a,cap*sizeof *a)||!sep(w,sizeof *w,out,sizeof *out)||
     !sep(e,sizeof *e,w,sizeof *w)||!sep(e,sizeof *e,a,cap*sizeof *a)||
-    !sep(e,sizeof *e,b,sizeof *b)||!sep(e,sizeof *e,l,sizeof *l)||
+    !bs_external(b,e,sizeof *e)||!sep(e,sizeof *e,l,sizeof *l)||
     !sep(e,sizeof *e,out,sizeof *out)||!sd64_key_valid(&e->entry.key)||
     e->entry.target<=1||
     (e->entry.kind!=SD64_FILE&&e->entry.kind!=SD64_DIRECTORY)||

@@ -24,6 +24,7 @@ static bool args(struct bs_service *b,const struct pp64_layout *l,struct pp64_st
  if(!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs)return false;
  const void *p[]={b,l,w,a,runs,key};size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,sizeof *key};
  for(unsigned i=0;i<6;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return false;
+ for(unsigned i=0;i<6;i++)if(i!=0&&!bs_external(b,p[i],n[i]))return false;
  return sd64_key_valid(key);
 }
 static enum pp64_status check_key(struct bs_service *b,const struct pp64_layout *l,struct pp64_stream_workspace *w,
@@ -87,11 +88,11 @@ enum pp64_status pp130_put_fenced(struct bs_service *b,const struct pp64_layout 
     !sep(previous,rcap*sizeof *previous,w,sizeof *w)||!sep(previous,rcap*sizeof *previous,key,sizeof *key)||
     !sep(previous,rcap*sizeof *previous,out,sizeof *out)||
     !sep(out,sizeof *out,w,sizeof *w)||!sep(out,sizeof *out,key,sizeof *key)||
-    !sep(out,sizeof *out,b,sizeof *b)||!sep(out,sizeof *out,l,sizeof *l)||
+    !bs_external(b,out,sizeof *out)||!sep(out,sizeof *out,l,sizeof *l)||
     !sep(out,sizeof *out,a,cap*sizeof *a)||!sep(out,sizeof *out,current,rcap*sizeof *current))return PP64_INVALID;
  const void *spans[]={b,l,w,a,current,previous,key,out};
  size_t lengths[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *key,sizeof *out};
- if(!fence_span(hold,l,spans,lengths,8))return PP64_INVALID;
+ if(!bs_external(b,previous,rcap*sizeof *previous)||!fence_span(hold,l,spans,lengths,8))return PP64_INVALID;
  struct pp64_pair pair;
  enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,current,rcap,&pair);
  if(rc!=PP64_OK)return rc;
@@ -221,7 +222,7 @@ enum pp64_status pp96_begin(struct pp96_reader *r,struct bs_service *b,const str
  struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,size_t rcap,
  uint64_t expected,const struct sd64_key *key,uint64_t id,uint64_t rev){
  if(!r||r->active||r->busy||!args(b,l,w,a,cap,runs,rcap,key)||!expected||id<=1||!rev||
-    !sep(r,sizeof *r,b,sizeof *b)||!sep(r,sizeof *r,l,sizeof *l)||!sep(r,sizeof *r,w,sizeof *w)||
+    !bs_external(b,r,sizeof *r)||!sep(r,sizeof *r,l,sizeof *l)||!sep(r,sizeof *r,w,sizeof *w)||
     !sep(r,sizeof *r,a,cap*sizeof *a)||!sep(r,sizeof *r,runs,rcap*sizeof *runs)||
     !sep(r,sizeof *r,key,sizeof *key))return PP64_INVALID;
  struct pp64_pair pair;
@@ -245,7 +246,7 @@ enum pp64_status pp96_cancel(struct pp96_reader *r){
 }
 enum pp64_status pp96_step(struct pp96_reader *r,pp64_sink sink,void *ctx,bool *done){
  if(!r||!r->active||r->busy||!sink||!sep(done,sizeof *done,r,sizeof *r)||
-    !sep(done,sizeof *done,r->block,sizeof *r->block))return PP64_INVALID;
+    !bs_external(r->block,done,sizeof *done))return PP64_INVALID;
  r->busy=true;
  struct sfs64_map map;
  enum pp64_status rc=PP64_OK;
@@ -287,6 +288,7 @@ static enum pp64_status writer_begin(struct pp98_writer *r,struct bs_service *b,
  size_t n[]={sizeof *r,sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,
              rcap*sizeof *previous,sizeof *key};
  for(unsigned i=0;i<8;++i)for(unsigned j=0;j<i;++j)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ for(unsigned i=0;i<8;++i)if(i!=1&&!bs_external(b,p[i],n[i]))return PP64_INVALID;
  if(!fence_span(hold,l,p,n,8))return PP64_INVALID;
  struct pp64_pair pair;
  enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,current,rcap,&pair);
@@ -337,7 +339,7 @@ enum pp64_status pp98_cancel(struct pp98_writer *r){
  pp96_wipe(r,sizeof *r);return PP64_CANCELLED;
 }
 static bool writer_span(struct pp98_writer *r,const void *p,size_t n){
- return sep(p,n,r,sizeof *r)&&sep(p,n,r->block,sizeof *r->block)&&
+ return sep(p,n,r,sizeof *r)&&bs_external(r->block,p,n)&&
   sep(p,n,r->work,sizeof *r->work)&&sep(p,n,r->nodes,r->node_cap*sizeof *r->nodes)&&
   sep(p,n,r->current,r->run_cap*sizeof *r->current);
 }
@@ -405,6 +407,7 @@ enum pp64_status pp130_checkpoint_inode(struct bs_service *b,const struct pp64_l
  const void *p[]={b,l,w,a,runs,out};
  size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,sizeof *out};
  for(unsigned i=0;i<6;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ for(unsigned i=0;i<6;i++)if(i!=0&&!bs_external(b,p[i],n[i]))return PP64_INVALID;
  struct pp64_pair pair;
  enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,runs,rcap,&pair);
  if(rc!=PP64_OK)return rc;
@@ -472,6 +475,7 @@ enum pp64_status pp64_edit(struct bs_service *b,const struct pp64_layout *l,stru
  const void *p[]={b,l,w,a,runs,e,out};
  size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,sizeof *e,sizeof *out};
  for(unsigned i=0;i<7;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ for(unsigned i=0;i<7;i++)if(i!=0&&!bs_external(b,p[i],n[i]))return PP64_INVALID;
  if(!sd64_key_valid(&e->entry.key)||e->entry.target<=1||
     (e->entry.kind!=SD64_FILE&&e->entry.kind!=SD64_DIRECTORY)||
     (e->op!=DC64_CREATE&&e->op!=DC64_REMOVE&&e->op!=DC64_RENAME)||
@@ -546,6 +550,7 @@ enum pp64_status pp162_remove_tree(struct bs_service *b,const struct pp64_layout
  const void *p[]={b,l,w,a,runs,root,out};
  size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,sizeof *root,sizeof *out};
  for(unsigned i=0;i<7;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ for(unsigned i=0;i<7;i++)if(i!=0&&!bs_external(b,p[i],n[i]))return PP64_INVALID;
  if(root->kind!=SD64_DIRECTORY||root->target<=1||!sd64_key_valid(&root->key))return PP64_INVALID;
  struct pp64_pair cur;
  enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,runs,rcap,&cur);
@@ -624,6 +629,7 @@ static enum pp64_status copy_begin(struct pp131_copy *c,struct bs_service *b,con
  size_t n[]={sizeof *c,sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,
   rcap*sizeof *previous,sizeof *src,sizeof *dst};
  for(unsigned i=0;i<9;++i)for(unsigned j=0;j<i;++j)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ for(unsigned i=0;i<9;++i)if(i!=1&&!bs_external(b,p[i],n[i]))return PP64_INVALID;
  if(!fence_span(hold,l,p,n,9)||!sd64_key_valid(src)||!sd64_key_valid(dst)||!sd64_compare(src,dst))return PP64_INVALID;
  struct pp64_pair pair;
  enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,current,rcap,&pair);
@@ -668,9 +674,10 @@ static enum pp64_status cross_begin(struct pp131_copy *c,struct bs_service *sour
  const void *p[]={c,source_layout,manifest,b,l,w,a,current,previous,dst};
  size_t n[]={sizeof *c,sizeof *source_layout,len,sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *dst};
  for(unsigned i=0;i<10;++i)for(unsigned j=0;j<i;++j)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ for(unsigned i=0;i<10;++i)if(i!=3&&!bs_external(b,p[i],n[i]))return PP64_INVALID;
  if(!fence_span(hold,l,p,n,10))return PP64_INVALID;
  if(source_block==b&&source_layout->data==l->data)return PP64_INVALID;
- if(source_block!=b)for(unsigned i=0;i<10;++i)if(!sep(p[i],n[i],source_block,sizeof *source_block))return PP64_INVALID;
+ if(source_block!=b)for(unsigned i=0;i<10;++i)if(!bs_external(source_block,p[i],n[i]))return PP64_INVALID;
  struct sfs64_map map;
  if(!sfs64_map_decode(manifest,len,source_layout->data_sectors,source_layout->data_start,&map)||
     map.file.id!=source_id||map.file.revision!=source_revision||(!map.file.bytes&&map.file.checksum))return PP64_CORRUPT;
@@ -742,6 +749,7 @@ enum pp64_status pp130_copy_fenced(struct bs_service *b,const struct pp64_layout
  size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,
   rcap*sizeof *previous,sizeof *src,sizeof *dst,sizeof *out};
  for(unsigned i=0;i<9;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ for(unsigned i=0;i<9;i++)if(i!=0&&!bs_external(b,p[i],n[i]))return PP64_INVALID;
  if(!fence_span(hold,l,p,n,9)||!sd64_key_valid(src)||!sd64_key_valid(dst)||!sd64_compare(src,dst))return PP64_INVALID;
  struct pp64_pair pair;
  enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,current,rcap,&pair);

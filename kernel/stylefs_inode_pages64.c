@@ -20,18 +20,18 @@ static bool geometry(struct bs_service *b,uint64_t owner,uint64_t token,const st
  if(!b||b->busy||!owner||!token||!r||!r->epoch||!r->sectors||r->sectors%8||
     r->start>UINT64_MAX-r->sectors||r->pages>r->sectors/8||
     (!!r->files!=!!r->pages)||r->pages>r->files||!r->data_start||r->data_start>=r->data_capacity)return false;
- for(unsigned i=0;i<BS_GRANTS;i++){
-  const struct bs_grant *g=&b->grants[i];
+ for(unsigned i=0;i<bs_grant_capacity(b);i++){
+  const struct bs_grant *g=bs_grant_at(b,i);
   if(g->token!=token)continue;
-  if(g->owner!=owner||g->device>=BS_DEVICES||!(g->rights&BS_READ)||
+  if(g->owner!=owner||g->device>=bs_device_capacity(b)||!(g->rights&BS_READ)||
      (write&&!(g->rights&BS_WRITE))||r->start>g->length||r->sectors>g->length-r->start)return false;
-  const struct bs_device *d=&b->devices[g->device];
+  const struct bs_device *d=bs_device_at(b,g->device);
   return g->generation&&g->generation==d->generation&&!d->recovery&&
    (!write||(d->backend.writable&&!d->backend.system_media));
  }return false;
 }
 static bool args(struct bs_service *b,const struct ip64_root *r,struct ip64_workspace *w){
- return sep(b,sizeof *b,r,sizeof *r)&&sep(w,sizeof *w,r,sizeof *r)&&sep(w,sizeof *w,b,sizeof *b);
+ return bs_external(b,r,sizeof *r)&&sep(w,sizeof *w,r,sizeof *r)&&bs_external(b,w,sizeof *w);
 }
 static enum ip64_status flush_page(struct bs_service *b,uint64_t owner,uint64_t token,
  const struct ip64_root *r,struct ip64_workspace *w,uint64_t index,size_t used,unsigned count,uint64_t first,uint64_t last){
@@ -50,7 +50,7 @@ enum ip64_status ip64_build(struct bs_service *b,uint64_t owner,uint64_t token,
  const struct ip64_root *r,uint64_t count,ip64_source next,void *ctx,
  struct ip64_workspace *w,struct ip64_root *out){
  if(!args(b,r,w)||!sep(out,sizeof *out,r,sizeof *r)||!sep(out,sizeof *out,w,sizeof *w)||
-    !sep(out,sizeof *out,b,sizeof *b)||!geometry(b,owner,token,r,true)||r->pages||r->files||(count&&!next))return IP64_INVALID;
+    !bs_external(b,out,sizeof *out)||!geometry(b,owner,token,r,true)||r->pages||r->files||(count&&!next))return IP64_INVALID;
  /* Even an empty map needs 68 bytes. Reject impossible counts without writes. */
  uint64_t maxpages=r->sectors/8;
  enum { MAX_PER_PAGE=(IP64_PAGE-IP64_HEADER)/(4+SFS64_MAP_HEADER) };
@@ -115,7 +115,7 @@ static void sort(struct sfs64_run *a,size_t n){
 static enum ip64_status validate(struct bs_service *b,uint64_t owner,uint64_t token,
  const struct ip64_root *r,struct ip64_workspace *w,struct sfs64_run *runs,size_t cap,size_t *count){
  if(!args(b,r,w)||!geometry(b,owner,token,r,false)||cap>SIZE_MAX/sizeof *runs||
-    (cap&&(!sep(runs,cap*sizeof *runs,b,sizeof *b)||!sep(runs,cap*sizeof *runs,r,sizeof *r)||
+    (cap&&(!bs_external(b,runs,cap*sizeof *runs)||!sep(runs,cap*sizeof *runs,r,sizeof *r)||
      !sep(runs,cap*sizeof *runs,w,sizeof *w))))return IP64_INVALID;
  uint64_t last=0,total=0;size_t used=0;
  for(uint64_t i=0;i<r->pages;i++){
@@ -147,7 +147,7 @@ enum ip64_status ip64_validate(struct bs_service *b,uint64_t owner,uint64_t toke
 }
 enum ip64_status ip64_inventory(struct bs_service *b,uint64_t owner,uint64_t token,
  const struct ip64_root *r,struct ip64_workspace *w,struct sfs64_run *runs,size_t cap,size_t *count){
- if(cap>SIZE_MAX/sizeof *runs||!sep(count,sizeof *count,b,sizeof *b)||
+ if(cap>SIZE_MAX/sizeof *runs||!bs_external(b,count,sizeof *count)||
     !sep(count,sizeof *count,r,sizeof *r)||!sep(count,sizeof *count,w,sizeof *w)||
     (cap&&!sep(count,sizeof *count,runs,cap*sizeof *runs)))return IP64_INVALID;
  return validate(b,owner,token,r,w,runs,cap,count);
@@ -155,7 +155,7 @@ enum ip64_status ip64_inventory(struct bs_service *b,uint64_t owner,uint64_t tok
 enum ip64_status ip64_stat(struct bs_service *b,uint64_t owner,uint64_t token,
  const struct ip64_root *r,uint64_t id,struct ip64_workspace *w,struct sfs64_file *out){
  if(!args(b,r,w)||!geometry(b,owner,token,r,false)||!id||
-    !sep(out,sizeof *out,w,sizeof *w)||!sep(out,sizeof *out,r,sizeof *r)||!sep(out,sizeof *out,b,sizeof *b))return IP64_INVALID;
+    !sep(out,sizeof *out,w,sizeof *w)||!sep(out,sizeof *out,r,sizeof *r)||!bs_external(b,out,sizeof *out))return IP64_INVALID;
  uint64_t lo=0,hi=r->pages;
  while(lo<hi){
   uint64_t mid=lo+(hi-lo)/2;struct page_info info;
@@ -182,7 +182,7 @@ enum ip64_status ip64_export(struct bs_service *b,uint64_t owner,uint64_t token,
  const struct ip64_root *r,uint64_t id,struct ip64_workspace *w,size_t *length){
  if(!args(b,r,w)||!geometry(b,owner,token,r,false)||!id||
     !sep(length,sizeof *length,w,sizeof *w)||!sep(length,sizeof *length,r,sizeof *r)||
-    !sep(length,sizeof *length,b,sizeof *b))return IP64_INVALID;
+    !bs_external(b,length,sizeof *length))return IP64_INVALID;
  uint64_t lo=0,hi=r->pages;
  while(lo<hi){
   uint64_t mid=lo+(hi-lo)/2;struct page_info info;

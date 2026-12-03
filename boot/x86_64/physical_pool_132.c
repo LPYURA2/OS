@@ -13,7 +13,7 @@ static struct pm132_region region;
  * of the same firmware reservation backs dynamic kernel session metadata. */
 static struct pm132 session_pool;
 static struct pm132_region session_region;
-static struct pm132_table_store session_store;
+static struct pm132_table_store session_store,device_store,grant_store,volume_store;
 #define SESSION_OWNER UINT32_C(0x13270002)
 /* Round the required data+ledger capacity to one large-page boundary.
  * No fixed image allocation and no speculative writes to firmware RAM. */
@@ -78,7 +78,10 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  const uint64_t tail=base+auth_pages*P,tail_pages=pages-meta-auth_pages;
  session_region=(struct pm132_region){tail,tail_pages,(void*)(uintptr_t)tail,ledger+auth_pages,(size_t)tail_pages*sizeof *ledger};
  if(!pm132_init(&allocator,&region,1)||!pm132_init(&session_pool,&session_region,1)||
-    !pm132_table_start(&session_store,&session_pool,SESSION_OWNER))return false;
+    !pm132_table_start_shared(&session_store,&session_pool,SESSION_OWNER)||
+    !pm132_table_start_shared(&device_store,&session_pool,0x13270003u)||
+    !pm132_table_start_shared(&grant_store,&session_pool,0x13270004u)||
+    !pm132_table_start_shared(&volume_store,&session_pool,0x13270005u))return false;
  struct pm132_stats stats;
  if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages||
     !pm132_stats(&session_pool,&stats)||stats.used||stats.free!=session_region.pages)return false;
@@ -111,3 +114,10 @@ bool s132_pool_session_resize(void *p,size_t old,size_t n){
 bool s132_pool_session_matches(const void *p,size_t n){
  return auth_context()&&pm132_table_matches(&session_store,p,n);
 }
+
+static struct pm132_table_store *storage(unsigned kind){
+ switch(kind){case 1:return &device_store;case 2:return &grant_store;case 3:return &volume_store;default:return 0;}
+}
+void *s132_pool_table_allocate(unsigned kind,size_t n){return auth_context()?pm132_table_allocate(storage(kind),n):0;}
+bool s132_pool_table_release(unsigned kind,void *p,size_t n){return auth_context()&&pm132_table_release(storage(kind),p,n);}
+bool s132_pool_table_resize(unsigned kind,void *p,size_t old,size_t n){return auth_context()&&pm132_table_resize(storage(kind),p,old,n);}

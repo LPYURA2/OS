@@ -71,12 +71,12 @@ static bool header_valid(const uint8_t p[512],unsigned bank,uint64_t cap,uint64_
 static bool grant(struct bs_service *b,uint64_t owner,uint64_t token,uint64_t cap,bool write)
 {
     if(!b||b->busy||!owner||!token)return false;
-    for(unsigned i=0;i<BS_GRANTS;++i){
-        const struct bs_grant *g=&b->grants[i];
+    for(unsigned i=0;i<bs_grant_capacity(b);++i){
+        const struct bs_grant *g=bs_grant_at(b,i);
         if(g->token!=token)continue;
-        if(g->owner!=owner||g->length!=cap||g->device>=BS_DEVICES||
+        if(g->owner!=owner||g->length!=cap||g->device>=bs_device_capacity(b)||
            !(g->rights&BS_READ)||(write&&!(g->rights&BS_WRITE)))return false;
-        const struct bs_device *d=&b->devices[g->device];
+        const struct bs_device *d=bs_device_at(b,g->device);
         return g->generation&&d->generation==g->generation&&!d->recovery&&
             (!write||(d->backend.writable&&!d->backend.system_media));
     }

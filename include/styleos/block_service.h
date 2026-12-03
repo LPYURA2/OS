@@ -30,13 +30,34 @@ struct bs_grant {
     uint64_t token,owner,generation,start,length;
     unsigned device,rights;
 };
+/* Trusted, disjoint supervisor allocations. Release cannot fail. Optional
+ * resize keeps address, preserves old bytes, and on refusal changes nothing. */
+struct bs_allocator {
+ void *context;
+ void *(*allocate)(void *,size_t);
+ void (*release)(void *,void *,size_t);
+ bool (*resize)(void *,void *,size_t,size_t);
+};
 struct bs_service {
     struct bs_device devices[BS_DEVICES];
     struct bs_grant grants[BS_GRANTS];
     uint64_t serial;
     bool busy;
     uint8_t staging[BS_SECTOR_BYTES];
+    struct bs_device *device_heap;
+    struct bs_grant *grant_heap;
+    unsigned device_capacity,grant_capacity;
+    struct bs_allocator device_allocator,grant_allocator;
 };
+/* Install before the first attachment. Inline arrays remain bootstrap only.
+ * Borrowed row pointers expire at the next registry mutation. */
+enum bs_status bs_set_allocators(struct bs_service *,struct bs_allocator,struct bs_allocator);
+static inline unsigned bs_device_capacity(const struct bs_service *s){return s->device_heap?s->device_capacity:BS_DEVICES;}
+static inline unsigned bs_grant_capacity(const struct bs_service *s){return s->grant_heap?s->grant_capacity:BS_GRANTS;}
+static inline const struct bs_device *bs_device_at(const struct bs_service *s,unsigned i){return i<bs_device_capacity(s)?(s->device_heap?s->device_heap:s->devices)+i:0;}
+static inline const struct bs_grant *bs_grant_at(const struct bs_service *s,unsigned i){return i<bs_grant_capacity(s)?(s->grant_heap?s->grant_heap:s->grants)+i:0;}
+/* Reject overlap with inline AND dynamically backed registry memory. */
+bool bs_external(const struct bs_service *,const void *,size_t);
 /* All management APIs belong to the trusted supervisor; owner is a verified,
  * lifetime-unique principal, NOT an untrusted caller-provided PID. */
 enum bs_status bs_attach(struct bs_service *,const struct bs_backend *,uint64_t *generation);

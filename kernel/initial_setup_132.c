@@ -214,16 +214,16 @@ enum po64_status os132_machine_storage_ready(const struct pv64_volume *v,const s
   if(!allow_parked)return PO64_BUSY;
  }
  unsigned devices=0;
- for(unsigned i=0;i<BS_DEVICES;i++){
-  const struct bs_device *d=&v->block->devices[i];
+ for(unsigned i=0;i<bs_device_capacity(v->block);i++){
+  const struct bs_device *d=bs_device_at(v->block,i);
   if(!d->generation)continue;
   if(d->generation!=v->generation||d->recovery)return PO64_DENIED;
   ++devices;
  }
  if(devices!=1)return PO64_STALE;
  /* A second broker's live grant must not be silently detached. */
- for(unsigned i=0;i<BS_GRANTS;i++){
-  const struct bs_grant *g=&v->block->grants[i];
+ for(unsigned i=0;i<bs_grant_capacity(v->block);i++){
+  const struct bs_grant *g=bs_grant_at(v->block,i);
   if(!g->token)continue;
   if(g->generation!=v->generation||g->owner!=v->layout.owner||
      (g->token!=v->layout.receipt&&g->token!=v->layout.dir&&g->token!=v->layout.inode&&g->token!=v->layout.data))return PO64_BUSY;

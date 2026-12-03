@@ -14,12 +14,12 @@ static uint64_t get(const uint8_t *p,unsigned n){uint64_t v=0;for(unsigned i=0;i
 static void put(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
 static uint32_t crc(const uint8_t *p,size_t n){return ~style_crc32_update(UINT32_MAX,p,n);}
 static const struct bs_grant *grant(struct bs_service *b,uint64_t owner,uint64_t token,uint64_t n,bool write){
- for(unsigned i=0;i<BS_GRANTS;i++){
-  const struct bs_grant *g=&b->grants[i];
+ for(unsigned i=0;i<bs_grant_capacity(b);i++){
+  const struct bs_grant *g=bs_grant_at(b,i);
   if(g->token!=token)continue;
-  if(g->owner!=owner||g->length!=n||g->device>=BS_DEVICES||
+  if(g->owner!=owner||g->length!=n||g->device>=bs_device_capacity(b)||
      !(g->rights&BS_READ)||(write&&!(g->rights&BS_WRITE)))return 0;
-  const struct bs_device *d=&b->devices[g->device];
+  const struct bs_device *d=bs_device_at(b,g->device);
   if(!g->generation||g->generation!=d->generation||d->recovery||
      g->start>=d->backend.sectors||n>d->backend.sectors-g->start||
      (write&&(!d->backend.writable||d->backend.system_media)))return 0;
@@ -45,6 +45,7 @@ static bool args(struct bs_service *b,const struct pp64_layout *l,struct pp64_wo
  if(!cap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs)return false;
  const void *p[]={b,l,w,a,out,runs};size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,sizeof *out,rcap*sizeof *runs};
  for(unsigned i=0;i<(rcap?6u:5u);i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return false;
+ for(unsigned i=0;i<(rcap?6u:5u);i++)if(i!=0&&!bs_external(b,p[i],n[i]))return false;
  return true;
 }
 static void encode(uint8_t p[512],const struct pp64_layout *l,const struct spans *s,const struct pp64_pair *v){
@@ -303,6 +304,7 @@ enum pp64_status pp130_inventory(struct bs_service *b,const struct pp64_layout *
  const void *p[]={b,l,w,a,current,previous,nc,np};
  size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *nc,sizeof *np};
  for(unsigned i=0;i<8;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ for(unsigned i=0;i<8;i++)if(i!=0&&!bs_external(b,p[i],n[i]))return PP64_INVALID;
  return retained_inventory(b,l,w,a,cap,current,previous,rcap,expected,nc,np);
 }
 enum pp64_status pp130_plan_fenced(struct bs_service *b,const struct pp64_layout *l,struct pp64_workspace *w,
@@ -313,6 +315,7 @@ enum pp64_status pp130_plan_fenced(struct bs_service *b,const struct pp64_layout
  const void *p[]={b,l,w,a,current,previous,count,out};
  size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *count,slots*sizeof *out};
  for(unsigned i=0;i<(slots?8u:7u);i++){
+  if(i&&!bs_external(b,p[i],n[i]))return PP64_INVALID;
   if(hold.count&&!sep(p[i],n[i],hold.runs,hold.count*sizeof *hold.runs))return PP64_INVALID;
   for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
  }
@@ -337,6 +340,7 @@ enum pp64_status pp130_space_fenced(struct bs_service *b,const struct pp64_layou
  const void *p[]={b,l,w,a,current,previous,out};
  size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *current,rcap*sizeof *previous,sizeof *out};
  for(unsigned i=0;i<7;++i){
+  if(i&&!bs_external(b,p[i],n[i]))return PP64_INVALID;
   if(hold.count&&!sep(p[i],n[i],hold.runs,hold.count*sizeof *hold.runs))return PP64_INVALID;
   for(unsigned j=0;j<i;++j)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
  }

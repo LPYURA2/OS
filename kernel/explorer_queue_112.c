@@ -1,4 +1,13 @@
 #include <styleos/explorer_queue_112.h>
+#include <limits.h>
+static struct ex131_volume_slot *volume_slots(struct ex112_queue *q){return q->volume_heap?q->volume_heap:q->volumes;}
+static unsigned volume_capacity(const struct ex112_queue *q){return q->volume_heap?q->volume_capacity:EX115_VOLUME_MAX;}
+enum po64_status ex132_set_volume_allocator(struct ex112_queue *q,struct bs_allocator a){
+ if(!q||!a.allocate||!a.release)return PO64_INVALID;
+ if(q->scope.active||q->state||q->volume_count||q->volume_heap||q->volume_allocator.allocate)return PO64_BUSY;
+ q->volume_allocator=a;return PO64_OK;
+}
+
 static void put(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;++i)p[i]=(uint8_t)(v>>(i*8));}
 static uint64_t get(const uint8_t *p,unsigned n){uint64_t v=0;for(unsigned i=0;i<n;++i)v|=(uint64_t)p[i]<<(i*8);return v;}
 static bool separate(const void *a,size_t n,const void *b,size_t m){
@@ -7,7 +16,7 @@ static bool separate(const void *a,size_t n,const void *b,size_t m){
 }
 static bool external(const struct ex112_queue *q,const void *p,size_t n){
  const struct ex111_scope *s=&q->scope;
- return separate(p,n,q,sizeof *q)&&separate(p,n,s->fs,sizeof *s->fs)&&
+ return separate(p,n,q,sizeof *q)&&(!q->volume_heap||separate(p,n,q->volume_heap,(size_t)q->volume_capacity*sizeof *q->volume_heap))&&separate(p,n,s->fs,sizeof *s->fs)&&
   separate(p,n,s->users,sizeof *s->users)&&separate(p,n,s->users->processes,sizeof *s->users->processes);
 }
 static bool authorized(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r){
@@ -67,7 +76,8 @@ void ex112_discard(struct ex112_queue *q){
  }
  q->cross_clip.active=false;q->search_poll=false;
  clear(q);ex111_close(&q->scope);q->volume=0;q->volume_ro_scratch=0;
- for(unsigned i=0;i<EX115_VOLUME_MAX;++i)q->volumes[i]=(struct ex131_volume_slot){0};
+ for(unsigned i=0;i<volume_capacity(q);++i)volume_slots(q)[i]=(struct ex131_volume_slot){0};
+ if(q->volume_heap){q->volume_allocator.release(q->volume_allocator.context,q->volume_heap,(size_t)q->volume_capacity*sizeof *q->volume_heap);q->volume_heap=0;q->volume_capacity=0;}
  q->volume_count=q->volume_selected=0;
  q->state_fs=0;q->state_mount=q->state_parent=q->state_root=q->state_id=q->state_revision=q->state_container=0;q->state_loaded=false;
 }
@@ -75,7 +85,7 @@ enum po64_status ex117_bind_volume(struct ex112_queue *q,struct pv64_volume *v,s
  if(!q||!v||!q->scope.active||q->scope.fs!=&v->objects||q->state||q->volume||
     !v->attached||!v->objects.active||(v->objects.writable?!!scratch:!scratch))return PO64_INVALID;
  q->volume=v;q->volume_ro_scratch=scratch;
- q->volumes[0]=(struct ex131_volume_slot){v,scratch,v->generation,q->scope.snapshot.mount,q->scope.dirs[0],q->scope.edit_allowed,false};
+ volume_slots(q)[0]=(struct ex131_volume_slot){v,scratch,v->generation,q->scope.snapshot.mount,q->scope.dirs[0],q->scope.edit_allowed,false};
  q->volume_count=1;q->volume_selected=0;return PO64_OK;
 }
 /* This file lives inside the trusted profile. A user may remove it,
@@ -304,41 +314,65 @@ static bool slot_present(const struct ex131_volume_slot *a){
   po64_snapshot_available(&v->objects,(struct po64_snapshot){a->mount,v->objects.pair.sequence});
 }
 enum po64_status ex131_admit_volume(struct ex112_queue *q,struct pv64_volume *v,struct sfs64_run *scratch,uint64_t root,bool edit){
- if(!q||!v||!root||!q->volume_count||q->volume_count>EX115_VOLUME_MAX||
+ if(!q||!v||!root||!q->volume_count||q->volume_count>volume_capacity(q)||
     q->volume_selected>=q->volume_count)return PO64_INVALID;
  if(q->state)return PO64_BUSY;
  struct nf85_owner o=q->scope.owner;
  if(!authorized(q,o.pid,o.handle,o.root))return PO64_DENIED;
  if(!v->attached||!v->objects.active||!v->block||
-    v->block!=q->volumes[0].volume->block||(v->objects.writable?!!scratch:!scratch)||
+    v->block!=volume_slots(q)[0].volume->block||(v->objects.writable?!!scratch:!scratch)||
     !separate(q,sizeof *q,v,sizeof *v))return PO64_INVALID;
  /* Keep the primary profile slot reserved. Only reuse a stale slot
   * belonging to the very same long-lived service (its mount IDs are
   * monotonic). Different services can have equal local mount IDs. */
  unsigned target=q->volume_count;
- for(unsigned i=0;i<q->volume_count;++i)if(q->volumes[i].volume==v){
-  const struct ex131_volume_slot *a=&q->volumes[i];
+ for(unsigned i=0;i<q->volume_count;++i)if(volume_slots(q)[i].volume==v){
+  const struct ex131_volume_slot *a=&volume_slots(q)[i];
   if(slot_present(a)||a->generation==v->generation)return PO64_DENIED;
   if(i&&i!=q->volume_selected&&v->generation>a->generation&&v->objects.mount_id>a->mount&&
      target==q->volume_count)target=i;
  }
- /* Preserve historical slots while capacity remains; once full, a
-  * same-service detached slot can be reused without aliasing old IDs. */
- if(q->volume_count<EX115_VOLUME_MAX)target=q->volume_count;
- if(target>=EX115_VOLUME_MAX)return PO64_FULL;
+ /* Prefer stable fresh slots; reuse an exact stale slot only when full. */
+ if(q->volume_count<volume_capacity(q))target=q->volume_count;
+ if(target>=volume_capacity(q)&&!q->volume_allocator.allocate)return PO64_FULL;
  struct ex111_scope trial={0};
  enum po64_status rc=ex111_open(&trial,&v->objects,q->scope.users,o.pid,o.handle,o.root,root);
  if(rc!=PO64_OK)return rc;
  if(edit){rc=ex119_allow_edit(&trial,o.pid,o.handle,o.root);if(rc!=PO64_OK)return rc;}
+ if(target>=volume_capacity(q)){
+  unsigned old=volume_capacity(q);size_t max_slots=SIZE_MAX/sizeof(struct ex131_volume_slot);
+  if(old==UINT_MAX||old>=max_slots)return PO64_FULL;
+  unsigned cap=old<=UINT_MAX/2?old*2:old+1;
+  if(cap>max_slots)cap=old+1;
+  struct bs_allocator a=q->volume_allocator;size_t before=(size_t)old*sizeof(struct ex131_volume_slot);
+  struct ex131_volume_slot *prior=volume_slots(q),*next=0;
+  for(;;){
+   size_t n=(size_t)cap*sizeof *next;
+   if(q->volume_heap&&a.resize&&a.resize(a.context,prior,before,n))next=prior;
+   else if((next=a.allocate(a.context,n))){
+    if((uintptr_t)next%_Alignof(struct ex131_volume_slot)||!external(q,next,n)||!separate(next,n,v,sizeof *v))return PO64_INVALID;
+    for(unsigned i=0;i<old;i++){next[i]=prior[i];prior[i]=(struct ex131_volume_slot){0};}
+    if(q->volume_heap)a.release(a.context,prior,before);
+   }
+   if(next){for(unsigned i=old;i<cap;i++)next[i]=(struct ex131_volume_slot){0};q->volume_heap=next;q->volume_capacity=cap;break;}
+   if(cap==old+1)return PO64_FULL;
+   cap=old+1;
+  }
+ }
  bool recycled=target<q->volume_count;
  if(recycled&&q->cross_clip.active&&q->cross_clip.slot==target)q->cross_clip.active=false;
- q->volumes[target]=(struct ex131_volume_slot){v,scratch,v->generation,trial.snapshot.mount,root,edit,recycled};
+ volume_slots(q)[target]=(struct ex131_volume_slot){v,scratch,v->generation,trial.snapshot.mount,root,edit,recycled};
  if(!recycled)++q->volume_count;
  return PO64_OK;
 }
 static enum po64_status volume_wire(struct ex112_queue *q,uint64_t at){
+ if(at==UINT64_MAX){
+  /* Catalog-only receipt; no device identity or grant is exported. */
+  for(unsigned i=0;i<EX117_VOLUME_BYTES;i++)q->wire[i]=0;
+  put(q->wire,3,4);put(q->wire+56,q->volume_count,4);return PO64_OK;
+ }
  if(at>=q->volume_count)return PO64_END;
- const struct ex131_volume_slot *a=&q->volumes[at];
+ const struct ex131_volume_slot *a=&volume_slots(q)[at];
  if(!slot_present(a))return PO64_STALE;
  struct po64_snapshot snap={a->mount,a->volume->objects.pair.sequence};
  enum po64_status rc=ex117_volume_wire(a->volume,snap,a->scratch,q->wire,EX117_VOLUME_BYTES);
@@ -351,7 +385,7 @@ static enum po64_status volume_wire(struct ex112_queue *q,uint64_t at){
 }
 static enum po64_status volume_select(struct ex112_queue *q,uint64_t at){
  if(at>=q->volume_count)return PO64_END;
- const struct ex131_volume_slot *a=&q->volumes[at];
+ const struct ex131_volume_slot *a=&volume_slots(q)[at];
  if(!slot_present(a)||(q->select_mount?q->select_mount!=a->mount:a->recycled))return PO64_STALE;
  struct nf85_owner o=q->scope.owner;
  struct ex111_scope trial={0};
@@ -379,7 +413,7 @@ static enum po64_status volume_select(struct ex112_queue *q,uint64_t at){
    trial.clip_ordinal=q->cross_clip.ordinal;trial.clip_op=q->cross_clip.op;
   }
  }
- q->volumes[q->volume_selected].edit=q->scope.edit_allowed;
+ volume_slots(q)[q->volume_selected].edit=q->scope.edit_allowed;
  q->scope=trial;q->volume_selected=(unsigned)at;
  q->volume=a->volume;q->volume_ro_scratch=a->scratch;
  return PO64_OK;
@@ -591,7 +625,7 @@ static enum po64_status preview_stream(struct ex112_queue *q,struct nf85_owner o
 static enum po64_status cross_start(struct ex112_queue *q,const uint8_t *p,unsigned len){
  if(!q->cross_clip.active||q->cross_clip.slot>=q->volume_count||
     q->volume_selected>=q->volume_count||q->cross_clip.slot==q->volume_selected)return PO64_STALE;
- const struct ex131_volume_slot *a=&q->volumes[q->cross_clip.slot],*b=&q->volumes[q->volume_selected];
+ const struct ex131_volume_slot *a=&volume_slots(q)[q->cross_clip.slot],*b=&volume_slots(q)[q->volume_selected];
  const struct po64_row *row=&q->cross_clip.row;
  if(!slot_present(a)||!slot_present(b)||q->scope.fs!=&b->volume->objects||
     !po64_snapshot_available(&a->volume->objects,q->cross_clip.at)||
@@ -621,7 +655,7 @@ static enum po64_status cross_start(struct ex112_queue *q,const uint8_t *p,unsig
 static enum po64_status cross_remove162(struct ex112_queue *q,struct nf85_owner o){
  if(q->cross_clip.op!=EX131_MARK_MOVE)return PO64_OK;
  if(!q->cross_clip.active||q->cross_clip.slot>=q->volume_count)return PO64_UNCERTAIN;
- const struct ex131_volume_slot *a=&q->volumes[q->cross_clip.slot];
+ const struct ex131_volume_slot *a=&volume_slots(q)[q->cross_clip.slot];
  struct po64_row original=q->cross_clip.row;
  if(!authorized(q,o.pid,o.handle,o.root)||!a->edit||!slot_present(a)||
     !po64_snapshot_available(&a->volume->objects,q->cross_clip.at))return PO64_UNCERTAIN;
@@ -781,15 +815,16 @@ enum po64_status ex112_take(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t
  /* Edit receipt describes the completed transaction, not a fresh view. */
  if(q->op!=5&&q->op!=4&&(!fs->active||fs->mount_id!=q->scope.snapshot.mount||fs->pair.sequence!=q->scope.snapshot.sequence))rc=PO64_STALE;
  if(q->op==4&&rc==PO64_OK){
-  if(q->ordinal>=q->volume_count)rc=PO64_STALE;
+  if(q->ordinal==UINT64_MAX){if(get(q->wire,4)!=3||get(q->wire+56,4)!=q->volume_count)rc=PO64_STALE;}
+  else if(q->ordinal>=q->volume_count)rc=PO64_STALE;
   else{
-   const struct ex131_volume_slot *a=&q->volumes[q->ordinal];
+   const struct ex131_volume_slot *a=&volume_slots(q)[q->ordinal];
    if(!slot_present(a)||get(q->wire+8,8)!=a->mount||
       !po64_snapshot_available(&a->volume->objects,(struct po64_snapshot){a->mount,get(q->wire+16,8)}))rc=PO64_STALE;
   }
  }
  if(q->op==EX131_VOLUME_SELECT_OP&&rc==PO64_OK&&
-    (!slot_present(&q->volumes[q->volume_selected])||!po64_snapshot_available(fs,q->scope.snapshot)))rc=PO64_STALE;
+    (!slot_present(&volume_slots(q)[q->volume_selected])||!po64_snapshot_available(fs,q->scope.snapshot)))rc=PO64_STALE;
  if((q->op==EX140_PREVIEW_OP||q->op==EX160_LOOKUP)&&rc==PO64_OK&&!po64_snapshot_available(fs,q->scope.snapshot))rc=PO64_STALE;
  if(q->op==EX154_PLACES&&rc==PO64_OK&&(!q->state_fs||!po64_snapshot_available(q->state_fs,(struct po64_snapshot){get(q->wire+8,8),get(q->wire+16,8)})))rc=PO64_STALE;
  if(q->op==EX127_PAGE_OP&&rc==PO64_OK){

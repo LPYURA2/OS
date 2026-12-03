@@ -92,15 +92,15 @@ enum sd64_status sd64_lookup(struct bs_service *b,uint64_t owner,uint64_t token,
  if(!b||!r||!sd64_key_valid(k)||!owner||!token||!r->epoch||r->level>SD64_MAX_LEVEL||
     r->region_sectors<SD64_SECTORS||r->region_sectors%SD64_SECTORS||
     r->region_sectors>UINT64_MAX-r->region_start||!inside(r,r->sector)||
-    !separate(p,SD64_PAGE,b,sizeof *b)||!separate(p,SD64_PAGE,r,sizeof *r)||
+    !bs_external(b,p,SD64_PAGE)||!separate(p,SD64_PAGE,r,sizeof *r)||
     !separate(p,SD64_PAGE,k,sizeof *k)||!separate(p,SD64_PAGE,object,sizeof *object)||
     !separate(p,SD64_PAGE,kind,sizeof *kind)||!separate(object,sizeof *object,kind,sizeof *kind)||
-    !separate(object,sizeof *object,b,sizeof *b)||!separate(kind,sizeof *kind,b,sizeof *b)||
+    !bs_external(b,object,sizeof *object)||!bs_external(b,kind,sizeof *kind)||
     !separate(object,sizeof *object,r,sizeof *r)||!separate(kind,sizeof *kind,r,sizeof *r)||
     !separate(object,sizeof *object,k,sizeof *k)||!separate(kind,sizeof *kind,k,sizeof *k))return SD64_INVALID;
  /* Preflight the complete metadata range against the live read grant. */
  const struct bs_grant *grant=0;
- for(unsigned i=0;i<BS_GRANTS;i++)if(b->grants[i].token==token)grant=&b->grants[i];
+ for(unsigned i=0;i<bs_grant_capacity(b);i++)if(bs_grant_at(b,i)->token==token)grant=bs_grant_at(b,i);
  if(!grant||grant->owner!=owner||!(grant->rights&BS_READ)||
     r->region_start>grant->length||r->region_sectors>grant->length-r->region_start)return SD64_INVALID;
  uint64_t sector=r->sector;

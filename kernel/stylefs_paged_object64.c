@@ -28,8 +28,8 @@ static bool mode(struct bs_service *b,const struct pp64_layout *l,bool write){
  const uint64_t tokens[]={l->receipt,l->dir,l->inode,l->data};
  for(unsigned i=0;i<4;i++){
   bool found=false;
-  for(unsigned j=0;j<BS_GRANTS;j++){
-   const struct bs_grant *g=&b->grants[j];
+  for(unsigned j=0;j<bs_grant_capacity(b);j++){
+   const struct bs_grant *g=bs_grant_at(b,j);
    if(g->token==tokens[i]&&g->owner==l->owner&&g->rights==(write?(BS_READ|BS_WRITE):BS_READ)&&g->token){
     found=true;break;
    }
@@ -39,7 +39,7 @@ static bool mode(struct bs_service *b,const struct pp64_layout *l,bool write){
  return true;
 }
 static bool span(struct po64_service *s,const void *p,size_t n){
- return sep(p,n,s,sizeof *s)&&sep(p,n,s->block,sizeof *s->block)&&
+ return sep(p,n,s,sizeof *s)&&bs_external(s->block,p,n)&&
  sep(p,n,s->work,sizeof *s->work)&&sep(p,n,s->nodes,s->node_cap*sizeof *s->nodes)&&
  sep(p,n,s->runs,s->run_cap*sizeof *s->runs)&&
  (!s->writable||sep(p,n,s->previous,s->run_cap*sizeof *s->previous));
@@ -74,6 +74,7 @@ static enum po64_status mount(struct po64_service *s,struct bs_service *b,const 
  if(s->active||!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs)return PO64_INVALID;
  const void *p[]={s,b,l,w,a,runs,previous};size_t n[]={sizeof *s,sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,rcap*sizeof *previous};
  for(unsigned i=0;i<(write?7u:6u);i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PO64_INVALID;
+ for(unsigned i=0;i<(write?7u:6u);i++)if(i!=1&&!bs_external(b,p[i],n[i]))return PO64_INVALID;
  if(fence.count>PO130_HOLD_RUNS||(fence.count&&(!write||!fence.runs)))return PO64_INVALID;
  if(fence.count){
   for(unsigned i=0;i<7;i++)if(!sep(p[i],n[i],fence.runs,fence.count*sizeof *fence.runs))return PO64_INVALID;
@@ -356,10 +357,10 @@ bool po64_snapshot_available(const struct po64_service *s,struct po64_snapshot s
  const uint64_t tokens[]={s->layout.receipt,s->layout.dir,s->layout.inode,s->layout.data};
  for(unsigned i=0;i<4;++i){
   bool found=false;
-  for(unsigned j=0;j<BS_GRANTS;++j){
-   const struct bs_grant *g=&s->block->grants[j];
-   if(g->token!=tokens[i]||!g->token||g->owner!=s->layout.owner||!(g->rights&BS_READ)||g->device>=BS_DEVICES)continue;
-   const struct bs_device *d=&s->block->devices[g->device];
+  for(unsigned j=0;j<bs_grant_capacity(s->block);++j){
+   const struct bs_grant *g=bs_grant_at(s->block,j);
+   if(g->token!=tokens[i]||!g->token||g->owner!=s->layout.owner||!(g->rights&BS_READ)||g->device>=bs_device_capacity(s->block))continue;
+   const struct bs_device *d=bs_device_at(s->block,g->device);
    found=d->generation&&g->generation==d->generation&&!d->recovery;
    break;
   }

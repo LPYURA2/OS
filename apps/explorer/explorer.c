@@ -5,15 +5,15 @@
 #include <styleos/explorer_v1.h>
 #include <styleos/graphics_v1.h>
 #include <styleos/theme_v1.h>
-enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=27,TILE_COLS=3,TILE_W=148,TILE_H=104 };
+enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=27,TILE_COLS=3,TILE_W=148,TILE_H=104,DISK_ROWS=4 };
 struct path_entry {uint64_t ordinal,id;uint32_t len;uint8_t name[256];};
 struct view {
  struct sty_explorer_row rows[STY_EX_PAGE_ROWS];
  struct sty_ex_receipt location;
  struct sty_explorer_volume volume;
- struct sty_explorer_volume disks[STY_EXPLORER_VOLUME_MAX];
- uint64_t disk_status[STY_EXPLORER_VOLUME_MAX];
- unsigned disk_count,disk_cursor,active_volume;
+ struct sty_explorer_volume disks[DISK_ROWS];
+ uint64_t disk_status[DISK_ROWS];
+ unsigned disk_count,disk_first,disk_loaded,disk_cursor,active_volume;
  uint64_t first,status,root_id;
  unsigned count,selected,depth;
  bool more,computer,warm,properties,scope_uncertain,tiles;
@@ -55,27 +55,31 @@ static uint64_t select_mount(unsigned slot,uint64_t mount){
   (void)sty_yield();}
 }
 static void thumbnails_reset(void);
+static bool disk_cached(unsigned slot){return slot>=v.disk_first&&slot-v.disk_first<v.disk_loaded;}
+static void disk_page(unsigned cursor){
+ v.disk_count=v.disk_loaded=v.disk_first=v.disk_cursor=0;
+ v.status=request(STY_EX_VOLUME,STY_EXPLORER_VOLUME_COUNT,STY_EXPLORER_VOLUME_BYTES);
+ if(v.status!=STY_F_OK)return;
+ if(!sty_explorer_volume_count(wire,STY_EXPLORER_VOLUME_BYTES,&v.disk_count)){v.status=STY_F_CORRUPT;return;}
+ if(cursor>=v.disk_count)cursor=v.disk_count-1;
+ v.disk_cursor=cursor;v.disk_first=cursor/DISK_ROWS*DISK_ROWS;v.status=STY_F_END;
+ for(unsigned j=0;j<DISK_ROWS&&j<v.disk_count-v.disk_first;j++){
+  unsigned slot=v.disk_first+j;
+  uint64_t rc=request(STY_EX_VOLUME,slot,STY_EXPLORER_VOLUME_BYTES);
+  if(rc==STY_F_DENIED||rc==STY_F_END){v.status=rc==STY_F_END?STY_F_STALE:rc;v.disk_count=v.disk_loaded=0;return;}
+  struct sty_explorer_volume info={0};
+  if(rc==STY_F_OK&&(!sty_explorer_volume_decode(wire,STY_EXPLORER_VOLUME_BYTES,&info)||info.slot!=slot||info.slots!=v.disk_count))rc=STY_F_STALE;
+  v.disks[j]=info;v.disk_status[j]=rc;++v.disk_loaded;
+  if(rc==STY_F_OK&&v.status!=STY_F_OK){v.status=STY_F_OK;v.volume=info;}
+  else if(v.status!=STY_F_OK)v.status=rc;
+ }
+}
 static void load(void){
  thumbnails_reset();
  v.count=0;v.selected=0;v.more=false;
  if(v.computer){
-  v.disk_count=0;v.disk_cursor=0;v.status=STY_F_END;
-  unsigned limit=STY_EXPLORER_VOLUME_MAX;
-  for(unsigned i=0;i<limit;++i){
-   uint64_t rc=request(STY_EX_VOLUME,i,STY_EXPLORER_VOLUME_BYTES);
-   if(rc==STY_F_END)break;
-   /* A rejected session is not a catalog of inaccessible disks. */
-   if(rc==STY_F_DENIED){v.status=rc;v.disk_count=0;return;}
-   struct sty_explorer_volume info={0};
-   if(rc==STY_F_OK){
-    if(!sty_explorer_volume_decode(wire,STY_EXPLORER_VOLUME_BYTES,&info)||info.slot!=i||
-       (i&&info.slots<=i)){rc=STY_F_CORRUPT;}
-    else limit=info.slots;
-   }
-   v.disks[i]=info;v.disk_status[i]=rc;v.disk_count=i+1;
-   if(rc==STY_F_OK&&v.status!=STY_F_OK){v.status=STY_F_OK;v.disk_cursor=i;v.volume=info;}
-   else if(v.status!=STY_F_OK)v.status=rc;
-  }
+  disk_page(0);
+  for(unsigned i=0;i<v.disk_loaded;i++)if(v.disk_status[i]==STY_F_OK){v.disk_cursor=i;break;}
   return;
  }
  v.status=request(STY_EX_PAGE,v.first,STY_EX_PAGE_BYTES);
@@ -329,8 +333,8 @@ static void search_scope_changed(void){
  * the broker still validates the exact source snapshot and grant.
  * Quick access retains metadata only, not a grant. */
 static bool open_volume(unsigned i){
- if(!v.computer||i>=v.disk_count||v.disk_status[i]!=STY_F_OK)return false;
- uint64_t expected_mount=v.disks[i].mount;
+ if(!v.computer||i>=v.disk_count||!disk_cached(i)||v.disk_status[i-v.disk_first]!=STY_F_OK)return false;
+ uint64_t expected_mount=v.disks[i-v.disk_first].mount;
  uint64_t rc=select_mount(i,expected_mount);
  struct sty_ex_receipt receipt;
  v.depth=v.trail=0;v.first=0;v.properties=false;v.root_id=0;
@@ -403,7 +407,8 @@ static bool reopen_root(unsigned slot,uint64_t mount,uint64_t root_id){
  quick=quick_known=quick_recent=false;
  if(v.computer||v.scope_uncertain||v.active_volume!=slot||v.location.mount!=mount){
   computer();
-  if(slot>=v.disk_count||v.disk_status[slot]!=STY_F_OK||v.disks[slot].mount!=mount||
+  if(slot<v.disk_count&&!disk_cached(slot))disk_page(slot);
+  if(slot>=v.disk_count||!disk_cached(slot)||v.disk_status[slot-v.disk_first]!=STY_F_OK||v.disks[slot-v.disk_first].mount!=mount||
      !open_volume(slot)||v.computer||v.status!=STY_F_OK||v.location.mount!=mount||
      v.location.directory!=root_id){pin_unavailable();return false;}
  }else{
@@ -1341,11 +1346,11 @@ static bool render(void){
   r=line(386,332,232,t->fg,t->panel);
   r->count=location_label(r,literal(r,0,"Папка: "),v.active_volume,&folder);
  }else if(v.computer&&v.disk_count>1){
-  for(unsigned i=0;i<v.disk_count;++i){
-   unsigned y=112+i*62;uint32_t bg=i==v.disk_cursor?t->selection:t->body;
-   if(i==v.disk_cursor)rect(184,y,446,60,bg);
+  for(unsigned i=0;i<v.disk_loaded;++i){
+   unsigned slot=v.disk_first+i,y=112+i*62;uint32_t bg=slot==v.disk_cursor?t->selection:t->body;
+   if(slot==v.disk_cursor)rect(184,y,446,60,bg);
    struct sty_text_run *r=line(188,y+5,434,t->fg,bg);
-   r->count=decimal(r,literal(r,0,"Том "),i+1);
+   r->count=decimal(r,literal(r,0,"Том "),(uint64_t)slot+1);
    if(v.disk_status[i]==STY_F_OK){
     r->count=bytes_value(r,literal(r,r->count,": "),v.disks[i].volume_bytes);
     if(!v.disks[i].writable)r->count=literal(r,r->count," / чтение");
@@ -1406,7 +1411,10 @@ static bool render(void){
    }
   }
  }
- label(12,375,616,t->fg,t->bar,status());
+ if(v.computer&&v.disk_count>DISK_ROWS){
+  label(12,375,360,t->fg,t->bar,status());
+  label(380,375,116,t->fg,t->bar,"< PgUp");label(510,375,116,t->fg,t->bar,"PgDn >");
+ }else label(12,375,616,t->fg,t->bar,status());
  if(overflow||sty_window_frame(0,frame,nr)!=STY_OK)return false;
  struct sty_reply g=sty_window_generation(0);
  if(g.status!=STY_OK||!g.value||g.value>UINT32_MAX)return false;
@@ -1526,8 +1534,13 @@ static bool key(uint32_t code, uint32_t modifiers)
     }
     if(v.computer){
         if(code==0x1c)return open_volume(v.disk_cursor);
-        if(code==0x150||code==0x50){if(v.disk_cursor+1>=v.disk_count)return false;++v.disk_cursor;return true;}
-        if(code==0x148||code==0x48){if(!v.disk_cursor)return false;--v.disk_cursor;return true;}
+        if(code==0x150||code==0x50){if(!v.disk_count||v.disk_cursor>=v.disk_count-1)return false;unsigned next=v.disk_cursor+1;if(!disk_cached(next))disk_page(next);else v.disk_cursor=next;return true;}
+        if(code==0x148||code==0x48){if(!v.disk_cursor)return false;unsigned next=v.disk_cursor-1;if(!disk_cached(next))disk_page(next);else v.disk_cursor=next;return true;}
+        if(code==0x149||code==0x151){
+         if(code==0x149){if(!v.disk_first)return false;disk_page(v.disk_first-DISK_ROWS);}
+         else{if(v.disk_count-v.disk_first<=DISK_ROWS)return false;disk_page(v.disk_first+DISK_ROWS);}
+         return true;
+        }
         return false;
     }
     if (v.properties || v.status != STY_F_OK) return false;
@@ -1670,11 +1683,14 @@ static bool pointer(int32_t x,int32_t y){
  if(y<32&&x>=120){quick=true;quick_known=quick_recent=false;return true;}
  if(x<174&&y>=112&&y<176){if(y<144)root();else computer();return true;}
  if(x<174&&y>=SIDEBAR_TOP&&y<SIDEBAR_TOP+KNOWN_COUNT*SIDEBAR_STEP&&profile_sidebar())return sidebar_open((unsigned)(y-SIDEBAR_TOP)/SIDEBAR_STEP);
+ if(v.computer&&v.disk_count>DISK_ROWS&&y>=375&&x>=380){
+  return key(x<500?0x149:0x151,0);
+ }
  if(v.computer&&x>=184&&x<630&&y>=112&&y<360){
   unsigned i=v.disk_count==1?0:(unsigned)(y-112)/62;
-  if(i>=v.disk_count)return false;
-  v.disk_cursor=i;
-  if(v.disk_status[i]==STY_F_OK)return open_volume(i);
+  if(i>=v.disk_loaded)return false;
+  v.disk_cursor=v.disk_first+i;
+  if(v.disk_status[i]==STY_F_OK)return open_volume(v.disk_cursor);
   return true;
  }
  if(!v.computer&&v.properties&&v.status==STY_F_OK&&x>=184&&x<368&&y>=144){

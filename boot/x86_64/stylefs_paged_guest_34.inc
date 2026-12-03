@@ -1157,8 +1157,8 @@ static bool s130_probe_no_flush(void *ctx){(void)ctx;return false;}
  * than issue a new command. Cold external restart remains necessary then. */
 static bool s130_block_retired(const struct bs_service *b){
  if(b->busy)return false;
- for(unsigned i=0;i<BS_DEVICES;i++)if(b->devices[i].generation)return false;
- for(unsigned i=0;i<BS_GRANTS;i++)if(b->grants[i].token)return false;
+ for(unsigned i=0;i<bs_device_capacity(b);i++)if(bs_device_at(b,i)->generation)return false;
+ for(unsigned i=0;i<bs_grant_capacity(b);i++)if(bs_grant_at(b,i)->token)return false;
  return true;
 }
 bool s130_wizard_pool_recovery(void){
@@ -1822,9 +1822,19 @@ static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
  return true;
 #endif
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static void *s132_storage_alloc(void *ctx,size_t n){return s132_pool_table_allocate((unsigned)(uintptr_t)ctx,n);}
+static void s132_storage_free(void *ctx,void *p,size_t n){if(!s132_pool_table_release((unsigned)(uintptr_t)ctx,p,n))fail("132-table-release");}
+static bool s132_storage_resize(void *ctx,void *p,size_t old,size_t n){return s132_pool_table_resize((unsigned)(uintptr_t)ctx,p,old,n);}
+static struct bs_allocator s132_storage(unsigned kind){return (struct bs_allocator){(void*)(uintptr_t)kind,s132_storage_alloc,s132_storage_free,s132_storage_resize};}
+#endif
 static void s39_admit(void){
  struct s34_guard *g=&s34_work.guard;
  struct bs_service *svc=&disk863.s.block;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(bs_set_allocators(svc,s132_storage(1),s132_storage(2))!=BS_OK||
+    ex132_set_volume_allocator(&s34_work.explorer,s132_storage(3))!=PO64_OK)fail("132-table-start");
+#endif
  struct installed_disk installed;
  struct pv64_geometry geometry;
  bool redundant=false;

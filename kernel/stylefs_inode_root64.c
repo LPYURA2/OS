@@ -19,12 +19,12 @@ static struct ip64_root root_for(uint64_t n,uint64_t dc,uint64_t ds,unsigned ban
 }
 static bool grant(struct bs_service *b,uint64_t owner,uint64_t token,uint64_t n,uint64_t dc,uint64_t ds,bool write){
  if(!b||b->busy||!owner||!token||n<18||(n-2)%16||!ds||ds>=dc)return false;
- for(unsigned i=0;i<BS_GRANTS;i++){
-  const struct bs_grant *g=&b->grants[i];
+ for(unsigned i=0;i<bs_grant_capacity(b);i++){
+  const struct bs_grant *g=bs_grant_at(b,i);
   if(g->token!=token)continue;
-  if(g->owner!=owner||g->length!=n||g->device>=BS_DEVICES||!(g->rights&BS_READ)||
+  if(g->owner!=owner||g->length!=n||g->device>=bs_device_capacity(b)||!(g->rights&BS_READ)||
     (write&&!(g->rights&BS_WRITE)))return false;
-  const struct bs_device *d=&b->devices[g->device];
+  const struct bs_device *d=bs_device_at(b,g->device);
   return g->generation&&g->generation==d->generation&&!d->recovery&&
    g->start<d->backend.sectors&&n<=d->backend.sectors-g->start&&
    (!write||(d->backend.writable&&!d->backend.system_media));
@@ -32,9 +32,9 @@ static bool grant(struct bs_service *b,uint64_t owner,uint64_t token,uint64_t n,
  return false;
 }
 static bool buffers(struct ir64_state *s,struct bs_service *b,struct ip64_workspace *w,struct sfs64_run *a,size_t cap){
- if(!sep(s,sizeof *s,b,sizeof *b)||!sep(w,sizeof *w,s,sizeof *s)||
-    !sep(w,sizeof *w,b,sizeof *b)||cap>SIZE_MAX/sizeof *a)return false;
- return !cap||(sep(a,cap*sizeof *a,s,sizeof *s)&&sep(a,cap*sizeof *a,b,sizeof *b)&&sep(a,cap*sizeof *a,w,sizeof *w));
+ if(!bs_external(b,s,sizeof *s)||!sep(w,sizeof *w,s,sizeof *s)||
+    !bs_external(b,w,sizeof *w)||cap>SIZE_MAX/sizeof *a)return false;
+ return !cap||(sep(a,cap*sizeof *a,s,sizeof *s)&&bs_external(b,a,cap*sizeof *a)&&sep(a,cap*sizeof *a,w,sizeof *w));
 }
 static void encode(uint8_t p[512],uint64_t n,unsigned bank,const struct ip64_root *r){
  for(unsigned i=0;i<512;i++)p[i]=0;

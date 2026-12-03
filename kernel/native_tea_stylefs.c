@@ -48,7 +48,7 @@ static bool distinct106(const void *a,size_t n,const void *b,size_t m){
  ((uintptr_t)a+n<=(uintptr_t)b||(uintptr_t)b+m<=(uintptr_t)a);
 }
 static bool external106(const struct po64_service *s,const void *p,size_t n){
- return distinct106(s,sizeof *s,p,n)&&distinct106(s->block,sizeof *s->block,p,n)&&
+ return distinct106(s,sizeof *s,p,n)&&bs_external(s->block,p,n)&&
  distinct106(s->work,sizeof *s->work,p,n)&&
  distinct106(s->nodes,s->node_cap*sizeof *s->nodes,p,n)&&
  distinct106(s->runs,s->run_cap*sizeof *s->runs,p,n)&&

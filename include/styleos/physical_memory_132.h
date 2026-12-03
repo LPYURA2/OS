@@ -35,8 +35,12 @@ struct pm132_table_store {
  uint32_t owner;
  struct pm132_lease leases[2];
  size_t bytes[2];
+ bool shared;
 };
 bool pm132_table_start(struct pm132_table_store *,struct pm132 *,uint32_t owner);
+/* Different kernel tables share an admitted pool without fixed per-table
+ * quotas. Each owner is exclusive and all its ledger pages must match. */
+bool pm132_table_start_shared(struct pm132_table_store *,struct pm132 *,uint32_t owner);
 void *pm132_table_allocate(struct pm132_table_store *,size_t);
 bool pm132_table_release(struct pm132_table_store *,void *,size_t);
 bool pm132_table_resize(struct pm132_table_store *,void *,size_t,size_t);
