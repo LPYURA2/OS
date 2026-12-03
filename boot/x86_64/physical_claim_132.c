@@ -85,3 +85,38 @@ bool pm132_efi_regions(const struct boot_memory_evidence *e,const struct boot_in
  }
  return true;
 }
+/* Select a fresh aligned conventional extent, then repeat validation through
+ * the exact allocation path. No assumption that the largest physical address
+ * is usable RAM. Caller owns the scratch map; no data pages touched here. */
+EFI_STATUS pm132_efi_claim_aligned(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t bytes,uint64_t alignment,void *map,UINTN *capacity){
+ struct boot_range control,buffer,len,services;
+ if(!bs||!bs->get_memory_map||!claim||!capacity||(uintptr_t)claim%_Alignof(struct pm132_claim)||
+    (uintptr_t)capacity%_Alignof(UINTN)||(uintptr_t)map%_Alignof(struct efi_memory_descriptor)||
+    !obj(claim,sizeof *claim,&control)||!obj(capacity,sizeof *capacity,&len)||!obj(map,*capacity,&buffer)||!obj(bs,sizeof *bs,&services)||
+    overlap(control,buffer)||overlap(control,len)||overlap(control,services)||overlap(buffer,len)||overlap(buffer,services)||overlap(len,services)||
+    claim->held||!bytes||alignment<P||(alignment&(alignment-1))||(bytes&(alignment-1)))return EFI_INVALID_PARAMETER;
+ UINTN n=*capacity,key=0,stride=0;uint32_t version=0;
+ EFI_STATUS rc=bs->get_memory_map(&n,map,&key,&stride,&version);
+ if(rc==EFI_BUFFER_TOO_SMALL){*capacity=n;return rc;}
+ if(rc!=EFI_SUCCESS)return rc;
+ if(!n||n>*capacity||version!=1||stride<40||stride>4096||(stride&7)||n%stride)return EFI_INVALID_PARAMETER;
+ const unsigned char *raw=map;struct boot_range best={0};uint64_t best_span=0;
+ for(size_t i=0;i<n;i+=stride){
+  struct boot_range v;if(!desc(raw+i,&v))return EFI_INVALID_PARAMETER;
+  for(size_t j=0;j<i;j+=stride){struct boot_range w;if(!desc(raw+j,&w)||overlap(v,w))return EFI_INVALID_PARAMETER;}
+  uint64_t attr=le(raw+i+32,8);if(le(raw+i,4)!=7||!(attr&WB)||(attr&~ALLOWED))continue;
+  uint64_t lo=v.start<0x100000u?0x100000u:v.start,hi=v.end;
+  /* Identity mapping needs the lower canonical half of the 4-level root. */
+  if(hi>(UINT64_C(1)<<47))hi=UINT64_C(1)<<47;
+  if(hi<=lo||bytes>hi-lo)continue;
+  uint64_t base=(hi-bytes)&~(alignment-1);
+  struct boot_range candidate={base,base+bytes};
+  if(base<lo||hi-lo<best_span||overlap(candidate,control)||overlap(candidate,buffer)||overlap(candidate,len)||overlap(candidate,services))continue;
+  best=(struct boot_range){base,base+bytes};best_span=hi-lo;
+ }
+ if(!best.start)return EFI_OUT_OF_RESOURCES;
+ struct pm132_claim chosen={best,false};rc=pm132_efi_claim(bs,&chosen,1,map,capacity);
+ /* Even failed rollback must retain the exact receipt. */
+ if(rc==EFI_SUCCESS||chosen.held)*claim=chosen;
+ return rc;
+}
