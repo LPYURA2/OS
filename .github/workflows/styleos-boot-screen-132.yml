@@ -1,7 +1,7 @@
 name: StyleOS 132 boot screen
 on:
   push:
-    branches: [feature/styleos-users-sessions-132, feature/styleos-users-sessions-132-24]
+    branches: [feature/styleos-users-sessions-132, feature/styleos-users-sessions-132-24, 'feature/styleos-dynamic-runtime-132-*']
   workflow_dispatch:
 permissions:
   contents: read

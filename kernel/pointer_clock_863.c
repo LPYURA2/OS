@@ -28,3 +28,29 @@ bool pc863_near(const struct pc863_clock *s,uint64_t a,uint64_t b)
     return s&&s->mono.ready&&!s->mono.faulted&&s->mono.ns<UINT64_MAX&&
         a&&b>a&&b<=s->mono.ns+1&&b-a<=UINT64_C(450000000);
 }
+
+/* No loops over device observations: the caller schedules each sample. */
+enum pc863_calibration_result pc863_observe(struct pc863_calibration *c,struct pc863_clock *s,
+ uint64_t before,uint64_t after,bool valid,unsigned second){
+ if(!c||!s||c->faulted||s->mono.faulted)return PC863_FAULT;
+ if(s->mono.ready)return PC863_READY;
+ if(after<before||(c->after&&before<c->after)||c->count>2||(valid&&second>=86400)){
+  c->faulted=true;return PC863_FAULT;
+ }
+ c->after=after;
+ if(!valid)return PC863_COLLECTING;
+ if(c->observed&&second!=c->previous){
+  if(second!=(c->previous+1)%86400||!c->before)c->count=0;
+  else{
+   c->edges[c->count++]=(struct pc863_edge){c->before,after,second};
+   if(c->count==3){
+    if(pc863_init(s,c->edges)){c->count=0;return PC863_READY;}
+    /* The scheduler or RTC may have widened a bracket. Collect a new
+     * sequence rather than relaxing the existing 1% frequency proof. */
+    c->count=0;
+   }
+  }
+ }
+ c->observed=true;c->previous=second;c->before=before;
+ return PC863_COLLECTING;
+}

@@ -251,6 +251,15 @@ def cold(d, a, b, protected=False):
             except (RuntimeError, OSError, ValueError) as exc:
                 print(f"COLD132 screenshot unavailable: {exc}", flush=True)
         raise
+    # The cold chooser is now rendered before the optional monotonic
+    # calibration finishes. Protected operations must still use an actual
+    # validated clock (the existing password/retry tests remain unchanged).
+    lines = complete_serial_lines(d.uart.read_bytes())
+    first_welcome = next(i for i, line in enumerate(lines) if line.startswith(VIEW + b"WELCOME"))
+    require(b"STYLEOS S863T POINTER CALIBRATION PENDING" in lines[:first_welcome],
+            "installed clock calibration not deferred")
+    require(not any(line.startswith(b"STYLEOS S863T EDGE") for line in lines[:first_welcome]),
+            "clock calibration delayed initial chooser")
     d.screen("welcome-cold")
     require(not any(l.startswith(VIEW + b"CHOICE") for l in complete_serial_lines(d.uart.read_bytes())), "cold boot restarted setup")
     keys(d, "ret")

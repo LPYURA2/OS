@@ -370,7 +370,18 @@ _Static_assert(sizeof rtc_page863==4096,"RTC page extent");
 #define rtc_runtime863 (rtc_page863.state)
 static bool rtc_preflight863,rtc_admitted863;
 #if defined(STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW) || defined(STYLEOS_CLEAN_INSTALLED_130)
-static _Alignas(4096) union {struct pc863_clock clock;unsigned char page[4096];} pointer_page863;
+static _Alignas(4096) union {
+ struct {
+  struct pc863_clock clock;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+  struct pc863_calibration calibration;
+  bool pending;
+  uint64_t poll_after;
+  unsigned attempts;
+#endif
+ };
+ unsigned char page[4096];
+} pointer_page863;
 _Static_assert(sizeof pointer_page863==4096,"pointer clock extent");
 static bool pointer_preflight863,pointer_attempted863;
 #endif
@@ -423,6 +434,42 @@ static uint64_t pointer_counter863(void){
  uint32_t lo,hi;__asm__ volatile("lfence;rdtsc;lfence":"=a"(lo),"=d"(hi)::"memory");
  return ((uint64_t)hi<<32)|lo;
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* The login screen and input pump must not wait for three RTC edges.
+ * One bounded device observation per poll; the same frequency proof and
+ * safe-root/CMOS checks apply. No clock until that proof succeeds. */
+void s863_pointer_poll(void){
+ if(!pointer_page863.pending)return;
+ s863_shell_guard();
+ uint64_t before=pointer_counter863();
+ if(pointer_page863.poll_after&&before<pointer_page863.poll_after)goto unavailable;
+ /* Limit extra CMOS traffic while preserving narrow edge brackets. */
+ if(pointer_page863.poll_after&&before-pointer_page863.poll_after<UINT64_C(100000))return;
+ if(pointer_page863.attempts++>=2000000u)goto unavailable;
+ struct rtc_time_854 t={0};
+ bool ok=rtc_runtime_read_863(&rtc_runtime863,&t);
+ uint64_t after=pointer_counter863();pointer_page863.poll_after=after;
+ if(rtc_runtime863.quarantined)goto unavailable;
+ enum pc863_calibration_result rc=pc863_observe(&pointer_page863.calibration,&pointer_page863.clock,
+  before,after,ok,(unsigned)t.hour*3600u+(unsigned)t.min*60u+t.sec);
+ if(rc==PC863_COLLECTING)return;
+ if(rc!=PC863_READY||!same_cache(&shell_cache863))goto unavailable;
+ pointer_page863.pending=false;
+ for(unsigned i=0;i<3;i++){
+  struct pc863_edge e=pointer_page863.calibration.edges[i];
+  arch_puts("STYLEOS S863T EDGE");field("root",shell_root863);field("n",i);
+  field("second",e.second);field("lo",e.lo);field("hi",e.hi);arch_putc('\n');
+ }
+ uint64_t stamp=pc863_sample(&pointer_page863.clock,pointer_counter863());
+ if(!stamp)goto unavailable;
+ arch_puts("STYLEOS S863T POINTER");field("root",shell_root863);
+ field("min-hz",pointer_page863.clock.min_hz);field("max-hz",pointer_page863.clock.max_hz);
+ field("hz",pointer_page863.clock.mono.hz);field("stamp",stamp);arch_putc('\n');return;
+unavailable:
+ pointer_page863.pending=false;pointer_page863.clock.mono.faulted=true;
+ arch_puts("STYLEOS S863T POINTER UNAVAILABLE\n");
+}
+#endif
 void s863_pointer_init(void){
  s863_shell_guard();
  if(pointer_attempted863)return;
@@ -432,6 +479,11 @@ void s863_pointer_init(void){
     !same_cache(&shell_cache863)||!(d&(1u<<4))||!(d&(1u<<26))||
     !identity((uintptr_t)&pointer_page863,PG_WRITE)||
     !identity((uintptr_t)&pointer_page863+4095,PG_WRITE))goto unavailable;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ pointer_page863.pending=true;
+ arch_puts("STYLEOS S863T POINTER CALIBRATION PENDING\n");
+ return;
+#else
  struct pc863_edge edges[3]={0};unsigned n=0,prev=86400;uint64_t last=0;
  for(unsigned i=0;i<2000000u&&n<3;i++){
   struct rtc_time_854 t={0};uint64_t before=pointer_counter863();
@@ -459,11 +511,15 @@ void s863_pointer_init(void){
  field("min-hz",pointer_page863.clock.min_hz);field("max-hz",pointer_page863.clock.max_hz);
  field("hz",pointer_page863.clock.mono.hz);field("stamp",stamp);arch_putc('\n');
  return;
+#endif
 unavailable:
  arch_puts("STYLEOS S863T POINTER UNAVAILABLE\n");
 }
 uint64_t s863_pointer_read(void){
  s863_shell_guard();
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ s863_pointer_poll();
+#endif
  if(!pointer_page863.clock.mono.ready||pointer_page863.clock.mono.faulted)return 0;
  if(!same_cache(&shell_cache863)){pointer_page863.clock.mono.faulted=true;return 0;}
  return pc863_sample(&pointer_page863.clock,pointer_counter863());

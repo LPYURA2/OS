@@ -85,6 +85,10 @@ unsigned desk_input_init(void)
 
 bool desk_input_next(struct desk_event *event)
 {
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    extern void s863_pointer_poll(void);
+    s863_pointer_poll();
+#endif
     for (unsigned i = 0; i < 24; ++i) {
         uint8_t status = in8(KSTAT);
         if (status == 0xff || !(status & 1)) return false;
