@@ -177,3 +177,28 @@ size_t os132_setup_key_utf8(unsigned key,bool russian,uint8_t out[3]){
  if(c<2048){out[0]=(uint8_t)(0xc0|(c>>6));out[1]=(uint8_t)(0x80|(c&63));return 2;}
  out[0]=(uint8_t)(0xe0|(c>>12));out[1]=(uint8_t)(0x80|((c>>6)&63));out[2]=(uint8_t)(0x80|(c&63));return 3;
 }
+
+enum po64_status os132_leave(struct pv64_volume *v,struct usr_runtime *u,bool logout,uint64_t *sequence,uint32_t *locked){
+ if(!v||!u||!sequence||!locked)return PO64_INVALID;
+ struct po64_service *fs=&v->objects;
+ uint32_t sid=os132_bound_session(fs,u);
+ if(!sid||!v->attached||!v->block)return PO64_DENIED;
+ if(fs->busy||fs->reader||fs->writer||fs->copy||v->block->busy)return PO64_BUSY;
+ if(logout)for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid&&u->owners[i].session_id==sid)return PO64_BUSY;
+ struct po64_snapshot snap;enum po64_status rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)return rc;
+ if(usr_lock(u)!=USR_OK)return PO64_DENIED;
+ rc=pv64_close(v);if(rc!=PO64_OK)return rc;
+ if(logout&&usr_close(u,sid)!=USR_OK)return PO64_CORRUPT;
+ *sequence=snap.sequence;*locked=logout?0:sid;return PO64_OK;
+}
+enum po64_status os132_create_selected(struct po64_service *fs,struct usr_runtime *u,struct ac132_gate *gate,uint64_t now,
+ const struct ac132_crypto *crypto,const struct os132_selection *selected,struct ac132_secret password,const struct ac132_login *user,enum ac132_role role,struct ac132_identity *out){
+ if(!fs||!u||!u->ready||!gate||!selected||!user||!out)return PO64_INVALID;
+ if(u->selected_session)return PO64_BUSY;
+ struct os132_selection actual;enum po64_status rc=os132_select(fs,selected->snapshot,selected->ordinal,&actual);
+ if(rc!=PO64_OK)return rc;
+ if(actual.account.identity.account_id!=selected->account.identity.account_id)return PO64_STALE;
+ if(actual.account.identity.role!=AC132_ADMIN)return PO64_DENIED;
+ struct ac132_login admin={actual.account.name,password};
+ return ac132_create(fs,gate,now,crypto,&admin,user,role,out);
+}
