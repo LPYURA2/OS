@@ -7,6 +7,8 @@ for cc in gcc clang; do
  flags=(-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude)
  "$cc" "${flags[@]}" tests/test_paging.c kernel/paging.c -o "$out/$cc-paging"
  "$out/$cc-paging" | tee "$out/$cc-paging.log"
+ "$cc" "${flags[@]}" tests/test_paging_x86.c -o "$out/$cc-inherited"
+ "$out/$cc-inherited" | tee "$out/$cc-inherited.log"
  "$cc" "${flags[@]}" tests/test_apic_root_842.c kernel/{apic_root_842,paging,cache_policy_800}.c -o "$out/$cc-apic"
  "$out/$cc-apic" | tee "$out/$cc-apic.log"
  "$cc" "${flags[@]}" tests/test_desktop_gop_850.c kernel/{desktop_gop_850,desktop_root_850,desktop_display,pci_aperture_795,cache_policy_800,cache_pagewalk_801,apic_root_842,paging}.c -o "$out/$cc-desktop"
