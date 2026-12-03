@@ -1,0 +1,10 @@
+#ifndef STYLEOS_PHYSICAL_POOL_132_H
+#define STYLEOS_PHYSICAL_POOL_132_H
+#include "physical_claim_132.h"
+#include <styleos/paging.h>
+/* Bootstrap pool sized for the existing password KDF plus ledger, rounded
+ * to 2 MiB. This is not a limit on user/process count or a general RAM grant. */
+EFI_STATUS s132_pool_reserve(struct efi_boot_services *);
+bool s132_pool_admit(const struct boot_memory_evidence *,const struct boot_info *,struct boot_range *);
+bool s132_pool_start(const struct pg_plan *,uint64_t expected_root);
+#endif
