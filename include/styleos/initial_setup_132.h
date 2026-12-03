@@ -36,6 +36,9 @@ struct os132_selection {
  struct ac132_summary account;
 };
 enum po64_status os132_select(struct po64_service *,struct po64_snapshot,uint64_t,struct os132_selection *);
+/* Display-only selection from a successful supervisor probe of the same
+ * live snapshot. Never substitutes for fresh authorization at entry/create. */
+enum po64_status os132_select_probed(struct po64_service *,const struct os132_state *,uint64_t,struct os132_selection *);
 /* locked_session=0 for welcome/switch; otherwise only that locked account
  * may enter. Never trust a display name supplied by the UI. No password
  * retained in a selection; caller wipes its input buffer after submission. */
