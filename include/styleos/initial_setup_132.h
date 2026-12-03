@@ -61,6 +61,11 @@ size_t os132_setup_key_utf8(unsigned key,bool russian,uint8_t out[3]);
  * lock preserves them. All filesystem cursors must already be idle.
  * On a retirement error the session stays locked; never resume the old UI. */
 enum po64_status os132_leave(struct pv64_volume *,struct usr_runtime *,bool logout,uint64_t *sequence,uint32_t *locked);
+/* Terminal restart preparation. Caller has serialized all app/file work and
+ * performed the platform's durable flush. Refuse any parked session or live
+ * owner, including a process without a window. No power I/O in this module. */
+enum po64_status os132_machine_ready(const struct pv64_volume *,const struct usr_runtime *);
+enum po64_status os132_machine_retire(struct pv64_volume *,struct usr_runtime *);
 /* Account creation from the signed-in selection screen requires a fresh
  * administrator selection and reauthentication, not a UI-supplied role. */
 enum po64_status os132_create_selected(struct po64_service *,struct usr_runtime *,struct ac132_gate *,uint64_t,
