@@ -1421,7 +1421,10 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
  if(!s132_configured)fail("132-signed-user-pool-required");
  s132_surface=surface;
  struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
- struct usr_runtime *u=(struct usr_runtime *)usr_global();struct os132_state state;
+ struct usr_runtime *u=(struct usr_runtime *)usr_global();
+ /* Serialized predesktop supervisor only: keep the larger non-secret
+  * chooser snapshot off the bounded freestanding boot stack. */
+ static struct os132_state state;
  s863_shell_guard();
  if(!u||!u->ready||u->selected_session||!s865_executor_idle()||!native_audit(0))fail("132-login-supervisor");
  arch_puts("STYLEOS USER CHOOSER132 MOUNT BEGIN\n");
