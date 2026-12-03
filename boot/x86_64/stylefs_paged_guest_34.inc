@@ -1214,10 +1214,36 @@ bool s130_reboot_installed(void){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 static uint64_t s132_generation,s132_sequence;
 static struct pv64_geometry s132_geometry;
+/* Defaults are obtained from the durable setup record before narrowing
+ * the mount. Personal settings can affect presentation, never authorization. */
+static struct sp132_preferences s132_defaults;
 static uint32_t s132_authenticated_session(void){
  return s132_configured?os132_bound_session(&s34_work.volume.objects,usr_global()):0;
 }
 /* Setup owns input until the durable account is ready; no fabricated locale. */
+bool s132_profile_keyboard(bool *russian){
+ struct po64_service *fs=&s34_work.volume.objects;
+ if(!russian||!s865_executor_idle()||!s132_authenticated_session()||!sp132_valid(&s132_defaults))return false;
+ struct sp132_preferences prefs;struct sp132_receipt receipt;
+ enum po64_status rc=sp132_profile_read(fs,&prefs,&receipt);
+ if(rc==PO64_END)prefs=s132_defaults;
+ else if(rc!=PO64_OK)return false;
+ *russian=prefs.keyboard==SP132_RU;return true;
+}
+bool s132_profile_save_keyboard(bool russian){
+ struct po64_service *fs=&s34_work.volume.objects;
+ if(!s865_executor_idle()||!s132_authenticated_session()||!sp132_valid(&s132_defaults))return false;
+ struct sp132_preferences prefs;struct sp132_receipt receipt;
+ enum po64_status rc=sp132_profile_read(fs,&prefs,&receipt);
+ if(rc==PO64_END)prefs=s132_defaults;
+ else if(rc!=PO64_OK)return false;
+ prefs.keyboard=russian?SP132_RU:SP132_EN;
+ if(sp132_profile_commit(fs,receipt,&prefs)!=PO64_OK)return false;
+ /* The new record can change directory ordering. Refresh the shell's
+  * existing view without moving it into a different namespace. */
+ if(s34_work.root_view.valid&&!s42_load(s34_work.root_view.parent,s34_work.root_view.first))return false;
+ return true;
+}
 static void s132_setup_draw(const struct desktop_surface *s,const char *title,const char *value,const char *hint){
  if(desk_setup_screen_132(s,title,value,hint)!=(size_t)s->width*s->height)fail("132-setup-render");
 }
@@ -1335,6 +1361,7 @@ static void s132_login(const struct desktop_surface *surface){
  desk_pointer_clock_init();
  struct ac132_gate gate={0};
  if(state.phase!=OS132_READY)s132_setup(surface,fs,&state,&gate);
+ s132_defaults=state.preferences;
  struct os132_selection selection,next;
  if(os132_select(fs,state.snapshot,0,&selection)!=PO64_OK)fail("132-login-empty");
  struct desk_welcome_132 view={.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};
