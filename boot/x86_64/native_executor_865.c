@@ -510,8 +510,8 @@ static void retire865_identity(const struct rt862_selection *t,bool (*audit)(voi
     bank862.slots[id].pid!=t->pid||bank862.slots[id].handle!=t->handle||
     bank862.slots[id].root!=t->child_root||!audit(opaque))
   fail848("865-terminal-owner");
- for(unsigned i=0;i<WS_MAX_WINDOWS;i++)if(runtime860->windows->windows[i].id&&
-    runtime860->windows->windows[i].owner_pid==t->pid)fail848("865-terminal-window");
+ for(unsigned i=0;i<ws_capacity(runtime860->windows);i++)if(ws_records_const(runtime860->windows)[i].id&&
+    ws_records_const(runtime860->windows)[i].owner_pid==t->pid)fail848("865-terminal-window");
  if(!s865_fx_retire(id,t->child_root,t->handle,t->safe_root)||
     !retire(opaque,id,t->child_root,t->handle)||
     rt862_bank_release(&bank862,runtime860,t->safe_root,id,t->pid,t->handle,t->child_root)!=PS_OK||

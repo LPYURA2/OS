@@ -38,7 +38,7 @@ enum po64_status ex111_open(struct ex111_scope *s,struct po64_service *fs,const 
  uint32_t pid,uint64_t handle,uint64_t root,uint64_t approved_directory){
  if(!s||!fs||!u||!approved_directory||s->active||
     !separated(s,sizeof *s,fs,sizeof *fs)||!separated(s,sizeof *s,u,sizeof *u)||
-    !separated(s,sizeof *s,u->processes,sizeof *u->processes))return PO64_INVALID;
+    !separated(s,sizeof *s,u->processes,sizeof *u->processes)||!usr_storage_separate(u,s,sizeof *s))return PO64_INVALID;
  uint32_t session=0;
  if(!identity(u,pid,handle,root,&session)||!profile_bound(fs,u,session))return PO64_DENIED;
  struct po64_snapshot snap;
@@ -56,7 +56,7 @@ enum po64_status ex111_row(struct ex111_scope *s,uint32_t pid,uint64_t handle,ui
  if(rc!=PO64_OK)return rc;
  if(!separated(out,sizeof *out,s,sizeof *s)||!separated(out,sizeof *out,s->fs,sizeof *s->fs)||
     !separated(out,sizeof *out,s->users,sizeof *s->users)||
-    !separated(out,sizeof *out,s->users->processes,sizeof *s->users->processes))return PO64_INVALID;
+    !separated(out,sizeof *out,s->users->processes,sizeof *s->users->processes)||!usr_storage_separate(s->users,out,sizeof *out))return PO64_INVALID;
  return po134_visible_child(s->fs,s->snapshot,s->dirs[s->depth-1],ordinal,out);
 }
 enum po64_status ex111_enter(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,uint64_t ordinal){

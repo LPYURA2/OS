@@ -26,4 +26,6 @@ bool s132_pool_table_resize(unsigned,void *,size_t,size_t);
 bool s132_pool_root_acquire(struct pm132_lease *);
 bool s132_pool_root_release(struct pm132_lease *);
 bool s132_pool_roots_match(const struct pm132_lease *,size_t);
+bool s132_pool_runtime_bind(void);
+bool s132_pool_runtime_matches(void);
 #endif

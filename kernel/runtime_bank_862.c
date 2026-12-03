@@ -9,7 +9,10 @@ static bool layout(const struct rt862_bank *b,const struct dpr_service *d,const 
  if(!region(b,sizeof *b,_Alignof(struct rt862_bank))||!region(d,sizeof *d,_Alignof(struct dpr_service))||!d->started||!region(d->dispatcher.registry,sizeof *d->dispatcher.registry,_Alignof(struct pr_table))||!region(d->windows,sizeof *d->windows,_Alignof(struct ws_service)))return false;
  if((n&&!region(x,n,align))||(m&&!region(y,m,al)))return false;
  const void *ptr[]={b,d,d->dispatcher.registry,d->windows,x,y};const size_t len[]={sizeof *b,sizeof *d,sizeof *d->dispatcher.registry,sizeof *d->windows,n,m};
- for(unsigned i=0;i<6;i++)for(unsigned j=0;j<i;j++)if(len[i]&&len[j]&&!apart(ptr[i],len[i],ptr[j],len[j]))return false;
+ for(unsigned i=0;i<6;i++){
+  if(len[i]&&(!kr132_separate(&d->dispatcher.registry->dynamic_processes,sizeof(struct pr_entry),ptr[i],len[i])||!kr132_separate(&d->windows->dynamic_windows,sizeof(struct ws_window),ptr[i],len[i])))return false;
+  for(unsigned j=0;j<i;j++)if(len[i]&&len[j]&&!apart(ptr[i],len[i],ptr[j],len[j]))return false;
+ }
  return true;
 }
 static bool extent_valid(struct s846_extent e){return e.code&&e.code<=STYLEOS_NATIVE_CODE_PAGES&&e.data&&e.data<=STYLEOS_NATIVE_DATA_PAGES&&e.stack&&e.stack<=STYLEOS_NATIVE_STACK_PAGES;}
@@ -26,8 +29,8 @@ static bool binding(const struct rt862_bank *b,const struct dpr_service *d){
   if(x->pid&&y->pid&&(x->pid==y->pid||x->handle==y->handle||x->root==y->root))return false;
  }
  unsigned seen[PS_MAX_SLOTS]={0};
- for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
-  const struct pr_entry *p=&s->registry->processes[i];if(p->state==PR_UNUSED)continue;
+ for(unsigned i=0;i<pr_capacity(s->registry);i++){
+  const struct pr_entry *p=&pr_records_const(s->registry)[i];if(p->state==PR_UNUSED)continue;
   unsigned j=0;while(j<PS_MAX_SLOTS&&(!b->slots[j].pid||p->pid!=b->slots[j].pid))j++;
   if(j==PS_MAX_SLOTS||++seen[j]!=1)return false;
  }
@@ -72,8 +75,8 @@ static bool initial_view(const struct dpr_service *d,uint64_t live,uint16_t cs,u
   for(unsigned j=0;j<i;j++)if(s->slots[j].pid==slot->pid||s->slots[j].handle==slot->handle||s->slots[j].user_root==slot->user_root)return false;
  }
  unsigned seen[PS_MAX_SLOTS]={0};
- for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
-  const struct pr_entry *entry=&s->registry->processes[i];if(entry->state==PR_UNUSED)continue;
+ for(unsigned i=0;i<pr_capacity(s->registry);i++){
+  const struct pr_entry *entry=&pr_records_const(s->registry)[i];if(entry->state==PR_UNUSED)continue;
   if(!populated||!entry->pid)return false;
   unsigned j=0;while(j<PS_MAX_SLOTS&&s->slots[j].pid!=entry->pid)++j;
   if(j==PS_MAX_SLOTS||++seen[j]!=1)return false;
@@ -189,7 +192,7 @@ enum ps_status rt862_bank_release(struct rt862_bank *b,struct dpr_service *d,uin
  if(!layout(b,d,0,0,1,0,0,1)||!binding(b,d)||live!=b->safe||d->dispatcher.current!=-1||slot>=PS_MAX_SLOTS||!pid)return PS_EVIDENCE;
  struct rt862_bank_slot *c=&b->slots[slot];
  if(c->pid!=pid||c->handle!=handle||c->root!=child||!zero(&c->context,sizeof c->context))return PS_EVIDENCE;
- for(unsigned i=0;i<WS_MAX_WINDOWS;i++)if(d->windows->windows[i].id&&d->windows->windows[i].owner_pid==pid)return PS_STATE;
+ for(unsigned i=0;i<ws_capacity(d->windows);i++)if(ws_records_const(d->windows)[i].id&&ws_records_const(d->windows)[i].owner_pid==pid)return PS_STATE;
  enum ps_status status=dpr_release(d,slot,handle);if(status!=PS_OK)return status;
  volatile unsigned char *p=(void *)c;for(size_t i=0;i<sizeof *c;i++)p[i]=0;
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -338,7 +341,7 @@ enum ps_status rt865_launch_prepared(struct rt862_bank *b,struct dpr_service *d,
   sizeof *child,sizeof *arena,sizeof *lease,sizeof *request,capacity,sizeof *image,
   sizeof *pid,S844_BYTES,PG_TABLE_BYTES};
  for(unsigned i=0;i<sizeof ptr/sizeof ptr[0];i++){
-  if(!region(ptr[i],bytes[i],1))return PS_ARGUMENT;
+  if(!region(ptr[i],bytes[i],1)||!kr132_separate(&d->dispatcher.registry->dynamic_processes,sizeof(struct pr_entry),ptr[i],bytes[i])||!kr132_separate(&d->windows->dynamic_windows,sizeof(struct ws_window),ptr[i],bytes[i]))return PS_ARGUMENT;
   for(unsigned j=0;j<i;j++)if(!apart(ptr[i],bytes[i],ptr[j],bytes[j]))return PS_ARGUMENT;
  }
  const struct rt865_launch_request copy=*request;

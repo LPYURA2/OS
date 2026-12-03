@@ -32,8 +32,8 @@ static int rect_ok(struct ws_bounds b)
 static struct ws_window *lookup(struct ws_service *ws,uint32_t id)
 {
     if(!ws||!id)return 0;
-    for(unsigned i=0;i<WS_MAX_WINDOWS;++i)
-        if(ws->windows[i].id==id)return &ws->windows[i];
+    for(unsigned i=0;i<ws_capacity(ws);++i)
+        if(ws_records(ws)[i].id==id)return &ws_records(ws)[i];
     return 0;
 }
 const struct ws_window *ws_find(const struct ws_service *ws,uint32_t id)
@@ -53,8 +53,13 @@ static enum ws_status create(struct ws_service *ws, const char *title,
     if(!ws||!id||!label_ok(title)||!rect_ok(bounds))return WS_INVALID;
     if(!ws->next_id||ws->next_id==UINT32_MAX)return WS_FULL;
     struct ws_window *free_window=0;
-    for(unsigned i=0;i<WS_MAX_WINDOWS;++i)
-        if(!ws->windows[i].id){free_window=&ws->windows[i];break;}
+    for(unsigned i=0;i<ws_capacity(ws);++i)
+        if(!ws_records(ws)[i].id){free_window=&ws_records(ws)[i];break;}
+    char name[WS_TITLE_BYTES]={0};
+    for(unsigned i=0;i<WS_TITLE_BYTES&&title[i];i++)name[i]=title[i];
+    title=name;
+    if(!kr132_separate(&ws->dynamic_windows,sizeof(struct ws_window),id,sizeof *id))return WS_INVALID;
+    if(!free_window)free_window=kr132_grow(&ws->dynamic_windows,sizeof *free_window);
     if(!free_window)return WS_FULL;
     clear(free_window,sizeof(*free_window));
     free_window->id=ws->next_id++;
@@ -102,6 +107,7 @@ enum ws_status ws_close_app(struct ws_service *ws,uint32_t requester,uint32_t id
     if(!w)return WS_MISSING;
     if(w->role!=WS_APP_WINDOW || !requester || w->owner_pid!=requester)return WS_DENIED;
     clear(w,sizeof(*w));
+    kr132_reclaim(&ws->dynamic_windows,sizeof *w);
     return WS_OK;
 }
 enum ws_status ws_close_system(struct ws_service *ws,uint32_t id)
@@ -110,16 +116,18 @@ enum ws_status ws_close_system(struct ws_service *ws,uint32_t id)
     if(!w)return WS_MISSING;
     if(w->role!=WS_INSTALL_DIALOG)return WS_DENIED;
     clear(w,sizeof(*w));
+    kr132_reclaim(&ws->dynamic_windows,sizeof *w);
     return WS_OK;
 }
 void ws_reap_dead_owners(struct ws_service *ws,const struct pr_table *p)
 {
     if(!ws||!p)return;
-    for(unsigned i=0;i<WS_MAX_WINDOWS;++i){
-        struct ws_window *w=&ws->windows[i];
+    for(unsigned i=0;i<ws_capacity(ws);++i){
+        struct ws_window *w=&ws_records(ws)[i];
         if(w->id && w->role==WS_APP_WINDOW && !pr_is_live(p,w->owner_pid))
             clear(w,sizeof(*w));
     }
+    kr132_reclaim(&ws->dynamic_windows,sizeof(struct ws_window));
 }
 uint32_t ws_compositor_restart(struct ws_service *ws)
 {
@@ -130,7 +138,7 @@ size_t ws_snapshot(const struct ws_service *ws,struct ws_window *out,size_t cap)
 {
     if(!ws||(cap&&!out))return 0;
     size_t count=0;
-    for(unsigned i=0;i<WS_MAX_WINDOWS;++i)
-        if(ws->windows[i].id){if(count<cap)out[count]=ws->windows[i];++count;}
+    for(unsigned i=0;i<ws_capacity(ws);++i)
+        if(ws_records_const(ws)[i].id){if(count<cap)out[count]=ws_records_const(ws)[i];++count;}
     return count;
 }

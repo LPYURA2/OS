@@ -208,3 +208,27 @@ bool pm132_table_matches(const struct pm132_table_store *t,const void *p,size_t 
  }
  return p?live==1&&matches==1:live==0;
 }
+
+/* Exact shared owner and sole-live-receipt proof. One validated ledger pass;
+ * no extra per-table quota or stack allocation sized by process count. */
+bool pm132_tables_match(const struct pm132 *p,const struct pm132_table_binding *b,size_t n){
+ struct pm132_stats stats;
+ if(!ready(p)||!b||!n||n>SIZE_MAX/sizeof(*b)||!output_ok(p,b,n*sizeof(*b),_Alignof(struct pm132_table_binding))||!inventory(p,&stats))return false;
+ for(size_t i=0;i<n;i++){
+  const struct pm132_table_store *t=b[i].store;
+  if(!t||!output_ok(p,t,sizeof *t,_Alignof(struct pm132_table_store))||t->pool!=p||!t->shared||!t->owner||(!b[i].data!=!b[i].bytes))return false;
+  for(size_t j=0;j<i;j++)if(b[j].store->owner==t->owner)return false;
+  unsigned live=0;uint64_t pages=0;
+  for(unsigned j=0;j<2;j++){
+   struct pm132_lease l=t->leases[j];
+   if(!l.generation){if(l.pa||l.owner||l.pages||t->bytes[j])return false;continue;}
+   if(++live!=1||l.owner!=t->owner||l.pages!=table_pages(t->bytes[j])||t->bytes[j]!=b[i].bytes||table_pointer(p,l)!=b[i].data)return false;
+   pages=l.pages;
+  }
+  if(live!=(b[i].data?1u:0u))return false;
+  uint64_t owned=0;
+  for(size_t r=0;r<p->count;r++)for(uint64_t j=0;j<p->regions[r].pages;j++)if(p->regions[r].ledger[j].owner==t->owner)++owned;
+  if(owned!=pages)return false;
+ }
+ return true;
+}

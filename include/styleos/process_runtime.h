@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <styleos/runtime_table_132.h>
 
 /* Registry contains scheduler-admitted contexts, NEVER UI session records. */
 enum { PR_MAX_PROCESSES = 32, PR_LABEL_BYTES = 64 };
@@ -30,8 +31,17 @@ struct pr_entry {
 struct pr_table {
     uint32_t next_pid;
     uint64_t change_serial;
+    struct kr132_table dynamic_processes;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+    struct pr_entry processes[1];
+#else
     struct pr_entry processes[PR_MAX_PROCESSES];
+#endif
 };
+static inline unsigned pr_capacity(const struct pr_table *s){return kr132_enabled(&s->dynamic_processes)?s->dynamic_processes.capacity:(unsigned)(sizeof s->processes/sizeof s->processes[0]);}
+static inline struct pr_entry *pr_records(struct pr_table *s){return kr132_enabled(&s->dynamic_processes)?s->dynamic_processes.data:s->processes;}
+static inline const struct pr_entry *pr_records_const(const struct pr_table *s){return kr132_enabled(&s->dynamic_processes)?s->dynamic_processes.data:s->processes;}
+
 void pr_init(struct pr_table *table);
 /* Runtime-owned registry; never populated from legacy F5 session IDs. */
 struct pr_table *pr_global(void);

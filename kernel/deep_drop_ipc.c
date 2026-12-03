@@ -3,8 +3,8 @@
 static struct dd_endpoint endpoint(const struct nwc_service *channel,uint32_t window)
 {
     if (channel && window) {
-        for (unsigned i=0; i<NWC_PORTS; ++i) {
-            const struct nwc_port *p=&channel->ports[i];
+        for (unsigned i=0; i<nwc_capacity(channel); ++i) {
+            const struct nwc_port *p=&nwc_records_const(channel)[i];
             if (p->window_id==window)
                 return (struct dd_endpoint){p->owner_pid,window,p->scheduler_handle,p->user_root};
         }

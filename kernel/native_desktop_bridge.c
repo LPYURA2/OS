@@ -50,8 +50,8 @@ static unsigned snapshot(const struct nwc_service *ipc,int width,int height,
 {
     if(!ipc || !ipc->ready || !ipc->windows || width<=0 || height<=0)return 0;
     unsigned count=0;
-    for(unsigned i=0;i<WS_MAX_WINDOWS && count<NWC_PORTS;++i){
-        const struct ws_window *window=&ipc->windows->windows[i];
+    for(unsigned i=0;i<ws_capacity(ipc->windows) && count<NWC_PORTS;++i){
+        const struct ws_window *window=&ws_records_const(ipc->windows)[i];
         if(!window->id || window->role!=WS_APP_WINDOW)continue;
         const struct nwc_frame *frame=nwc_visible_frame(ipc,window->id);
         struct desk_box rect;
@@ -203,13 +203,13 @@ unsigned ndb_paint_top(const struct nwc_service *ipc,int width,int height,uint32
 {
     if(!ipc || !ipc->ready || !ipc->windows || !plot || width<=0 || height<=0)return 0;
     unsigned painted=0;
-    unsigned raised=WS_MAX_WINDOWS;
-    for(unsigned i=0;i<WS_MAX_WINDOWS;++i)
-        if(top&&ipc->windows->windows[i].id==top){raised=i;break;}
-    for(unsigned i=0;i<=WS_MAX_WINDOWS;++i){
-        if(i==raised&&i<WS_MAX_WINDOWS)continue;
-        if(i==WS_MAX_WINDOWS&&raised==WS_MAX_WINDOWS)break;
-        const struct ws_window *window=&ipc->windows->windows[i==WS_MAX_WINDOWS?raised:i];
+    unsigned raised=ws_capacity(ipc->windows);
+    for(unsigned i=0;i<ws_capacity(ipc->windows);++i)
+        if(top&&ws_records_const(ipc->windows)[i].id==top){raised=i;break;}
+    for(unsigned i=0;i<=ws_capacity(ipc->windows);++i){
+        if(i==raised&&i<ws_capacity(ipc->windows))continue;
+        if(i==ws_capacity(ipc->windows)&&raised==ws_capacity(ipc->windows))break;
+        const struct ws_window *window=&ws_records_const(ipc->windows)[i==ws_capacity(ipc->windows)?raised:i];
         if(!window->id || window->role!=WS_APP_WINDOW)continue;
         const struct nwc_frame *frame=nwc_visible_frame(ipc,window->id);
         if(frame){

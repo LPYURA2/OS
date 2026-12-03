@@ -82,7 +82,11 @@ static bool native_session_storage(void){
 }
 static bool native_audit(void *unused){
  (void)unused;
- return native_extent_binding()&&native_arena&&native_evidence&&read_cr3()==composed.built.root&&!(flags()&0x200)&&same_cache(&native_cache)&&
+ return
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+  s132_pool_runtime_matches()&&
+#endif
+  native_extent_binding()&&native_arena&&native_evidence&&read_cr3()==composed.built.root&&!(flags()&0x200)&&same_cache(&native_cache)&&
   native_session_storage()&&native_table_binding()&&rt875_roots_audit_sparse_frozen(base861,&native_cache,&frozen861,native_evidence,native_arena,native_leases,native_extents,&native_guard,&composed,native_roots);
 }
 /* Quiescent published-process accounting, distinct from the transitional
@@ -194,6 +198,10 @@ static void session_release(void *ctx,void *p,size_t n){
 static bool native_boot(struct pg_experiment *p,const struct s842_cache *cache,const struct s846_guard *guard,struct s844_arena *arena){
  if(native_ready||!p||!p->evidence||!cache||!guard||!arena||!base861)return false;
  native_arena=arena;native_evidence=p->evidence;native_guard=*guard;native_cache=*cache;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_runtime_bind())return false;
+ arch_puts("STYLEOS PM132 DYNAMIC SERVICES BOUND\n");
+#endif
  if(!native_audit(0)||!s865_executor_boot(composed.built.root,base861->lapic,native_audit,0))return false;
  native_ready=true;
  if(usr_set_allocator((struct usr_runtime *)usr_global(),(struct usr_allocator){arena,session_allocate,session_release,session_resize})!=USR_OK||!native_audit(0))return false;
@@ -340,7 +348,8 @@ static enum ps_status launch_window_image103(const struct rt865_launch_request *
  }
  if(!len||len==WS_TITLE_BYTES)return PS_ARGUMENT;
  if(!w->next_id||w->next_id==UINT32_MAX)return PS_EXHAUSTED;
- if(nwc_port_count(n)>=NWC_PORTS||ws_snapshot(w,0,0)>=WS_MAX_WINDOWS)return PS_FULL;
+ if((!kr132_enabled(&n->dynamic_ports)&&nwc_port_count(n)>=nwc_capacity(n))||
+    (!kr132_enabled(&w->dynamic_windows)&&ws_snapshot(w,0,0)>=ws_capacity(w)))return PS_FULL;
  uint32_t pid=0,win=0;
  enum ps_status status=elf?s875_native_launch_image(elf,bytes,hash,1,title,&pid):s865_native_launch(request,&pid);
  if(status!=PS_OK)return status;
@@ -425,8 +434,8 @@ bool s865_native_probe_window_rollback(const struct rt865_launch_request *reques
      native_arena->next!=next+1||w->next_id!=next_win+(phase>=3?1u:0u)||
      runtime860->dispatcher.dispatches!=dispatches||pr_snapshot(pr_global(),0,0,true)||
      ws_snapshot(w,0,0)||nwc_port_count(n))return false;
-  for(unsigned i=0;i<PR_MAX_PROCESSES;++i)
-   if(u->owners[i].pid||u->owners[i].session_id||u->owners[i].scheduler_handle)return false;
+  for(unsigned i=0;i<usr_owner_capacity(u);++i)
+   if(usr_owner_records_const(u)[i].pid||usr_owner_records_const(u)[i].session_id||usr_owner_records_const(u)[i].scheduler_handle)return false;
   const volatile uint8_t *pages=(const volatile uint8_t *)(uintptr_t)native_arena->base;
   for(size_t i=0;i<3u*4096u;++i)if(pages[i])return false;
   arch_puts("STYLEOS NATIVE ROLLBACK-PHASE");field("phase",phase);
@@ -838,7 +847,7 @@ static void sample70_resources(unsigned phase,uint32_t pid){
  const struct ws_service *windows=ws_global();
  if(!u||!ports||!windows||!native_audit(0)||!s844_count(native_arena,&used))fail("sample70-resource-audit");
  size_t resident=pr_snapshot(pr_global(),0,0,true);
- for(unsigned i=0;i<PR_MAX_PROCESSES;++i)if(u->owners[i].pid)++owners;
+ for(unsigned i=0;i<usr_owner_capacity(u);++i)if(usr_owner_records_const(u)[i].pid)++owners;
  unsigned actual=0;
  for(unsigned i=0;i<S846_ROOT_COUNT;++i)if(native_leases[i].generation)actual+=native_leases[i].pages;
  unsigned native_used=0;
@@ -1018,8 +1027,8 @@ static void sample69_reconcile(void){
   if(!a->pid||pr_find(pr_global(),a->pid))continue;
   const struct nwc_service *n=nwc_global();
   if(ws_find(ws_global(),a->window)||!n||!native_audit(0))fail("sample69-retire");
-  for(unsigned j=0;j<NWC_PORTS;++j)
-   if(n->ports[j].window_id==a->window||n->ports[j].owner_pid==a->pid)
+  for(unsigned j=0;j<nwc_capacity(n);++j)
+   if(nwc_records_const(n)[j].window_id==a->window||nwc_records_const(n)[j].owner_pid==a->pid)
     fail("sample69-port-retire");
   arch_puts("STYLEOS TEA69 RETIRED");field("pid",a->pid);field("window",a->window);arch_putc('\n');
   sample70_resources(2,a->pid);

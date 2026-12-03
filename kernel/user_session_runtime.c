@@ -25,8 +25,8 @@ static struct usr_session *session_mut(struct usr_runtime *s,uint32_t id)
 static const struct usr_owner *owner(const struct usr_runtime *s,uint32_t pid)
 {
     if(!s || !s->ready || !pid) return 0;
-    for(unsigned i=0;i<PR_MAX_PROCESSES;++i)
-        if(s->owners[i].pid==pid) return &s->owners[i];
+    for(unsigned i=0;i<usr_owner_capacity(s);++i)
+        if(usr_owner_records_const(s)[i].pid==pid) return &usr_owner_records_const(s)[i];
     return 0;
 }
 enum usr_status usr_resolve_principal(const struct usr_runtime *s,uint32_t pid,
@@ -171,8 +171,8 @@ enum usr_status usr_close(struct usr_runtime *s,uint32_t id)
     struct usr_session *t=session_mut(s,id);
     if(!t) return USR_MISSING;
     if(t->state==USR_ACTIVE || s->selected_session==id) return USR_BUSY;
-    for(unsigned i=0;i<PR_MAX_PROCESSES;++i)
-        if(s->owners[i].pid && s->owners[i].session_id==id)
+    for(unsigned i=0;i<usr_owner_capacity(s);++i)
+        if(usr_owner_records_const(s)[i].pid && usr_owner_records_const(s)[i].session_id==id)
             return USR_BUSY; /* must reconcile, never silently kill an app */
     clear(t,sizeof(*t));
     reclaim(s);
@@ -197,11 +197,12 @@ enum usr_status usr_bind(struct usr_runtime *s,uint32_t sid,
             return USR_DENIED;
     }
     struct usr_owner *free_slot=0;
-    for(unsigned i=0;i<PR_MAX_PROCESSES;++i){
-        struct usr_owner *o=&s->owners[i];
+    for(unsigned i=0;i<usr_owner_capacity(s);++i){
+        struct usr_owner *o=&usr_owner_records(s)[i];
         if(o->pid && o->scheduler_handle==handle) return USR_STALE;
         if(!o->pid && !free_slot) free_slot=o;
     }
+    if(!free_slot) free_slot=kr132_grow(&s->dynamic_owners,sizeof *free_slot);
     if(!free_slot) return USR_FULL;
     free_slot->pid=pid;
     free_slot->session_id=sid;
@@ -213,14 +214,15 @@ size_t usr_reconcile(struct usr_runtime *s)
     if(!s || !s->ready) return 0;
     ws_reap_dead_owners(s->windows,s->processes);
     size_t removed=0;
-    for(unsigned i=0;i<PR_MAX_PROCESSES;++i){
-        struct usr_owner *o=&s->owners[i];
+    for(unsigned i=0;i<usr_owner_capacity(s);++i){
+        struct usr_owner *o=&usr_owner_records(s)[i];
         if(!o->pid) continue;
         const struct pr_entry *p=pr_find(s->processes,o->pid);
         if(!live(p) || p->type!=PR_NATIVE_USER || p->scheduler_handle!=o->scheduler_handle){
             clear(o,sizeof(*o)); ++removed;
         }
     }
+    kr132_reclaim(&s->dynamic_owners,sizeof(struct usr_owner));
     return removed;
 }
 size_t usr_visible_windows(const struct usr_runtime *s,
@@ -228,8 +230,8 @@ size_t usr_visible_windows(const struct usr_runtime *s,
 {
     if(!s || !s->ready || (capacity && !out) || !s->selected_session) return 0;
     size_t n=0;
-    for(unsigned i=0;i<WS_MAX_WINDOWS;++i){
-        const struct ws_window *w=&s->windows->windows[i];
+    for(unsigned i=0;i<ws_capacity(s->windows);++i){
+        const struct ws_window *w=&ws_records_const(s->windows)[i];
         if(!w->id || w->role!=WS_APP_WINDOW) continue;
         const struct usr_owner *o=owner(s,w->owner_pid);
         struct usr_principal principal;
@@ -251,8 +253,8 @@ enum usr_status usr_processes(const struct usr_runtime *s,uint32_t caller,
     if(!self || usr_resolve_principal(s,caller,self->scheduler_handle,false,
         &principal)!=USR_OK) return USR_DENIED;
     size_t count=0;
-    for(unsigned i=0;i<PR_MAX_PROCESSES;++i){
-        const struct usr_owner *o=&s->owners[i];
+    for(unsigned i=0;i<usr_owner_capacity(s);++i){
+        const struct usr_owner *o=&usr_owner_records_const(s)[i];
         struct usr_principal member;
         if(!o->pid || usr_resolve_principal(s,o->pid,o->scheduler_handle,false,
            &member)!=USR_OK || member.session_id!=principal.session_id) continue;

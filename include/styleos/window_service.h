@@ -26,8 +26,17 @@ struct ws_window {
 };
 struct ws_service {
     uint32_t next_id, compositor_generation;
+    struct kr132_table dynamic_windows;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+    struct ws_window windows[1];
+#else
     struct ws_window windows[WS_MAX_WINDOWS];
+#endif
 };
+static inline unsigned ws_capacity(const struct ws_service *s){return kr132_enabled(&s->dynamic_windows)?s->dynamic_windows.capacity:(unsigned)(sizeof s->windows/sizeof s->windows[0]);}
+static inline struct ws_window *ws_records(struct ws_service *s){return kr132_enabled(&s->dynamic_windows)?s->dynamic_windows.data:s->windows;}
+static inline const struct ws_window *ws_records_const(const struct ws_service *s){return kr132_enabled(&s->dynamic_windows)?s->dynamic_windows.data:s->windows;}
+
 void ws_init(struct ws_service *ws);
 /* System-owned window state survives compositor restart. */
 struct ws_service *ws_global(void);

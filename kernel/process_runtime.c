@@ -30,9 +30,9 @@ static int live(enum pr_state s)
 static struct pr_entry *find_mutable(struct pr_table *t, uint32_t pid)
 {
     if (!t || !pid) return 0;
-    for (unsigned i = 0; i < PR_MAX_PROCESSES; ++i)
-        if (t->processes[i].state != PR_UNUSED && t->processes[i].pid == pid)
-            return &t->processes[i];
+    for (unsigned i = 0; i < pr_capacity(t); ++i)
+        if (pr_records_const(t)[i].state != PR_UNUSED && pr_records_const(t)[i].pid == pid)
+            return &pr_records(t)[i];
     return 0;
 }
 void pr_init(struct pr_table *t)
@@ -44,9 +44,9 @@ void pr_init(struct pr_table *t)
 const struct pr_entry *pr_find(const struct pr_table *t, uint32_t pid)
 {
     if (!t || !pid) return 0;
-    for (unsigned i = 0; i < PR_MAX_PROCESSES; ++i)
-        if (t->processes[i].state != PR_UNUSED && t->processes[i].pid == pid)
-            return &t->processes[i];
+    for (unsigned i = 0; i < pr_capacity(t); ++i)
+        if (pr_records_const(t)[i].state != PR_UNUSED && pr_records_const(t)[i].pid == pid)
+            return &pr_records_const(t)[i];
     return 0;
 }
 bool pr_is_live(const struct pr_table *t, uint32_t pid)
@@ -68,14 +68,19 @@ enum pr_status pr_admit(struct pr_table *t, const struct pr_admission *s,
     if (s->parent_pid && !pr_is_live(t, s->parent_pid)) return PR_BAD_EVIDENCE;
     if (!t->next_pid || t->next_pid == UINT32_MAX) return PR_EXHAUSTED;
     struct pr_entry *free_slot = 0;
-    for (unsigned i = 0; i < PR_MAX_PROCESSES; ++i) {
-        struct pr_entry *e = &t->processes[i];
+    for (unsigned i = 0; i < pr_capacity(t); ++i) {
+        struct pr_entry *e = &pr_records(t)[i];
         if (e->state == PR_UNUSED && !free_slot) free_slot = e;
         if (e->state != PR_UNUSED && e->scheduler_handle == s->scheduler_handle)
             return PR_CONFLICT;
     }
-    if (!free_slot) return PR_FULL;
     if (t->change_serial == UINT64_MAX) return PR_EXHAUSTED;
+    struct pr_admission spec=*s; char label[PR_LABEL_BYTES]={0};
+    for(unsigned i=0;i<PR_LABEL_BYTES&&s->label[i];i++)label[i]=s->label[i];
+    spec.label=label;s=&spec;
+    if (!kr132_separate(&t->dynamic_processes,sizeof(struct pr_entry),pid,sizeof *pid)) return PR_BAD_ARGUMENT;
+    if (!free_slot) free_slot=kr132_grow(&t->dynamic_processes,sizeof *free_slot);
+    if (!free_slot) return PR_FULL;
     zero(free_slot, sizeof(*free_slot));
     free_slot->pid = t->next_pid++;
     free_slot->parent_pid = s->parent_pid;
@@ -129,11 +134,12 @@ enum pr_status pr_reap(struct pr_table *t, uint32_t pid,
     if (!handle || handle != e->scheduler_handle) return PR_BAD_EVIDENCE;
     if (e->state != PR_EXITED && e->state != PR_FAULTED) return PR_INVALID_STATE;
     if (t->change_serial == UINT64_MAX) return PR_EXHAUSTED;
-    for (unsigned i = 0; i < PR_MAX_PROCESSES; ++i)
-        if (t->processes[i].state != PR_UNUSED &&
-            t->processes[i].parent_pid == pid)
-            t->processes[i].parent_pid = 0;
+    for (unsigned i = 0; i < pr_capacity(t); ++i)
+        if (pr_records_const(t)[i].state != PR_UNUSED &&
+            pr_records_const(t)[i].parent_pid == pid)
+            pr_records(t)[i].parent_pid = 0;
     zero(e, sizeof(*e));
+    kr132_reclaim(&t->dynamic_processes,sizeof *e);
     ++t->change_serial;
     return PR_OK;
 }
@@ -142,8 +148,8 @@ size_t pr_snapshot(const struct pr_table *t, struct pr_entry *out,
 {
     if (!t || (capacity && !out)) return 0;
     size_t count = 0;
-    for (unsigned i = 0; i < PR_MAX_PROCESSES; ++i) {
-        const struct pr_entry *e = &t->processes[i];
+    for (unsigned i = 0; i < pr_capacity(t); ++i) {
+        const struct pr_entry *e = &pr_records_const(t)[i];
         if (e->state == PR_UNUSED || (!include_terminated && !live(e->state)))
             continue;
         if (count < capacity) out[count] = *e;

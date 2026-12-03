@@ -17,7 +17,7 @@ static bool separate(const void *a,size_t n,const void *b,size_t m){
 static bool external(const struct ex112_queue *q,const void *p,size_t n){
  const struct ex111_scope *s=&q->scope;
  return separate(p,n,q,sizeof *q)&&(!q->volume_heap||separate(p,n,q->volume_heap,(size_t)q->volume_capacity*sizeof *q->volume_heap))&&separate(p,n,s->fs,sizeof *s->fs)&&
-  separate(p,n,s->users,sizeof *s->users)&&separate(p,n,s->users->processes,sizeof *s->users->processes);
+  separate(p,n,s->users,sizeof *s->users)&&separate(p,n,s->users->processes,sizeof *s->users->processes)&&usr_storage_separate(s->users,p,n);
 }
 static bool authorized(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r){
  return q&&ex111_authorized(&q->scope,p,h,r);

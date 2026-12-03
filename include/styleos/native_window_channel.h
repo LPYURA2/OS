@@ -85,9 +85,18 @@ struct nwc_service {
     const struct pr_table *registry;
     const struct usr_runtime *sessions;
     const struct ws_service *windows;
+    struct kr132_table dynamic_ports;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+    struct nwc_port ports[1];
+#else
     struct nwc_port ports[NWC_PORTS];
+#endif
     bool ready;
 };
+static inline unsigned nwc_capacity(const struct nwc_service *s){return kr132_enabled(&s->dynamic_ports)?s->dynamic_ports.capacity:(unsigned)(sizeof s->ports/sizeof s->ports[0]);}
+static inline struct nwc_port *nwc_records(struct nwc_service *s){return kr132_enabled(&s->dynamic_ports)?s->dynamic_ports.data:s->ports;}
+static inline const struct nwc_port *nwc_records_const(const struct nwc_service *s){return kr132_enabled(&s->dynamic_ports)?s->dynamic_ports.data:s->ports;}
+
 
 enum nwc_status nwc_start(struct nwc_service *,const struct pr_table *,
                           const struct usr_runtime *,const struct ws_service *);

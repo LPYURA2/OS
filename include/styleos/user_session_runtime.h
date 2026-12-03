@@ -49,8 +49,27 @@ struct usr_runtime {
     size_t session_capacity;
     struct usr_allocator allocator;
     struct usr_session inline_sessions[USR_INLINE_SESSIONS];
+    struct kr132_table dynamic_owners;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+    struct usr_owner owners[1];
+#else
     struct usr_owner owners[PR_MAX_PROCESSES];
+#endif
 };
+static inline unsigned usr_owner_capacity(const struct usr_runtime *s){return kr132_enabled(&s->dynamic_owners)?s->dynamic_owners.capacity:(unsigned)(sizeof s->owners/sizeof s->owners[0]);}
+static inline struct usr_owner *usr_owner_records(struct usr_runtime *s){return kr132_enabled(&s->dynamic_owners)?s->dynamic_owners.data:s->owners;}
+static inline const struct usr_owner *usr_owner_records_const(const struct usr_runtime *s){return kr132_enabled(&s->dynamic_owners)?s->dynamic_owners.data:s->owners;}
+
+/* Broker scratch/output must never overlap relocated kernel-owned metadata. */
+static inline bool usr_storage_separate(const struct usr_runtime *u,const void *p,size_t n){
+ return u&&u->processes&&u->windows&&u->sessions&&p&&n<=UINTPTR_MAX-(uintptr_t)p&&
+  u->session_capacity<=SIZE_MAX/sizeof(*u->sessions)&&
+  (uintptr_t)u->sessions<=UINTPTR_MAX-u->session_capacity*sizeof(*u->sessions)&&
+  ((uintptr_t)p+n<=(uintptr_t)u->sessions||(uintptr_t)u->sessions+u->session_capacity*sizeof(*u->sessions)<=(uintptr_t)p)&&
+  kr132_separate(&u->dynamic_owners,sizeof(struct usr_owner),p,n)&&
+  kr132_separate(&u->processes->dynamic_processes,sizeof(struct pr_entry),p,n)&&
+  kr132_separate(&u->windows->dynamic_windows,sizeof(struct ws_window),p,n);
+}
 /* Refuse dirty runtime state; never transform shell session ids into PID. */
 enum usr_status usr_init(struct usr_runtime *, struct pr_table *, struct ws_service *);
 /* Install once before any session has been issued. A runtime without an

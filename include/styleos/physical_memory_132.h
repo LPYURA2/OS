@@ -49,6 +49,9 @@ void *pm132_table_allocate(struct pm132_table_store *,size_t);
 bool pm132_table_release(struct pm132_table_store *,void *,size_t);
 bool pm132_table_resize(struct pm132_table_store *,void *,size_t,size_t);
 bool pm132_table_matches(const struct pm132_table_store *,const void *,size_t);
+/* Verify a group of shared stores with one physical ledger inventory. */
+struct pm132_table_binding {const struct pm132_table_store *store;const void *data;size_t bytes;};
+bool pm132_tables_match(const struct pm132 *,const struct pm132_table_binding *,size_t);
 /* Shared post-ExitBootServices evidence check for an explicitly reserved
  * LoaderData range. NOT a transfer: caller still needs actual allocation
  * receipt, ownership of live dependencies and audited supervisor mappings. */

@@ -696,7 +696,7 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
     if installed_stylefs:
         flags.append('-DSTYLEOS_INSTALLED_STYLEFS=1')
         if clean_installed_stylefs:
-            flags.append('-DSTYLEOS_CLEAN_INSTALLED_130=1')
+            flags += ['-DSTYLEOS_CLEAN_INSTALLED_130=1','-DSTYLEOS_DYNAMIC_RUNTIME_132=1']
             paged_sources += ['kernel/initial_setup_132.c','kernel/system_preferences_132.c',
                               'kernel/accounts_132.c','kernel/profile_session_132.c',
                               'kernel/physical_memory_132.c','kernel/physical_mapping_132.c',

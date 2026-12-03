@@ -1199,8 +1199,8 @@ static bool s132_terminal_apps_ready(const struct usr_runtime *u,bool confirmed)
  const struct nwc_service *n=nwc_global();struct ex112_queue *ex=&s34_work.explorer;
  if(!u||!n||!native_accounting()||s46.op)return false;
  size_t count=0;bool active_scope=false;
- for(size_t i=0;i<PR_MAX_PROCESSES;i++){
-  const struct usr_owner *o=&u->owners[i];if(!o->pid)continue;
+ for(size_t i=0;i<usr_owner_capacity(u);i++){
+  const struct usr_owner *o=&usr_owner_records_const(u)[i];if(!o->pid)continue;
   if(!confirmed)return false;
   const struct pr_entry *p=pr_find(pr_global(),o->pid);
   const struct usr_session *s=usr_find(u,o->session_id);
@@ -1222,8 +1222,8 @@ static bool s132_terminal_apps_ready(const struct usr_runtime *u,bool confirmed)
    if(matches!=1)return false;
   }else return false;
   unsigned ports=0;
-  for(unsigned j=0;j<NWC_PORTS;j++)if(n->ports[j].owner_pid==o->pid){
-   const struct nwc_port *port=&n->ports[j];
+  for(unsigned j=0;j<nwc_capacity(n);j++)if(nwc_records_const(n)[j].owner_pid==o->pid){
+   const struct nwc_port *port=&nwc_records_const(n)[j];
    if(!port->window_id||port->session_id!=o->session_id||port->scheduler_handle!=o->scheduler_handle||port->user_root!=p->page_root)return false;
    ++ports;
   }
@@ -1234,8 +1234,8 @@ static bool s132_terminal_apps_ready(const struct usr_runtime *u,bool confirmed)
 }
 static void s132_terminal_apps_retire(struct usr_runtime *u){
  /* No input or dispatch between preflight, durable flush and retirement. */
- for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid){
-  struct usr_owner o=u->owners[i];
+ for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid){
+  struct usr_owner o=usr_owner_records_const(u)[i];
   if(s865_native_stop(o.pid,o.scheduler_handle,true)!=PS_OK)fail("132-terminal-app-retire");
   for(size_t j=0;j<PR_MAX_PROCESSES;j++)if(s132_parked[j].owner.pid==o.pid)s132_parked[j]=(struct ex132_park){0};
   arch_puts("STYLEOS USER EXPLORER132 TERMINAL");field("pid",o.pid);field("session",o.session_id);arch_putc('\n');
@@ -1392,7 +1392,7 @@ bool s132_request_restart(void){
  const struct usr_runtime *u=usr_global();bool parked=false,apps=false;
  if(!s132_surface||!u||!u->ready)return false;
  for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id&&u->sessions[i].id!=u->selected_session){parked=true;break;}
- for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid){apps=true;break;}
+ for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid){apps=true;break;}
  if(parked||apps){
   s132_setup_draw(s132_surface,"Перезагрузка",parked?"Другие сеансы будут завершены":"Приложения будут закрыты","Enter - подтвердить, Esc - отмена");
   arch_puts(parked?"STYLEOS USER VIEW132 PARKED_RESTART\n":"STYLEOS USER VIEW132 APPS_RESTART\n");
@@ -1443,6 +1443,23 @@ static bool s132_random(void *ctx,uint8_t *out,size_t bytes){
  return true;
 }
 static bool s132_auth_clock(uint64_t *ms){uint64_t ns=desk_pointer_clock();if(!ns)return false;*ms=(ns-1)/1000000u;return true;}
+/* Do not cancel an already requested protected operation just because the
+ * incremental clock proof is still collecting. Only this explicit action
+ * waits; the normal chooser remains immediately available. Escape cancels,
+ * no password or account data are published while the clock is unavailable. */
+static bool s132_auth_clock_wait(const struct desktop_surface *surface,uint64_t *ms){
+ if(s132_auth_clock(ms))return true;
+ if(!s863_pointer_pending())return false;
+ s132_setup_draw(surface,"Подготовка системных часов","","Esc - отменить");
+ arch_puts("STYLEOS USER AUTH132 CLOCK WAIT\n");
+ while(s863_pointer_pending()){
+  struct desk_event e={0};
+  if(desk_input_next(&e)&&!e.mouse&&e.key==1)return false;
+  if(s132_auth_clock(ms))return true;
+  __asm__ volatile("pause");
+ }
+ return s132_auth_clock(ms);
+}
 static void s132_notice(const struct desktop_surface *s,const char *label){
  s132_setup_draw(s,label,"","Enter - продолжить");arch_puts("STYLEOS USER VIEW132 NOTICE\n");for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
 }
@@ -1487,18 +1504,18 @@ static void s132_setup(const struct desktop_surface *surface,struct po64_service
   uint8_t password[AC132_PASSWORD_MAX]={0},confirm[AC132_PASSWORD_MAX]={0};size_t n=0,nn=0;uint64_t now=0;
   struct ac132_crypto crypto={0};
   if(protected){
-   if(!s132_auth_clock(&now)){s132_notice(surface,"Системные часы недоступны");continue;}
+   if(!s132_auth_clock_wait(surface,&now)){s132_notice(surface,"Системные часы недоступны");continue;}
    if(!s132_secret_field(surface,"Пароль",password,&n,prefs.keyboard==SP132_RU,0,0))continue;
    if(state->phase==OS132_NEW){bool ok=s132_secret_field(surface,"Повторите пароль",confirm,&nn,prefs.keyboard==SP132_RU,0,0)&&n==nn;
     unsigned diff=0;for(size_t i=0;i<n;i++)diff|=password[i]^confirm[i];s132_secret_clear(confirm,sizeof confirm);
     if(!ok||diff){s132_secret_clear(password,sizeof password);s132_notice(surface,"Пароли не совпадают");continue;}}
-   if(!s132_auth_clock(&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Память авторизации недоступна");continue;}
+   if(!s132_auth_clock_wait(surface,&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Память авторизации недоступна");continue;}
    crypto.entropy=s132_random;
   }else{
    s132_setup_draw(surface,state->phase==OS132_NEW?"Создать без пароля":"Продолжить настройку",chosen,"Enter - подтвердить");
    arch_puts("STYLEOS USER VIEW132 CONFIRM\n");
    for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
-   if(!s132_auth_clock(&now)&&(gate->last_ms||gate->failures)){s132_notice(surface,"Системные часы недоступны");continue;}
+   if(!s132_auth_clock(&now)&&(gate->last_ms||gate->failures)&&!s132_auth_clock_wait(surface,&now)){s132_notice(surface,"Системные часы недоступны");continue;}
   }
   struct ac132_identity created;const struct ac132_login login={chosen,{password,n}};
   s863_shell_guard();enum po64_status rc=os132_finish(fs,state->snapshot,gate,now,protected?&crypto:0,&prefs,&login,&created);
@@ -1518,8 +1535,8 @@ static bool s132_enter_pick(const struct desktop_surface *surface,struct po64_se
  uint64_t now=0;struct ac132_crypto crypto={0};uint32_t sid=0;
  if(protected){
   if(!s132_secret_field(surface,"Пароль",password,&n,state->preferences.keyboard==SP132_RU,lock,request))return false;
-  if(!s132_auth_clock(&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Авторизация недоступна");return false;}
- }else if(!s132_auth_clock(&now)&&(s132_gate.last_ms||s132_gate.failures)){s132_notice(surface,"Системные часы недоступны");return false;}
+  if(!s132_auth_clock_wait(surface,&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Авторизация недоступна");return false;}
+ }else if(!s132_auth_clock(&now)&&(s132_gate.last_ms||s132_gate.failures)&&!s132_auth_clock_wait(surface,&now)){s132_notice(surface,"Системные часы недоступны");return false;}
  s863_shell_guard();enum po64_status rc=os132_enter_selected(fs,u,&s132_gate,now,protected?&crypto:0,selection,locked,(struct ac132_secret){password,n},&sid);
  s132_secret_clear(password,sizeof password);
  if(protected&&!s132_pool_crypto_end())fail("132-auth-memory-retire");
@@ -1555,7 +1572,7 @@ static void s132_create_user(const struct desktop_surface *surface,struct po64_s
  s132_secret_clear(confirm,sizeof confirm);
  if(selection->account.identity.has_password){if(!s132_secret_field(surface,"Пароль администратора",admin,&na,ru,0,0))goto done;}
  else {s132_setup_draw(surface,"Подтвердите создание",selection->account.name,"Enter - подтвердить, Esc - отмена");arch_puts("STYLEOS USER VIEW132 CONFIRM\n");for(;;){unsigned k=s132_setup_key();if(k==1)goto done;if(k==0x1c||k==0x11c)break;}}
- if(!s132_auth_clock(&now)&&(protected||na||s132_gate.last_ms||s132_gate.failures)){message="Системные часы недоступны";goto done;}
+ if(!s132_auth_clock(&now)&&(protected||na||s132_gate.last_ms||s132_gate.failures)&&!s132_auth_clock_wait(surface,&now)){message="Системные часы недоступны";goto done;}
  if(protected||na){if(!s132_pool_crypto_begin(&crypto)){message="Память авторизации недоступна";goto done;}acquired=true;crypto.entropy=s132_random;}
  struct ac132_login new_user={name,{password,n}};struct ac132_identity identity;
  enum po64_status rc=os132_create_selected(fs,u,&s132_gate,now,acquired?&crypto:0,selection,(struct ac132_secret){admin,na},&new_user,role,&identity);
@@ -1712,15 +1729,15 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
    if(park_slot==PR_MAX_PROCESSES)can_switch=false;
   }
  }
- for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid&&u->owners[i].session_id==sid&&
-    (!saved.owner.pid||u->owners[i].pid!=saved.owner.pid))can_switch=false;
+ for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid&&usr_owner_records_const(u)[i].session_id==sid&&
+    (!saved.owner.pid||usr_owner_records_const(u)[i].pid!=saved.owner.pid))can_switch=false;
  if(switching&&!can_switch)return false;
  struct ex111_scope scope=ex->scope;
  if(scope.active&&(!ex111_authorized(&scope,scope.owner.pid,scope.owner.handle,scope.owner.root)||scope.owner.session!=sid))return false;
  /* Sign out retires only this authenticated desktop, never parked peers. */
  if(logout){
   bool own_apps=false;
-  for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid&&u->owners[i].session_id==sid)own_apps=true;
+  for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid&&usr_owner_records_const(u)[i].session_id==sid)own_apps=true;
   if(own_apps){
    if(!can_switch||!saved.owner.pid||!s132_terminal_apps_ready(u,true)||
       os132_machine_storage_ready(v,u,true)!=PO64_OK)return false;

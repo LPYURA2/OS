@@ -28,8 +28,8 @@ enum pa_status pa_read_supervisor(const struct pr_table *processes,
         .descending = request->descending != 0,
         .search = request->search,
     };
-    if (pi_view(processes, windows, &q, scratch, PA_MAX_ROWS, &view) != PI_OK)
-        return PA_BAD_REQUEST;
+    enum pi_status status=pi_view(processes,windows,&q,scratch,capacity,&view);
+    if(status!=PI_OK&&status!=PI_TRUNCATED)return PA_BAD_REQUEST;
     const size_t written = view.matched < capacity ? view.matched : capacity;
     for (size_t i = 0; i < written; ++i) {
         const struct pi_row *src = &scratch[i];

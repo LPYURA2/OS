@@ -4,8 +4,8 @@ static int live(enum pr_state s)
 static unsigned window_count(const struct ws_service *windows, uint32_t pid)
 {
     unsigned n = 0;
-    for (unsigned i = 0; i < WS_MAX_WINDOWS; ++i) {
-        const struct ws_window *w = &windows->windows[i];
+    for (unsigned i = 0; i < ws_capacity(windows); ++i) {
+        const struct ws_window *w = &ws_records_const(windows)[i];
         if (w->id && w->role == WS_APP_WINDOW && w->owner_pid == pid)
             ++n;
     }
@@ -34,11 +34,11 @@ enum pi_status pi_collect(const struct pr_table *processes,
         /* Reaping reuses slots, not PIDs. Sort by real PID even for truncated
          * results. The fixed registry bounds the selection scan. */
         uint32_t after = 0;
-        for (unsigned step = 0; step < PR_MAX_PROCESSES; ++step) {
+        for (unsigned step = 0; step < pr_capacity(processes); ++step) {
             const struct pr_entry *p = 0;
             unsigned windows_for_pid = 0;
-            for (unsigned i = 0; i < PR_MAX_PROCESSES; ++i) {
-                const struct pr_entry *candidate = &processes->processes[i];
+            for (unsigned i = 0; i < pr_capacity(processes); ++i) {
+                const struct pr_entry *candidate = &pr_records_const(processes)[i];
                 if (candidate->pid <= after || !live(candidate->state) ||
                     (p && candidate->pid >= p->pid)) continue;
                 const unsigned n = window_count(windows, candidate->pid);

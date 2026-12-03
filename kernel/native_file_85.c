@@ -10,8 +10,7 @@ static bool ready(const struct nf85_service *s){
  return s&&s->ready&&s->fs&&s->sessions&&s->sessions->ready&&s->sessions->processes;
 }
 static bool session_storage_sep(const struct usr_runtime *u,const void *p,size_t n){
- return u->sessions&&u->session_capacity<=SIZE_MAX/sizeof(*u->sessions)&&
-  sep(p,n,u->sessions,u->session_capacity*sizeof(*u->sessions));
+ return usr_storage_separate(u,p,n);
 }
 static bool external_span(const struct nf85_service *s,const void *p,size_t n){
  return sep(p,n,s,sizeof *s)&&sep(p,n,s->fs,sizeof *s->fs)&&

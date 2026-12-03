@@ -27,8 +27,8 @@ static bool empty(uint64_t root){
  if(!d||!u||!n||d->dispatcher.safe_root!=root||d->dispatcher.registry!=pr_global()||d->windows!=ws_global()||d->dispatcher.current!=-1||d->dispatcher.dispatches||d->dispatcher.next||pr_snapshot(pr_global(),0,0,true)||ws_snapshot(ws_global(),0,0)||!u->ready||u->processes!=pr_global()||u->windows!=ws_global()||u->selected_session||u->selection_epoch||u->next_session!=1||!n->ready||n->registry!=pr_global()||n->sessions!=u||n->windows!=ws_global()||nwc_port_count(n))return false;
  if(u->sessions!=u->inline_sessions||u->session_capacity!=USR_INLINE_SESSIONS)return false;
  for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id||u->sessions[i].account_id||u->sessions[i].state!=USR_CLOSED)return false;
- for(unsigned i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid||u->owners[i].session_id||u->owners[i].scheduler_handle)return false;
- for(unsigned i=0;i<NWC_PORTS;i++)if(n->ports[i].window_id||n->ports[i].owner_pid||n->ports[i].length||n->ports[i].has_tile)return false;
+ for(unsigned i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid||usr_owner_records_const(u)[i].session_id||usr_owner_records_const(u)[i].scheduler_handle)return false;
+ for(unsigned i=0;i<nwc_capacity(n);i++)if(nwc_records_const(n)[i].window_id||nwc_records_const(n)[i].owner_pid||nwc_records_const(n)[i].length||nwc_records_const(n)[i].has_tile)return false;
  for(unsigned i=0;i<PS_MAX_SLOTS;i++)if(d->dispatcher.slots[i].pid||d->dispatcher.slots[i].handle||d->dispatcher.slots[i].user_root)return false;
  return true;
 }
@@ -89,11 +89,11 @@ bool rt864_services_boundary(uint64_t live_root){
      (!boundary_live(p->state)&&p->state!=PR_EXITED&&p->state!=PR_FAULTED))return 0;
   for(unsigned j=0;j<i;j++)if(ps->slots[j].pid&&(ps->slots[j].pid==s->pid||ps->slots[j].handle==s->handle||ps->slots[j].user_root==s->user_root))return 0;
  }
- for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
-  const struct pr_entry *p=&ps->registry->processes[i];if(p->state==PR_UNUSED)continue;
+ for(unsigned i=0;i<pr_capacity(ps->registry);i++){
+  const struct pr_entry *p=&pr_records_const(ps->registry)[i];if(p->state==PR_UNUSED)continue;
   unsigned matches=0;for(unsigned j=0;j<PS_MAX_SLOTS;j++)if(ps->slots[j].pid==p->pid&&p->pid)matches++;
   if(matches!=1||p->type!=PR_NATIVE_USER||(!boundary_live(p->state)&&p->state!=PR_EXITED&&p->state!=PR_FAULTED))return 0;
-  for(unsigned j=0;j<i;j++)if(ps->registry->processes[j].state!=PR_UNUSED&&ps->registry->processes[j].pid==p->pid)return 0;
+  for(unsigned j=0;j<i;j++)if(pr_records_const(ps->registry)[j].state!=PR_UNUSED&&pr_records_const(ps->registry)[j].pid==p->pid)return 0;
  }
  /* Validate existing user/window capabilities at every safe point. A missing
   * optional binding is allowed; a stale or duplicated binding never is. */
@@ -109,23 +109,23 @@ bool rt864_services_boundary(uint64_t live_root){
   for(size_t j=0;j<i;j++)if(u->sessions[j].id&&(u->sessions[j].id==s->id||u->sessions[j].account_id==s->account_id))return false;
  }
  if(!u->next_session||(u->selected_session&&!u->selection_epoch)||active!=(u->selected_session?1u:0u))return false;
- for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
-  const struct usr_owner *o=&u->owners[i];
+ for(unsigned i=0;i<usr_owner_capacity(u);i++){
+  const struct usr_owner *o=&usr_owner_records_const(u)[i];
   if(!o->pid){if(o->session_id||o->scheduler_handle)return false;continue;}
   const struct pr_entry *p=pr_find(ps->registry,o->pid);
   if(!p||!boundary_live(p->state)||p->scheduler_handle!=o->scheduler_handle||!usr_find(u,o->session_id))return false;
-  for(unsigned j=0;j<i;j++)if(u->owners[j].pid&&(u->owners[j].pid==o->pid||u->owners[j].scheduler_handle==o->scheduler_handle))return false;
+  for(unsigned j=0;j<i;j++)if(usr_owner_records_const(u)[j].pid&&(usr_owner_records_const(u)[j].pid==o->pid||usr_owner_records_const(u)[j].scheduler_handle==o->scheduler_handle))return false;
  }
- for(unsigned i=0;i<NWC_PORTS;i++){
-  const struct nwc_port *q=&n->ports[i];
+ for(unsigned i=0;i<nwc_capacity(n);i++){
+  const struct nwc_port *q=&nwc_records_const(n)[i];
   if(!q->window_id){if(!zero_bytes(q,sizeof *q))return false;continue;}
   const struct pr_entry *p=pr_find(ps->registry,q->owner_pid);
   const struct ws_window *w=ws_find(n->windows,q->window_id);
   if(!p||!boundary_live(p->state)||p->page_root!=q->user_root||p->scheduler_handle!=q->scheduler_handle||!w||w->role!=WS_APP_WINDOW||w->owner_pid!=q->owner_pid||!q->next_sequence||!q->input_epoch||q->input_epoch>u->selection_epoch||q->head>=NWC_EVENTS||q->length>NWC_EVENTS||q->length>=q->next_sequence)return false;
   unsigned matches=0;
-  for(unsigned j=0;j<PR_MAX_PROCESSES;j++)if(u->owners[j].pid==q->owner_pid&&u->owners[j].session_id==q->session_id&&u->owners[j].scheduler_handle==q->scheduler_handle)++matches;
+  for(unsigned j=0;j<usr_owner_capacity(u);j++)if(usr_owner_records_const(u)[j].pid==q->owner_pid&&usr_owner_records_const(u)[j].session_id==q->session_id&&usr_owner_records_const(u)[j].scheduler_handle==q->scheduler_handle)++matches;
   if(matches!=1)return false;
-  for(unsigned j=0;j<i;j++)if(n->ports[j].window_id==q->window_id)return false;
+  for(unsigned j=0;j<i;j++)if(nwc_records_const(n)[j].window_id==q->window_id)return false;
   for(unsigned j=0;j<q->length;j++){
    const struct nwc_event *e=&q->events[(q->head+j)%NWC_EVENTS];
    if(e->window_id!=q->window_id||e->sequence!=q->next_sequence-q->length+j||e->size>NWC_TEXT_BYTES)return false;

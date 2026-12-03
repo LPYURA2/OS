@@ -457,7 +457,17 @@ def root_lifecycle(lines, minimum_peak):
 
 
 def verify_root_lifecycle(d, minimum_peak):
-    launches, peak = root_lifecycle(complete_serial_lines(d.uart.read_bytes()), minimum_peak)
+    lines = complete_serial_lines(d.uart.read_bytes())
+    launches, peak = root_lifecycle(lines, minimum_peak)
+    require(b"STYLEOS PM132 DYNAMIC SERVICES BOUND" in lines, "dynamic runtime not bound")
+    caps = []
+    for line in lines:
+        if line.startswith(b"STYLEOS PM132 DYNAMIC CAP "):
+            match = re.fullmatch(rb"STYLEOS PM132 DYNAMIC CAP ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{8})", line)
+            require(match, "malformed dynamic capacity receipt")
+            caps.append(tuple(int(x, 16) for x in match.groups()))
+    require(caps and all(max(c[i] for c in caps) > 0 for i in range(4)), "not all dynamic services exercised")
+    require(caps[-1] == (0, 0, 0, 0), "dynamic services not fully reclaimed")
     print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
 
 

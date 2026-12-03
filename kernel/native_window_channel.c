@@ -16,8 +16,8 @@ static bool live(const struct pr_entry *p)
 static const struct usr_owner *binding(const struct usr_runtime *s,uint32_t pid)
 {
     if(!s || !pid)return 0;
-    for(unsigned i=0;i<PR_MAX_PROCESSES;++i)
-        if(s->owners[i].pid==pid)return &s->owners[i];
+    for(unsigned i=0;i<usr_owner_capacity(s);++i)
+        if(usr_owner_records_const(s)[i].pid==pid)return &usr_owner_records_const(s)[i];
     return 0;
 }
 static bool consistent(const struct nwc_service *s)
@@ -29,8 +29,8 @@ static bool consistent(const struct nwc_service *s)
 static const struct nwc_port *find_port(const struct nwc_service *s,uint32_t win)
 {
     if(!s || !win)return 0;
-    for(unsigned i=0;i<NWC_PORTS;++i)
-        if(s->ports[i].window_id==win)return &s->ports[i];
+    for(unsigned i=0;i<nwc_capacity(s);++i)
+        if(nwc_records_const(s)[i].window_id==win)return &nwc_records_const(s)[i];
     return 0;
 }
 static struct nwc_port *mut_port(struct nwc_service *s,uint32_t win)
@@ -68,8 +68,8 @@ size_t nwc_task_snapshot(const struct nwc_service *s,struct nwc_task *out,size_t
 {
     if(!consistent(s)||(cap&&!out))return 0;
     size_t n=0;
-    for(unsigned i=0;i<NWC_PORTS;++i){
-        const struct nwc_port *p=&s->ports[i];
+    for(unsigned i=0;i<nwc_capacity(s);++i){
+        const struct nwc_port *p=&nwc_records_const(s)[i];
         if(!task_allowed(s,p))continue;
         const struct ws_window *w=ws_find(s->windows,p->window_id);
         if(n<cap)out[n]=(struct nwc_task){.window_id=p->window_id,.pid=p->owner_pid,
@@ -131,8 +131,9 @@ enum nwc_status nwc_claim(struct nwc_service *s,uint32_t pid,uint64_t handle,
     if(!sess || sess->state!=USR_ACTIVE ||
        s->sessions->selected_session!=sess->id)return NWC_DENIED;
     struct nwc_port *port=0;
-    for(unsigned i=0;i<NWC_PORTS;++i)
-        if(!s->ports[i].window_id){port=&s->ports[i];break;}
+    for(unsigned i=0;i<nwc_capacity(s);++i)
+        if(!nwc_records_const(s)[i].window_id){port=&nwc_records(s)[i];break;}
+    if(!port)port=kr132_grow(&s->dynamic_ports,sizeof *port);
     if(!port)return NWC_FULL;
     zero(port,sizeof(*port));
     port->window_id=win;port->owner_pid=pid;port->session_id=own->session_id;
@@ -239,8 +240,8 @@ static enum nwc_status resolve_port(struct nwc_service *s,uint32_t pid,uint64_t 
     if(!consistent(s))return NWC_NOT_READY;
     uint32_t win=(uint32_t)window;
     if(!win){
-        for(unsigned i=0;i<NWC_PORTS;++i){
-            const struct nwc_port *p=&s->ports[i];
+        for(unsigned i=0;i<nwc_capacity(s);++i){
+            const struct nwc_port *p=&nwc_records_const(s)[i];
             if(!p->window_id || !authentic(p,pid,handle,root) || !valid_port(s,p))continue;
             if(win)return NWC_DENIED;
             win=p->window_id;
@@ -625,18 +626,19 @@ size_t nwc_reconcile(struct nwc_service *s)
 {
     if(!consistent(s))return 0;
     size_t count=0;
-    for(unsigned i=0;i<NWC_PORTS;++i)
-        if(s->ports[i].window_id){
-            if(!valid_port(s,&s->ports[i])){zero(&s->ports[i],sizeof(s->ports[i]));++count;}
-            else sync_input(s,&s->ports[i]);
+    for(unsigned i=0;i<nwc_capacity(s);++i)
+        if(nwc_records_const(s)[i].window_id){
+            if(!valid_port(s,&nwc_records_const(s)[i])){zero(&nwc_records(s)[i],sizeof(struct nwc_port));++count;}
+            else sync_input(s,&nwc_records(s)[i]);
         }
+    kr132_reclaim(&s->dynamic_ports,sizeof(struct nwc_port));
     return count;
 }
 size_t nwc_port_count(const struct nwc_service *s)
 {
     if(!consistent(s))return 0;
     size_t total=0;
-    for(unsigned i=0;i<NWC_PORTS;++i)if(s->ports[i].window_id)++total;
+    for(unsigned i=0;i<nwc_capacity(s);++i)if(nwc_records_const(s)[i].window_id)++total;
     return total;
 }
 enum nwc_status nwc_global_start(void)

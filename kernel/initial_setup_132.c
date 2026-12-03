@@ -193,7 +193,7 @@ enum po64_status os132_leave(struct pv64_volume *v,struct usr_runtime *u,bool lo
  uint32_t sid=os132_bound_session(fs,u);
  if(!sid||!v->attached||!v->block)return PO64_DENIED;
  if(fs->busy||fs->reader||fs->writer||fs->copy||v->block->busy)return PO64_BUSY;
- if(logout)for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid&&u->owners[i].session_id==sid)return PO64_BUSY;
+ if(logout)for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid&&usr_owner_records_const(u)[i].session_id==sid)return PO64_BUSY;
  struct po64_snapshot snap;enum po64_status rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)return rc;
  if(usr_lock(u)!=USR_OK)return PO64_DENIED;
  rc=pv64_close(v);if(rc!=PO64_OK)return rc;
@@ -232,7 +232,7 @@ enum po64_status os132_machine_storage_ready(const struct pv64_volume *v,const s
 }
 enum po64_status os132_machine_ready_confirmed(const struct pv64_volume *v,const struct usr_runtime *u,bool allow_parked){
  enum po64_status rc=os132_machine_storage_ready(v,u,allow_parked);if(rc!=PO64_OK)return rc;
- for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid)return PO64_BUSY;
+ for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid)return PO64_BUSY;
  return PO64_OK;
 }
 enum po64_status os132_machine_ready(const struct pv64_volume *v,const struct usr_runtime *u){

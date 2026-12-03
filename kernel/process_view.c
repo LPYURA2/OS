@@ -58,24 +58,32 @@ enum pi_status pi_view(const struct pr_table *p,const struct ws_service *w,
     if(!p||!w||!q||!info||(cap&&!out)||
        q->by<PI_BY_PID||q->by>PI_BY_STATE||!valid_search(q->search))
         return PI_ARGUMENT;
-    struct pi_row work[PR_MAX_PROCESSES];
-    struct pi_snapshot_info snapshot={0};
-    enum pi_status s=pi_collect(p,w,work,PR_MAX_PROCESSES,&snapshot);
-    if(s!=PI_OK)return s;
-    size_t total=0;
-    for(size_t i=0;i<snapshot.total;++i)if(matches(&work[i],q->search)){
-        if(total!=i)work[total]=work[i];
-        ++total;
-    }
-    for(size_t i=1;i<total;++i){
-        struct pi_row item=work[i];size_t j=i;
-        while(j && compare(&item,&work[j-1],q)<0){
-            work[j]=work[j-1];--j;
+    struct pi_snapshot_info snapshot={.process_serial=p->change_serial,.window_generation=w->compositor_generation};
+    size_t total=0,written=0;
+    for(unsigned i=0;i<pr_capacity(p);i++){
+        const struct pr_entry *entry=&pr_records_const(p)[i];
+        if(entry->state!=PR_READY&&entry->state!=PR_RUNNING&&entry->state!=PR_WAITING)continue;
+        struct pi_row row={.pid=entry->pid,.parent_pid=entry->parent_pid,.type=entry->type,.state=entry->state,
+            .cpu_ticks=entry->cpu_ticks,.resident_bytes=entry->resident_bytes};
+        for(unsigned j=0;j<ws_capacity(w);j++){
+            const struct ws_window *win=&ws_records_const(w)[j];
+            if(win->id&&win->role==WS_APP_WINDOW&&win->owner_pid==entry->pid)++row.open_windows;
         }
-        work[j]=item;
+        row.group=entry->type==PR_KERNEL_TASK?PI_SYSTEM:row.open_windows?PI_APPLICATIONS:PI_BACKGROUND;
+        ++snapshot.total;
+        if(row.group==PI_SYSTEM)++snapshot.system;
+        else if(row.group==PI_APPLICATIONS)++snapshot.applications;
+        else ++snapshot.background;
+        for(unsigned j=0;j<PR_LABEL_BYTES;j++)row.name[j]=entry->label[j];
+        if(!matches(&row,q->search))continue;
+        ++total;
+        if(!cap)continue;
+        size_t pos=written;
+        if(pos==cap){if(compare(&row,&out[pos-1],q)>=0)continue;--pos;}
+        else ++written;
+        while(pos&&compare(&row,&out[pos-1],q)<0){out[pos]=out[pos-1];--pos;}
+        out[pos]=row;
     }
-    size_t n=total<cap?total:cap;
-    for(size_t i=0;i<n;++i)out[i]=work[i];
     info->source=snapshot;
     info->matched=total;
     return total>cap?PI_TRUNCATED:PI_OK;

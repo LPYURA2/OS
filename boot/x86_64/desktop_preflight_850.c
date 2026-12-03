@@ -438,6 +438,7 @@ static uint64_t pointer_counter863(void){
 /* The login screen and input pump must not wait for three RTC edges.
  * One bounded device observation per poll; the same frequency proof and
  * safe-root/CMOS checks apply. No clock until that proof succeeds. */
+static bool s863_pointer_pending(void){s863_shell_guard();return pointer_page863.pending;}
 void s863_pointer_poll(void){
  if(!pointer_page863.pending)return;
  s863_shell_guard();
