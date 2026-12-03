@@ -547,7 +547,7 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
                     "boot/x86_64/native_deep_drop.c"]
     if test_storage_ata_read_857 or test_desktop_storage_service_863:
         sources += ["kernel/ata_diag_857.c"]
-    if desktop_owned_root_preview:
+    if desktop_owned_root_preview or clean_installed_stylefs:
         sources += ["kernel/pointer_clock_863.c", "kernel/monotonic_855.c"]
     if test_desktop_time_855:
         sources += ["kernel/monotonic_855.c", "kernel/calibration_855.c", "kernel/pit_capture_855.c", "kernel/pit_x86_gate_855.c", "arch/x86_64/pit_x86_855.c"]
@@ -906,6 +906,7 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
         extra_sources={'kernel/ata_runtime_48.c'} if lba48_block_19 or wide_guest_20 or paged_guest_34 else set()
         if wide_guest_20:extra_sources.update(wide_sources)
         if paged_guest_34:extra_sources.update(paged_sources)
+        if clean_installed_stylefs:extra_sources.update(("kernel/pointer_clock_863.c", "kernel/monotonic_855.c"))
         if set(sources)!=set(SOURCES)|expected_tests|extra_sources:
             raise ValueError('ordinary source closure changed: '+str(sorted(set(sources) ^ (set(SOURCES)|expected_tests))))
         sources=list(SOURCES)+sorted(expected_tests|extra_sources)
