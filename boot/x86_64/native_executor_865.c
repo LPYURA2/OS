@@ -576,6 +576,21 @@ bool s865_executor_idle(void){
  struct rt858_live live=live848();
  return rt861_dispatcher(&live)==runtime860;
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Only a genuine, exact input waiter may be left behind when switching. */
+bool s865_input_parked(uint32_t pid,uint64_t handle,uint64_t root){
+ if(!s865_executor_idle()||!pid||!handle||!root)return false;
+ const struct pr_entry *p=pr_find(pr_global(),pid);
+ if(!p||p->state!=PR_WAITING||p->scheduler_handle!=handle||p->page_root!=root)return false;
+ for(unsigned i=0;i<PS_MAX_SLOTS;i++){
+  const struct rt862_bank_slot *s=&bank862.slots[i];
+  if(s->pid!=pid||s->handle!=handle||s->root!=root||input_wait70[i].generation!=handle)continue;
+  enum nwc_wait_condition c=nwc_wait_condition((struct nwc_service *)nwc_global(),pid,handle,root,input_wait70[i].window);
+  return c==NWC_WAIT_EMPTY||c==NWC_WAIT_BLOCKED;
+ }
+ return false;
+}
+#endif
 enum ps_status s865_executor_stop(unsigned id,uint32_t pid,uint64_t generation,
  uint64_t child,bool authorized,bool (*audit)(void *),
  bool (*retire)(void *,unsigned,uint64_t,uint64_t),void *opaque){

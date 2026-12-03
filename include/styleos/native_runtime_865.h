@@ -56,6 +56,8 @@ bool s865_launch_native_sample(void);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Returns the exact new or already-open native window, zero on refusal. */
 uint32_t s865_launch_system_explorer(void);
+bool s865_system_explorer_owner(uint32_t,uint32_t);
+bool s865_input_parked(uint32_t,uint64_t,uint64_t);
 #endif
 #ifdef STYLEOS_LIVE_VOLUME_39
 struct po64_row;

@@ -383,6 +383,10 @@ enum ps_status s865_native_stop_selected(uint32_t pid){
  if(p!=pr_global()||pi_can_request_end(p,pid)!=PI_TARGET_ELIGIBLE)return PS_EVIDENCE;
  const struct pr_entry *e=pr_find(p,pid);
  if(!e||(e->state!=PR_READY&&e->state!=PR_WAITING))return PS_STATE;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ struct usr_principal principal;
+ if(usr_resolve_principal(usr_global(),pid,e->scheduler_handle,true,&principal)!=USR_OK)return PS_EVIDENCE;
+#endif
  return s865_native_stop(pid,e->scheduler_handle,true);
 }
 enum pa_status s865_native_snapshot(const struct pa_request *q,struct pa_row *rows,
@@ -632,7 +636,13 @@ static const struct sample69_entry sample69_catalog[]={
 #ifdef STYLEOS_LIVE_VOLUME_39
 #include <styleos/native_tea_registry_104.h>
 static struct ntr104_registry approved104;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* System Explorer instances scale with actual admitted process slots. */
+#define SYSTEM_EXPLORER_FIRST (1u+NTR104_SLOTS)
+#define SAMPLE104_LIVE (SYSTEM_EXPLORER_FIRST+PR_MAX_PROCESSES)
+#else
 #define SAMPLE104_LIVE (1u+NTR104_SLOTS)
+#endif
 #else
 #define SAMPLE104_LIVE SAMPLE69_COUNT
 #endif
@@ -646,6 +656,9 @@ bool s865_sample_wait_allowed(uint32_t pid,uint64_t gen,uint64_t root){
  for(unsigned i=0;i<SAMPLE104_LIVE;++i)
   if(sample69_live[i].pid==pid){
 #ifdef STYLEOS_LIVE_VOLUME_39
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+   if(i>=SYSTEM_EXPLORER_FIRST)return true;
+#endif
    return i==0||approved104.entries[i-1].wait_input;
 #else
    return true;
@@ -783,16 +796,26 @@ static bool sample69_publish(unsigned index,struct s865_window_launch out){
 }
  #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Exact system package, signed as part of this installed generation.
- * No filename-based admission or caller-supplied directory. The existing
- * transient account is replaced by authenticated login in the next block. */
+ * No filename-based admission or caller-supplied directory. */
+bool s865_system_explorer_owner(uint32_t pid,uint32_t sid){
+ const struct usr_runtime *u=usr_global();const struct pr_entry *p=pr_find(pr_global(),pid);
+ struct usr_principal principal;
+ if(!u||!p||usr_resolve_principal(u,pid,p->scheduler_handle,true,&principal)!=USR_OK||principal.session_id!=sid)return false;
+ for(unsigned i=SYSTEM_EXPLORER_FIRST;i<SAMPLE104_LIVE;i++)if(sample69_live[i].pid==pid){
+  const struct ws_window *w=ws_find(ws_global(),sample69_live[i].window);
+  return w&&w->owner_pid==pid;
+ }
+ return false;
+}
 uint32_t s865_launch_system_explorer(void){
  if(!native_ready||!s865_executor_idle()||!native_audit(0)||!sample69_session_ready())return 0;
- if(sample69_live[0].pid){
-  const struct s865_window_launch *live=&sample69_live[0];
-  const struct ws_window *w=ws_find(ws_global(),live->window);
-  if(!pr_is_live(pr_global(),live->pid)||!w)return 0;
-  return live->window;
+ unsigned free_slot=SAMPLE104_LIVE;
+ for(unsigned i=SYSTEM_EXPLORER_FIRST;i<SAMPLE104_LIVE;i++){
+  const struct s865_window_launch *live=&sample69_live[i];
+  if(!live->pid){if(free_slot==SAMPLE104_LIVE)free_slot=i;continue;}
+  if(s865_system_explorer_owner(live->pid,sample69_session))return live->window;
  }
+ if(free_slot==SAMPLE104_LIVE)return 0;
  const struct nts_pin pin={system_explorer_package_sha,system_explorer_elf_sha,
   system_explorer_manifest,sizeof system_explorer_manifest,sizeof system_explorer_package};
  struct s865_window_launch out={0};
@@ -807,7 +830,7 @@ uint32_t s865_launch_system_explorer(void){
   return false;
  }
  arch_puts("STYLEOS SYSTEM EXPLORER GRANT");field("pid",p->pid);field("window",out.window);arch_putc('\n');
- return sample69_publish(0,out)?out.window:0;
+ return sample69_publish(free_slot,out)?out.window:0;
 }
 #endif
 bool s865_launch_native_sample(void){

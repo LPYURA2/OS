@@ -111,6 +111,24 @@ static uint64_t visible_row(struct ex111_scope *scope,const char *name,struct po
   if(row->entry.key.length==len&&!memcmp(row->entry.key.name,name,len))return i;
  }
 }
+static void open_park_queue(uint32_t pid,uint64_t handle,uint64_t root,uint64_t profile){
+ struct ex112_queue *q=&profile_queue;
+ assert(ex111_open(&q->scope,&volume.objects,&u,pid,handle,root,profile)==PO64_OK);
+ assert(ex117_bind_volume(q,&volume,0)==PO64_OK&&ex153_bind_state(q,profile)==PO64_OK);
+ assert(ex154_bind_places(q,profile)==PO64_OK&&ex119_allow_edit(&q->scope,pid,handle,root)==PO64_OK);
+}
+static void save_park_queue(uint32_t pid,uint64_t handle,uint64_t root,uint64_t profile,uint64_t doc,struct ex132_park *park){
+ struct ex112_queue *q=&profile_queue;open_park_queue(pid,handle,root,profile);
+ uint64_t id=0;assert(ex153_submit_state(q,pid,handle,root,false,0,0,&id)==PO64_OK);
+ assert(ex132_capture(q,park)==PO64_BUSY&&park->owner.pid==0);
+ assert(ex112_pump(q)&&ex112_take(q,pid,handle,root,id,readback,sizeof readback)==PO64_OK);
+ struct po64_row row;uint64_t at=visible_row(&q->scope,"Документы",&row);assert(row.entry.target==doc);
+ assert(ex111_enter(&q->scope,pid,handle,root,at)==PO64_OK);
+ q->search_poll=true;assert(ex132_capture(q,park)==PO64_BUSY&&!park->owner.pid);q->search_poll=false;
+ unsigned before=writes;assert(ex132_capture(q,park)==PO64_OK&&writes==before);
+ assert(park->owner.pid==pid&&park->profile==profile&&park->depth==2&&park->dirs[1]==doc&&park->state_loaded&&park->state_id);
+ ex112_discard(q);
+}
 static void personal_workflow(struct po64_service *fs,uint32_t pid,uint64_t handle,uint64_t root,uint64_t profile,uint64_t doc,const char *payload,size_t length){
  struct ex111_scope scope={0};struct po64_row row;
  assert(ex111_open(&scope,fs,&u,pid,handle,root,profile)==PO64_OK);
@@ -195,6 +213,7 @@ int main(void){
  personal_workflow(fs,pa,10,40960,a.profile_id,ad,"ALICE",5);
  struct sd64_key saved_a=key(ad,"Saved"),saved_b=key(bd,"Saved");
  whole_free=pool_free();
+ struct ex132_park saved={0};save_park_queue(pa,10,40960,a.profile_id,ad,&saved);
  assert(ac132_enter_session(fs,&u,&gate,1000,0,&bob,&sb)==PO64_BUSY);
  assert(usr_lock(&u)==USR_OK&&usr_visible_windows(&u,0,0)==0&&!ex111_authorized(&scope,pa,10,40960));
  ex111_close(&scope);close_volume();cold(true);
@@ -205,6 +224,9 @@ int main(void){
  assert(po159_lookup(fs,s,&bk,&tmp)==PO64_OK&&tmp.entry.target==br.entry.target);
  assert(pool_free()==whole_free);
  profile_ui(pb,11,45056,b.profile_id,a.profile_id,bd,2,true);
+ open_park_queue(pb,11,45056,b.profile_id);
+ before=writes;assert(ex132_restore(&profile_queue,&saved)==PO64_DENIED&&profile_queue.scope.depth==1&&!profile_queue.state_loaded&&writes==before);
+ ex112_discard(&profile_queue);
  assert(sp132_profile_read(fs,&personal,&receipt)==PO64_END);
  assert(sp132_profile_commit(fs,alice_receipt,&defaults)==PO64_STALE);
  assert(sp132_profile_commit(fs,receipt,&defaults)==PO64_OK);
@@ -232,6 +254,15 @@ int main(void){
  printf("PROFILE132 shared pool: total=%llu free before=%llu after other user=%llu; no repartition or quota PASS\n",(unsigned long long)N*512,(unsigned long long)whole_free,(unsigned long long)after_free);
  assert(ex111_open(&scope,fs,&u,pa,10,40960,a.profile_id)==PO64_OK);
  assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&ak,&tmp)==PO64_OK&&tmp.entry.target==ar.entry.target);
+ open_park_queue(pa,10,40960,a.profile_id);
+ struct ex132_park stale=saved;stale.state_revision++;
+ before=writes;assert(ex132_restore(&profile_queue,&stale)==PO64_STALE&&profile_queue.scope.depth==1&&!profile_queue.state_loaded&&writes==before);
+ stale=saved;stale.dirs[1]=bd;
+ assert(ex132_restore(&profile_queue,&stale)==PO64_STALE&&profile_queue.scope.depth==1&&!profile_queue.state_loaded&&writes==before);
+ assert(ex132_restore(&profile_queue,&saved)==PO64_OK&&profile_queue.scope.depth==2&&profile_queue.scope.dirs[1]==ad&&profile_queue.state_loaded&&writes==before);
+ assert(visible_row(&profile_queue.scope,"Saved",&tmp)<UINT64_MAX&&tmp.bytes==5);
+ ex112_discard(&profile_queue);
+ puts("PROFILE132 parked Explorer exact identity, path and state revision, foreign/stale refusal PASS");
  profile_ui(pa,10,40960,a.profile_id,b.profile_id,ad,1,false);
  assert(sp132_profile_read(fs,&personal,&receipt)==PO64_OK&&personal.keyboard==SP132_RU&&receipt.object==alice_receipt.object);
  assert(sp132_profile_commit(fs,bob_receipt,&defaults)==PO64_STALE);

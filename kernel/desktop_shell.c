@@ -2158,7 +2158,7 @@ static void session_transition132(void){
     /* The legacy desktop currently has one shared set of drafts and view
      * records. Do not lose or disclose an open app by parking it yet. */
     bool clean=!desk_sessions_has_unsaved(desk_sessions_global())&&!paged_editor_open&&!paged_note_open&&
-       !win[NOTES].open&&!win[NOTE_WINDOW].open&&!win[TASKS].open&&!win[ABOUT].open&&!nwc_port_count(nwc_global());
+       !win[NOTES].open&&!win[NOTE_WINDOW].open&&!win[TASKS].open&&!win[ABOUT].open;
     if(switching&&!clean){
         session_notice132="Закройте приложения для смены";menu=true;shell_refreshed=true;return;
     }

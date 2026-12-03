@@ -195,6 +195,55 @@ static enum po64_status state_find(struct ex112_queue *q,struct po64_snapshot at
  if(rc!=PO64_OK)return rc;
  return row->entry.kind==SD64_FILE&&row->bytes==EX153_STATE_BYTES?PO64_OK:PO64_CORRUPT;
 }
+enum po64_status ex132_capture(struct ex112_queue *q,struct ex132_park *out){
+ if(!q||!out)return PO64_INVALID;
+ struct ex111_scope *s=&q->scope;const struct nf85_owner o=s->owner;
+ if(!authorized(q,o.pid,o.handle,o.root)||!s->fs->namespace_account||
+    s->dirs[0]!=s->fs->namespace_root||q->state_fs!=s->fs||q->state_root!=s->dirs[0])return PO64_DENIED;
+ if(q->state||q->preview_reader.active||q->preview_token||q->file.writer.active||q->cross.active||
+    q->search_poll||s->clip_op||q->cross_clip.active||q->volume_count!=1||q->volume_selected)return PO64_BUSY;
+ struct po64_snapshot now;enum po64_status rc=po64_snapshot(s->fs,&now);
+ if(rc!=PO64_OK)return rc;
+ if(now.mount!=s->snapshot.mount||now.sequence!=s->snapshot.sequence)return PO64_STALE;
+ struct ex132_park p={.owner=o,.account=s->fs->namespace_account,.profile=s->dirs[0],
+  .depth=s->depth,.edit_allowed=s->edit_allowed,.state_loaded=q->state_loaded,
+  .state_id=q->state_id,.state_revision=q->state_revision};
+ for(unsigned i=0;i<p.depth;i++)p.dirs[i]=s->dirs[i];
+ *out=p;return PO64_OK;
+}
+enum po64_status ex132_restore(struct ex112_queue *q,const struct ex132_park *p){
+ if(!q||!p||!p->depth||p->depth>EX111_DEPTH||p->dirs[0]!=p->profile)return PO64_INVALID;
+ struct ex111_scope *s=&q->scope;const struct nf85_owner o=p->owner;
+ if(!authorized(q,o.pid,o.handle,o.root)||s->owner.session!=o.session||s->depth!=1||
+    s->dirs[0]!=p->profile||s->fs->namespace_account!=p->account||s->fs->namespace_root!=p->profile||
+    q->state_fs!=s->fs||q->state_root!=p->profile||q->state_parent!=p->profile||
+    s->edit_allowed!=p->edit_allowed||q->state_loaded||q->state_id||q->state_revision)return PO64_DENIED;
+ if(q->state||q->volume_count!=1||q->volume_selected||s->clip_op||q->cross_clip.active)return PO64_BUSY;
+ /* Recheck the state file revision, never import an old storage token. */
+ if(p->state_loaded){
+  struct po64_row row;enum po64_status rc=state_find(q,s->snapshot,&row);
+  if(rc==PO64_END){if(p->state_id||p->state_revision)return PO64_STALE;}
+  else if(rc!=PO64_OK)return rc;
+  else if(row.entry.target!=p->state_id||row.revision!=p->state_revision)return PO64_STALE;
+ }else if(p->state_id||p->state_revision)return PO64_CORRUPT;
+ struct ex111_scope next=*s;
+ for(unsigned d=1;d<p->depth;d++){
+  bool found=false;
+  for(uint64_t i=0;;i++){
+   struct po64_row row;enum po64_status rc=ex111_row(&next,o.pid,o.handle,o.root,i,&row);
+   if(rc==PO64_END)break;
+   if(rc!=PO64_OK)return rc;
+   if(row.entry.target==p->dirs[d]&&row.entry.kind==SD64_DIRECTORY){
+    rc=ex111_enter(&next,o.pid,o.handle,o.root,i);if(rc!=PO64_OK)return rc;
+    found=true;break;
+   }
+   if(i==UINT64_MAX)return PO64_CORRUPT;
+  }
+  if(!found)return PO64_STALE;
+ }
+ *s=next;q->state_loaded=p->state_loaded;q->state_id=p->state_id;q->state_revision=p->state_revision;
+ return PO64_OK;
+}
 static bool state_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
  struct ex112_queue *q=ctx;
  if(at!=q->preview_seen||at>EX153_STATE_BYTES||n>EX153_STATE_BYTES-at)return false;

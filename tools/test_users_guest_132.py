@@ -131,6 +131,45 @@ def private_file(d, profile, exists, label):
     print(f"GUEST132 native private file {label} PASS", flush=True)
 
 
+def open_idle_explorer(d, profile):
+    prefix = b"STYLEOS TEA69 LAUNCHED "
+    before = complete_serial_lines(d.uart.read_bytes())
+    keys(d, "f7")
+    launch = wait(d, prefix, seconds=120,
+                  occurrence=1 + sum(l.startswith(prefix) for l in before))
+    pid = re.search(rb"pid=(0x[0-9a-f]+)", launch)[1]
+    receipt = wait(d, b"STYLEOS SYSTEM EXPLORER RECEIPT pid=" + pid + b" op=0x000000000000000a", seconds=120)
+    require(receipt.endswith(f" directory=0x{profile:016x}".encode()), "wrong profile root")
+    park = b"STYLEOS TEA70 PARK pid=" + pid + b" "
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        lines = complete_serial_lines(d.uart.read_bytes())
+        if receipt in lines and any(l.startswith(park) for l in lines[lines.index(receipt)+1:]):
+            return pid
+        if d.proc.poll() is not None:
+            break
+        time.sleep(.05)
+    raise RuntimeError("Explorer did not enter input wait")
+
+
+def explorer_transition(d, action, pid, sid):
+    marker = b"STYLEOS USER EXPLORER132 " + action.encode() + b" pid=" + pid + f" session=0x{sid:016x}".encode()
+    require(wait(d, marker, seconds=120) == marker, "wrong parked Explorer identity")
+
+
+def close_resumed_explorer(d, pid):
+    # F7 must focus the existing native process, not launch a replacement.
+    before = complete_serial_lines(d.uart.read_bytes())
+    focused = b"STYLEOS SYSTEM EXPLORER FOCUSED"
+    keys(d, "f7")
+    wait(d, focused, seconds=120, occurrence=1 + sum(l.startswith(focused) for l in before))
+    keys(d, "esc")
+    wait(d, b"STYLEOS TEA69 RETIRED pid=" + pid + b" ", seconds=120)
+    after = complete_serial_lines(d.uart.read_bytes())
+    require(not any(l.startswith(b"STYLEOS TEA69 LAUNCHED ") for l in after[len(before):]),
+            "return to profile launched a replacement Explorer")
+
+
 def fresh(d, protected=False):
     view(d, "CHOICE"); keys(d, "2")
     view(d, "CHOICE", 2); keys(d, "2")
@@ -281,15 +320,21 @@ def cold(d, a, b, protected=False):
     bob = session(wait(d, SESSION, seconds=120, occurrence=4))
     require(bob[:2] == b[:2] and bob[2] != second[2], "sign-out did not end previous Bob session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=3)
-    keys(d, "ctrl-alt-s"); welcome_ordinal(d, count + 3, 0); keys(d, "ret")
+    bpid = open_idle_explorer(d, b[1])
+    d.screen("bob-explorer-before-switch")
+    keys(d, "ctrl-alt-s"); explorer_transition(d, "PARK", bpid, bob[2]); welcome_ordinal(d, count + 3, 0); keys(d, "ret")
     require(session(wait(d, SESSION, seconds=120, occurrence=5)) == alice, "switch did not retain Alice session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=4)
-    keys(d, "ctrl-alt-s"); welcome_ordinal(d, count + 4, 0)
+    apid = open_idle_explorer(d, a[1]); require(apid != bpid, "shared Explorer process")
+    d.screen("alice-explorer-before-switch")
+    keys(d, "ctrl-alt-s"); explorer_transition(d, "PARK", apid, alice[2]); welcome_ordinal(d, count + 4, 0)
     keys(d, "down"); welcome_ordinal(d, count + 5, 1); keys(d, "ret")
     if protected:
         view(d, "SECRET", 4); keys(d, "t", "e", "a", "7", "ret")
     require(session(wait(d, SESSION, seconds=120, occurrence=6)) == bob, "switch did not retain Bob session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=5)
+    explorer_transition(d, "RESUME", bpid, bob[2]); d.screen("bob-explorer-resumed")
+    close_resumed_explorer(d, bpid)
     keys(d, "ctrl-alt-q"); welcome_ordinal(d, count + 6, 0)
     frame = d.screen("parked-restart")
     d.x, d.y = frame.w // 2, frame.h * 3 // 4
@@ -301,6 +346,9 @@ def cold(d, a, b, protected=False):
     keys(d, "ret")
     require(session(wait(d, SESSION, seconds=120, occurrence=7)) == alice, "cancelled reset lost parked session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=6)
+    explorer_transition(d, "RESUME", apid, alice[2]); d.screen("alice-explorer-resumed")
+    close_resumed_explorer(d, apid)
+    print("GUEST132 independent native Explorer processes retained across switch PASS", flush=True)
     keys(d, "ctrl-alt-s"); welcome_ordinal(d, count + 8, 0)
     frame = d.screen("parked-restart-again")
     d.x, d.y = frame.w // 2, frame.h * 3 // 4

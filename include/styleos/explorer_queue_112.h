@@ -66,6 +66,16 @@ struct ex112_queue {
  uint64_t state_mount,state_parent,state_root,state_id,state_revision,state_container;
  bool state_loaded;
 };
+/* Private supervisor resume metadata, not a mount, grant, or app ABI. */
+struct ex132_park {
+ struct nf85_owner owner;
+ uint64_t account,profile,dirs[EX111_DEPTH],state_id,state_revision;
+ unsigned depth;
+ bool edit_allowed,state_loaded;
+};
+enum po64_status ex132_capture(struct ex112_queue *,struct ex132_park *);
+/* Restore only after a fresh authorized root/volume/state admission. */
+enum po64_status ex132_restore(struct ex112_queue *,const struct ex132_park *);
 enum po64_status ex112_submit(struct ex112_queue *,uint32_t,uint64_t,uint64_t,unsigned,uint64_t,uint64_t *);
 /* Supervisor binds exact mounted volume after successful scoped admission. */
 enum po64_status ex117_bind_volume(struct ex112_queue *,struct pv64_volume *,struct sfs64_run *);

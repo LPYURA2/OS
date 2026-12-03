@@ -1605,6 +1605,25 @@ static bool s132_login(const struct desktop_surface *surface,uint32_t locked,boo
 /* Called only at a serialized shell boundary, before consuming more input
  * or dispatching a native task. No in-flight file transaction is abandoned.
  * Parked apps keep process/window identity; old mount grants expire. */
+static struct ex132_park s132_parked[PR_MAX_PROCESSES];
+/* No mounts or object grants survive parking. Rebind the exact process
+ * to its own newly authenticated profile, before native dispatch. */
+static void s132_resume_explorer(void){
+ struct po64_service *fs=&s34_work.volume.objects;uint32_t sid=s132_authenticated_session();
+ for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
+  struct ex132_park *p=&s132_parked[i];
+  if(!p->owner.pid||p->owner.session!=sid)continue;
+  const struct nf85_owner o=p->owner;
+  if(fs->namespace_account!=p->account||fs->namespace_root!=p->profile||
+     !s865_system_explorer_owner(o.pid,sid)||!s865_input_parked(o.pid,o.handle,o.root)||
+     s113_explorer_offer(o.pid,o.handle,o.root,p->profile)!=PO64_OK||
+     (p->edit_allowed&&s120_explorer_allow_edit(o.pid,o.handle,o.root)!=PO64_OK)||
+     ex132_restore(&s34_work.explorer,p)!=PO64_OK)fail("132-switch-explorer-rebind");
+  *p=(struct ex132_park){0};
+  arch_puts("STYLEOS USER EXPLORER132 RESUME");field("pid",o.pid);field("session",sid);arch_putc('\n');
+  return;
+ }
+}
 bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed){
  if(!changed||(logout&&switching))return false;*changed=false;
  struct s34_guard *g=&s34_work.guard;struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
@@ -1618,10 +1637,25 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state!=NF89_FREE)return false;
  if((logout||switching)&&desk_sessions_has_unsaved(desk_sessions_global()))return false;
  uint32_t sid=s132_authenticated_session();uint64_t root=fs->namespace_root;
- /* Until native and legacy desktop state is independently parked, switch
-  * only at a clean boundary. Do not silently stop any native process. */
- bool can_switch=clean&&!s46.op&&!ex->scope.active;
- for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid&&u->owners[i].session_id==sid)can_switch=false;
+ /* Native system Explorer may remain resident at an exact input wait.
+  * Legacy shared state, other apps, clipboard tickets and busy work
+  * still require their own transition protocol. */
+ bool can_switch=clean&&!s46.op;
+ struct ex132_park saved={0};unsigned park_slot=PR_MAX_PROCESSES;
+ if(ex->scope.active){
+  const struct nf85_owner o=ex->scope.owner;
+  if(!s865_system_explorer_owner(o.pid,sid)||!s865_input_parked(o.pid,o.handle,o.root)||
+     ex132_capture(ex,&saved)!=PO64_OK)can_switch=false;
+  else{
+   for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
+    if(s132_parked[i].owner.pid&&s132_parked[i].owner.session==sid)fail("132-duplicate-park");
+    if(!s132_parked[i].owner.pid&&park_slot==PR_MAX_PROCESSES)park_slot=i;
+   }
+   if(park_slot==PR_MAX_PROCESSES)can_switch=false;
+  }
+ }
+ for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid&&u->owners[i].session_id==sid&&
+    (!saved.owner.pid||u->owners[i].pid!=saved.owner.pid))can_switch=false;
  if(switching&&!can_switch)return false;
  struct ex111_scope scope=ex->scope;
  if(scope.active&&(!ex111_authorized(&scope,scope.owner.pid,scope.owner.handle,scope.owner.root)||scope.owner.session!=sid))return false;
@@ -1629,16 +1663,20 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  uint32_t locked=0;uint64_t seq=0;enum po64_status rc=os132_leave(v,u,logout,&seq,&locked);
  if(rc!=PO64_OK){if(!s132_authenticated_session())fail("132-session-retire");return false;}
  ex112_discard(ex);if(ex->scope.active)fail("132-session-explorer-retire");
+ bool parked=can_switch&&!logout&&saved.owner.pid;
+ if(parked){s132_parked[park_slot]=saved;
+  arch_puts("STYLEOS USER EXPLORER132 PARK");field("pid",saved.owner.pid);field("session",sid);arch_putc('\n');}
  (void)nf85_reconcile(&s34_work.native_files);
  s34_work.root_view=(struct dp41_view){0};s34_work.depth=0;s46_cancel();s132_sequence=seq;
  if(logout||switching)desk132_end_profile();
  *changed=s132_login(s132_surface,switching?0:locked,can_switch);
+ s132_resume_explorer();
  if(switching||*changed){arch_puts("STYLEOS USER SWITCH132 READY\n");}
  if(!logout&&!switching&&!*changed){
   if(s132_authenticated_session()!=sid||fs->namespace_root!=root)fail("132-lock-wrong-profile");
   if(parent&&s42_load(parent,first))s34_work.depth=depth;
   else if(!s42_load(root,0))fail("132-lock-view");
-  if(scope.active){
+  if(scope.active&&!parked){
    const struct nf85_owner o=scope.owner;
    if(s113_explorer_offer(o.pid,o.handle,o.root,root)!=PO64_OK||
       (scope.edit_allowed&&s120_explorer_allow_edit(o.pid,o.handle,o.root)!=PO64_OK))fail("132-lock-explorer-rebind");
