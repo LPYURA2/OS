@@ -191,6 +191,43 @@ enum po64_status os132_leave(struct pv64_volume *v,struct usr_runtime *u,bool lo
  if(logout&&usr_close(u,sid)!=USR_OK)return PO64_CORRUPT;
  *sequence=snap.sequence;*locked=logout?0:sid;return PO64_OK;
 }
+enum po64_status os132_machine_ready(const struct pv64_volume *v,const struct usr_runtime *u){
+ if(!v||!u||!u->ready||!v->attached||!v->block||!v->generation)return PO64_INVALID;
+ const struct po64_service *fs=&v->objects;
+ if(!fs->active||!fs->writable||fs->block!=v->block)return PO64_DENIED;
+ if(fs->busy||fs->reader||fs->writer||fs->copy||v->block->busy)return PO64_BUSY;
+ uint32_t sid=os132_bound_session(fs,u);
+ if(u->selected_session){if(!sid)return PO64_DENIED;}
+ else if(fs->namespace_root||fs->namespace_account||fs->namespace_session)return PO64_DENIED;
+ /* No implicit closure of parked desktops, even without an open window. */
+ for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id&&u->sessions[i].id!=sid)return PO64_BUSY;
+ for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid)return PO64_BUSY;
+ unsigned devices=0;
+ for(unsigned i=0;i<BS_DEVICES;i++){
+  const struct bs_device *d=&v->block->devices[i];
+  if(!d->generation)continue;
+  if(d->generation!=v->generation||d->recovery)return PO64_DENIED;
+  ++devices;
+ }
+ if(devices!=1)return PO64_STALE;
+ /* A second broker's live grant must not be silently detached. */
+ for(unsigned i=0;i<BS_GRANTS;i++){
+  const struct bs_grant *g=&v->block->grants[i];
+  if(!g->token)continue;
+  if(g->generation!=v->generation||g->owner!=v->layout.owner||
+     (g->token!=v->layout.receipt&&g->token!=v->layout.dir&&g->token!=v->layout.inode&&g->token!=v->layout.data))return PO64_BUSY;
+ }
+ return PO64_OK;
+}
+enum po64_status os132_machine_retire(struct pv64_volume *v,struct usr_runtime *u){
+ enum po64_status rc=os132_machine_ready(v,u);if(rc!=PO64_OK)return rc;
+ struct bs_service *b=v->block;uint64_t generation=v->generation;
+ if(u->selected_session){uint64_t seq;uint32_t locked;rc=os132_leave(v,u,true,&seq,&locked);}
+ else {struct po64_snapshot snap;rc=po64_snapshot(&v->objects,&snap);if(rc==PO64_OK)rc=pv64_close(v);}
+ if(rc!=PO64_OK)return rc;
+ if(bs_detach(b,generation)!=BS_OK)return PO64_CORRUPT;
+ return PO64_OK;
+}
 enum po64_status os132_create_selected(struct po64_service *fs,struct usr_runtime *u,struct ac132_gate *gate,uint64_t now,
  const struct ac132_crypto *crypto,const struct os132_selection *selected,struct ac132_secret password,const struct ac132_login *user,enum ac132_role role,struct ac132_identity *out){
  if(!fs||!u||!u->ready||!gate||!selected||!user||!out)return PO64_INVALID;
