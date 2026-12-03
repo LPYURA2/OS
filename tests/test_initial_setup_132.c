@@ -18,7 +18,8 @@ static struct dc64_node nodes[256];
 static struct sfs64_run runs[256],previous[256];
 static uint64_t gen;
 static unsigned writes,fail;
-static bool rd(void *ctx,uint64_t n,uint8_t *p){(void)ctx;if(n>=N)return false;memcpy(p,disk[n],512);return true;}
+static uint64_t reads;
+static bool rd(void *ctx,uint64_t n,uint8_t *p){(void)ctx;if(n>=N)return false;++reads;memcpy(p,disk[n],512);return true;}
 static bool wr(void *ctx,uint64_t n,const uint8_t *p){(void)ctx;if(n>=N||++writes==fail)return false;memcpy(disk[n],p,512);return true;}
 static bool fl(void *ctx){(void)ctx;memcpy(durable,disk,sizeof disk);return true;}
 static void attach(void){
@@ -178,8 +179,21 @@ int main(int argc,char **argv){
  struct ac132_identity b;assert(os132_create_selected(fs,&u,&gate,0,0,&selection,first.password,&second,AC132_STANDARD,&b)==PO64_OK);
  assert(os132_enter_selected(fs,&u,&gate,0,0,&stale,0,first.password,&sid)==PO64_STALE&&sid==99);
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY);
+ struct os132_selection display={0};uint64_t read_start=reads;
  assert(os132_select(fs,state.snapshot,0,&selection)==PO64_OK);
+ uint64_t full_reads=reads-read_start;read_start=reads;
+ assert(os132_select_probed(fs,&state,0,&display)==PO64_OK);
+ uint64_t display_reads=reads-read_start;
+ assert(display.account.identity.account_id==selection.account.identity.account_id&&display.account.identity.profile_id==selection.account.identity.profile_id&&display.ordinal==selection.ordinal);
+ assert(display_reads<full_reads&&display_reads>0);
+ printf("CHOOSER132 disk reads: full=%llu display=%llu PASS\n",(unsigned long long)full_reads,(unsigned long long)display_reads);
+ struct os132_state old_state=state;old_state.snapshot.sequence--;
+ assert(os132_select_probed(fs,&old_state,0,&display)==PO64_STALE);
+ old_state=state;old_state.phase=OS132_NEW;
+ assert(os132_select_probed(fs,&old_state,0,&display)==PO64_DENIED);
  assert(os132_select(fs,state.snapshot,1,&other)==PO64_OK);
+ assert(os132_select_probed(fs,&state,1,&display)==PO64_OK&&display.account.identity.account_id==other.account.identity.account_id);
+ assert(os132_select_probed(fs,&state,2,&display)==PO64_END);
  if(selection.account.identity.account_id!=a.account_id){struct os132_selection t=selection;selection=other;other=t;}
  assert(selection.account.identity.account_id==a.account_id&&other.account.identity.account_id==b.account_id);
  const struct ac132_login third={"Third",{0,0}};struct ac132_identity added={0};before=writes;
