@@ -63,7 +63,21 @@ static bool plan(const struct s842_root *safe,const struct s842_cache *c,const s
   }
   /* Supervisor-only large ranges contain allocator metadata and private
    * kernel workspace. Do not copy their identity map into child roots. */
-  if(m.flags&PG_KERNEL_LARGE){if(overlap(m.pa,m.bytes,pa,PG_TABLE_BYTES))return false;continue;}
+  if(m.flags&PG_KERNEL_LARGE){
+   if(overlap(m.pa,m.bytes,pa,PG_TABLE_BYTES)){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    /* The installed supervisor owns an exact PM132 table lease, checked
+     * by native_table_binding before every runtime tree audit. Hardware
+     * walks physical tables; no identity alias is needed in a child CR3. */
+    if(!sparse||!extents||m.flags!=(PG_WRITE|PG_KERNEL_LARGE)||m.va!=m.pa||
+       m.pa>pa||pa+PG_TABLE_BYTES>m.pa+m.bytes)return false;
+    covered=true;
+#else
+    return false;
+#endif
+   }
+   continue;
+  }
   if(p->count>=PG_MAX_MAPS-3)return false;
   if(m.flags==PG_WRITE&&m.pa<=pa&&pa+PG_TABLE_BYTES<=m.pa+m.bytes&&m.pa!=safe->lapic&&m.pa!=safe->ioapic)covered=true;
   p->maps[p->count++]=m;

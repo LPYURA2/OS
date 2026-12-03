@@ -398,6 +398,60 @@ def poweroff(d, a):
     print("GUEST132 lock cancellation, retained session and actual guest poweroff PASS", flush=True)
 
 
+def root_lifecycle(lines, minimum_peak):
+    """Check real supervisor lease receipts against launched process roots.
+    No allocator capacity inference from this small guest scenario."""
+    live, owners, retired = {}, {}, set()
+    peak = last = launches = 0
+    for line in lines:
+        if line.startswith(b"STYLEOS PM132 ROOT "):
+            match = re.fullmatch(rb"STYLEOS PM132 ROOT (ACQUIRE|RELEASE) slot=0x([0-9a-f]+) root=0x([0-9a-f]+) gen=0x([0-9a-f]+) pages=0x([0-9a-f]+)", line)
+            require(match, "malformed root table receipt")
+            action = match[1]
+            slot, root, generation, pages = (int(match[i], 16) for i in range(2, 6))
+            require(root and not root % 4096 and generation and pages == 32, "invalid root table receipt")
+            if action == b"ACQUIRE":
+                require(slot not in live and all(v[0] != root for v in live.values()) and generation > last,
+                        "overlapping or stale root table lease")
+                live[slot] = (root, generation, pages)
+                last = generation
+                peak = max(peak, len(live))
+            else:
+                require(live.get(slot) == (root, generation, pages), "wrong root table released")
+                del live[slot]
+                for pid, binding in list(owners.items()):
+                    if binding == (root, generation):
+                        retired.add(pid)
+                        del owners[pid]
+        elif line.startswith(b"STYLEOS TEA69 LAUNCHED "):
+            match = re.search(rb"pid=0x([0-9a-f]+) gen=0x[0-9a-f]+ root=0x([0-9a-f]+)", line)
+            require(match, "missing process root receipt")
+            pid, root = (int(match[i], 16) for i in (1, 2))
+            found = [v for v in live.values() if v[0] == root]
+            require(len(found) == 1 and pid not in owners and pid not in retired,
+                    "process root lacks a unique live table lease")
+            binding = found[0][:2]
+            require(binding not in owners.values(), "two processes share table lease")
+            owners[pid] = binding
+            launches += 1
+        elif line.startswith(b"STYLEOS USER EXPLORER132 "):
+            match = re.fullmatch(rb"STYLEOS USER EXPLORER132 (PARK|RESUME|LOGOUT|TERMINAL) pid=0x([0-9a-f]+) session=0x[0-9a-f]+", line)
+            if match:
+                pid = int(match[2], 16)
+                if match[1] in (b"PARK", b"RESUME"):
+                    require(pid in owners, "park/resume lost process root table lease")
+                else:
+                    require(pid in retired and pid not in owners, "terminal operation did not release root table lease")
+    require(launches >= minimum_peak and peak >= minimum_peak and not live and not owners,
+            "guest root table leases not fully reclaimed or missing concurrent roots")
+    return launches, peak
+
+
+def verify_root_lifecycle(d, minimum_peak):
+    launches, peak = root_lifecycle(complete_serial_lines(d.uart.read_bytes()), minimum_peak)
+    print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
+
+
 def main(efi, out, protected=False):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
@@ -414,12 +468,15 @@ def main(efi, out, protected=False):
     program = helper(out)
     with guest(out / "fresh", disk, protected) as d:
         a, b = fresh(d, protected)
+        verify_root_lifecycle(d, 1)
     verify(program, disk, public, pkg)
     with guest(out / "cold", disk, protected) as d:
         cold(d, a, b, protected)
+        verify_root_lifecycle(d, 2)
     verify(program, disk, public, pkg)
     with guest(out / "poweroff", disk, protected) as d:
         poweroff(d, a)
+        verify_root_lifecycle(d, 1)
     verify(program, disk, public, pkg)
     print("GUEST132 PASS: fresh setup, lock/unlock, logout, distinct second user, guest reset, cold account identity, guest poweroff and signed generation", flush=True)
 

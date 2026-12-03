@@ -10,9 +10,45 @@ static struct s844_arena *native_arena;
 static const struct boot_memory_evidence *native_evidence;
 static struct s846_guard native_guard;
 static struct s842_cache native_cache;
-static bool native_ready;
-static uint8_t native_scratch[8192];
 static void native_wipe(void *p,size_t n){volatile unsigned char *b=p;while(n--)*b++=0;}
+static bool native_ready;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* A receipt follows each root lifetime, not a permanently assigned range. */
+static struct pm132_lease native_table_leases[S846_ROOT_COUNT];
+static void native_tables_receipt(const char *event,unsigned id,struct pm132_lease l){
+ arch_puts("STYLEOS PM132 ROOT ");arch_puts(event);field("slot",id);field("root",l.pa);
+ field("gen",l.generation);field("pages",l.pages);arch_putc('\n');
+}
+static bool native_tables_acquire(unsigned id){
+ if(!s132_pool_root_acquire(&native_table_leases[id]))return false;
+ native_tables_receipt("ACQUIRE",id,native_table_leases[id]);return true;
+}
+static uint64_t (*native_tables(unsigned id))[512]{return (void*)(uintptr_t)native_table_leases[id].pa;}
+static void native_tables_release(unsigned id){
+ struct pm132_lease l=native_table_leases[id];
+ if(!l.generation)return;
+ if(!s132_pool_root_release(&native_table_leases[id]))fail("132-root-tables-release");
+ native_tables_receipt("RELEASE",id,l);
+}
+static bool native_table_binding(void){
+ if(!s132_pool_roots_match(native_table_leases,S846_ROOT_COUNT))return false;
+ for(unsigned i=0;i<S846_ROOT_COUNT;i++){
+  const struct pm132_lease l=native_table_leases[i];
+  const struct s846_root *r=&native_roots[i];
+  if(!native_leases[i].generation){if(l.generation||r->ready)return false;continue;}
+  if(!l.generation||!r->ready||r->plan.tables_pa!=l.pa||r->built.root!=l.pa||
+     r->plan.tables!=native_tables(i)||r->plan.capacity!=PG_TABLE_PAGES)return false;
+ }
+ return true;
+}
+#else
+static bool native_tables_acquire(unsigned id){(void)id;return true;}
+static uint64_t (*native_tables(unsigned id))[512]{return child_tables861[id];}
+static void native_tables_release(unsigned id){native_wipe(child_tables861[id],sizeof child_tables861[id]);}
+static bool native_table_binding(void){return true;}
+#endif
+static uint8_t native_scratch[8192];
+
 static bool native_extent_binding(void){
  /* A detached lease may precede admission, and an already terminal
   * bank slot may outlive its wiped root until synchronous bank release.
@@ -47,7 +83,7 @@ static bool native_session_storage(void){
 static bool native_audit(void *unused){
  (void)unused;
  return native_extent_binding()&&native_arena&&native_evidence&&read_cr3()==composed.built.root&&!(flags()&0x200)&&same_cache(&native_cache)&&
-  native_session_storage()&&rt875_roots_audit_sparse_frozen(base861,&native_cache,&frozen861,native_evidence,native_arena,native_leases,native_extents,&native_guard,&composed,native_roots);
+  native_session_storage()&&native_table_binding()&&rt875_roots_audit_sparse_frozen(base861,&native_cache,&frozen861,native_evidence,native_arena,native_leases,native_extents,&native_guard,&composed,native_roots);
 }
 /* Quiescent published-process accounting, distinct from the transitional
  * detached-root audit. No partial admission or terminal lease retirement
@@ -59,7 +95,7 @@ static bool native_accounting(void){
     !runtime860||runtime860->dispatcher.registry!=pr_global()||
     runtime860->dispatcher.current!=-1)return false;
  unsigned used=0,total=0,count=0;
- if(!s844_native_count(native_arena,&used)||!native_session_storage()||!native_extent_binding())return false;
+ if(!s844_native_count(native_arena,&used)||!native_session_storage()||!native_extent_binding()||!native_table_binding())return false;
  for(unsigned i=0;i<S846_ROOT_COUNT;++i){
   const struct rt862_bank_slot *slot=&bank862.slots[i];
   const struct s844_lease l=native_leases[i];
@@ -122,7 +158,7 @@ static bool native_release(void *unused,unsigned id,uint64_t root,uint64_t gener
     native_leases[id].generation!=generation||!s844_lease_live(native_arena,native_leases[id]))return false;
  struct s844_lease lease=native_leases[id];
  native_wipe(&native_roots[id],sizeof native_roots[id]);
- native_wipe(child_tables861[id],sizeof child_tables861[id]);
+ native_tables_release(id);
  if(!s844_release(native_arena,lease.owner,lease))return false;
  native_wipe(&native_leases[id],sizeof native_leases[id]);
  native_wipe(&native_extents[id],sizeof native_extents[id]);
@@ -173,10 +209,17 @@ enum ps_status s865_native_launch(const struct rt865_launch_request *request,uin
  if(id==S846_ROOT_COUNT)return PS_FULL;
  if(!s844_acquire(native_arena,S846_OWNER_A+id,3,&native_leases[id]))return PS_FULL;
  native_extents[id]=(struct s846_extent){1,1,1};
- if(!s875_root_build(base861,&native_cache,native_arena,native_leases,native_extents,id,&native_guard,child_tables861[id],
-    (uintptr_t)child_tables861[id],&native_roots[id])){
+ if(!native_tables_acquire(id)){
+  if(!s844_release(native_arena,native_leases[id].owner,native_leases[id]))fail("132-root-memory-rollback");
+  native_wipe(&native_leases[id],sizeof native_leases[id]);
+  native_wipe(&native_extents[id],sizeof native_extents[id]);
+  if(!native_audit(0))fail("132-root-memory-audit");
+  return PS_FULL;
+ }
+ if(!s875_root_build(base861,&native_cache,native_arena,native_leases,native_extents,id,&native_guard,native_tables(id),
+    (uintptr_t)native_tables(id),&native_roots[id])){
   native_wipe(&native_roots[id],sizeof native_roots[id]);
-  native_wipe(child_tables861[id],sizeof child_tables861[id]);
+  native_tables_release(id);
   if(!s844_release(native_arena,native_leases[id].owner,native_leases[id]))fail("native-build-rollback");
   native_wipe(&native_leases[id],sizeof native_leases[id]);
   native_wipe(&native_extents[id],sizeof native_extents[id]);
@@ -203,7 +246,7 @@ enum ps_status s865_native_launch(const struct rt865_launch_request *request,uin
  * no FP binding remains. The arena release scrubs every acquired page. */
 static void native_discard_image(unsigned id){
  native_wipe(&native_roots[id],sizeof native_roots[id]);
- native_wipe(child_tables861[id],sizeof child_tables861[id]);
+ native_tables_release(id);
  if(!s844_release(native_arena,native_leases[id].owner,native_leases[id]))
     fail("875-image-discard");
  native_wipe(&native_leases[id],sizeof native_leases[id]);
@@ -235,12 +278,13 @@ enum ps_status s875_native_launch_image(const uint8_t *elf,size_t bytes,const ui
  if(!s844_acquire(native_arena,S846_OWNER_A+id,plan.total_pages,&native_leases[id]))
     return PS_FULL;
  native_extents[id]=(struct s846_extent){plan.code_pages,plan.data_pages,plan.stack_pages};
+ if(!native_tables_acquire(id)){native_discard_image(id);return PS_FULL;}
  if(nai75_stage(native_arena,native_leases[id],elf,bytes,hash,stack,&staged)!=NTE_OK||
     staged.entry!=plan.entry||staged.code_pages!=plan.code_pages||
     staged.data_pages!=plan.data_pages||staged.stack_pages!=plan.stack_pages||
     staged.total_pages!=plan.total_pages||
     !s875_root_build(base861,&native_cache,native_arena,native_leases,native_extents,id,
-       &native_guard,child_tables861[id],(uintptr_t)child_tables861[id],&native_roots[id])||
+       &native_guard,native_tables(id),(uintptr_t)native_tables(id),&native_roots[id])||
     !native_audit(0)){
     native_discard_image(id);return PS_EVIDENCE;
  }

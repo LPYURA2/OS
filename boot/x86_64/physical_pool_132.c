@@ -15,12 +15,17 @@ static struct pm132 session_pool;
 static struct pm132_region session_region;
 static struct pm132_table_store session_store,device_store,grant_store,volume_store;
 #define SESSION_OWNER UINT32_C(0x13270002)
+#define ROOT_TABLE_OWNER UINT32_C(0x13270006)
 /* Round the required data+ledger capacity to one large-page boundary.
  * No fixed image allocation and no speculative writes to firmware RAM. */
 static uint64_t reserve_bytes(void){
  uint64_t pages=AC132_WORK_BYTES/P;
  uint64_t meta=(pages*sizeof(struct pm132_page)+P-1)/P;
- return ((pages+meta)*P+PG_LARGE_PAGE-1)&~(PG_LARGE_PAGE-1);
+ /* Replace the previous 32 * 128 KiB image-resident child table bank
+  * with equivalent physical backing in the shared supervisor pool.
+  * This is a RAM budget, not a per-root or per-process quota. */
+ uint64_t data=pages+meta+(UINT64_C(4)*1024*1024)/P;
+ return (data*P+PG_LARGE_PAGE-1)&~(PG_LARGE_PAGE-1);
 }
 EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
  if(!bs||!bs->allocate_pool||!bs->free_pool||!bs->get_memory_map||receipt.held)return EFI_INVALID_PARAMETER;
@@ -121,3 +126,20 @@ static struct pm132_table_store *storage(unsigned kind){
 void *s132_pool_table_allocate(unsigned kind,size_t n){return auth_context()?pm132_table_allocate(storage(kind),n):0;}
 bool s132_pool_table_release(unsigned kind,void *p,size_t n){return auth_context()&&pm132_table_release(storage(kind),p,n);}
 bool s132_pool_table_resize(unsigned kind,void *p,size_t old,size_t n){return auth_context()&&pm132_table_resize(storage(kind),p,old,n);}
+
+/* Exact per-root table leases, never exposed to CPL3. The active root
+ * was fully audited before the allocator was started. */
+bool s132_pool_root_acquire(struct pm132_lease *out){
+ return auth_context()&&out&&!out->pa&&!out->generation&&!out->owner&&!out->pages&&
+  pm132_acquire(&session_pool,ROOT_TABLE_OWNER,PG_TABLE_PAGES,out);
+}
+bool s132_pool_root_release(struct pm132_lease *l){
+ if(!auth_context()||!l||l->owner!=ROOT_TABLE_OWNER||l->pages!=PG_TABLE_PAGES||
+    !pm132_release(&session_pool,ROOT_TABLE_OWNER,*l))return false;
+ *l=(struct pm132_lease){0};return true;
+}
+bool s132_pool_roots_match(const struct pm132_lease *ls,size_t n){
+ if(!auth_context()||!pm132_owner_matches(&session_pool,ROOT_TABLE_OWNER,ls,n))return false;
+ for(size_t i=0;i<n;i++)if(ls[i].generation&&ls[i].pages!=PG_TABLE_PAGES)return false;
+ return true;
+}

@@ -31,7 +31,7 @@ bool pm132_init(struct pm132 *p,const struct pm132_region *r,size_t n){
  *p=(struct pm132){r,n,1,total,0,true};return true;
 }
 static bool ready(const struct pm132 *p){return p&&!((uintptr_t)p%_Alignof(struct pm132))&&p->ready&&p->regions&&p->count&&p->count<=SIZE_MAX/sizeof(*p->regions)&&p->next&&p->used<=p->total;}
-static bool output_ok(const struct pm132 *p,void *out,size_t bytes,size_t alignment){
+static bool output_ok(const struct pm132 *p,const void *out,size_t bytes,size_t alignment){
  struct boot_range o,a,b;
  if((uintptr_t)out%alignment||!span((uintptr_t)out,bytes,&o)||!span((uintptr_t)p,sizeof *p,&a)||!span((uintptr_t)p->regions,p->count*sizeof(*p->regions),&b)||overlap(o,a)||overlap(o,b))return false;
  for(size_t i=0;i<p->count;i++){struct boot_range x,y,z;if(!region(p->regions+i,&x,&y,&z)||overlap(o,y)||overlap(o,z))return false;}
@@ -76,6 +76,22 @@ static bool inventory(const struct pm132 *p,struct pm132_stats *out){
  *out=s;return true;
 }
 bool pm132_stats(const struct pm132 *p,struct pm132_stats *out){return ready(p)&&output_ok(p,out,sizeof *out,_Alignof(struct pm132_stats))&&inventory(p,out);}
+bool pm132_owner_matches(const struct pm132 *p,uint32_t owner,const struct pm132_lease *leases,size_t n){
+ struct pm132_stats s;
+ if(!owner||!ready(p)||n>SIZE_MAX/sizeof(*leases)||(!leases!=!n)||
+    (n&&!output_ok(p,leases,n*sizeof(*leases),_Alignof(struct pm132_lease)))||!inventory(p,&s))return false;
+ uint64_t expected=0,actual=0;
+ for(size_t i=0;i<n;i++){
+  struct pm132_lease l=leases[i];
+  if(!l.generation){if(l.pa||l.owner||l.pages)return false;continue;}
+  if(l.owner!=owner||!pm132_live(p,l)||l.pages>s.used-expected)return false;
+  for(size_t j=0;j<i;j++)if(leases[j].generation==l.generation||leases[j].pa==l.pa)return false;
+  expected+=l.pages;
+ }
+ for(size_t i=0;i<p->count;i++)for(uint64_t j=0;j<p->regions[i].pages;j++)
+  if(p->regions[i].ledger[j].owner==owner)++actual;
+ return expected==actual;
+}
 bool pm132_acquire(struct pm132 *p,uint32_t owner,uint32_t pages,struct pm132_lease *out){
  if(!ready(p)||!owner||!pages||p->next==UINT64_MAX||pages>p->total-p->used||!output_ok(p,out,sizeof *out,_Alignof(struct pm132_lease)))return false;
  struct pm132_stats s;if(!inventory(p,&s)||pages>s.largest_run)return false;

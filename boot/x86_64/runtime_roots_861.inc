@@ -4,14 +4,20 @@
 #ifndef S863_DISPATCHES_PER_BATCH
 #define S863_DISPATCHES_PER_BATCH 10u
 #endif
+#ifndef STYLEOS_CLEAN_INSTALLED_130
 static _Alignas(4096) uint64_t child_tables861[S846_ROOT_COUNT][PG_TABLE_PAGES][512];
+#endif
 #ifndef STYLEOS_OWNED_SHELL_865
 static struct s846_root children861[S846_ROOT_COUNT];
 #endif
 static struct s850_gop_plan frozen861;
 static const struct s842_root *base861;
 static bool preflight861(struct pg_experiment *p,const struct s842_root *base,const struct s850_gop_request *req){
- if(base861||read_cr3()!=p->old_root||arch_paging_attest_image_writable(p,(uintptr_t)child_tables861,sizeof child_tables861)!=PG_OK||!s850_gop_prepare(req,&frozen861))return false;
+ if(base861||read_cr3()!=p->old_root)return false;
+#ifndef STYLEOS_CLEAN_INSTALLED_130
+ if(arch_paging_attest_image_writable(p,(uintptr_t)child_tables861,sizeof child_tables861)!=PG_OK)return false;
+#endif
+ if(!s850_gop_prepare(req,&frozen861))return false;
  base861=base;return true;
 }
 static struct rt858_live capture861(void){return rt864_arch_capture();}

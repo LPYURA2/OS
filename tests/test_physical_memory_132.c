@@ -79,4 +79,37 @@ static void resize_tests(void){
  assert(pm132_release(&a,11,l)&&pm132_stats(&a,&s)&&s.used==0);
  puts("PM132 resize: exact owner, atomic refusal, stale receipt, data preservation, scrub and reclaim PASS");
 }
-int main(void){small_tests();large_tests();resize_tests();return 0;}
+static void owner_tests(void){
+ /* 65 independently acquired page-table-sized runs, a sparse receipt set,
+  * other pool clients, OOM, stale copies and exact reclamation. Host model. */
+ enum { N=65, PAGES=32, TOTAL=N*PAGES+1, OWNER=0x13270006 };
+ size_t bytes=(size_t)TOTAL*4096;unsigned char *v=aligned_alloc(4096,bytes);
+ struct pm132_page *m=calloc(TOTAL,sizeof *m);assert(v&&m);
+ struct pm132_region r={UINT64_C(0x100000000),TOTAL,v,m,TOTAL*sizeof *m};
+ struct pm132 a={0};struct pm132_lease ls[N+2]={0},other={0},out={0};
+ assert(pm132_init(&a,&r,1)&&pm132_owner_matches(&a,OWNER,0,0));
+ assert(pm132_acquire(&a,0x13270002,1,&other));
+ for(size_t i=0;i<N;i++)assert(pm132_acquire(&a,OWNER,PAGES,&ls[i]));
+ assert(pm132_owner_matches(&a,OWNER,ls,N+2));
+ assert(!pm132_owner_matches(&a,OWNER,ls,N-1)&&!pm132_owner_matches(&a,OWNER,0,0));
+ assert(!pm132_owner_matches(&a,OWNER,0,N)&&!pm132_owner_matches(&a,OWNER,ls,0));
+ ls[N]=ls[0];assert(!pm132_owner_matches(&a,OWNER,ls,N+2));
+ ls[N]=other;assert(!pm132_owner_matches(&a,OWNER,ls,N+2));
+ ls[N]=(struct pm132_lease){.pa=4096};assert(!pm132_owner_matches(&a,OWNER,ls,N+2));
+ ls[N]=(struct pm132_lease){0};
+ assert(!pm132_acquire(&a,OWNER,1,&out)&&!out.generation);
+ struct pm132_lease old=ls[10];size_t at=(size_t)(old.pa-r.pa);
+ memset(v+at,0x7d,PAGES*4096);v[0]=0x42;
+ assert(pm132_release(&a,OWNER,old));ls[10]=(struct pm132_lease){0};
+ assert(pm132_owner_matches(&a,OWNER,ls,N+2));
+ for(size_t i=0;i<PAGES*4096;i++)assert(!v[at+i]);
+ assert(v[0]==0x42&&pm132_acquire(&a,OWNER,PAGES,&ls[N+1]));
+ assert(ls[N+1].pa==old.pa&&ls[N+1].generation!=old.generation);
+ ls[10]=old;assert(!pm132_owner_matches(&a,OWNER,ls,N+2));ls[10]=(struct pm132_lease){0};
+ assert(pm132_owner_matches(&a,OWNER,ls,N+2));
+ for(size_t i=0;i<N+2;i++)if(ls[i].generation){assert(pm132_release(&a,OWNER,ls[i]));ls[i]=(struct pm132_lease){0};}
+ struct pm132_stats s;assert(pm132_owner_matches(&a,OWNER,ls,N+2)&&pm132_stats(&a,&s)&&s.used==1&&v[0]==0x42);
+ assert(pm132_release(&a,other.owner,other)&&pm132_stats(&a,&s)&&!s.used);
+ free(m);free(v);puts("PM132 owner inventory: 65 table-sized leases, sparse, foreign/stale/duplicate/orphan/OOM refusal, scrub and reclaim PASS (host)");
+}
+int main(void){small_tests();large_tests();resize_tests();owner_tests();return 0;}

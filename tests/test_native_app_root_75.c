@@ -132,6 +132,25 @@ int main(void){
  CHECK(!s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));sizes[2].code=0;
  CHECK(!s865_root_audit(&safe,&c,&arena,leases,0,&guard,&a));
  CHECK(s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ /* Rebuild the same two detached trees with physical backing inside an
+  * admitted supervisor-only large mapping, modelling separate PM132 leases.
+  * No actual CR3 activation or firmware claim is performed by this test. */
+ const uint64_t pool=UINT64_C(0x100000000),pool_size=2*1024*1024;
+ p.maps[p.count++]=(struct pg_mapping){pool,pool,pool_size,PG_WRITE|PG_KERNEL_LARGE};
+ CHECK(s842_build(&p,&m,&c,0xfee00000,0xfec00000,&safe));
+ memset(&a,0,sizeof a);memset(&b,0,sizeof b);
+ CHECK(!s875_root_build(&safe,&c,&arena,leases,sizes,0,&guard,ta,pool+pool_size-P,&a));
+ CHECK(!s865_root_build(&safe,&c,&arena,leases,0,&guard,ta,pool,&a));
+ CHECK(s875_root_build(&safe,&c,&arena,leases,sizes,0,&guard,ta,pool,&a));
+ CHECK(s875_root_build(&safe,&c,&arena,leases,sizes,1,&guard,tb,pool+PG_TABLE_BYTES,&b));
+ CHECK(s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));
+ CHECK(s875_root_audit(&safe,&c,&arena,leases,sizes,1,&guard,&b));
+ CHECK(a.built.root==pool&&b.built.root==pool+PG_TABLE_BYTES);
+ for(uint64_t off=0;off<pool_size;off+=P){CHECK(absent(&a,pool+off));CHECK(absent(&b,pool+off));}
+ verify(&a,0);verify(&b,1);
+ puts("PM132 native child tables: supervisor-only physical backing and no child identity mapping PASS (host)");
+#endif
  /* Retirement: old root cannot pass even if its tables remain intact. */
  CHECK(s844_release(&arena,leases[0].owner,leases[0]));
  CHECK(!s875_data_pa(&arena,leases[0],sizes[0],S846_DATA,1));

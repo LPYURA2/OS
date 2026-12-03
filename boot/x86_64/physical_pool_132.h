@@ -2,8 +2,9 @@
 #define STYLEOS_PHYSICAL_POOL_132_H
 #include "physical_claim_132.h"
 #include <styleos/paging.h>
-/* Bootstrap pool sized for the existing password KDF plus ledger, rounded
- * to 2 MiB. This is not a limit on user/process count or a general RAM grant. */
+#include <styleos/physical_memory_132.h>
+/* Bootstrap pool sized for the existing password KDF, ledger and former
+ * image-resident child table budget, rounded to 2 MiB. Not a general RAM grant. */
 EFI_STATUS s132_pool_reserve(struct efi_boot_services *);
 bool s132_pool_admit(const struct boot_memory_evidence *,const struct boot_info *,struct boot_range *);
 bool s132_pool_start(const struct pg_plan *,uint64_t expected_root);
@@ -20,4 +21,9 @@ bool s132_pool_session_matches(const void *,size_t);
 void *s132_pool_table_allocate(unsigned,size_t);
 bool s132_pool_table_release(unsigned,void *,size_t);
 bool s132_pool_table_resize(unsigned,void *,size_t,size_t);
+/* Allocated child page tables share the admitted metadata pool; exact
+ * lease set must match the ledger before walking any child tree. */
+bool s132_pool_root_acquire(struct pm132_lease *);
+bool s132_pool_root_release(struct pm132_lease *);
+bool s132_pool_roots_match(const struct pm132_lease *,size_t);
 #endif

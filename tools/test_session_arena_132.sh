@@ -9,6 +9,8 @@ for cc in gcc clang; do
  "$out/$cc-sessions" | tee "$out/$cc-sessions.log"
  "$cc" "${flags[@]}" tests/test_native_app_root_75.c kernel/{user_root_846,paging,apic_root_842,cache_policy_800,physical_arena_844}.c -o "$out/$cc-roots"
  "$out/$cc-roots" | tee "$out/$cc-roots.log"
+ "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 tests/test_native_app_root_75.c kernel/{user_root_846,paging,apic_root_842,cache_policy_800,physical_arena_844}.c -o "$out/$cc-pool-roots"
+ "$out/$cc-pool-roots" | tee "$out/$cc-pool-roots.log"
  "$cc" -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_physical_arena_844.c kernel/physical_arena_844.c -o "$out/$cc-legacy"
  "$out/$cc-legacy" | tee "$out/$cc-legacy.log"
  "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 tests/test_native_window_channel.c kernel/{native_window_channel,user_session_runtime,process_runtime,window_service}.c -o "$out/$cc-installed-ipc"

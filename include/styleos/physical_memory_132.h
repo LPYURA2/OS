@@ -23,6 +23,10 @@ bool pm132_acquire(struct pm132 *,uint32_t owner,uint32_t pages,struct pm132_lea
 bool pm132_live(const struct pm132 *,struct pm132_lease);
 bool pm132_release(struct pm132 *,uint32_t owner,struct pm132_lease);
 bool pm132_stats(const struct pm132 *,struct pm132_stats *);
+/* Full inventory proof for one owner with arbitrarily many live leases.
+ * Vacant receipts must be completely zero; no duplicate, stale, foreign or
+ * unrepresented page may pass. Receipt storage is trusted and external. */
+bool pm132_owner_matches(const struct pm132 *,uint32_t,const struct pm132_lease *,size_t);
 /* In-place resize of an exact live lease. Growth must be adjacent; failure
  * changes neither ledger nor receipt. Newly admitted and released pages
  * are scrubbed. A fresh generation invalidates every older receipt. */

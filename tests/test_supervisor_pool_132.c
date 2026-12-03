@@ -8,7 +8,7 @@
 #include <string.h>
 #define P UINT64_C(4096)
 #define BASE UINT64_C(0x100001000)
-#define SIZE (UINT64_C(66)*1024*1024)
+#define SIZE (UINT64_C(70)*1024*1024)
 static struct efi_memory_descriptor fw[5];
 static size_t nr;
 static unsigned allocations,alloc_buffers,free_buffers;
@@ -48,5 +48,5 @@ int main(int argc,char **argv){
  map.candidates[0]=map.reserved[0];map.nr_candidates=1;assert(!s132_pool_admit(&e,&boot,&result));map.nr_candidates=0;
  assert(s132_pool_admit(&e,&boot,&result)&&result.start==claimed&&result.end==claimed+SIZE);
  assert(!s132_pool_admit(&e,&boot,&result));
- puts("PM132 installed reserve: 66 MiB aligned firmware allocation, above-4-GiB, final-map ownership and refusals PASS");return 0;
+ puts("PM132 installed reserve: 70 MiB aligned firmware allocation, above-4-GiB, final-map ownership and refusals PASS");return 0;
 }
