@@ -54,6 +54,14 @@ static void root_tests(void){
  #define RESTORE() do{r=root_reset();assert(BUILD());}while(0)
  #define BAD(...) do{RESTORE();__VA_ARGS__;CHECK(!AUDIT());}while(0)
  CHECK(BUILD()&&child.ready&&child.built.root==DEST&&AUDIT());
+ struct pg_plan extended=source.plan;extended.count-=2;
+ const uint64_t big=UINT64_C(0x100000000),bytes=66u*1024u*1024u;
+ extended.maps[extended.count++]=(struct pg_mapping){big,big,bytes,PG_WRITE|PG_KERNEL_LARGE};
+ CHECK(s842_build(&extended,&m,&c,LAPIC,IOAPIC,&source)&&BUILD()&&AUDIT());
+ struct pg_lookup at;CHECK(pg_lookup(&child.plan,big+bytes-1,&at)==PG_OK&&at.pa==big+bytes-1&&at.flags==(PG_WRITE|PG_KERNEL_LARGE));
+ uint64_t *big_leaf=0;for(size_t t=0;t<child.built.used;t++)for(size_t j=0;j<512;j++)if(child_tables[t][j]==(big|UINT64_C(0x8000000000000083)))big_leaf=&child_tables[t][j];
+ CHECK(big_leaf);*big_leaf|=4;CHECK(!AUDIT());
+ RESTORE();
  CHECK(!memcmp(original,snapshot,sizeof original)&&s842_audit(&source,&c));
  CHECK(child.plan.count==source.plan.count+1&&child.gop.pages==1000);
  CHECK(*leaf(BASE)==(BASE|UINT64_C(0x800000000000001b)));
