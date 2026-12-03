@@ -1,4 +1,5 @@
 #include <styleos/profile_session_132.h>
+#include <styleos/system_preferences_132.h>
 #include <styleos/explorer_scope_111.h>
 #include <styleos/explorer_volume_115.h>
 #include <styleos/explorer_queue_112.h>
@@ -104,6 +105,13 @@ static void profile_ui(uint32_t pid,uint64_t handle,uint64_t root,uint64_t profi
 int main(void){
  format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
  struct ac132_login alice={"Alice",{0}},bob={"Bob",{0}},wrong={"Unknown",{0}};
+ const struct sp132_preferences defaults={SP132_RU,SP132_EN,{'D','E'},60};
+ struct sp132_preferences personal=defaults;
+ struct sp132_receipt system_receipt={0},alice_receipt={0},bob_receipt={0},receipt={0};
+ assert(sp132_profile_read(fs,&personal,&receipt)==PO64_DENIED);
+ assert(sp132_read(fs,&personal,&system_receipt)==PO64_END);
+ assert(sp132_commit(fs,system_receipt,&defaults)==PO64_OK);
+ assert(sp132_read(fs,&personal,&system_receipt)==PO64_OK);
  struct ac132_identity a,b;assert(ac132_create(fs,&gate,0,0,0,&alice,AC132_ADMIN,&a)==PO64_OK);
  assert(ac132_create(fs,&gate,0,0,&alice,&bob,AC132_STANDARD,&b)==PO64_OK);
  uint64_t users=find(fs,find(fs,1,"Data").entry.target,"Users").entry.target;
@@ -137,7 +145,15 @@ int main(void){
  assert(ex119_allow_edit(&scope,pa,10,40960)==PO64_OK);
  uint32_t win=0;assert(ws_open_app(&windows,&processes,pa,"Explorer",(struct ws_bounds){0,0,320,240},&win)==WS_OK);
  assert(usr_visible_windows(&u,0,0)==1);
- profile_ui(pa,10,40960,a.profile_id,b.profile_id,ad,1,true);whole_free=pool_free();
+ profile_ui(pa,10,40960,a.profile_id,b.profile_id,ad,1,true);
+ assert(sp132_read(fs,&personal,&receipt)==PO64_DENIED);
+ assert(sp132_profile_read(fs,&personal,&receipt)==PO64_END);
+ assert(sp132_profile_commit(fs,system_receipt,&defaults)==PO64_STALE);
+ personal=defaults;personal.keyboard=SP132_RU;
+ assert(sp132_profile_commit(fs,receipt,&personal)==PO64_OK);
+ assert(sp132_profile_read(fs,&personal,&alice_receipt)==PO64_OK&&personal.keyboard==SP132_RU);
+ before=writes;assert(sp132_profile_commit(fs,alice_receipt,&personal)==PO64_OK&&writes==before);
+ whole_free=pool_free();
  assert(ac132_enter_session(fs,&u,&gate,1000,0,&bob,&sb)==PO64_BUSY);
  assert(usr_lock(&u)==USR_OK&&usr_visible_windows(&u,0,0)==0&&!ex111_authorized(&scope,pa,10,40960));
  ex111_close(&scope);close_volume();cold(true);
@@ -147,7 +163,12 @@ int main(void){
  assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&ak,&tmp)==PO64_DENIED);
  assert(po159_lookup(fs,s,&bk,&tmp)==PO64_OK&&tmp.entry.target==br.entry.target);
  assert(pool_free()==whole_free);
- profile_ui(pb,11,45056,b.profile_id,a.profile_id,bd,2,true);whole_free=pool_free();
+ profile_ui(pb,11,45056,b.profile_id,a.profile_id,bd,2,true);
+ assert(sp132_profile_read(fs,&personal,&receipt)==PO64_END);
+ assert(sp132_profile_commit(fs,alice_receipt,&defaults)==PO64_STALE);
+ assert(sp132_profile_commit(fs,receipt,&defaults)==PO64_OK);
+ assert(sp132_profile_read(fs,&personal,&bob_receipt)==PO64_OK&&personal.keyboard==SP132_EN&&bob_receipt.object!=alice_receipt.object);
+ whole_free=pool_free();
  assert(po64_snapshot(fs,&s)==PO64_OK);
  uint8_t extra[4096];memset(extra,0x42,sizeof extra);
  struct sd64_key extra_key=key(bd,"shared-space-test");
@@ -162,6 +183,9 @@ int main(void){
  assert(ex111_open(&scope,fs,&u,pa,10,40960,a.profile_id)==PO64_OK);
  assert(po64_snapshot(fs,&s)==PO64_OK&&po159_lookup(fs,s,&ak,&tmp)==PO64_OK&&tmp.entry.target==ar.entry.target);
  profile_ui(pa,10,40960,a.profile_id,b.profile_id,ad,1,false);
+ assert(sp132_profile_read(fs,&personal,&receipt)==PO64_OK&&personal.keyboard==SP132_RU&&receipt.object==alice_receipt.object);
+ assert(sp132_profile_commit(fs,bob_receipt,&defaults)==PO64_STALE);
+ assert(sp132_profile_commit(fs,alice_receipt,&defaults)==PO64_STALE);
  assert(nf85_start(&native_files,fs,&u)==PO64_OK);
  uint64_t native_token=0;size_t bytes=99;uint8_t content[8]={0};
  assert(nf85_grant_read(&native_files,pa,10,40960,&bk,br.entry.target,br.revision,&native_token)==PO64_DENIED&&!native_token);
@@ -177,6 +201,9 @@ int main(void){
  assert(nf85_close(&native_files,pa,10,40960,native_token)==PO64_OK);
  puts("PROFILE132 generic native file broker rejects mismatched profile and session PASS");
  assert(usr_lock(&u)==USR_OK);ex111_close(&scope);close_volume();
+ cold(true);assert(sp132_read(fs,&personal,&receipt)==PO64_OK&&personal.keyboard==SP132_EN&&receipt.object==system_receipt.object);
+ assert(sp132_profile_read(fs,&personal,&receipt)==PO64_DENIED);close_volume();
+ puts("PROFILE132 independent durable keyboard preferences, idempotent write, stale receipts and untouched system defaults PASS");
  puts("PROFILE132 Explorer personal places, separate persistent state, foreign profile refusal PASS");
  puts("AC132 profile scope: real account login, revoke old token, foreign read/write/copy/delete denied, lock/switch/resume, preserved windows PASS");return 0;
 }
