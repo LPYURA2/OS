@@ -36,7 +36,11 @@ enum { LIGHT = STY_THEME_TEXT, MUTED = STY_THEME_MUTED, GOLD = STY_THEME_ACCENT,
        WINDOW = STY_THEME_WINDOW, STROKE = 0x586272, PANEL = STY_THEME_PANEL, CELL = 11,
        LINE = 24, TITLE = 42, ROW = 45, CURSOR_W = 10, CURSOR_H = 17 };
 
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static const char processes_name[] = "Панель процессов";
+#else
 static const char processes_name[] = "Процессы";
+#endif
 static const char *const names[WINDOWS] = {"Файлы", "Текстовый редактор", processes_name, "О системе", "Заметки"};
 static const char *const folders[] = {"Файлы", "Документы", "Проекты"};
 static const char *const files[] = {"Заметки.txt", "Заметки 2.txt", "Заметки 3.txt", "Заметки 4.txt"};
@@ -1811,7 +1815,7 @@ static void draw(void)
 #ifdef STYLEOS_CLEAN_INSTALLED_130
             if(i==4)enabled=s132_power_available();
 #endif
-            if (i == 0 || (enabled && contains(b, mx, my))) desk_round(b, 0x76572f);
+            if (enabled && contains(b, mx, my)) desk_round(b, 0x76572f);
             unsigned glyph = i == 0 ? app_icon(FILES) : i == 2 ? app_icon(TASKS) : symbols[i];
             desk_icon(m.x + 27, y + 6, 24, glyph, enabled ? LIGHT : 0x7b8595);
             desk_text(m.x + 76, y + 8, m.x + m.w - 10,
@@ -2170,7 +2174,7 @@ static void session_transition132(void){
     native_view=(struct ndb_tracker){0};native_panel=(struct ndb_task_panel){0};native_hover_drawn=(struct desk_box){0};
     process_cancel();process_selected=0;process_notice=0;process_valid=false;process_dirty=true;
     if(logout||switching||changed){
-        initial_windows();(void)desk_sessions_start(desk_sessions_global(),DESK_SESSION_EXPLORER);
+        initial_windows();win[FILES].open=false;
     }else{
         if(paged_editor_open)(void)s132_rebind_text(&paged_editor_row,&paged_editor_mount);
         if(paged_note_open)(void)s132_rebind_text(&paged_note_row,&paged_note_mount);
@@ -2410,8 +2414,13 @@ _Noreturn void desktop_v0_run(const struct desktop_surface *surface)
     if(!s132_profile_keyboard(&russian))arch_puts("STYLEOS PERSONAL KEYBOARD UNAVAILABLE\n");
 #endif
     initial_windows();
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    /* A real user desktop starts without a legacy file-manager process. */
+    win[FILES].open=false;
+#else
     print_pid("STYLEOS PROCESS START pid=",
               desk_sessions_start(desk_sessions_global(), DESK_SESSION_EXPLORER));
+#endif
     (void)update_clock();
 #ifdef STYLEOS_DESKTOP_UPDATE
     size_t painted = desk_present(&(struct desk_damage){.all = true}, draw);

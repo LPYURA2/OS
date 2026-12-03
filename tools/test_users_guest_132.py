@@ -87,6 +87,50 @@ def verify(program, disk, public, pkg):
         run_image(program, "verify-pool-signed", f, public, pkg)
 
 
+def private_file(d, profile, exists, label):
+    """Use the real native Explorer and its consumed broker receipts.
+    Same filename on two independent profiles, then duplicate refusal on cold boot.
+    No direct writes, seeded files, debug syscalls or test-only kernel.
+    """
+    before = complete_serial_lines(d.uart.read_bytes())
+    launch_prefix = b"STYLEOS TEA69 LAUNCHED "
+    d.key("f7")
+    launch = wait(d, launch_prefix, seconds=120,
+                  occurrence=1 + sum(l.startswith(launch_prefix) for l in before))
+    owner = re.search(rb"pid=(0x[0-9a-f]+)", launch)[1]
+    grant = b"STYLEOS SYSTEM EXPLORER GRANT pid=" + owner
+    wait(d, grant, seconds=120)
+    prefix = b"STYLEOS SYSTEM EXPLORER RECEIPT pid=" + owner
+    state = wait(d, prefix + b" op=0x000000000000000a", seconds=120)
+    require(state.endswith(f" directory=0x{profile:016x}".encode()),
+            "native Explorer did not open the authenticated profile")
+    park = b"STYLEOS TEA70 PARK pid=" + owner + b" "
+    def parked_after(receipt):
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            lines = complete_serial_lines(d.uart.read_bytes())
+            if receipt in lines and any(l.startswith(park) for l in lines[lines.index(receipt)+1:]):
+                return
+            if d.proc.poll() is not None:
+                break
+            time.sleep(.05)
+        raise RuntimeError("Explorer did not park after receipt")
+    parked_after(state)
+    keys(d, "ctrl-n", "z", "z", "1", "3", "2", "dot", "t", "x", "t", "ret")
+    result = wait(d, prefix + b" op=0x0000000000000005", seconds=120)
+    expected = 2 if exists else 0
+    require(result == prefix + f" op=0x{5:016x} status=0x{expected:016x} directory=0x{profile:016x}".encode(),
+            "unexpected native file transaction receipt")
+    parked_after(result)
+    d.screen(label)
+    if exists:
+        # Duplicate creation retains the edit dialog; Escape cancels it.
+        keys(d, "esc")
+    keys(d, "esc")
+    wait(d, b"STYLEOS TEA69 RETIRED pid=" + owner + b" ", seconds=120)
+    print(f"GUEST132 native private file {label} PASS", flush=True)
+
+
 def fresh(d, protected=False):
     view(d, "CHOICE"); keys(d, "2")
     view(d, "CHOICE", 2); keys(d, "2")
@@ -99,6 +143,7 @@ def fresh(d, protected=False):
     view(d, "WELCOME"); d.screen("welcome-first"); keys(d, "ret")
     a = session(wait(d, SESSION, seconds=120))
     wait(d, b"STYLEOS DESKTOP READY", seconds=120); d.screen("desktop-first")
+    private_file(d, a[1], False, "alice-create")
     keys(d, "ctrl-alt-l")
     view(d, "LOCK"); d.screen("locked-first"); keys(d, "ret")
     require(session(wait(d, SESSION, seconds=120, occurrence=2)) == a, "unlock changed identity")
@@ -121,6 +166,7 @@ def fresh(d, protected=False):
     b = session(wait(d, SESSION, seconds=120, occurrence=3))
     require(a[0] != b[0] and a[1] != b[1] and a[2] != b[2], "second user did not get distinct session/profile")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=2); d.screen("desktop-second")
+    private_file(d, b[1], False, "bob-create")
     if protected:
         keys(d, "ctrl-alt-l")
         view(d, "SECRET", 4); d.screen("protected-lock"); keys(d, "esc")
@@ -172,6 +218,7 @@ def cold(d, a, b, protected=False):
     first = session(wait(d, SESSION, seconds=120))
     require(first[:2] == a[:2], "first account/profile not durable")
     wait(d, b"STYLEOS DESKTOP READY", seconds=120)
+    private_file(d, a[1], True, "alice-cold-duplicate")
     keys(d, "ctrl-alt-q"); view(d, "WELCOME", 2); keys(d, "down")
     view(d, "WELCOME", 3); keys(d, "ret")
     extra = 0
@@ -190,6 +237,7 @@ def cold(d, a, b, protected=False):
     second = session(wait(d, SESSION, seconds=120, occurrence=2))
     require(second[:2] == b[:2], "second account/profile not durable")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120); d.screen("desktop-cold-second")
+    private_file(d, b[1], True, "bob-cold-duplicate")
     keys(d, "ctrl-alt-q"); welcome_ordinal(d, 4 + extra, 0)
     # Exercise both chooser directions after a real reboot, and verify
     # that the standard account cannot even start account creation.

@@ -566,7 +566,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    * data in the diagnostic serial record. */
   unsigned kind=q->op;uint64_t pending=q->id;
   enum po64_status rc=ex112_take(q,pid,handle,root,token,out,(size_t)size);
-  if(pending==token&&pending&&!q->id&&(kind==2||kind==3||kind==EX154_PLACES||
+  if(pending==token&&pending&&!q->id&&(kind==2||kind==3||kind==5||kind==EX154_PLACES||
       kind==EX153_STATE_LOAD||kind==EX153_STATE_SAVE)){
    arch_puts("STYLEOS SYSTEM EXPLORER RECEIPT");field("pid",pid);field("op",kind);field("status",rc);
    field("directory",q->scope.depth?q->scope.dirs[q->scope.depth-1]:0);arch_putc('\n');
