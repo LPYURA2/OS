@@ -1308,10 +1308,17 @@ static void apply_window_action(unsigned action)
 #endif
 static void shell_reboot_request(void)
 {
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    /* Preserve the explicit update-recovery reset path: no login mount
+     * exists there, and a refused reset must leave the failure UI visible. */
+    if(update_visible&&s130_wizard_pool_recovery()){desk_reboot();return;}
+    session_action132=3;
+#else
     if(desk_sessions_has_unsaved(desk_sessions_global())){
         open_window(desk_sessions_notes_unsaved(desk_sessions_global())?NOTE_WINDOW:NOTES);
         notice="Перед перезагрузкой сохраните текст";
     }else{arch_puts("STYLEOS DESKTOP REBOOT\n");desk_reboot();}
+#endif
 }
 static void click(int x, int y)
 {
@@ -1359,6 +1366,7 @@ static void click(int x, int y)
         if (contains(m, x, y)) {
             int d = y - m.y;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
+            if(d>=201&&d<247){session_notice132="Выключение пока недоступно";shell_refreshed=true;return;}
             if(d>=247&&d<291){session_action132=1;return;}
             if(d>=291&&d<335){session_action132=2;return;}
 #endif
@@ -2079,9 +2087,33 @@ static void open_system_explorer(void){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* This executes synchronously at the supervisor boundary; neither a parked
  * application nor the old compositor receives login keystrokes. */
+/* The old profile is scrubbed after mount retirement and BEFORE the chooser.
+ * Do not start new desktop windows until the next admission succeeds. */
+void desk132_end_profile(void){
+        if(!desk_sessions_end_profile(desk_sessions_global()))arch_halt();
+        for(unsigned i=0;i<WINDOWS;i++)win[i]=(struct window){0};
+        order[0]=ABOUT;order[1]=TASKS;order[2]=NOTE_WINDOW;order[3]=NOTES;order[4]=FILES;
+        paged_editor_open=paged_note_open=false;paged_editor_mount=paged_note_mount=0;
+        paged_editor_row=(struct po64_row){0};paged_note_row=(struct po64_row){0};
+        for(size_t i=0;i<sizeof incoming;i++)incoming[i]=0;
+        for(size_t i=0;i<sizeof paged_editor_name;i++)paged_editor_name[i]=0;
+        for(size_t i=0;i<sizeof paged_note_name;i++)paged_note_name[i]=0;
+        current_folder=0;process_offset=process_tab=0;process_reply=(struct pa_reply){0};
+        for(size_t i=0;i<PA_MAX_ROWS;i++)process_rows[i]=process_next[i]=(struct pa_row){0};
+}
 static void session_transition132(void){
-    bool logout=session_action132==2;session_action132=0;
+    bool reboot=session_action132==3,logout=session_action132==2;session_action132=0;
     if(update_visible){session_notice132="Закройте окно обновлений";menu=true;shell_refreshed=true;return;}
+    if((logout||reboot)&&desk_sessions_has_unsaved(desk_sessions_global())){
+        native_input.focus=native_input.raised=0;menu=false;
+        open_window(desk_sessions_notes_unsaved(desk_sessions_global())?NOTE_WINDOW:NOTES);
+        notice=reboot?"Сохраните текст перед перезагрузкой":"Сохраните текст перед выходом";shell_refreshed=true;
+        (void)desk_present(&(struct desk_damage){.all=true},draw);return;
+    }
+    if(reboot){
+        desk_reboot(); /* Returns only when reset was refused. */
+        session_notice132="Закройте приложения и повторите";menu=true;shell_refreshed=true;return;
+    }
     if(!s132_session_transition(logout)){
         session_notice132=logout?"Сохраните файлы и закройте приложения":"Дождитесь завершения файловых операций";
         menu=true;shell_refreshed=true;return;
@@ -2093,16 +2125,6 @@ static void session_transition132(void){
     native_view=(struct ndb_tracker){0};native_panel=(struct ndb_task_panel){0};native_hover_drawn=(struct desk_box){0};
     process_cancel();process_selected=0;process_notice=0;process_valid=false;process_dirty=true;
     if(logout){
-        if(!desk_sessions_end_profile(desk_sessions_global()))arch_halt();
-        for(unsigned i=0;i<WINDOWS;i++)win[i]=(struct window){0};
-        order[0]=ABOUT;order[1]=TASKS;order[2]=NOTE_WINDOW;order[3]=NOTES;order[4]=FILES;
-        paged_editor_open=paged_note_open=false;paged_editor_mount=paged_note_mount=0;
-        paged_editor_row=(struct po64_row){0};paged_note_row=(struct po64_row){0};
-        for(size_t i=0;i<sizeof incoming;i++)incoming[i]=0;
-        for(size_t i=0;i<sizeof paged_editor_name;i++)paged_editor_name[i]=0;
-        for(size_t i=0;i<sizeof paged_note_name;i++)paged_note_name[i]=0;
-        current_folder=0;process_offset=process_tab=0;process_reply=(struct pa_reply){0};
-        for(size_t i=0;i<PA_MAX_ROWS;i++)process_rows[i]=process_next[i]=(struct pa_row){0};
         initial_windows();(void)desk_sessions_start(desk_sessions_global(),DESK_SESSION_EXPLORER);
     }else{
         if(paged_editor_open)(void)s132_rebind_text(&paged_editor_row,&paged_editor_mount);
@@ -2177,6 +2199,9 @@ static void desktop_shell_step(void *opaque)
     for (unsigned i = 0; i < 32
 #ifdef STYLEOS_OWNED_SHELL_865
          && !shell_action && !s865_shell_command_waiting()
+#endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+         && !session_action132
 #endif
          && desk_input_next(&e); ++i) {
         if (!captured) { take_visual(&old); captured = true; }
