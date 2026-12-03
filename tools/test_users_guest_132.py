@@ -347,7 +347,6 @@ def cold(d, a, b, protected=False):
     require(session(wait(d, SESSION, seconds=120, occurrence=7)) == alice, "cancelled reset lost parked session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=6)
     explorer_transition(d, "RESUME", apid, alice[2]); d.screen("alice-explorer-resumed")
-    close_resumed_explorer(d, apid)
     print("GUEST132 independent native Explorer processes retained across switch PASS", flush=True)
     keys(d, "ctrl-alt-s"); welcome_ordinal(d, count + 8, 0)
     frame = d.screen("parked-restart-again")
@@ -355,6 +354,7 @@ def cold(d, a, b, protected=False):
     d.click(950 * frame.w // 1024, 706 * frame.h // 768)
     view(d, "RESTART", 2); keys(d, "ret")
     view(d, "PARKED_RESTART", 2); keys(d, "ret")
+    explorer_transition(d, "TERMINAL", apid, alice[2])
     require(d.proc.wait(timeout=120) == 0, "confirmed parked reset did not exit cleanly")
     require(b"STYLEOS S863 RESET REQUEST Q35" in complete_serial_lines(d.uart.read_bytes()), "no guest restart receipt")
     print("GUEST132 clean switch, retained session IDs, cancelled and confirmed parked restart PASS", flush=True)
@@ -368,6 +368,7 @@ def poweroff(d, a):
     alice = session(wait(d, SESSION, seconds=120))
     require(alice[:2] == a[:2], "shutdown boot lost profile identity")
     wait(d, b"STYLEOS DESKTOP READY", seconds=120)
+    pid = open_idle_explorer(d, a[1])
     keys(d, "ctrl-alt-l"); view(d, "LOCK")
     frame = d.screen("lock-poweroff")
     d.x, d.y = frame.w // 2, frame.h * 3 // 4
@@ -377,11 +378,13 @@ def poweroff(d, a):
     require(session(wait(d, SESSION, seconds=120, occurrence=2)) == alice,
             "cancelled poweroff lost locked session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120)
+    explorer_transition(d, "RESUME", pid, alice[2])
     keys(d, "ctrl-alt-s"); welcome_ordinal(d, 2, 0)
     frame = d.screen("chooser-poweroff")
     d.x, d.y = frame.w // 2, frame.h * 3 // 4
     d.click(980 * frame.w // 1024, 706 * frame.h // 768)
     view(d, "PARKED_POWEROFF", 2); d.screen("poweroff-confirm"); keys(d, "ret")
+    explorer_transition(d, "TERMINAL", pid, alice[2])
     require(d.proc.wait(timeout=120) == 0, "guest shutdown did not exit cleanly")
     require(b"STYLEOS S863 POWEROFF REQUEST Q35" in complete_serial_lines(d.uart.read_bytes()), "no guest poweroff receipt")
     print("GUEST132 lock cancellation, retained session and actual guest poweroff PASS", flush=True)

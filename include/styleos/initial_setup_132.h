@@ -74,6 +74,8 @@ enum po64_status os132_machine_ready(const struct pv64_volume *,const struct usr
 enum po64_status os132_machine_retire(struct pv64_volume *,struct usr_runtime *);
 /* Explicitly confirmed terminal operation. Caller guarantees all parked
  * shell state is clean; no live process owner may be terminated here. */
+/* Preflight only: does not grant permission to retire live processes. */
+enum po64_status os132_machine_storage_ready(const struct pv64_volume *,const struct usr_runtime *,bool allow_parked);
 enum po64_status os132_machine_ready_confirmed(const struct pv64_volume *,const struct usr_runtime *,bool allow_parked);
 enum po64_status os132_machine_retire_confirmed(struct pv64_volume *,struct usr_runtime *,bool allow_parked);
 /* Account creation from the signed-in selection screen requires a fresh

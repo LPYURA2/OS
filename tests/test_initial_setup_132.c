@@ -264,6 +264,7 @@ int main(int argc,char **argv){
  assert(ws_open_app(&w,&p,pid,"Explorer",(struct ws_bounds){0,0,320,240},&win)==WS_OK);
  uint64_t seq=0,prior_mount=fs->mount_id;uint32_t locked=0;before=writes;
  assert(os132_leave(&volume,&u,true,&seq,&locked)==PO64_BUSY&&os132_bound_session(fs,&u)==sid&&!seq&&!locked);
+ assert(os132_machine_storage_ready(&volume,&u,false)==PO64_OK&&pr_is_live(&p,pid));
  assert(os132_machine_ready(&volume,&u)==PO64_BUSY&&os132_machine_retire(&volume,&u)==PO64_BUSY&&os132_bound_session(fs,&u)==sid);
  fs->busy=true;assert(os132_leave(&volume,&u,false,&seq,&locked)==PO64_BUSY&&!seq&&!locked);fs->busy=false;
  assert(os132_leave(&volume,&u,false,&seq,&locked)==PO64_OK&&locked==sid&&!volume.attached&&!fs->active&&!os132_bound_session(fs,&u));
@@ -271,6 +272,8 @@ int main(int argc,char **argv){
  for(unsigned i=0;i<BS_GRANTS;i++)assert(!block.grants[i].token);
  assert(os132_leave(&volume,&u,false,&seq,&locked)==PO64_DENIED);
  open_volume(true);assert(fs->pair.sequence==seq&&fs->mount_id!=prior_mount);
+ assert(os132_machine_storage_ready(&volume,&u,false)==PO64_BUSY);
+ assert(os132_machine_storage_ready(&volume,&u,true)==PO64_OK&&pr_is_live(&p,pid));
  assert(os132_machine_ready(&volume,&u)==PO64_BUSY&&os132_machine_retire_confirmed(&volume,&u,true)==PO64_BUSY&&volume.attached&&usr_find(&u,sid));
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY&&state.preferences.utc_offset_minutes==60);
  assert(ac132_authenticate(fs,&gate,0,0,&first,&out)==PO64_OK);eq(a,out);

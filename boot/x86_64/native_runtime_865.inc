@@ -797,16 +797,17 @@ static bool sample69_publish(unsigned index,struct s865_window_launch out){
  #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Exact system package, signed as part of this installed generation.
  * No filename-based admission or caller-supplied directory. */
-bool s865_system_explorer_owner(uint32_t pid,uint32_t sid){
+static bool s865_system_explorer_owned(uint32_t pid,uint32_t sid,bool active){
  const struct usr_runtime *u=usr_global();const struct pr_entry *p=pr_find(pr_global(),pid);
  struct usr_principal principal;
- if(!u||!p||usr_resolve_principal(u,pid,p->scheduler_handle,true,&principal)!=USR_OK||principal.session_id!=sid)return false;
+ if(!u||!p||usr_resolve_principal(u,pid,p->scheduler_handle,active,&principal)!=USR_OK||principal.session_id!=sid)return false;
  for(unsigned i=SYSTEM_EXPLORER_FIRST;i<SAMPLE104_LIVE;i++)if(sample69_live[i].pid==pid){
   const struct ws_window *w=ws_find(ws_global(),sample69_live[i].window);
   return w&&w->owner_pid==pid;
  }
  return false;
 }
+bool s865_system_explorer_owner(uint32_t pid,uint32_t sid){return s865_system_explorer_owned(pid,sid,true);}
 uint32_t s865_launch_system_explorer(void){
  if(!native_ready||!s865_executor_idle()||!native_audit(0)||!sample69_session_ready())return 0;
  unsigned free_slot=SAMPLE104_LIVE;

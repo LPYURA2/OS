@@ -1192,6 +1192,57 @@ static uint16_t s132_power_port(void){
 }
 static bool s132_power_ready;
 bool s132_power_available(void){return s132_power_ready;}
+/* Preflight all native owners before changing any session. Only the
+ * signed system Explorer at an exact completed input wait is admitted. */
+static struct ex132_park s132_parked[PR_MAX_PROCESSES];
+static bool s132_terminal_apps_ready(const struct usr_runtime *u,bool confirmed){
+ const struct nwc_service *n=nwc_global();struct ex112_queue *ex=&s34_work.explorer;
+ if(!u||!n||!native_accounting()||s46.op)return false;
+ size_t count=0;bool active_scope=false;
+ for(size_t i=0;i<PR_MAX_PROCESSES;i++){
+  const struct usr_owner *o=&u->owners[i];if(!o->pid)continue;
+  if(!confirmed)return false;
+  const struct pr_entry *p=pr_find(pr_global(),o->pid);
+  const struct usr_session *s=usr_find(u,o->session_id);
+  if(!p||!s||p->scheduler_handle!=o->scheduler_handle||
+     !s865_system_explorer_owned(o->pid,o->session_id,false)||
+     !s865_input_parked(o->pid,o->scheduler_handle,p->page_root))return false;
+  if(s->state==USR_ACTIVE){
+   struct ex132_park saved;
+   if(active_scope||s->id!=u->selected_session||ex132_capture(ex,&saved)!=PO64_OK||saved.owner.pid!=o->pid||
+      saved.owner.handle!=o->scheduler_handle||saved.owner.root!=p->page_root||saved.owner.session!=s->id||saved.account!=s->account_id)return false;
+   active_scope=true;
+  }else if(s->state==USR_LOCKED){
+   unsigned matches=0;
+   for(size_t j=0;j<PR_MAX_PROCESSES;j++){
+    const struct ex132_park *a=&s132_parked[j];
+    if(a->owner.pid==o->pid&&a->owner.session==s->id&&a->owner.handle==o->scheduler_handle&&
+       a->owner.root==p->page_root&&a->account==s->account_id)++matches;
+   }
+   if(matches!=1)return false;
+  }else return false;
+  unsigned ports=0;
+  for(unsigned j=0;j<NWC_PORTS;j++)if(n->ports[j].owner_pid==o->pid){
+   const struct nwc_port *port=&n->ports[j];
+   if(!port->window_id||port->session_id!=o->session_id||port->scheduler_handle!=o->scheduler_handle||port->user_root!=p->page_root)return false;
+   ++ports;
+  }
+  if(ports!=1)return false;
+  ++count;
+ }
+ return count==nwc_port_count(n)&&count==pr_snapshot(pr_global(),0,0,true)&&ex->scope.active==active_scope;
+}
+static void s132_terminal_apps_retire(struct usr_runtime *u){
+ /* No input or dispatch between preflight, durable flush and retirement. */
+ for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid){
+  struct usr_owner o=u->owners[i];
+  if(s865_native_stop(o.pid,o.scheduler_handle,true)!=PS_OK)fail("132-terminal-app-retire");
+  for(size_t j=0;j<PR_MAX_PROCESSES;j++)if(s132_parked[j].owner.pid==o.pid)s132_parked[j]=(struct ex132_park){0};
+  arch_puts("STYLEOS USER EXPLORER132 TERMINAL");field("pid",o.pid);field("session",o.session_id);arch_putc('\n');
+ }
+ if(nwc_port_count(nwc_global())||s34_work.explorer.scope.active||!native_accounting()||!native_audit(0))fail("132-terminal-app-cleanup");
+}
+
 #endif
 static bool s130_terminal_installed_confirmed(bool allow_parked,bool poweroff){
 #ifndef STYLEOS_CLEAN_INSTALLED_130
@@ -1208,24 +1259,30 @@ static bool s130_terminal_installed_confirmed(bool allow_parked,bool poweroff){
  /* Q35/TCG only: same admitted single-CPU shell and storage platform.
   * A live application or uncommitted I/O must never be interrupted. */
  if(!shell_fixture863()||!same_cache(&shell_cache863)||!s865_executor_idle()||
-    nwc_port_count(nwc_global())||desk_sessions_has_unsaved(desk_sessions_global())||
+    desk_sessions_has_unsaved(desk_sessions_global())||
     !g->tagged||!g->writable||g->denied||g->pool_probe||g->pool_worker||g->journal_only||g->update_scope||
     !g->ata.bound||g->ata.busy||g->ata.pending_flush||g->ata.quarantined||
-    fs->busy||fs->reader||fs->writer||
+    fs->busy||fs->reader||fs->writer||fs->copy||
     disk863.s.block.busy||s34_work.native_files.busy||q->busy||
     q->read97_id||q->write99_id||s34_work.explorer.state==1||
     s34_work.native_streams.write.state!=NF100_IDLE||
-    s34_work.native_streams.read.state!=NF101_IDLE||s34_work.explorer.scope.active)return false;
+    s34_work.native_streams.read.state!=NF101_IDLE)return false;
+#ifndef STYLEOS_CLEAN_INSTALLED_130
+ if(nwc_port_count(nwc_global())||s34_work.explorer.scope.active)return false;
+#endif
  bool recovery=s130_wizard_pool_recovery();
  if(recovery?!s130_pool_recovery_retired():(!fs->active||!fs->writable))return false;
  for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state==NF89_PENDING)return false;
  if(poweroff&&recovery)return false;
  if(recovery){
+  if(nwc_port_count(nwc_global())||s34_work.explorer.scope.active)return false;
   for(unsigned i=0;i<NF85_HANDLES;i++)if(s34_work.native_files.grants[i].token)return false;
  }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  struct usr_runtime *users=(struct usr_runtime*)usr_global();
- if(!recovery&&(!s132_configured||!native_audit(0)||os132_machine_ready_confirmed(&s34_work.volume,users,allow_parked)!=PO64_OK))return false;
+ if(!recovery&&(!s132_configured||!native_audit(0)||
+    os132_machine_storage_ready(&s34_work.volume,users,allow_parked)!=PO64_OK||
+    !s132_terminal_apps_ready(users,allow_parked)))return false;
 #endif
  g->live->ops=0;
  if(!s34_live(g)||!s34_begin(g,S34_FLUSH,0)||!ata48_sync_clean(&g->ata)||
@@ -1234,6 +1291,7 @@ static bool s130_terminal_installed_confirmed(bool allow_parked,bool poweroff){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  if(poweroff&&s132_power_port()!=power_port)return false;
  if(!recovery){
+  s132_terminal_apps_retire(users);
   if(os132_machine_retire_confirmed(&s34_work.volume,users,allow_parked)!=PO64_OK||!s130_block_retired(&disk863.s.block))fail("132-restart-retire");
   g->tagged=g->writable=false;
  }
@@ -1331,15 +1389,16 @@ static unsigned s132_lock_key(const struct desktop_surface *s,struct desk_lock_1
 /* Terminal action from the ordinary desktop or chooser. Only an explicit
  * confirmation can close other parked sessions; live owners remain refused. */
 bool s132_request_restart(void){
- const struct usr_runtime *u=usr_global();bool parked=false;
+ const struct usr_runtime *u=usr_global();bool parked=false,apps=false;
  if(!s132_surface||!u||!u->ready)return false;
  for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id&&u->sessions[i].id!=u->selected_session){parked=true;break;}
- if(parked){
-  s132_setup_draw(s132_surface,"Перезагрузка","Другие сеансы будут завершены","Enter - подтвердить, Esc - отмена");
-  arch_puts("STYLEOS USER VIEW132 PARKED_RESTART\n");
+ for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid){apps=true;break;}
+ if(parked||apps){
+  s132_setup_draw(s132_surface,"Перезагрузка",parked?"Другие сеансы будут завершены":"Приложения будут закрыты","Enter - подтвердить, Esc - отмена");
+  arch_puts(parked?"STYLEOS USER VIEW132 PARKED_RESTART\n":"STYLEOS USER VIEW132 APPS_RESTART\n");
   for(;;){unsigned k=s132_setup_key();if(k==1)return false;if(k==0x1c||k==0x11c)break;}
  }
- return s130_terminal_installed_confirmed(parked,false);
+ return s130_terminal_installed_confirmed(parked||apps,false);
 }
 bool s132_request_poweroff(void){
  const struct usr_runtime *u=usr_global();bool parked=false;
@@ -1348,7 +1407,7 @@ bool s132_request_poweroff(void){
  if(desk_terminal_screen_132(s132_surface,"Завершение работы",parked?"Другие сеансы будут завершены":"Выключить компьютер?","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("132-power-render");
  arch_puts(parked?"STYLEOS USER VIEW132 PARKED_POWEROFF\n":"STYLEOS USER VIEW132 POWEROFF\n");
  for(;;){unsigned k=s132_setup_key();if(k==1)return false;if(k==0x1c||k==0x11c)break;}
- return s130_terminal_installed_confirmed(parked,true);
+ return s130_terminal_installed_confirmed(true,true);
 }
 static uint8_t s132_setup_choice(const struct desktop_surface *s,const char *title){
  s132_setup_draw(s,title,"1: RU    2: EN","Нажмите 1 или 2");
@@ -1605,7 +1664,6 @@ static bool s132_login(const struct desktop_surface *surface,uint32_t locked,boo
 /* Called only at a serialized shell boundary, before consuming more input
  * or dispatching a native task. No in-flight file transaction is abandoned.
  * Parked apps keep process/window identity; old mount grants expire. */
-static struct ex132_park s132_parked[PR_MAX_PROCESSES];
 /* No mounts or object grants survive parking. Rebind the exact process
  * to its own newly authenticated profile, before native dispatch. */
 static void s132_resume_explorer(void){
