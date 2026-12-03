@@ -1270,12 +1270,14 @@ static unsigned s132_setup_key(void){
 }
 static uint8_t s132_setup_choice(const struct desktop_surface *s,const char *title){
  s132_setup_draw(s,title,"1: RU    2: EN","Нажмите 1 или 2");
+ arch_puts("STYLEOS USER VIEW132 CHOICE\n");
  for(;;){unsigned key=s132_setup_key();if(key==2)return SP132_RU;if(key==3)return SP132_EN;}
 }
 static void s132_setup_field(const struct desktop_surface *s,const char *title,char *value,size_t capacity,bool russian){
- size_t n=0;value[0]=0;
+ size_t n=0;value[0]=0;bool first=true;
  for(;;){
   s132_setup_draw(s,title,value,russian?"Enter - далее, Alt+Shift - язык":"Enter - далее, Backspace - удалить");
+  if(first){arch_puts("STYLEOS USER VIEW132 FIELD\n");first=false;}
   unsigned key=s132_setup_key();
   if(key==0x1c||key==0x11c)return;
   if(key==DESK_KEY_LANGUAGE){russian=!russian;continue;}
@@ -1301,7 +1303,7 @@ static bool s132_random(void *ctx,uint8_t *out,size_t bytes){
 }
 static bool s132_auth_clock(uint64_t *ms){uint64_t ns=desk_pointer_clock();if(!ns)return false;*ms=(ns-1)/1000000u;return true;}
 static void s132_notice(const struct desktop_surface *s,const char *label){
- s132_setup_draw(s,label,"","Enter - продолжить");for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
+ s132_setup_draw(s,label,"","Enter - продолжить");arch_puts("STYLEOS USER VIEW132 NOTICE\n");for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
 }
 static bool s132_secret_field(const struct desktop_surface *s,const char *title,uint8_t *value,size_t *length,bool russian,const char *lock_name){
  size_t n=0;bool overflow=false;s132_secret_clear(value,AC132_PASSWORD_MAX);*length=0;
@@ -1333,6 +1335,7 @@ static void s132_setup(const struct desktop_surface *surface,struct po64_service
  }
  for(;;){
   if(state->phase==OS132_NEW){s132_setup_draw(surface,"Защита учётной записи","1: Без пароля    2: Пароль","Нажмите 1 или 2");
+   arch_puts("STYLEOS USER VIEW132 PROTECTION\n");
    for(;;){unsigned k=s132_setup_key();if(k==2||k==3){protected=k==3;break;}}
   }
   uint8_t password[AC132_PASSWORD_MAX]={0},confirm[AC132_PASSWORD_MAX]={0};size_t n=0,nn=0;uint64_t now=0;
@@ -1347,6 +1350,7 @@ static void s132_setup(const struct desktop_surface *surface,struct po64_service
    crypto.entropy=s132_random;
   }else{
    s132_setup_draw(surface,state->phase==OS132_NEW?"Создать без пароля":"Продолжить настройку",chosen,"Enter - подтвердить");
+   arch_puts("STYLEOS USER VIEW132 CONFIRM\n");
    for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
    if(!s132_auth_clock(&now)&&(gate->last_ms||gate->failures)){s132_notice(surface,"Системные часы недоступны");continue;}
   }
@@ -1375,7 +1379,8 @@ static bool s132_enter_pick(const struct desktop_surface *surface,struct po64_se
  if(protected&&!s132_pool_crypto_end())fail("132-auth-memory-retire");
  if(rc==PO64_BUSY||rc==PO64_DENIED){s132_notice(surface,rc==PO64_BUSY?"Повторите попытку позже":"Неверный пароль");return false;}
  if(rc!=PO64_OK||s132_authenticated_session()!=sid||!s42_load(fs->namespace_root,0)||!native_audit(0))fail("132-login-admission");
- arch_puts("STYLEOS AUTHENTICATED PROFILE132 READY\n");return true;
+ arch_puts("STYLEOS AUTHENTICATED PROFILE132 READY\n");
+ arch_puts("STYLEOS USER SESSION132");field("account",fs->namespace_account);field("profile",fs->namespace_root);field("session",sid);arch_putc('\n');return true;
 }
 static void s132_create_user(const struct desktop_surface *surface,struct po64_service *fs,struct usr_runtime *u,
  const struct os132_state *state,const struct os132_selection *selection){
@@ -1384,8 +1389,10 @@ static void s132_create_user(const struct desktop_surface *surface,struct po64_s
  char name[AC132_NAME_MAX+1];s132_setup_field(surface,"Имя нового пользователя",name,sizeof name,ru);
  if(!os132_setup_name(name)){s132_notice(surface,"Недопустимое имя");return;}
  s132_setup_draw(surface,"Тип учётной записи","1: Обычный    2: Администратор","1 / 2, Esc - отмена");
+ arch_puts("STYLEOS USER VIEW132 ROLE\n");
  enum ac132_role role=0;for(;;){unsigned k=s132_setup_key();if(k==1)return;if(k==2||k==3){role=k==2?AC132_STANDARD:AC132_ADMIN;break;}}
  s132_setup_draw(surface,"Защита нового пользователя","1: Без пароля    2: Пароль","1 / 2, Esc - отмена");
+ arch_puts("STYLEOS USER VIEW132 PROTECTION\n");
  bool protected=false;for(;;){unsigned k=s132_setup_key();if(k==1)return;if(k==2||k==3){protected=k==3;break;}}
  uint8_t password[AC132_PASSWORD_MAX]={0},confirm[AC132_PASSWORD_MAX]={0},admin[AC132_PASSWORD_MAX]={0};size_t n=0,nn=0,na=0;
  struct ac132_crypto crypto={0};bool acquired=false;uint64_t now=0;const char *message="Создание отменено";
@@ -1396,11 +1403,12 @@ static void s132_create_user(const struct desktop_surface *surface,struct po64_s
  }
  s132_secret_clear(confirm,sizeof confirm);
  if(selection->account.identity.has_password){if(!s132_secret_field(surface,"Пароль администратора",admin,&na,ru,0))goto done;}
- else {s132_setup_draw(surface,"Подтвердите создание",selection->account.name,"Enter - подтвердить, Esc - отмена");for(;;){unsigned k=s132_setup_key();if(k==1)goto done;if(k==0x1c||k==0x11c)break;}}
+ else {s132_setup_draw(surface,"Подтвердите создание",selection->account.name,"Enter - подтвердить, Esc - отмена");arch_puts("STYLEOS USER VIEW132 CONFIRM\n");for(;;){unsigned k=s132_setup_key();if(k==1)goto done;if(k==0x1c||k==0x11c)break;}}
  if(!s132_auth_clock(&now)&&(protected||na||s132_gate.last_ms||s132_gate.failures)){message="Системные часы недоступны";goto done;}
  if(protected||na){if(!s132_pool_crypto_begin(&crypto)){message="Память авторизации недоступна";goto done;}acquired=true;crypto.entropy=s132_random;}
  struct ac132_login new_user={name,{password,n}};struct ac132_identity identity;
  enum po64_status rc=os132_create_selected(fs,u,&s132_gate,now,acquired?&crypto:0,selection,(struct ac132_secret){admin,na},&new_user,role,&identity);
+ if(rc==PO64_OK)arch_puts("STYLEOS USER CREATE132 OK\n");
  message=rc==PO64_OK?"Пользователь создан":rc==PO64_BUSY?"Повторите попытку позже":"Не удалось создать пользователя";
  if(rc!=PO64_OK&&rc!=PO64_BUSY&&rc!=PO64_DENIED&&rc!=PO64_INVALID&&rc!=PO64_FULL){
   s132_secret_clear(password,sizeof password);s132_secret_clear(admin,sizeof admin);if(acquired&&!s132_pool_crypto_end())fail("132-auth-memory-retire");fail("132-create-user-storage");
@@ -1432,6 +1440,7 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
   for(;;){
    if(!selection.account.identity.has_password){
     if(desk_lock_screen_132(surface,selection.account.name,"",false)!=(size_t)surface->width*surface->height)fail("132-lock-render");
+    arch_puts("STYLEOS USER VIEW132 LOCK\n");
     for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
    }
    if(s132_enter_pick(surface,fs,u,&state,&selection,locked))return;
@@ -1444,6 +1453,7 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
   if(rc!=PO64_OK&&rc!=PO64_END)fail("132-login-enumeration");
   view.next=rc==PO64_OK;view.password=selection.account.identity.has_password;view.clock=desk_clock(&view.hour,&view.minute);
   if(desk_welcome_screen_132(surface,&view)!=(size_t)surface->width*surface->height)fail("132-login-render");
+  arch_puts("STYLEOS USER VIEW132 WELCOME");field("ordinal",selection.ordinal);arch_putc('\n');
   for(;;){
    struct desk_event event={0};if(!desk_input_next(&event)){__asm__ volatile("pause");continue;}
    enum desk_welcome_action action=DESK_WELCOME_NONE;int old_x=view.pointer_x,old_y=view.pointer_y;
@@ -1461,6 +1471,7 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
    if(action==DESK_WELCOME_PREVIOUS&&view.previous){if(os132_select(fs,state.snapshot,selection.ordinal-1,&selection)!=PO64_OK)fail("132-login-previous");break;}
    if(action==DESK_WELCOME_RESTART){
     s132_setup_draw(surface,"Перезагрузка","Завершить работу и перезагрузить ПК","Enter - подтвердить, Esc - отмена");
+    arch_puts("STYLEOS USER VIEW132 RESTART\n");
     for(;;){unsigned k=s132_setup_key();if(k==1)break;if(k==0x1c||k==0x11c){
      if(!s130_reboot_installed())s132_notice(surface,"Перезагрузка недоступна");break;
     }}break;
