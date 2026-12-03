@@ -1361,7 +1361,7 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
 #endif
  if(!native_boot(p,cache,guard,allocator858))fail("native-runtime-boot");
 #ifdef STYLEOS_CLEAN_INSTALLED_130
- s132_login(s);
+ s132_login(s,0);
 #endif
  arch_puts("STYLEOS S865 SHELL-ONLY fixture-launch=deny\n");
  #endif
