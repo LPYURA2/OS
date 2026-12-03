@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Fresh signed installed guest: OOBE, two users, lock, logout and cold entry.
+Only creates its own disposable regular disk. No preseeded account or test kernel.
+"""
+import argparse
+import contextlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+from install_stylefs import helper, install_signed_pool, run_image
+from sign_installed_generation import sign
+from system_update import raw_public
+from test import firmware_path
+from test_desktop_v0 import Desktop
+from test_installed_stylefs_guest import complete_serial_lines, require, wait
+
+VIEW = b"STYLEOS USER VIEW132 "
+SESSION = b"STYLEOS USER SESSION132"
+DISK_BYTES = 20_000_000_000
+
+
+def session(line):
+    m = re.fullmatch(SESSION + rb" account=0x([0-9a-fA-F]+) profile=0x([0-9a-fA-F]+) session=0x([0-9a-fA-F]+)", line)
+    require(m, "malformed session receipt")
+    result = tuple(int(x, 16) for x in m.groups())
+    require(all(result), "invalid session receipt")
+    return result
+
+
+def view(d, name, count=1):
+    return wait(d, VIEW + name.encode(), seconds=120, occurrence=count)
+
+
+def keys(d, *names):
+    for name in names:
+        d.key(name)
+
+
+@contextlib.contextmanager
+def guest(out, disk):
+    out.mkdir()
+    code = firmware_path("OVMF_CODE", "OVMF_CODE")
+    var = firmware_path("OVMF_VARS", "OVMF_VARS")
+    require(code and var, "OVMF required")
+    nvram, uart = out / "vars.fd", out / "serial.log"
+    shutil.copyfile(var, nvram)
+    command = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg,thread=single",
+               "-smp", "1", "-m", "4096M", "-display", "none", "-vga", "std", "-net", "none",
+               "-serial", f"file:{uart}", "-monitor", "none", "-qmp", "stdio", "-no-reboot", "-S",
+               "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
+               "-drive", f"if=pflash,format=raw,file={nvram}",
+               "-device", "piix3-ide,id=styleos-ide,bus=pcie.0,addr=0x5",
+               "-blockdev", json.dumps({"driver": "file", "filename": str(disk), "node-name": "install-file"}),
+               "-blockdev", json.dumps({"driver": "raw", "file": "install-file", "node-name": "install-raw"}),
+               "-device", "ide-hd,id=installed,bus=styleos-ide.1,unit=0,drive=install-raw,bootindex=1"]
+    (out / "command.json").write_text(json.dumps(command, indent=2))
+    with (out / "qemu.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as proc:
+        d = Desktop(proc, uart, out)
+        try:
+            require("QMP" in d.receive(), "QMP handshake")
+            d.call("qmp_capabilities")
+            d.call("cont")
+            yield d
+        finally:
+            if proc.poll() is None:
+                try:
+                    d.call("quit")
+                except (RuntimeError, BrokenPipeError):
+                    pass
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def verify(program, disk, public, pkg):
+    with disk.open("rb") as f:
+        run_image(program, "verify-pool-signed", f, public, pkg)
+
+
+def fresh(d):
+    view(d, "CHOICE"); keys(d, "2")
+    view(d, "CHOICE", 2); keys(d, "2")
+    view(d, "FIELD"); keys(d, "d", "e", "ret")
+    view(d, "FIELD", 2); keys(d, "0", "ret")
+    view(d, "FIELD", 3); keys(d, "a", "l", "i", "c", "e", "ret")
+    view(d, "PROTECTION"); keys(d, "1")
+    view(d, "CONFIRM"); d.screen("setup-confirm"); keys(d, "ret")
+    wait(d, b"STYLEOS FIRST USER132 READY", seconds=180)
+    view(d, "WELCOME"); d.screen("welcome-first"); keys(d, "ret")
+    a = session(wait(d, SESSION, seconds=120))
+    wait(d, b"STYLEOS DESKTOP READY", seconds=120); d.screen("desktop-first")
+    keys(d, "ctrl-alt-l")
+    view(d, "LOCK"); d.screen("locked-first"); keys(d, "ret")
+    require(session(wait(d, SESSION, seconds=120, occurrence=2)) == a, "unlock changed identity")
+    wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120)
+    keys(d, "ctrl-alt-q")
+    view(d, "WELCOME", 2); keys(d, "insert")
+    view(d, "FIELD", 4); keys(d, "b", "o", "b", "ret")
+    view(d, "ROLE"); keys(d, "1")
+    view(d, "PROTECTION", 2); keys(d, "1")
+    view(d, "CONFIRM", 2); keys(d, "ret")
+    wait(d, b"STYLEOS USER CREATE132 OK", seconds=180)
+    view(d, "NOTICE"); keys(d, "ret")
+    view(d, "WELCOME", 3); keys(d, "down")
+    view(d, "WELCOME", 4); d.screen("welcome-second"); keys(d, "ret")
+    b = session(wait(d, SESSION, seconds=120, occurrence=3))
+    require(a[0] != b[0] and a[1] != b[1] and a[2] != b[2], "second user did not get distinct session/profile")
+    wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=2); d.screen("desktop-second")
+    keys(d, "ctrl-alt-q")
+    view(d, "WELCOME", 5)
+    frame = d.screen("welcome-restart")
+    d.x, d.y = frame.w // 2, frame.h * 3 // 4
+    d.click(920 * frame.w // 1024, 727 * frame.h // 768)
+    view(d, "RESTART"); keys(d, "ret")
+    # -no-reboot means the genuine guest reset terminates the VM. Do not
+    # use a host reset to conceal a failed guest reset implementation.
+    require(d.proc.wait(timeout=120) == 0, "guest reset did not exit cleanly")
+    require(b"STYLEOS S863 RESET REQUEST Q35" in complete_serial_lines(d.uart.read_bytes()), "no guest restart receipt")
+    return a, b
+
+
+def cold(d, a, b):
+    view(d, "WELCOME"); d.screen("welcome-cold")
+    require(not any(l.startswith(VIEW + b"CHOICE") for l in complete_serial_lines(d.uart.read_bytes())), "cold boot restarted setup")
+    keys(d, "ret")
+    first = session(wait(d, SESSION, seconds=120))
+    require(first[:2] == a[:2], "first account/profile not durable")
+    wait(d, b"STYLEOS DESKTOP READY", seconds=120)
+    keys(d, "ctrl-alt-q"); view(d, "WELCOME", 2); keys(d, "down")
+    view(d, "WELCOME", 3); keys(d, "ret")
+    second = session(wait(d, SESSION, seconds=120, occurrence=2))
+    require(second[:2] == b[:2], "second account/profile not durable")
+    wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120); d.screen("desktop-cold-second")
+    keys(d, "ctrl-alt-q"); view(d, "WELCOME", 4)
+
+
+def main(efi, out):
+    out.mkdir(parents=True, exist_ok=False)
+    version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
+    (out / "qemu-version.txt").write_text(version)
+    require(re.search(r"\bversion 8\.2\.2\b", version), "acceptance requires QEMU 8.2.2")
+    disk, public, pkg = out / "installed.raw", out / "test-public.bin", out / "system.supdate"
+    with tempfile.TemporaryDirectory(prefix="signing-", dir=out) as tmp:
+        key = Path(tmp) / "key.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", key], check=True)
+        public.write_bytes(raw_public(key))
+        sign(efi, pkg, 13226, key)
+    install_signed_pool(pkg, public, disk, DISK_BYTES)
+    require(disk.stat().st_size == DISK_BYTES, "disk geometry")
+    program = helper(out)
+    with guest(out / "fresh", disk) as d:
+        a, b = fresh(d)
+    verify(program, disk, public, pkg)
+    with guest(out / "cold", disk) as d:
+        cold(d, a, b)
+    verify(program, disk, public, pkg)
+    print("GUEST132 PASS: fresh setup, lock/unlock, logout, distinct second user, guest reset, cold account identity and signed generation", flush=True)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--efi", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    args = p.parse_args()
+    main(args.efi.resolve(), args.output.resolve())
