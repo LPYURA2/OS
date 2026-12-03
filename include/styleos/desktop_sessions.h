@@ -51,6 +51,9 @@ uint32_t desk_sessions_start(struct desk_sessions *sessions, enum desk_session_k
 bool desk_sessions_stop(struct desk_sessions *sessions, enum desk_session_kind kind);
 uint32_t desk_sessions_pid(const struct desk_sessions *sessions, enum desk_session_kind kind);
 uint32_t desk_sessions_restart_shell(struct desk_sessions *sessions);
+/* End a clean user's shell state. Retain the global PID sequence and
+ * compositor identity; do not silently discard unsaved documents. */
+bool desk_sessions_end_profile(struct desk_sessions *sessions);
 bool desk_sessions_has_unsaved(const struct desk_sessions *sessions);
 bool desk_sessions_notes_unsaved(const struct desk_sessions *sessions);
 const char *desk_sessions_app_id(enum desk_session_kind kind);
