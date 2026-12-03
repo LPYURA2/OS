@@ -390,15 +390,15 @@ static bool stage_record(const struct sd64_record *e){
  uint64_t id=0;return e->kind==SD64_DIRECTORY&&stage_id(&e->key,&id)&&id>1&&id==e->target;
 }
 static enum po64_status children(struct po64_service *s,struct po64_snapshot snap,
- uint64_t parent,uint64_t first,struct po64_row *rows,size_t capacity,size_t *returned,bool visible)
+ uint64_t parent,uint64_t first,struct po64_row *rows,size_t capacity,size_t *returned,bool visible,bool validated)
 {
  if(!s||!parent||!snap.mount||!snap.sequence||!capacity||capacity>PO64_PAGE_MAX)return PO64_INVALID;
- if(s->busy)return PO64_BUSY;
+ if(s->busy!=validated)return PO64_BUSY;
  if(!s->active)return PO64_STALE;
  size_t bytes=capacity*sizeof *rows;
  if(!span(s,rows,bytes)||!span(s,returned,sizeof *returned)||!sep(rows,bytes,returned,sizeof *returned))return PO64_INVALID;
  if(snap.mount!=s->mount_id||snap.sequence!=s->pair.sequence)return PO64_STALE;
- enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+ enum po64_status rc=validated?PO64_OK:live(s);if(rc!=PO64_OK)return rc;
  if(!scope_parent(s,parent))return PO64_DENIED;
  uint64_t count=s->work->pair.dir.count;
  /* Mount verified sorted unique object inventory and every parent edge. */
@@ -455,11 +455,11 @@ static enum po64_status children(struct po64_service *s,struct po64_snapshot sna
 
 enum po64_status po64_children(struct po64_service *s,struct po64_snapshot snap,
  uint64_t parent,uint64_t first,struct po64_row *rows,size_t capacity,size_t *returned){
- return children(s,snap,parent,first,rows,capacity,returned,false);
+ return children(s,snap,parent,first,rows,capacity,returned,false,false);
 }
 enum po64_status po134_visible_children(struct po64_service *s,struct po64_snapshot snap,
  uint64_t parent,uint64_t first,struct po64_row *rows,size_t capacity,size_t *returned){
- return children(s,snap,parent,first,rows,capacity,returned,true);
+ return children(s,snap,parent,first,rows,capacity,returned,true,false);
 }
 enum po64_status po134_visible_child(struct po64_service *s,struct po64_snapshot snap,uint64_t parent,uint64_t ordinal,struct po64_row *out){
  size_t count=0;enum po64_status rc=po134_visible_children(s,snap,parent,ordinal,out,1,&count);
@@ -525,6 +525,53 @@ enum po64_status po132_lookup_path(struct po64_service *s,struct po64_snapshot s
   if(i+1<count&&row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
  }
  *out=row;return PO64_OK;
+}
+struct po132_view {struct po64_service *fs;struct po64_snapshot snap;enum po64_status fault;};
+static enum po64_status view_check(struct po132_view *v){
+ if(!v||!v->fs)return PO64_INVALID;
+ if(v->fault!=PO64_OK)return v->fault;
+ struct po64_service *s=v->fs;
+ if(!s->busy||s->namespace_root||s->namespace_account||s->namespace_session||
+    !po64_snapshot_available(s,v->snap)||!mode(s->block,&s->layout,s->writable))return PO64_STALE;
+ return PO64_OK;
+}
+static enum po64_status view_result(struct po132_view *v,enum po64_status rc){
+ if(rc!=PO64_OK&&rc!=PO64_END&&rc!=PO64_CANCELLED)v->fault=rc;
+ return rc;
+}
+enum po64_status po132_read_view(struct po64_service *s,struct po64_snapshot snap,po132_visit visit,void *ctx){
+ if(!s||!visit)return PO64_INVALID;
+ if(s->busy)return PO64_BUSY;
+ if(!s->active)return PO64_STALE;
+ if(s->namespace_root||s->namespace_account||s->namespace_session)return PO64_DENIED;
+ if(s->reader||s->writer||s->copy)return PO64_BUSY;
+ if(!po64_snapshot_available(s,snap))return PO64_STALE;
+ enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+ struct po132_view v={s,snap,PO64_OK};s->busy=true;
+ rc=visit(&v,ctx);
+ enum po64_status checked=view_check(&v);v.fs=0;s->busy=false;
+ if(checked!=PO64_OK){clear(s);return checked;}
+ /* Even on early cancellation, validate the original committed pair. */
+ checked=live(s);return checked==PO64_OK?rc:checked;
+}
+enum po64_status po132_view_lookup(struct po132_view *v,const struct sd64_key *key,struct po64_row *out){
+ enum po64_status rc=view_check(v);if(rc!=PO64_OK)return rc;
+ struct po64_service *s=v->fs;
+ if(!span(s,key,sizeof *key)||!span(s,out,sizeof *out)||!sep(key,sizeof *key,out,sizeof *out)||!sd64_key_valid(key))return view_result(v,PO64_INVALID);
+ return view_result(v,lookup_validated(s,key,out));
+}
+enum po64_status po132_view_children(struct po132_view *v,uint64_t parent,uint64_t first,struct po64_row *rows,size_t cap,size_t *n){
+ enum po64_status rc=view_check(v);if(rc!=PO64_OK)return rc;
+ return view_result(v,children(v->fs,v->snap,parent,first,rows,cap,n,false,true));
+}
+enum po64_status po132_view_record(struct po132_view *v,const struct po64_row *row,pp64_sink sink,void *ctx){
+ enum po64_status rc=view_check(v);if(rc!=PO64_OK)return rc;
+ struct po64_service *s=v->fs;
+ if(!sink||!span(s,row,sizeof *row)||row->entry.kind!=SD64_FILE||row->entry.target<=1||!row->revision||!sd64_key_valid(&row->entry.key))return view_result(v,PO64_INVALID);
+ struct po64_row expected=*row;
+ rc=status(pp132_read_mounted(s->block,&s->layout,s->work,&s->pair,&expected.entry.key,expected.entry.target,expected.revision,sink,ctx));
+ volatile uint8_t *p=s->work->transfer;for(size_t i=0;i<sizeof s->work->transfer;i++)p[i]=0;
+ return view_result(v,rc);
 }
 /* Namespace calls are trusted supervisor requests, never token operations. */
 static enum po64_status edit_ready(struct po64_service *s,struct po64_snapshot snap){

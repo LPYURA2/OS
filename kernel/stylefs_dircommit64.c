@@ -1,4 +1,5 @@
 #include <styleos/stylefs_dircommit64.h>
+#include <styleos/crc32.h>
 static const uint8_t magic[8]={'S','F','6','4','D','C','M','1'};
 struct plan {uint64_t pages[SD64_MAX_LEVEL+1],items[SD64_MAX_LEVEL+1],offset[SD64_MAX_LEVEL+1],total;unsigned height;};
 static void zero(uint8_t *p,size_t n){for(size_t i=0;i<n;i++)p[i]=0;}
@@ -6,7 +7,7 @@ static bool blank(const uint8_t *p,size_t n){for(size_t i=0;i<n;i++)if(p[i])retu
 static bool equal(const uint8_t *p,const uint8_t *q,size_t n){for(size_t i=0;i<n;i++)if(p[i]!=q[i])return false;return true;}
 static uint64_t get(const uint8_t *p,unsigned n){uint64_t v=0;for(unsigned i=0;i<n;i++)v|=(uint64_t)p[i]<<(8*i);return v;}
 static void put(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
-static uint32_t crc(const uint8_t *p,size_t n){uint32_t c=UINT32_MAX;for(size_t i=0;i<n;i++){c^=p[i];for(unsigned b=0;b<8;b++)c=(c>>1)^((c&1)?UINT32_C(0xedb88320):0);}return ~c;}
+static uint32_t crc(const uint8_t *p,size_t n){return ~style_crc32_update(UINT32_MAX,p,n);}
 static bool separate(const void *a,size_t n,const void *b,size_t m){
  return a&&b&&n<=UINTPTR_MAX-(uintptr_t)a&&m<=UINTPTR_MAX-(uintptr_t)b&&
  ((uintptr_t)a+n<=(uintptr_t)b||(uintptr_t)b+m<=(uintptr_t)a);

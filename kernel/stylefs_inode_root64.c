@@ -1,5 +1,6 @@
 
 #include <styleos/stylefs_inode_root64.h>
+#include <styleos/crc32.h>
 static const uint8_t magic[8]={'S','F','6','4','I','R','T','1'};
 static bool sep(const void *a,size_t n,const void *b,size_t m){
  return a&&b&&n<=UINTPTR_MAX-(uintptr_t)a&&m<=UINTPTR_MAX-(uintptr_t)b&&
@@ -10,7 +11,7 @@ static bool zero(const uint8_t *p,size_t n){for(size_t i=0;i<n;i++)if(p[i])retur
 static uint64_t get(const uint8_t *p,unsigned n){uint64_t v=0;for(unsigned i=0;i<n;i++)v|=(uint64_t)p[i]<<(8*i);return v;}
 static void put(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
 static uint32_t crc(const uint8_t *p,size_t n){
- uint32_t c=UINT32_MAX;for(size_t i=0;i<n;i++){c^=p[i];for(unsigned j=0;j<8;j++)c=(c>>1)^((c&1)?UINT32_C(0xedb88320):0);}return ~c;
+ return ~style_crc32_update(UINT32_MAX,p,n);
 }
 static uint64_t bank_size(uint64_t sectors){return (sectors-2)/2;}
 static struct ip64_root root_for(uint64_t n,uint64_t dc,uint64_t ds,unsigned bank,uint64_t epoch){

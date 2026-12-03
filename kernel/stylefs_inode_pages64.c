@@ -1,5 +1,6 @@
 
 #include <styleos/stylefs_inode_pages64.h>
+#include <styleos/crc32.h>
 static const uint8_t magic[8]={'S','F','6','4','I','P','G','1'};
 static void zero(uint8_t *p,size_t n){for(size_t i=0;i<n;i++)p[i]=0;}
 static bool zeros(const uint8_t *p,size_t n){for(size_t i=0;i<n;i++)if(p[i])return false;return true;}
@@ -8,7 +9,7 @@ static uint64_t get(const uint8_t *p,unsigned n){uint64_t v=0;for(unsigned i=0;i
 static void put(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
 static uint32_t crc(const uint8_t *p){
  uint32_t c=UINT32_MAX;
- for(unsigned i=0;i<IP64_PAGE;i++){c^=i>=48&&i<52?0:p[i];for(unsigned j=0;j<8;j++)c=(c>>1)^((c&1)?UINT32_C(0xedb88320):0);}
+ for(unsigned i=0;i<IP64_PAGE;i++){c=style_crc32_byte(c,i>=48&&i<52?0:p[i]);}
  return ~c;
 }
 static bool sep(const void *a,size_t n,const void *b,size_t m){

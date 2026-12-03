@@ -1,5 +1,6 @@
 
 #include <styleos/stylefs_paged_pair64.h>
+#include <styleos/crc32.h>
 static const uint8_t magic[8]={'S','F','6','4','P','P','G','1'};
 static const uint8_t magic_ids[8]={'S','F','6','4','P','P','G','2'};
 struct spans {uint64_t receipt,dir,inode,data;};
@@ -11,7 +12,7 @@ static bool equal(const uint8_t *p,const uint8_t *q,size_t n){for(size_t i=0;i<n
 static bool zero(const uint8_t *p,size_t n){for(size_t i=0;i<n;i++)if(p[i])return false;return true;}
 static uint64_t get(const uint8_t *p,unsigned n){uint64_t v=0;for(unsigned i=0;i<n;i++)v|=(uint64_t)p[i]<<(8*i);return v;}
 static void put(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
-static uint32_t crc(const uint8_t *p,size_t n){uint32_t c=UINT32_MAX;for(size_t i=0;i<n;i++){c^=p[i];for(unsigned b=0;b<8;b++)c=(c>>1)^((c&1)?UINT32_C(0xedb88320):0);}return ~c;}
+static uint32_t crc(const uint8_t *p,size_t n){return ~style_crc32_update(UINT32_MAX,p,n);}
 static const struct bs_grant *grant(struct bs_service *b,uint64_t owner,uint64_t token,uint64_t n,bool write){
  for(unsigned i=0;i<BS_GRANTS;i++){
   const struct bs_grant *g=&b->grants[i];

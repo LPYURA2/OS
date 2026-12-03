@@ -1,4 +1,5 @@
 #include <styleos/stylefs_directory64.h>
+#include <styleos/crc32.h>
 enum { HEADER=64, RECORD=288, CRC_AT=24 };
 static const uint8_t magic[8]={'S','F','6','4','D','I','R','1'};
 static uint64_t get(const uint8_t *p,unsigned n){
@@ -10,8 +11,7 @@ static void clear(uint8_t *p,size_t n){for(size_t i=0;i<n;i++)p[i]=0;}
 static void copy(uint8_t *p,const uint8_t *q,size_t n){for(size_t i=0;i<n;i++)p[i]=q[i];}
 static uint32_t crc(const uint8_t *p){
  uint32_t c=UINT32_MAX;for(unsigned i=0;i<SD64_PAGE;i++){
-  c^=i>=CRC_AT&&i<CRC_AT+4?0:p[i];
-  for(unsigned b=0;b<8;b++)c=(c>>1)^((c&1)?UINT32_C(0xedb88320):0);
+  c=style_crc32_byte(c,i>=CRC_AT&&i<CRC_AT+4?0:p[i]);
  }return ~c;
 }
 static bool separate(const void *a,size_t n,const void *b,size_t m){

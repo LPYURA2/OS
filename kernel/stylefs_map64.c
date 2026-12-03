@@ -1,4 +1,5 @@
 #include <styleos/stylefs_map64.h>
+#include <styleos/crc32.h>
 
 static const uint8_t magic[8]={'S','F','6','4','M','A','P','1'};
 static uint32_t get32(const uint8_t *p)
@@ -13,8 +14,7 @@ static uint32_t digest(const uint8_t *p,size_t n)
 {
     uint32_t c=UINT32_MAX;
     for(size_t i=0;i<n;++i){
-        c^=i>=56&&i<60?0:p[i];
-        for(unsigned j=0;j<8;++j)c=(c>>1)^((c&1)?UINT32_C(0xedb88320):0);
+        c=style_crc32_byte(c,i>=56&&i<60?0:p[i]);
     }
     return ~c;
 }

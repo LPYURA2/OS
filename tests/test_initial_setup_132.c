@@ -1,5 +1,6 @@
 #include <styleos/profile_session_132.h>
 #include <styleos/initial_setup_132.h>
+#include <styleos/crc32.h>
 #include <styleos/physical_memory_132.h>
 #include <styleos/explorer_scope_111.h>
 #include <styleos/explorer_volume_115.h>
@@ -78,6 +79,30 @@ static bool collect_account(void *ctx,const struct ac132_summary *row){
  c->ids[c->n++]=row->identity.account_id;return true;
 }
 static bool cancel_account(void *ctx,const struct ac132_summary *row){(void)ctx;(void)row;return false;}
+static bool scan_exclusive(void *ctx,const struct ac132_summary *row){
+ struct po64_service *fs=ctx;struct po64_snapshot tmp;
+ assert(row->ready&&fs->busy&&po64_snapshot(fs,&tmp)==PO64_BUSY&&po64_unmount(fs)==PO64_BUSY);
+ return true;
+}
+/* Inject a media fault after the first summary, then cancel. The final
+ * validation must win over cancellation and invalidate the mount. */
+static bool scan_media_fault(void *ctx,const struct ac132_summary *row){
+ struct po64_service *fs=ctx;assert(row->ready&&fs->busy&&fs->pair.slot<2);
+ disk[fs->pair.slot][0]^=1;return false;
+}
+static void crc_compat(void){
+ static uint8_t bytes[4096];uint32_t x=UINT32_C(0x2d0b152a);
+ for(size_t i=0;i<sizeof bytes;i++){x=x*UINT32_C(1664525)+UINT32_C(1013904223);bytes[i]=(uint8_t)(x>>24);}
+ assert(~style_crc32_update(UINT32_MAX,(const uint8_t *)"123456789",9)==UINT32_C(0xcbf43926));
+ uint32_t c=UINT32_MAX;
+ for(size_t i=0;i<sizeof bytes;i++){
+  c^=bytes[i];for(unsigned b=0;b<8;b++)c=(c>>1)^((c&1)?UINT32_C(0xedb88320):0);
+  assert(c==style_crc32_update(UINT32_MAX,bytes,i+1));
+ }
+ assert(style_crc32_update(style_crc32_update(UINT32_MAX,bytes,137),bytes+137,sizeof bytes-137)==c);
+ puts("CRC32 exact compatibility: known vector, all page prefixes, split update PASS");
+}
+
 struct record_read {struct po64_service *fs;uint8_t bytes[200];size_t n;bool cancel;};
 static bool record_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
  struct record_read *r=ctx;assert(at==r->n&&n<=sizeof r->bytes-r->n);
@@ -195,6 +220,7 @@ static void protected_setup(void){
  free(ledger);free(memory);puts("OOBE132 protected setup, cold login, wrong password, retry interval, protected unlock, administrator reauth/create, other account login, PM132 release/wipe PASS");
 }
 int main(int argc,char **argv){
+ crc_compat();
  if(argc==2&&!strcmp(argv[1],"--protected")){protected_setup();return 0;}
  setup_fields();
  (void)argv;format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
@@ -258,6 +284,12 @@ int main(int argc,char **argv){
  assert(ac132_scan(fs,(struct po64_snapshot){state.snapshot.mount,state.snapshot.sequence-1},collect_account,&scanned)==PO64_STALE&&scanned.n==3);
  assert(ac132_scan(fs,state.snapshot,cancel_account,0)==PO64_CANCELLED&&writes==scan_writes);
  printf("AC132 scan reads: paged=%llu repeated=%llu PASS\n",(unsigned long long)scan_reads,(unsigned long long)ordinal_reads);
+ assert(ac132_scan(fs,state.snapshot,scan_exclusive,fs)==PO64_OK&&!fs->busy&&writes==scan_writes);
+ assert(ac132_scan(fs,state.snapshot,scan_media_fault,fs)==PO64_CORRUPT&&!fs->busy&&!fs->active&&writes==scan_writes);
+ close_volume();cold(true);assert(os132_probe(fs,&state)==PO64_OK&&state.ready_count==3);
+ puts("AC132 read transaction: final media fault rejects provisional summaries, cold recovery PASS");
+
+
 
  assert(os132_select_probed(fs,&state,2,&display)==PO64_OK&&display.ordinal==2);
  assert(os132_select_probed(fs,&state,3,&display)==PO64_END);
@@ -273,6 +305,8 @@ int main(int argc,char **argv){
  fs->namespace_account=b.account_id;assert(!os132_bound_session(fs,&u));fs->namespace_account=a.account_id;
  struct sd64_key denied_path={.parent=1,.length=6,.name="System"};struct po64_row denied_row={0};
  assert(po132_lookup_path(fs,state.snapshot,&denied_path,1,&denied_row)==PO64_DENIED&&!denied_row.entry.target);
+ assert(ac132_scan(fs,state.snapshot,scan_exclusive,fs)==PO64_DENIED&&!fs->busy);
+
  struct record_read denied={.fs=fs};assert(po132_read_record(fs,state.snapshot,&record_row,record_sink,&denied)==PO64_DENIED&&!denied.n);
  struct pr_admission app={PR_NATIVE_USER,0,77,0x10000,0,"Explorer"};uint32_t pid=0,win=0;
  assert(pr_admit(&p,&app,&pid)==PR_OK&&usr_bind(&u,sid,pid,77)==USR_OK);

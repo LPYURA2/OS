@@ -132,6 +132,16 @@ enum po64_status po159_lookup(struct po64_service *,struct po64_snapshot,const s
  * One full snapshot validation; no handles or mutation. Missing final
  * component returns END, missing intermediate component is corruption. */
 enum po64_status po132_lookup_path(struct po64_service *,struct po64_snapshot,const struct sd64_key *,size_t,struct po64_row *);
+/* Serialized read transaction on an unrestricted supervisor mount. The
+ * opaque view is borrowed only during the callback; normal APIs remain busy.
+ * Stage outputs until the callback and final full validation both succeed.
+ * Never retain the view, reenter the service or mutate storage in callbacks. */
+struct po132_view;
+typedef enum po64_status (*po132_visit)(struct po132_view *,void *);
+enum po64_status po132_read_view(struct po64_service *,struct po64_snapshot,po132_visit,void *);
+enum po64_status po132_view_lookup(struct po132_view *,const struct sd64_key *,struct po64_row *);
+enum po64_status po132_view_children(struct po132_view *,uint64_t,uint64_t,struct po64_row *,size_t,size_t *);
+enum po64_status po132_view_record(struct po132_view *,const struct po64_row *,pp64_sink,void *);
 /* Memory-only revocation check for queued results between pump and take. */
 bool po64_snapshot_available(const struct po64_service *,struct po64_snapshot);
 enum po64_status po64_child_at(struct po64_service *,struct po64_snapshot,

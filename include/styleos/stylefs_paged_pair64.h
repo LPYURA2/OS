@@ -84,6 +84,10 @@ enum pp64_status pp64_get(struct bs_service *,const struct pp64_layout *,struct 
 enum pp64_status pp132_get_exact(struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
  struct dc64_node *,size_t,struct sfs64_run *,size_t,const struct pp64_pair *,
  const struct sd64_key *,uint64_t,uint64_t,pp64_sink,void *);
+/* Only the exclusive supervisor read transaction may reuse already validated
+ * roots. No caller-supplied roots or user ABI; key, revision and CRC checked. */
+enum pp64_status pp132_read_mounted(struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
+ const struct pp64_pair *,const struct sd64_key *,uint64_t,uint64_t,pp64_sink,void *);
 /* Stage 96: resumable trusted read, exclusive stable volume for the
  * entire cursor lifetime. Begin still performs synchronous metadata
  * validation. Step performs at most eight data-sector reads; each sink
