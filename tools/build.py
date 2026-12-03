@@ -698,7 +698,9 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
         if clean_installed_stylefs:
             flags.append('-DSTYLEOS_CLEAN_INSTALLED_130=1')
             paged_sources += ['kernel/initial_setup_132.c','kernel/system_preferences_132.c',
-                              'kernel/accounts_132.c','kernel/profile_session_132.c']
+                              'kernel/accounts_132.c','kernel/profile_session_132.c',
+                              'kernel/physical_memory_132.c','kernel/physical_mapping_132.c',
+                              'boot/x86_64/physical_claim_132.c','boot/x86_64/physical_pool_132.c']
         flags += ['-I',str(ROOT / 'third_party/monocypher')]
         paged_sources += ['kernel/installed_disk.c','kernel/installed_update.c','boot/x86_64/trial_watchdog.c',
                           'kernel/installed_generation.c','kernel/installed_manifest.c','kernel/update_wizard_130.c',
