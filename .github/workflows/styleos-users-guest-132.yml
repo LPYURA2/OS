@@ -9,6 +9,14 @@ jobs:
   installed-users:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: passwordless
+            args: ""
+          - scenario: protected
+            args: "--protected"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,11 +30,11 @@ jobs:
       - name: Installed guest acceptance
         run: |
           set -o pipefail
-          python3 tools/test_users_guest_132.py --efi build/users-guest-kernel/x86_64/BOOTX64.EFI --output build/users-guest-132 2>&1 | tee build/users-guest-132.log
+          python3 tools/test_users_guest_132.py --efi build/users-guest-kernel/x86_64/BOOTX64.EFI --output build/users-guest-132 ${{ matrix.args }} 2>&1 | tee build/users-guest-132.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-users-132-evidence
+          name: installed-users-132-evidence-${{ matrix.scenario }}
           path: |
             build/users-guest-132.log
             build/users-guest-132/qemu-version.txt

@@ -1307,9 +1307,11 @@ static void s132_notice(const struct desktop_surface *s,const char *label){
 }
 static bool s132_secret_field(const struct desktop_surface *s,const char *title,uint8_t *value,size_t *length,bool russian,const char *lock_name){
  size_t n=0;bool overflow=false;s132_secret_clear(value,AC132_PASSWORD_MAX);*length=0;
+ bool first=true;
  for(;;){char mask[25]={0};for(size_t i=0;i<n&&i<24;i++)mask[i]='*';
   if(lock_name){if(desk_lock_screen_132(s,lock_name,mask,true)!=(size_t)s->width*s->height)fail("132-lock-render");}
   else s132_setup_draw(s,title,mask,overflow?"Слишком длинный пароль, Backspace":"Enter - далее, Esc - отмена, Alt+Shift - язык");
+  if(first){arch_puts("STYLEOS USER VIEW132 SECRET\n");first=false;}
   unsigned key=s132_setup_key();
   if(key==1){s132_secret_clear(value,AC132_PASSWORD_MAX);return false;}
   if((key==0x1c||key==0x11c)&&n&&!overflow){*length=n;return true;}
@@ -1377,7 +1379,10 @@ static bool s132_enter_pick(const struct desktop_surface *surface,struct po64_se
  s863_shell_guard();enum po64_status rc=os132_enter_selected(fs,u,&s132_gate,now,protected?&crypto:0,selection,locked,(struct ac132_secret){password,n},&sid);
  s132_secret_clear(password,sizeof password);
  if(protected&&!s132_pool_crypto_end())fail("132-auth-memory-retire");
- if(rc==PO64_BUSY||rc==PO64_DENIED){s132_notice(surface,rc==PO64_BUSY?"Повторите попытку позже":"Неверный пароль");return false;}
+ if(rc==PO64_BUSY||rc==PO64_DENIED){
+  arch_puts(rc==PO64_BUSY?"STYLEOS USER AUTH132 BUSY\n":"STYLEOS USER AUTH132 DENIED\n");
+  s132_notice(surface,rc==PO64_BUSY?"Повторите попытку позже":"Неверный пароль");return false;
+ }
  if(rc!=PO64_OK||s132_authenticated_session()!=sid||!s42_load(fs->namespace_root,0)||!native_audit(0))fail("132-login-admission");
  arch_puts("STYLEOS AUTHENTICATED PROFILE132 READY\n");
  arch_puts("STYLEOS USER SESSION132");field("account",fs->namespace_account);field("profile",fs->namespace_root);field("session",sid);arch_putc('\n');return true;

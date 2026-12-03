@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 from install_stylefs import helper, install_signed_pool, run_image
 from sign_installed_generation import sign
@@ -41,7 +42,7 @@ def keys(d, *names):
 
 
 @contextlib.contextmanager
-def guest(out, disk):
+def guest(out, disk, protected=False):
     out.mkdir()
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")
@@ -57,6 +58,9 @@ def guest(out, disk):
                "-blockdev", json.dumps({"driver": "file", "filename": str(disk), "node-name": "install-file"}),
                "-blockdev", json.dumps({"driver": "raw", "file": "install-file", "node-name": "install-raw"}),
                "-device", "ide-hd,id=installed,bus=styleos-ide.1,unit=0,drive=install-raw,bootindex=1"]
+    if protected:
+        # TCG must expose RDRAND for the real guest entropy provider.
+        command[1:1] = ["-cpu", "qemu64,+rdrand"]
     (out / "command.json").write_text(json.dumps(command, indent=2))
     with (out / "qemu.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as proc:
         d = Desktop(proc, uart, out)
@@ -83,7 +87,7 @@ def verify(program, disk, public, pkg):
         run_image(program, "verify-pool-signed", f, public, pkg)
 
 
-def fresh(d):
+def fresh(d, protected=False):
     view(d, "CHOICE"); keys(d, "2")
     view(d, "CHOICE", 2); keys(d, "2")
     view(d, "FIELD"); keys(d, "d", "e", "ret")
@@ -103,15 +107,27 @@ def fresh(d):
     view(d, "WELCOME", 2); keys(d, "insert")
     view(d, "FIELD", 4); keys(d, "b", "o", "b", "ret")
     view(d, "ROLE"); keys(d, "1")
-    view(d, "PROTECTION", 2); keys(d, "1")
+    view(d, "PROTECTION", 2); keys(d, "2" if protected else "1")
+    if protected:
+        view(d, "SECRET"); keys(d, "t", "e", "a", "7", "ret")
+        view(d, "SECRET", 2); keys(d, "t", "e", "a", "7", "ret")
     view(d, "CONFIRM", 2); keys(d, "ret")
     wait(d, b"STYLEOS USER CREATE132 OK", seconds=180)
     view(d, "NOTICE"); keys(d, "ret")
     view(d, "WELCOME", 3); keys(d, "down")
     view(d, "WELCOME", 4); d.screen("welcome-second"); keys(d, "ret")
+    if protected:
+        view(d, "SECRET", 3); keys(d, "t", "e", "a", "7", "ret")
     b = session(wait(d, SESSION, seconds=120, occurrence=3))
     require(a[0] != b[0] and a[1] != b[1] and a[2] != b[2], "second user did not get distinct session/profile")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=2); d.screen("desktop-second")
+    if protected:
+        keys(d, "ctrl-alt-l")
+        view(d, "SECRET", 4); d.screen("protected-lock"); keys(d, "esc")
+        view(d, "SECRET", 5); keys(d, "t", "e", "a", "7", "ret")
+        require(session(wait(d, SESSION, seconds=120, occurrence=4)) == b,
+                "protected unlock changed identity")
+        wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=3)
     keys(d, "ctrl-alt-q")
     view(d, "WELCOME", 5)
     frame = d.screen("welcome-restart")
@@ -131,7 +147,7 @@ def welcome_ordinal(d, count, ordinal):
     require(match and int(match[1], 16) == ordinal, "wrong account chooser ordinal")
 
 
-def cold(d, a, b):
+def cold(d, a, b, protected=False):
     try:
         welcome_ordinal(d, 1, 0)
     except RuntimeError:
@@ -158,20 +174,33 @@ def cold(d, a, b):
     wait(d, b"STYLEOS DESKTOP READY", seconds=120)
     keys(d, "ctrl-alt-q"); view(d, "WELCOME", 2); keys(d, "down")
     view(d, "WELCOME", 3); keys(d, "ret")
+    extra = 0
+    if protected:
+        view(d, "SECRET"); keys(d, "n", "o", "ret")
+        wait(d, b"STYLEOS USER AUTH132 DENIED", seconds=120)
+        view(d, "NOTICE"); d.screen("wrong-password-denied")
+        history = complete_serial_lines(d.uart.read_bytes())
+        require(sum(line.startswith(SESSION) for line in history) == 1,
+                "wrong password published a session")
+        # Respect the genuine first-failure retry delay; do not reset the gate.
+        time.sleep(1.2)
+        keys(d, "ret"); welcome_ordinal(d, 4, 1); keys(d, "ret")
+        view(d, "SECRET", 2); keys(d, "t", "e", "a", "7", "ret")
+        extra = 1
     second = session(wait(d, SESSION, seconds=120, occurrence=2))
     require(second[:2] == b[:2], "second account/profile not durable")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120); d.screen("desktop-cold-second")
-    keys(d, "ctrl-alt-q"); welcome_ordinal(d, 4, 0)
+    keys(d, "ctrl-alt-q"); welcome_ordinal(d, 4 + extra, 0)
     # Exercise both chooser directions after a real reboot, and verify
     # that the standard account cannot even start account creation.
-    keys(d, "down"); welcome_ordinal(d, 5, 1)
-    keys(d, "up"); welcome_ordinal(d, 6, 0)
-    keys(d, "down"); welcome_ordinal(d, 7, 1)
+    keys(d, "down"); welcome_ordinal(d, 5 + extra, 1)
+    keys(d, "up"); welcome_ordinal(d, 6 + extra, 0)
+    keys(d, "down"); welcome_ordinal(d, 7 + extra, 1)
     before = complete_serial_lines(d.uart.read_bytes())
     keys(d, "insert")
-    view(d, "NOTICE")
+    view(d, "NOTICE", 1 + extra)
     d.screen("standard-create-denied")
-    keys(d, "ret"); welcome_ordinal(d, 8, 0)
+    keys(d, "ret"); welcome_ordinal(d, 8 + extra, 0)
     after = complete_serial_lines(d.uart.read_bytes())
     require(after[:len(before)] == before, "cold serial history changed")
     new = after[len(before):]
@@ -179,9 +208,11 @@ def cold(d, a, b):
                                       b"STYLEOS USER CREATE132 OK")) for line in new),
             "standard account reached privileged account creation or a new session")
     print("GUEST132 cold chooser navigation and standard creation denial PASS", flush=True)
+    if protected:
+        print("GUEST132 protected creation, lock/cancel/unlock, cold wrong/correct password PASS", flush=True)
 
 
-def main(efi, out):
+def main(efi, out, protected=False):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
@@ -195,11 +226,11 @@ def main(efi, out):
     install_signed_pool(pkg, public, disk, DISK_BYTES)
     require(disk.stat().st_size == DISK_BYTES, "disk geometry")
     program = helper(out)
-    with guest(out / "fresh", disk) as d:
-        a, b = fresh(d)
+    with guest(out / "fresh", disk, protected) as d:
+        a, b = fresh(d, protected)
     verify(program, disk, public, pkg)
-    with guest(out / "cold", disk) as d:
-        cold(d, a, b)
+    with guest(out / "cold", disk, protected) as d:
+        cold(d, a, b, protected)
     verify(program, disk, public, pkg)
     print("GUEST132 PASS: fresh setup, lock/unlock, logout, distinct second user, guest reset, cold account identity and signed generation", flush=True)
 
@@ -208,5 +239,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--efi", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--protected", action="store_true", help="exercise a password-protected second account with TCG RDRAND")
     args = p.parse_args()
-    main(args.efi.resolve(), args.output.resolve())
+    main(args.efi.resolve(), args.output.resolve(), args.protected)
