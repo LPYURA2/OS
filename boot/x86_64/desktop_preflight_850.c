@@ -2,6 +2,9 @@
  * Not called by Desktop or a live display driver. No MMIO access. */
 #include <styleos/desktop_root_850.h>
 #include <styleos/arch.h>
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#include "physical_pool_132.h"
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
 #include <styleos/block_service.h>
 #endif
@@ -1252,6 +1255,7 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
 #endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  boot_screen132(s,DESK_BOOT_KERNEL,target,cache);
+ if(!s132_pool_start(&composed.plan,target))fail("132-pool-start");
 #endif
 #if (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
  /* Reuse the existing EFI reservation and full S842/S850 tree audits.
