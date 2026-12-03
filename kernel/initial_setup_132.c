@@ -154,3 +154,26 @@ bool os132_setup_name(const char *s){
  while(s[k.length]){if(k.length==AC132_NAME_MAX)return false;k.name[k.length]=(uint8_t)s[k.length];++k.length;}
  return k.length&&sd64_key_valid(&k)&&k.name[0]!=' '&&k.name[k.length-1]!=' ';
 }
+
+size_t os132_setup_key_utf8(unsigned key,bool russian,uint8_t out[3]){
+ static const char normal[]="\0\0" "1234567890-=\0\0" "qwertyuiop[]\0\0" "asdfghjkl;'`\0\\" "zxcvbnm,./\0\0\0 ";
+ static const char shifted[]="\0\0" "!@#$%^&*()_+\0\0" "QWERTYUIOP{}\0\0" "ASDFGHJKL:\"~\0|" "ZXCVBNM<>?\0\0\0 ";
+ static const uint16_t ru[0x3a]={[0x10]=0x439,0x446,0x443,0x43a,0x435,0x43d,0x433,0x448,0x449,0x437,0x445,0x44a,
+  [0x1e]=0x444,0x44b,0x432,0x430,0x43f,0x440,0x43e,0x43b,0x434,0x436,0x44d,0x451,
+  [0x2c]=0x44f,0x447,0x441,0x43c,0x438,0x442,0x44c,0x431,0x44e};
+ static const uint16_t digits[]={ '!', '"', 0x2116, ';', '%', ':', '?', '*', '(', ')' };
+ if(!out)return 0;
+ bool shift=(key&0x400u)!=0;key&=~0x400u;
+ if(key>=sizeof normal-1)return 0;
+ uint32_t c=(uint8_t)(shift?shifted[key]:normal[key]);
+ if(russian){
+  if(ru[key])c=shift?(ru[key]==0x451?0x401:ru[key]-32u):ru[key];
+  else if(shift&&key>=2&&key<=11)c=digits[key-2];
+  else if(key==0x35)c=shift?',':'.';
+  else if(key==0x2b)c=shift?'/':'\\';
+ }
+ if(!c)return 0;
+ if(c<128){out[0]=(uint8_t)c;return 1;}
+ if(c<2048){out[0]=(uint8_t)(0xc0|(c>>6));out[1]=(uint8_t)(0x80|(c&63));return 2;}
+ out[0]=(uint8_t)(0xe0|(c>>12));out[1]=(uint8_t)(0x80|((c>>6)&63));out[2]=(uint8_t)(0x80|(c&63));return 3;
+}
