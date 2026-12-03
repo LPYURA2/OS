@@ -7,4 +7,8 @@
 EFI_STATUS s132_pool_reserve(struct efi_boot_services *);
 bool s132_pool_admit(const struct boot_memory_evidence *,const struct boot_info *,struct boot_range *);
 bool s132_pool_start(const struct pg_plan *,uint64_t expected_root);
+/* Short-lived, exclusive KDF scratch; only in the active supervisor root. */
+struct ac132_crypto;
+bool s132_pool_crypto_begin(struct ac132_crypto *);
+bool s132_pool_crypto_end(void);
 #endif
