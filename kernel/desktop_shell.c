@@ -2134,6 +2134,7 @@ static void session_transition132(void){
     (void)update_clock();mx=width/2;my=height*3/4;
     shell_refreshed=true;
     (void)desk_present(&(struct desk_damage){.all=true},draw);
+    arch_puts("STYLEOS USER DESKTOP132 READY\n");
 }
 #endif
 static void desktop_shell_step(void *opaque)
