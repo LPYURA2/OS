@@ -144,22 +144,29 @@ enum po64_status ac132_create(struct po64_service *fs,struct ac132_gate *g,uint6
  crypto_wipe(&r,sizeof r);return rc;
 }
 
-static enum po64_status list_row(struct po64_service *fs,struct po64_snapshot snap,uint64_t accounts,uint64_t users,uint64_t ordinal,struct ac132_summary *out){
- struct po64_row row,verified;struct record r={0};
- enum po64_status rc=po64_child_at(fs,snap,accounts,ordinal,&row);
- if(rc!=PO64_OK)return rc;
- if(row.entry.key.length>AC132_NAME_MAX)return PO64_CORRUPT;
- char name[AC132_NAME_MAX+1]={0};
- for(unsigned i=0;i<row.entry.key.length;i++)name[i]=(char)row.entry.key.name[i];
- rc=load(fs,accounts,name,&verified,&r);
- if(rc==PO64_OK&&(row.entry.target!=verified.entry.target||row.revision!=verified.revision||!po64_snapshot_available(fs,snap)))rc=PO64_STALE;
+static enum po64_status summarize_row(struct po64_service *fs,struct po64_snapshot snap,uint64_t users,const struct po64_row *row,struct ac132_summary *out){
+ struct record r={0};
+ if(row->entry.key.length>AC132_NAME_MAX||row->entry.kind!=SD64_FILE||row->bytes!=REC||!row->revision)return PO64_CORRUPT;
+ /* The directory page already supplied the exact key, ID and revision.
+  * Grant and read independently validate that identity against disk. */
+ uint64_t t=0;enum po64_status rc=po64_grant(fs,AC_OWNER,&row->entry.key,row->entry.target,row->revision,&t);
+ if(rc==PO64_OK){
+  rc=po64_read(fs,AC_OWNER,t,sink,&r);enum po64_status retired=po64_revoke(fs,AC_OWNER,t);
+  if(rc==PO64_OK)rc=retired;
+ }
+ if(rc==PO64_OK&&(r.seen!=REC||!valid(&r,&row->entry.key)))rc=PO64_CORRUPT;
+ if(rc==PO64_OK&&!po64_snapshot_available(fs,snap))rc=PO64_STALE;
  if(rc==PO64_OK){
   struct ac132_summary summary={0};summary.ready=r.b[10]!=0;
-  if(summary.ready)rc=check_profile(fs,users,&verified,&r,&summary.identity);
-  else summary.identity=(struct ac132_identity){row.entry.target,0,(enum ac132_role)r.b[8],r.b[9]!=0};
+  if(summary.ready)rc=check_profile(fs,users,row,&r,&summary.identity);
+  else summary.identity=(struct ac132_identity){row->entry.target,0,(enum ac132_role)r.b[8],r.b[9]!=0};
   if(rc==PO64_OK){for(unsigned i=0;i<r.b[11];i++)summary.name[i]=(char)r.b[NAME+i];*out=summary;}
  }
  crypto_wipe(&r,sizeof r);return rc;
+}
+static enum po64_status list_row(struct po64_service *fs,struct po64_snapshot snap,uint64_t accounts,uint64_t users,uint64_t ordinal,struct ac132_summary *out){
+ struct po64_row row;enum po64_status rc=po64_child_at(fs,snap,accounts,ordinal,&row);
+ return rc==PO64_OK?summarize_row(fs,snap,users,&row,out):rc;
 }
 enum po64_status ac132_list(struct po64_service *fs,struct po64_snapshot snap,uint64_t ordinal,struct ac132_summary *out){
  if(!fs||!out)return PO64_INVALID;
@@ -168,6 +175,30 @@ enum po64_status ac132_list(struct po64_service *fs,struct po64_snapshot snap,ui
  uint64_t accounts,users;enum po64_status rc=roots(fs,false,&accounts,&users);
  if(rc!=PO64_OK)return rc;
  return list_row(fs,snap,accounts,users,ordinal,out);
+}
+enum po64_status ac132_scan(struct po64_service *fs,struct po64_snapshot snap,ac132_visitor visit,void *ctx){
+ if(!fs||!visit)return PO64_INVALID;
+ if(fs->namespace_root)return PO64_DENIED;
+ if(!po64_snapshot_available(fs,snap))return PO64_STALE;
+ uint64_t accounts,users;enum po64_status rc=roots(fs,false,&accounts,&users);
+ if(rc!=PO64_OK)return rc;
+ /* Three rows per page reduce remount validation work; no account limit.
+  * The service remains exclusive and all individual reads validate disk. */
+ struct po64_row rows[3];
+ for(uint64_t first=0;;){
+  size_t n=0;rc=po64_children(fs,snap,accounts,first,rows,3,&n);
+  if(rc!=PO64_OK)return rc;
+  for(size_t i=0;i<n;i++){
+   struct ac132_summary summary;
+   rc=summarize_row(fs,snap,users,&rows[i],&summary);
+   if(rc!=PO64_OK)return rc;
+   if(!visit(ctx,&summary))return PO64_CANCELLED;
+   if(!po64_snapshot_available(fs,snap))return PO64_STALE;
+  }
+  if(n<3)return PO64_OK;
+  if(first>UINT64_MAX-n)return PO64_CORRUPT;
+  first+=n;
+ }
 }
 static enum po64_status store_record(struct po64_service *fs,const struct po64_row *row,struct record *r){
  uint64_t t=0;enum po64_status rc=po64_grant_access(fs,AC_OWNER,&row->entry.key,row->entry.target,row->revision,PO64_WRITE,&t);

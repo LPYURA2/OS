@@ -72,6 +72,12 @@ static void boot_inspect(enum os132_phase expected,uint64_t sequence){
  open_volume(true);
  assert(volume.objects.pair.sequence==sequence);
 }
+struct scan_count {size_t n;uint64_t ids[4];};
+static bool collect_account(void *ctx,const struct ac132_summary *row){
+ struct scan_count *c=ctx;assert(row->ready&&row->identity.account_id&&row->identity.profile_id&&c->n<4);
+ c->ids[c->n++]=row->identity.account_id;return true;
+}
+static bool cancel_account(void *ctx,const struct ac132_summary *row){(void)ctx;(void)row;return false;}
 static void setup_fields(void){
  uint8_t r[2]={'X','Y'};int16_t offset=99;
  assert(!os132_setup_region("",r)&&!os132_setup_region("D",r)&&!os132_setup_region("D1",r)&&!os132_setup_region("DEU",r)&&r[0]=='X'&&r[1]=='Y');
@@ -204,6 +210,17 @@ int main(int argc,char **argv){
  assert(os132_create_selected(fs,&u,&gate,0,0,&selection,first.password,&third,AC132_ADMIN,&added)==PO64_OK&&added.role==AC132_ADMIN);
  assert(os132_probe(fs,&state)==PO64_OK);
  assert(state.ready_count==3);
+ struct scan_count scanned={0};read_start=reads;unsigned scan_writes=writes;
+ assert(ac132_scan(fs,state.snapshot,collect_account,&scanned)==PO64_OK&&scanned.n==3&&writes==scan_writes);
+ uint64_t scan_reads=reads-read_start;read_start=reads;
+ for(uint64_t i=0;i<3;i++){struct ac132_summary row;assert(ac132_list(fs,state.snapshot,i,&row)==PO64_OK&&row.identity.account_id==scanned.ids[i]);}
+ struct ac132_summary past;assert(ac132_list(fs,state.snapshot,3,&past)==PO64_END);
+ uint64_t ordinal_reads=reads-read_start;
+ assert(scan_reads<ordinal_reads&&writes==scan_writes);
+ assert(ac132_scan(fs,(struct po64_snapshot){state.snapshot.mount,state.snapshot.sequence-1},collect_account,&scanned)==PO64_STALE&&scanned.n==3);
+ assert(ac132_scan(fs,state.snapshot,cancel_account,0)==PO64_CANCELLED&&writes==scan_writes);
+ printf("AC132 scan reads: paged=%llu repeated=%llu PASS\n",(unsigned long long)scan_reads,(unsigned long long)ordinal_reads);
+
  assert(os132_select_probed(fs,&state,2,&display)==PO64_OK&&display.ordinal==2);
  assert(os132_select_probed(fs,&state,3,&display)==PO64_END);
  /* The new administrator changes ordering; re-enumerate stable IDs. */

@@ -10,6 +10,20 @@ static enum po64_status directory(struct po64_service *fs,struct po64_snapshot s
 static bool equal(const struct sp132_preferences *a,const struct sp132_preferences *b){
  return a->language==b->language&&a->keyboard==b->keyboard&&a->region[0]==b->region[0]&&a->region[1]==b->region[1]&&a->utc_offset_minutes==b->utc_offset_minutes;
 }
+struct probe_scan {struct os132_state *state;bool any,admin,one_pending;};
+static bool probe_row(void *ctx,const struct ac132_summary *row){
+ struct probe_scan *p=ctx;struct os132_state *t=p->state;
+ if(!p->any&&!row->ready&&row->identity.role==AC132_ADMIN){p->one_pending=true;t->pending=*row;}
+ else p->one_pending=false;
+ p->any=true;
+ if(row->ready){
+  if(t->ready_count==UINT64_MAX)return false;
+  if(t->ready_count<2)t->preview[t->ready_count]=*row;
+  ++t->ready_count;
+  if(row->identity.role==AC132_ADMIN)p->admin=true;
+ }
+ return true;
+}
 enum po64_status os132_probe(struct po64_service *fs,struct os132_state *out){
  if(!fs||!out)return PO64_INVALID;
  if(fs->namespace_root)return PO64_DENIED;
@@ -23,26 +37,13 @@ enum po64_status os132_probe(struct po64_service *fs,struct os132_state *out){
  rc=sp132_read(fs,&t.preferences,&receipt);
  if(rc!=PO64_OK&&rc!=PO64_END)return rc;
  t.has_preferences=rc==PO64_OK;
- bool any=false,admin=false,one_pending=false;
- for(uint64_t i=0;;i++){
-  struct ac132_summary row;rc=ac132_list(fs,t.snapshot,i,&row);
-  if(rc==PO64_END)break;
-  if(rc!=PO64_OK)return rc;
-  if(!any&&!row.ready&&row.identity.role==AC132_ADMIN){one_pending=true;t.pending=row;}
-  else one_pending=false;
-  any=true;
-  if(row.ready){
-   if(t.ready_count==UINT64_MAX)return PO64_CORRUPT;
-   if(t.ready_count<2)t.preview[t.ready_count]=row;
-   ++t.ready_count;
-   if(row.identity.role==AC132_ADMIN)admin=true;
-  }
-  if(i==UINT64_MAX)return PO64_CORRUPT;
- }
+ struct probe_scan scan={.state=&t};
+ rc=ac132_scan(fs,t.snapshot,probe_row,&scan);
+ if(rc!=PO64_OK&&rc!=PO64_END)return rc==PO64_CANCELLED?PO64_CORRUPT:rc;
  if(!po64_snapshot_available(fs,t.snapshot))return PO64_STALE;
- if(!any)t.phase=OS132_NEW;
- else if(t.has_preferences&&admin)t.phase=OS132_READY;
- else if(t.has_preferences&&one_pending)t.phase=OS132_RESUME;
+ if(!scan.any)t.phase=OS132_NEW;
+ else if(t.has_preferences&&scan.admin)t.phase=OS132_READY;
+ else if(t.has_preferences&&scan.one_pending)t.phase=OS132_RESUME;
  else return PO64_CORRUPT;
  if(t.phase!=OS132_RESUME)t.pending=(struct ac132_summary){0};
  *out=t;return PO64_OK;

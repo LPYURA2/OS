@@ -32,6 +32,11 @@ enum po64_status ac132_authenticate(struct po64_service *,struct ac132_gate *,ui
 /* Trusted login/setup enumeration at exact snapshot; never returns secrets. */
 struct ac132_summary {struct ac132_identity identity; bool ready; char name[AC132_NAME_MAX+1];};
 enum po64_status ac132_list(struct po64_service *,struct po64_snapshot,uint64_t,struct ac132_summary *);
+/* Trusted synchronous scan. No caller-supplied root IDs, secrets, or
+ * grants. Visitor receives a borrowed summary, must not reenter storage.
+ * Stage aggregate results and publish only after PO64_OK. */
+typedef bool (*ac132_visitor)(void *,const struct ac132_summary *);
+enum po64_status ac132_scan(struct po64_service *,struct po64_snapshot,ac132_visitor,void *);
 /* Reauthenticate own account; empty replacement removes password. */
 enum po64_status ac132_change_password(struct po64_service *,struct ac132_gate *,uint64_t,const struct ac132_crypto *,const struct ac132_login *,struct ac132_secret);
 /* Reauthenticate admin, verify target ID, preserve last ready admin. Runtime
