@@ -61,6 +61,9 @@ static bool plan(const struct s842_root *safe,const struct s842_cache *c,const s
    if(m.pa!=a->base||m.va!=a->base||m.bytes!=S844_BYTES||m.flags!=PG_WRITE)return false;
    removed++;continue;
   }
+  /* Supervisor-only large ranges contain allocator metadata and private
+   * kernel workspace. Do not copy their identity map into child roots. */
+  if(m.flags&PG_KERNEL_LARGE){if(overlap(m.pa,m.bytes,pa,PG_TABLE_BYTES))return false;continue;}
   if(p->count>=PG_MAX_MAPS-3)return false;
   if(m.flags==PG_WRITE&&m.pa<=pa&&pa+PG_TABLE_BYTES<=m.pa+m.bytes&&m.pa!=safe->lapic&&m.pa!=safe->ioapic)covered=true;
   p->maps[p->count++]=m;
