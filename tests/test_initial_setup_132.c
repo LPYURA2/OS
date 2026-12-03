@@ -80,7 +80,16 @@ static void setup_fields(void){
  assert(os132_setup_offset("840",&offset)&&offset==840);
  assert(!os132_setup_offset("841",&offset)&&!os132_setup_offset("-721",&offset)&&!os132_setup_offset("-",&offset)&&!os132_setup_offset("1a",&offset)&&!os132_setup_offset("9999",&offset)&&offset==840);
  assert(os132_setup_name("Первый")&&os132_setup_name("Alice-2")&&!os132_setup_name("")&&!os132_setup_name(" Alice")&&!os132_setup_name("Alice ")&&!os132_setup_name("a/b"));
- puts("OOBE132: explicit region, UTC offset and account name validation PASS");
+ uint8_t bytes[3];
+ assert(os132_setup_key_utf8(0x402,false,bytes)==1&&bytes[0]=='!');
+ assert(os132_setup_key_utf8(0x403,false,bytes)==1&&bytes[0]=='@');
+ assert(os132_setup_key_utf8(0x410,false,bytes)==1&&bytes[0]=='Q');
+ assert(os132_setup_key_utf8(0x410,true,bytes)==2&&!memcmp(bytes,"Й",2));
+ assert(os132_setup_key_utf8(0x404,true,bytes)==3&&!memcmp(bytes,"№",3));
+ assert(os132_setup_key_utf8(0x35,true,bytes)==1&&bytes[0]=='.');
+ assert(os132_setup_key_utf8(0x435,true,bytes)==1&&bytes[0]==',');
+ assert(os132_setup_key_utf8(0x148,false,bytes)==0&&os132_setup_key_utf8(0x1c,true,bytes)==0);
+ puts("OOBE132: explicit region, UTC offset, account name and RU/EN key validation PASS");
 }
 /* Host-only: real PM132 pages, real Argon2id and OS entropy, not the
  * privileged guest adapter or keyboard hardware. */
