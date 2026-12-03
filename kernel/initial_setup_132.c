@@ -31,7 +31,12 @@ enum po64_status os132_probe(struct po64_service *fs,struct os132_state *out){
   if(!any&&!row.ready&&row.identity.role==AC132_ADMIN){one_pending=true;t.pending=row;}
   else one_pending=false;
   any=true;
-  if(row.ready&&row.identity.role==AC132_ADMIN)admin=true;
+  if(row.ready){
+   if(t.ready_count==UINT64_MAX)return PO64_CORRUPT;
+   if(t.ready_count<2)t.preview[t.ready_count]=row;
+   ++t.ready_count;
+   if(row.identity.role==AC132_ADMIN)admin=true;
+  }
   if(i==UINT64_MAX)return PO64_CORRUPT;
  }
  if(!po64_snapshot_available(fs,t.snapshot))return PO64_STALE;
@@ -88,6 +93,14 @@ enum po64_status os132_select_probed(struct po64_service *fs,const struct os132_
  if(fs->namespace_root||state->phase!=OS132_READY)return PO64_DENIED;
  struct po64_snapshot expected=state->snapshot;
  if(!po64_snapshot_available(fs,expected))return PO64_STALE;
+ /* The trusted probe already read and validated these summaries. This
+  * is only a display optimization; entry/create perform a fresh probe. */
+ if(ordinal>=state->ready_count)return PO64_END;
+ if(ordinal<2){
+  const struct ac132_summary *row=&state->preview[ordinal];
+  if(!row->ready||!row->identity.account_id||!row->identity.profile_id)return PO64_CORRUPT;
+  *out=(struct os132_selection){expected,ordinal,*row};return PO64_OK;
+ }
  uint64_t ready=0;
  for(uint64_t i=0;;i++){
   struct ac132_summary row;enum po64_status rc=ac132_list(fs,expected,i,&row);

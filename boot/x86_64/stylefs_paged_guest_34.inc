@@ -1423,10 +1423,14 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
  struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
  struct usr_runtime *u=(struct usr_runtime *)usr_global();struct os132_state state;
  s863_shell_guard();
- if(!u||!u->ready||u->selected_session||!s865_executor_idle()||!native_audit(0)||
-    pv64_mount(v,&disk863.s.block,s132_generation,BLOCK_SHELL_OWNER,&s132_geometry,true,
+ if(!u||!u->ready||u->selected_session||!s865_executor_idle()||!native_audit(0))fail("132-login-supervisor");
+ arch_puts("STYLEOS USER CHOOSER132 MOUNT BEGIN\n");
+ if(pv64_mount(v,&disk863.s.block,s132_generation,BLOCK_SHELL_OWNER,&s132_geometry,true,
        &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,S34_RUNS)!=PO64_OK||
-    fs->pair.sequence!=s132_sequence||os132_probe(fs,&state)!=PO64_OK)fail("132-login-mount");
+    fs->pair.sequence!=s132_sequence)fail("132-login-mount");
+ arch_puts("STYLEOS USER CHOOSER132 PROBE BEGIN\n");
+ if(os132_probe(fs,&state)!=PO64_OK)fail("132-login-probe");
+ arch_puts("STYLEOS USER SETUP132");field("status",PO64_OK);field("phase",state.phase);arch_putc('\n');
  desk_pointer_clock_init();
  arch_puts("STYLEOS USER CHOOSER132 CLOCK INITIALIZED\n");
  if(locked&&state.phase!=OS132_READY)fail("132-lock-state");
@@ -1560,24 +1564,13 @@ static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
  const struct bs_backend backend={g,identity?identity:1,g->data.sectors,true,false,s34_read,s34_write,s34_flush};
  if(bs_attach(svc,&backend,&gen)!=BS_OK)return false;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
- /* All signed installed states proceed only to the trusted supervisor. */
- enum os132_phase phase=0;
- enum po64_status inspected=os132_boot_inspect(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,
-    &geometry,&s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,S34_RUNS,
-    context->fs_sequence,&phase);
- arch_puts("STYLEOS USER SETUP132");field("status",inspected);field("phase",phase);arch_putc('\n');
- if(inspected!=PO64_OK){
-  enum po64_status closed=pv64_close(&s34_work.volume);
-  enum bs_status detached=bs_detach(svc,gen);
-  if(closed!=PO64_OK||detached!=BS_OK)fail("132-account-mount-retire");
-  g->tagged=g->writable=false;
-  fail("132-account-state-unavailable");
- }
- if(phase==OS132_READY||phase==OS132_NEW||phase==OS132_RESUME){
-  s132_geometry=geometry;s132_generation=gen;s132_sequence=context->fs_sequence;s132_configured=true;
-  return true; /* no mount exposed before authenticated profile handoff */
- }
- fail("132-invalid-setup-phase");
+ /* Every signed installed phase uses the same trusted predesktop gate.
+  * Defer account inspection to its exclusive mount in s132_login rather
+  * than scan the same store twice. Signed context verification above is
+  * unchanged. No object mount, profile or desktop is admitted here. */
+ s132_geometry=geometry;s132_generation=gen;s132_sequence=context->fs_sequence;s132_configured=true;
+ arch_puts("STYLEOS USER POOL132 VERIFIED\n");
+ return true;
 #else
  enum po64_status mounted=pv130_mount_subtree(&s34_work.volume,svc,gen,BLOCK_SHELL_OWNER,&geometry,
     &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,

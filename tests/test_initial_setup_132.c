@@ -185,15 +185,16 @@ int main(int argc,char **argv){
  assert(os132_select_probed(fs,&state,0,&display)==PO64_OK);
  uint64_t display_reads=reads-read_start;
  assert(display.account.identity.account_id==selection.account.identity.account_id&&display.account.identity.profile_id==selection.account.identity.profile_id&&display.ordinal==selection.ordinal);
- assert(display_reads<full_reads&&display_reads>0);
+ assert(full_reads>0&&display_reads==0&&state.ready_count==2);
  printf("CHOOSER132 disk reads: full=%llu display=%llu PASS\n",(unsigned long long)full_reads,(unsigned long long)display_reads);
  struct os132_state old_state=state;old_state.snapshot.sequence--;
  assert(os132_select_probed(fs,&old_state,0,&display)==PO64_STALE);
  old_state=state;old_state.phase=OS132_NEW;
  assert(os132_select_probed(fs,&old_state,0,&display)==PO64_DENIED);
  assert(os132_select(fs,state.snapshot,1,&other)==PO64_OK);
+ read_start=reads;
  assert(os132_select_probed(fs,&state,1,&display)==PO64_OK&&display.account.identity.account_id==other.account.identity.account_id);
- assert(os132_select_probed(fs,&state,2,&display)==PO64_END);
+ assert(os132_select_probed(fs,&state,2,&display)==PO64_END&&reads==read_start);
  if(selection.account.identity.account_id!=a.account_id){struct os132_selection t=selection;selection=other;other=t;}
  assert(selection.account.identity.account_id==a.account_id&&other.account.identity.account_id==b.account_id);
  const struct ac132_login third={"Third",{0,0}};struct ac132_identity added={0};before=writes;
@@ -202,6 +203,9 @@ int main(int argc,char **argv){
  assert(os132_create_selected(fs,&u,&gate,0,0,&forged,second.password,&third,AC132_ADMIN,&added)==PO64_DENIED&&!added.account_id&&writes==before);
  assert(os132_create_selected(fs,&u,&gate,0,0,&selection,first.password,&third,AC132_ADMIN,&added)==PO64_OK&&added.role==AC132_ADMIN);
  assert(os132_probe(fs,&state)==PO64_OK);
+ assert(state.ready_count==3);
+ assert(os132_select_probed(fs,&state,2,&display)==PO64_OK&&display.ordinal==2);
+ assert(os132_select_probed(fs,&state,3,&display)==PO64_END);
  /* The new administrator changes ordering; re-enumerate stable IDs. */
  for(uint64_t i=0;i<3;i++){struct os132_selection item;assert(os132_select(fs,state.snapshot,i,&item)==PO64_OK);if(item.account.identity.account_id==a.account_id)selection=item;if(item.account.identity.account_id==b.account_id)other=item;}
  assert(selection.account.identity.account_id==a.account_id&&other.account.identity.account_id==b.account_id);

@@ -13,6 +13,9 @@ struct os132_state {
  bool has_preferences;
  struct sp132_preferences preferences;
  struct ac132_summary pending;
+ /* Display previews from this exact successful probe, not an account limit. */
+ uint64_t ready_count;
+ struct ac132_summary preview[2];
 };
 enum po64_status os132_probe(struct po64_service *,struct os132_state *);
 /* Submit only against the observed snapshot. Preferences are committed before
