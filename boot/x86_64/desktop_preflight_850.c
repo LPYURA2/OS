@@ -4,6 +4,7 @@
 #include <styleos/arch.h>
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include "physical_pool_132.h"
+#include <styleos/acpi_madt_806.h>
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
 #include <styleos/block_service.h>

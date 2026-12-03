@@ -8,6 +8,7 @@
  * summary only. Never program IOAPIC, PIT, IDT or local APIC in this profile. */
 static struct acpi806_topology captured;
 static int ready;
+static uint16_t pm1_capture;
 static void hx(uint64_t v){arch_puts("0x");for(int k=60;k>=0;k-=4)arch_putc("0123456789abcdef"[(v>>(unsigned)k)&15u]);}
 static void fld(const char *name,uint64_t value){arch_putc(' ');arch_puts(name);arch_putc('=');hx(value);}
 static int guid_equal(const struct efi_guid *a,const struct efi_guid *b){
@@ -20,7 +21,7 @@ static int sig4(const uint8_t *p,const char *sig){for(unsigned i=0;i<4;i++)if(p[
 struct config_entry806 {struct efi_guid guid;void *address;};
 void acpi806_capture(const struct efi_system_table *st){
  static const struct efi_guid v2={0x8868e871,0xe4f1,0x11d3,{0xbc,0x22,0x00,0x80,0xc7,0x3c,0x88,0x81}};
- ready=0;
+ ready=0;pm1_capture=0;
  if(!st||!st->configuration_table||st->number_of_table_entries==0||st->number_of_table_entries>256)return;
  const struct config_entry806 *cfg=st->configuration_table;
  const uint8_t *rsdp=NULL;
@@ -34,9 +35,13 @@ void acpi806_capture(const struct efi_system_table *st){
  if(length<44||length>36+ACPI806_MAX_ROOT*8u)return;
  uint64_t entries[ACPI806_MAX_ROOT]={0};size_t count=0;
  if(!acpi806_xsdt(xsdt,length,entries,&count))return;
- struct acpi806_topology result={0};unsigned found=0;
+ struct acpi806_topology result={0};unsigned found=0,fadts=0;uint16_t pm1=0;
  for(size_t i=0;i<count;i++){
   const uint8_t *table=(const uint8_t *)(uintptr_t)entries[i];
+  if(sig4(table,"FACP")){
+   ++fadts;uint32_t n=le32(table+4);
+   if(fadts!=1||n<116||n>4096||!acpi806_fadt_pm1(table,n,&pm1))pm1=0;
+  }
   if(!sig4(table,"APIC"))continue;
   if(++found!=1)return;
   uint32_t n=le32(table+4);
@@ -44,8 +49,9 @@ void acpi806_capture(const struct efi_system_table *st){
  }
  if(found!=1)return;
  result.root_entries=(uint32_t)count; result.revision=(uint32_t)rsdp[15];
- captured=result;ready=1;
+ captured=result;ready=1;if(fadts==1)pm1_capture=pm1;
 }
+uint16_t acpi806_pm1_capture(void){return ready?pm1_capture:0;}
 int acpi806_copy_capture(struct acpi806_topology *out){if(!ready||!out)return 0;*out=captured;return 1;}
 static _Noreturn void fail(const char *why){arch_puts("STYLEOS S806 FAIL ");arch_puts(why);arch_putc('\n');arch_halt();}
 _Noreturn void acpi806_terminal(const struct boot_info *info){

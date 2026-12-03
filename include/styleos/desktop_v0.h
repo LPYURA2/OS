@@ -37,24 +37,25 @@ enum desk_boot_stage { DESK_BOOT_KERNEL=1, DESK_BOOT_SERVICES, DESK_BOOT_STORAGE
 size_t desk_boot_screen_132(const struct desktop_surface *, enum desk_boot_stage);
 /* Configured-user welcome view. No fictitious notifications/network state. */
 struct desk_welcome_132 {
-    const char *name; bool previous,next,password,clock;
+    const char *name; bool previous,next,password,clock,can_poweroff;
     unsigned hour,minute; int pointer_x,pointer_y;
 };
-enum desk_welcome_action { DESK_WELCOME_NONE,DESK_WELCOME_PREVIOUS,DESK_WELCOME_NEXT,DESK_WELCOME_ENTER,DESK_WELCOME_CREATE,DESK_WELCOME_RESTART,DESK_WELCOME_SWITCH };
+enum desk_welcome_action { DESK_WELCOME_NONE,DESK_WELCOME_PREVIOUS,DESK_WELCOME_NEXT,DESK_WELCOME_ENTER,DESK_WELCOME_CREATE,DESK_WELCOME_RESTART,DESK_WELCOME_SWITCH,DESK_WELCOME_POWEROFF };
 struct desk_lock_132 {
-    const char *name,*mask; bool password,can_switch,clock;
+    const char *name,*mask; bool password,can_switch,clock,can_poweroff;
     unsigned hour,minute; int pointer_x,pointer_y;
 };
 void desk_avatar_132(struct desk_box box);
 size_t desk_lock_view_132(const struct desktop_surface *,const struct desk_lock_132 *);
 size_t desk_lock_move_132(const struct desktop_surface *,const struct desk_lock_132 *,int,int);
-enum desk_welcome_action desk_lock_hit_132(const struct desktop_surface *,int,int,bool);
+enum desk_welcome_action desk_lock_hit_132(const struct desktop_surface *,int,int,bool,bool);
 size_t desk_lock_screen_132(const struct desktop_surface *,const char *name,const char *mask,bool password);
 /* Initial setup view; strings are trusted supervisor input, not a desktop app. */
 size_t desk_setup_screen_132(const struct desktop_surface *,const char *title,const char *value,const char *hint);
 size_t desk_welcome_screen_132(const struct desktop_surface *,const struct desk_welcome_132 *);
 size_t desk_welcome_move_132(const struct desktop_surface *,const struct desk_welcome_132 *,int old_x,int old_y);
-enum desk_welcome_action desk_welcome_hit_132(const struct desktop_surface *,int,int);
+enum desk_welcome_action desk_welcome_hit_132(const struct desktop_surface *,int,int,bool);
+size_t desk_terminal_screen_132(const struct desktop_surface *,const char *,const char *,const char *);
 
 #endif
 int desk_glyph(int x, int y, int right, uint32_t cp, uint32_t rgb);

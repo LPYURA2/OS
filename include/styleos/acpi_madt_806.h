@@ -20,4 +20,9 @@ int acpi806_copy_capture(struct acpi806_topology *out); /* isolated UEFI diagnos
 int acpi806_rsdp(const uint8_t *rsdp,size_t supplied,uint64_t *xsdt);
 int acpi806_xsdt(const uint8_t *root,size_t supplied,uint64_t *entries,size_t *count);
 int acpi806_madt(const uint8_t *madt,size_t supplied,struct acpi806_topology *out);
+/* Read-only FADT receipt for the explicitly admitted Q35 TCG board. */
+int acpi806_fadt_pm1(const uint8_t *,size_t,uint16_t *);
+uint16_t acpi806_pm1_capture(void);
+/* Match PCI decode to the firmware receipt; no PCI writes are allowed. */
+int acpi806_q35_power_plan(uint16_t,uint32_t,uint32_t,uint16_t *);
 #endif

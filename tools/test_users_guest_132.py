@@ -266,6 +266,31 @@ def cold(d, a, b, protected=False):
         print("GUEST132 protected creation, lock/cancel/unlock, cold wrong/correct password PASS", flush=True)
 
 
+def poweroff(d, a):
+    welcome_ordinal(d, 1, 0)
+    keys(d, "ret")
+    alice = session(wait(d, SESSION, seconds=120))
+    require(alice[:2] == a[:2], "shutdown boot lost profile identity")
+    wait(d, b"STYLEOS DESKTOP READY", seconds=120)
+    keys(d, "ctrl-alt-l"); view(d, "LOCK")
+    frame = d.screen("lock-poweroff")
+    d.x, d.y = frame.w // 2, frame.h * 3 // 4
+    d.click(980 * frame.w // 1024, 706 * frame.h // 768)
+    view(d, "PARKED_POWEROFF"); d.screen("poweroff-cancel"); keys(d, "esc")
+    view(d, "NOTICE"); keys(d, "ret"); view(d, "LOCK", 2); keys(d, "ret")
+    require(session(wait(d, SESSION, seconds=120, occurrence=2)) == alice,
+            "cancelled poweroff lost locked session")
+    wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120)
+    keys(d, "ctrl-alt-s"); welcome_ordinal(d, 2, 0)
+    frame = d.screen("chooser-poweroff")
+    d.x, d.y = frame.w // 2, frame.h * 3 // 4
+    d.click(980 * frame.w // 1024, 706 * frame.h // 768)
+    view(d, "PARKED_POWEROFF", 2); d.screen("poweroff-confirm"); keys(d, "ret")
+    require(d.proc.wait(timeout=120) == 0, "guest shutdown did not exit cleanly")
+    require(b"STYLEOS S863 POWEROFF REQUEST Q35" in complete_serial_lines(d.uart.read_bytes()), "no guest poweroff receipt")
+    print("GUEST132 lock cancellation, retained session and actual guest poweroff PASS", flush=True)
+
+
 def main(efi, out, protected=False):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
@@ -286,7 +311,10 @@ def main(efi, out, protected=False):
     with guest(out / "cold", disk, protected) as d:
         cold(d, a, b, protected)
     verify(program, disk, public, pkg)
-    print("GUEST132 PASS: fresh setup, lock/unlock, logout, distinct second user, guest reset, cold account identity and signed generation", flush=True)
+    with guest(out / "poweroff", disk, protected) as d:
+        poweroff(d, a)
+    verify(program, disk, public, pkg)
+    print("GUEST132 PASS: fresh setup, lock/unlock, logout, distinct second user, guest reset, cold account identity, guest poweroff and signed generation", flush=True)
 
 
 if __name__ == "__main__":

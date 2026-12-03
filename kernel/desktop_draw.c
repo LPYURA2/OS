@@ -337,7 +337,7 @@ static void welcome_scene132(void){
     desk_round(button,amber);
     boot_centered(button.y+(button.h-18)/2,"Войти",18,0x20232b);
     welcome_control132(937,DESK_RESTART,true);
-    welcome_control132(967,DESK_POWER,false); /* no admitted power-off service yet */
+    welcome_control132(967,DESK_POWER,welcome132.can_poweroff);
     welcome_cursor132(welcome132.pointer_x,welcome132.pointer_y);
 }
 static bool welcome_valid(const struct desktop_surface *s,const struct desk_welcome_132 *view){
@@ -362,7 +362,7 @@ size_t desk_welcome_move_132(const struct desktop_surface *s,const struct desk_w
     welcome132=(struct desk_welcome_132){0};return count;
 }
 static bool welcome_inside(struct desk_box b,int x,int y){return x>=b.x&&x-b.x<b.w&&y>=b.y&&y-b.y<b.h;}
-enum desk_welcome_action desk_welcome_hit_132(const struct desktop_surface *s,int x,int y){
+enum desk_welcome_action desk_welcome_hit_132(const struct desktop_surface *s,int x,int y,bool can_poweroff){
     if(!desktop_surface_valid(s)||s->width<800||s->height<600||x<0||y<0||(unsigned)x>=s->width||(unsigned)y>=s->height)return DESK_WELCOME_NONE;
     int w=(int)s->width,h=(int)s->height;
     if(welcome_inside(welcome_box(w,h,329,289,40,51),x,y))return DESK_WELCOME_PREVIOUS;
@@ -370,6 +370,7 @@ enum desk_welcome_action desk_welcome_hit_132(const struct desktop_surface *s,in
     if(welcome_inside(welcome_box(w,h,373,350,279,45),x,y))return DESK_WELCOME_CREATE;
     if(welcome_inside(welcome_box(w,h,373,421,279,45),x,y))return DESK_WELCOME_ENTER;
     if(welcome_inside(welcome_box(w,h,937,688,27,36),x,y))return DESK_WELCOME_RESTART;
+    if(can_poweroff&&welcome_inside(welcome_box(w,h,967,688,27,36),x,y))return DESK_WELCOME_POWEROFF;
     return DESK_WELCOME_NONE;
 }
 
@@ -398,7 +399,7 @@ static void lock_scene132(void){
     boot_centered(button.y+(button.h-18)/2,"Разблокировать",18,0x20232b);
     welcome_control132(907,DESK_INFO,lock132.can_switch);
     welcome_control132(937,DESK_RESTART,true);
-    welcome_control132(967,DESK_POWER,false);
+    welcome_control132(967,DESK_POWER,lock132.can_poweroff);
     welcome_cursor132(lock132.pointer_x,lock132.pointer_y);
 }
 static bool lock_valid132(const struct desktop_surface *s,const struct desk_lock_132 *v){
@@ -424,22 +425,25 @@ size_t desk_lock_move_132(const struct desktop_surface *s,const struct desk_lock
 size_t desk_lock_screen_132(const struct desktop_surface *s,const char *name,const char *mask,bool password){
     return desk_lock_view_132(s,&(struct desk_lock_132){.name=name,.mask=mask,.password=password,.pointer_x=-1,.pointer_y=-1});
 }
-enum desk_welcome_action desk_lock_hit_132(const struct desktop_surface *s,int x,int y,bool can_switch){
+enum desk_welcome_action desk_lock_hit_132(const struct desktop_surface *s,int x,int y,bool can_switch,bool can_poweroff){
     if(!desktop_surface_valid(s)||s->width<800||s->height<600||x<0||y<0||(unsigned)x>=s->width||(unsigned)y>=s->height)return DESK_WELCOME_NONE;
     int w=(int)s->width,h=(int)s->height;
     if(welcome_inside(welcome_box(w,h,373,421,279,45),x,y))return DESK_WELCOME_ENTER;
     if(can_switch&&welcome_inside(welcome_box(w,h,907,688,27,36),x,y))return DESK_WELCOME_SWITCH;
     if(welcome_inside(welcome_box(w,h,937,688,27,36),x,y))return DESK_WELCOME_RESTART;
+    if(can_poweroff&&welcome_inside(welcome_box(w,h,967,688,27,36),x,y))return DESK_WELCOME_POWEROFF;
     return DESK_WELCOME_NONE;
 }
 static const char *setup_title132,*setup_value132,*setup_hint132;
+static bool terminal132;
 static void setup_scene132(void){
     desk_wallpaper();
-    boot_centered(height*202/768,"Первоначальная настройка",28,0xe7ebf1);
-    welcome_text(373,265,279,setup_title132,0xe7ebf1,18,false);
+    boot_centered(height*202/768,terminal132?setup_title132:"Первоначальная настройка",28,0xe7ebf1);
+    if(!terminal132)welcome_text(373,265,279,setup_title132,0xe7ebf1,18,false);
     struct desk_box row=welcome_box(width,height,373,289,279,51);
     desk_round(row,0x243040);desk_outline(row,0xe9ab58);
-    welcome_text(391,305,250,setup_value132,0xe7ebf1,20,false);
+    if(terminal132)boot_centered(row.y+(row.h-18)/2,setup_value132,16,0xe7ebf1);
+    else welcome_text(391,305,250,setup_value132,0xe7ebf1,20,false);
     boot_centered(height*375/768,setup_hint132,16,0xa7b0be);
 }
 size_t desk_setup_screen_132(const struct desktop_surface *s,const char *title,const char *value,const char *hint){
@@ -447,6 +451,9 @@ size_t desk_setup_screen_132(const struct desktop_surface *s,const char *title,c
     setup_title132=title;setup_value132=value;setup_hint132=hint;desk_draw_init(s);
     size_t n=desk_present(&(struct desk_damage){.all=true},setup_scene132);
     setup_title132=setup_value132=setup_hint132=0;return n;
+}
+size_t desk_terminal_screen_132(const struct desktop_surface *s,const char *title,const char *value,const char *hint){
+    terminal132=true;size_t n=desk_setup_screen_132(s,title,value,hint);terminal132=false;return n;
 }
 
 #endif

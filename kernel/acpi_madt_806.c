@@ -10,6 +10,29 @@ static int sdt(const uint8_t *p,size_t n,const char *name,size_t max){
  if(!p||n<36||n>max||!sig(p,name,4))return 0;
  uint32_t len=le32(p+4);return len==n && len>=36 && len<=max && csum(p,n);
 }
+/* Only the fixed 16-bit System I/O PM1a control register is supported.
+ * Reject hardware-reduced ACPI, PM1b and contradictory extended GAS. */
+int acpi806_fadt_pm1(const uint8_t *p,size_t n,uint16_t *out){
+ if(!out||n<116||!sdt(p,n,"FACP",4096)||p[89]!=2||le32(p+68)||
+    (le32(p+112)&(1u<<20)))return 0;
+ uint32_t port=le32(p+64);
+ if(port<0x404u||port>0xff84u||(port&127u)!=4u)return 0;
+ if(n>172&&n<196)return 0;
+ if(n>=196){
+  const uint8_t *a=p+172,*b=p+184;
+  for(unsigned i=0;i<12;i++)if(b[i])return 0;
+  uint64_t address=le64(a+4);
+  if(address){if(address!=port||a[0]!=1||a[1]!=16||a[2]||a[3]>2)return 0;}
+  else for(unsigned i=0;i<12;i++)if(a[i])return 0;
+ }
+ *out=(uint16_t)port;return 1;
+}
+int acpi806_q35_power_plan(uint16_t port,uint32_t pmbase,uint32_t control,uint16_t *out){
+ if(!out||!(control&0x80u)||(pmbase&~0xff81u)||!(pmbase&1u))return 0;
+ uint32_t base=pmbase&0xff80u;
+ if(base<0x400u||base==0xc80u||port!=base+4u)return 0;
+ *out=port;return 1;
+}
 int acpi806_rsdp(const uint8_t *p,size_t n,uint64_t *xsdt){
  if(!p||!xsdt||n<36||!sig(p,"RSD PTR ",8)||!csum(p,20))return 0;
  if(p[15]<2||le32(p+20)!=36||!csum(p,36))return 0;

@@ -1179,11 +1179,29 @@ static bool s130_pool_recovery_retired(void){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 extern void desk132_end_profile(void);
 #endif
-static bool s130_reboot_installed_confirmed(bool allow_parked){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Only Q35 TCG: existing shell fixture attests the board, FADT and live
+ * LPC PMBASE must agree. QEMU PM1_CNT SLP_TYP=0 means guest shutdown.
+ * No AML evaluation, no generic hardware support, no PCI reprogramming. */
+static uint16_t s132_power_port(void){
+ if(!shell_fixture863()||!same_cache(&shell_cache863)||!s865_executor_idle())return 0;
+ uint32_t old=in32(0xcf8),base=cfg(31,0,0x40),control=cfg(31,0,0x44);out32(0xcf8,old);
+ uint16_t port=0;
+ if(in32(0xcf8)!=old||!acpi806_q35_power_plan(acpi806_pm1_capture(),base,control,&port))return 0;
+ return port;
+}
+static bool s132_power_ready;
+bool s132_power_available(void){return s132_power_ready;}
+#endif
+static bool s130_terminal_installed_confirmed(bool allow_parked,bool poweroff){
 #ifndef STYLEOS_CLEAN_INSTALLED_130
- (void)allow_parked;
+ (void)allow_parked;if(poweroff)return false;
 #endif
  s863_shell_guard();
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ uint16_t power_port=poweroff?s132_power_port():0;
+ if(poweroff&&!power_port)return false;
+#endif
  struct s34_guard *g=&s34_work.guard;
  struct po64_service *fs=&s34_work.volume.objects;
  struct nf89_queue *q=&s34_work.native_queue;
@@ -1201,6 +1219,7 @@ static bool s130_reboot_installed_confirmed(bool allow_parked){
  bool recovery=s130_wizard_pool_recovery();
  if(recovery?!s130_pool_recovery_retired():(!fs->active||!fs->writable))return false;
  for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state==NF89_PENDING)return false;
+ if(poweroff&&recovery)return false;
  if(recovery){
   for(unsigned i=0;i<NF85_HANDLES;i++)if(s34_work.native_files.grants[i].token)return false;
  }
@@ -1213,9 +1232,19 @@ static bool s130_reboot_installed_confirmed(bool allow_parked){
     g->ata.pending_flush||g->ata.quarantined||
     !same_cache(&shell_cache863)||!shell_fixture863())return false;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(poweroff&&s132_power_port()!=power_port)return false;
  if(!recovery){
   if(os132_machine_retire_confirmed(&s34_work.volume,users,allow_parked)!=PO64_OK||!s130_block_retired(&disk863.s.block))fail("132-restart-retire");
   g->tagged=g->writable=false;
+ }
+#endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(poweroff){
+  /* Preserve only the defined SCI enable bit, not stale sleep type or
+   * reserved/control bits. No I/O follows the terminal request. */
+  uint16_t sci=in16(power_port)&1u;
+  arch_puts("STYLEOS S863 POWEROFF REQUEST Q35\n");
+  out16(power_port,(uint16_t)(sci|0x2000u));arch_halt();return false;
  }
 #endif
  /* ICH9 RST_CNT in the QEMU Q35 model, not an arbitrary physical
@@ -1227,7 +1256,7 @@ static bool s130_reboot_installed_confirmed(bool allow_parked){
  arch_halt();
  return false;
 }
-bool s130_reboot_installed(void){return s130_reboot_installed_confirmed(false);}
+bool s130_reboot_installed(void){return s130_terminal_installed_confirmed(false,false);}
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 static uint64_t s132_generation,s132_sequence;
 static struct pv64_geometry s132_geometry;
@@ -1278,7 +1307,7 @@ static unsigned s132_setup_key(void){
 }
 /* Only the supervisor consumes lock-screen input. Mouse hit boxes are
  * shared with the renderer; no event reaches the parked desktop. */
-enum { S132_LOCK_SWITCH=0x500, S132_LOCK_RESTART=0x501 };
+enum { S132_LOCK_SWITCH=0x500, S132_LOCK_RESTART=0x501, S132_LOCK_POWEROFF=0x502 };
 static unsigned s132_lock_key(const struct desktop_surface *s,struct desk_lock_132 *v,unsigned *buttons){
  for(;;){struct desk_event e={0};if(!desk_input_next(&e)){__asm__ volatile("pause");continue;}
   if(e.mouse){int ox=v->pointer_x,oy=v->pointer_y,x=ox+e.dx,y=oy+e.dy;
@@ -1286,11 +1315,12 @@ static unsigned s132_lock_key(const struct desktop_surface *s,struct desk_lock_1
    v->pointer_y=y<0?0:y>=(int)s->height?(int)s->height-1:y;
    (void)desk_lock_move_132(s,v,ox,oy);
    enum desk_welcome_action action=DESK_WELCOME_NONE;
-   if((e.buttons&1)&&!(*buttons&1))action=desk_lock_hit_132(s,v->pointer_x,v->pointer_y,v->can_switch);
+   if((e.buttons&1)&&!(*buttons&1))action=desk_lock_hit_132(s,v->pointer_x,v->pointer_y,v->can_switch,v->can_poweroff);
    *buttons=e.buttons;
    if(action==DESK_WELCOME_ENTER)return 0x1c;
    if(action==DESK_WELCOME_SWITCH)return S132_LOCK_SWITCH;
    if(action==DESK_WELCOME_RESTART)return S132_LOCK_RESTART;
+   if(action==DESK_WELCOME_POWEROFF)return S132_LOCK_POWEROFF;
   }else if(e.key==DESK_KEY_LANGUAGE)return e.key;
   else if(!(e.modifiers&(DESK_CTRL|DESK_ALT))){
    if(!e.modifiers&&e.key==0x3c&&v->can_switch)return S132_LOCK_SWITCH;
@@ -1309,7 +1339,16 @@ bool s132_request_restart(void){
   arch_puts("STYLEOS USER VIEW132 PARKED_RESTART\n");
   for(;;){unsigned k=s132_setup_key();if(k==1)return false;if(k==0x1c||k==0x11c)break;}
  }
- return s130_reboot_installed_confirmed(parked);
+ return s130_terminal_installed_confirmed(parked,false);
+}
+bool s132_request_poweroff(void){
+ const struct usr_runtime *u=usr_global();bool parked=false;
+ if(!s132_surface||!u||!u->ready||!s132_power_available()||!s132_power_port())return false;
+ for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id&&u->sessions[i].id!=u->selected_session){parked=true;break;}
+ if(desk_terminal_screen_132(s132_surface,"Завершение работы",parked?"Другие сеансы будут завершены":"Выключить компьютер?","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("132-power-render");
+ arch_puts(parked?"STYLEOS USER VIEW132 PARKED_POWEROFF\n":"STYLEOS USER VIEW132 POWEROFF\n");
+ for(;;){unsigned k=s132_setup_key();if(k==1)return false;if(k==0x1c||k==0x11c)break;}
+ return s130_terminal_installed_confirmed(parked,true);
 }
 static uint8_t s132_setup_choice(const struct desktop_surface *s,const char *title){
  s132_setup_draw(s,title,"1: RU    2: EN","Нажмите 1 или 2");
@@ -1358,7 +1397,7 @@ static bool s132_secret_field(const struct desktop_surface *s,const char *title,
   if(first){arch_puts("STYLEOS USER VIEW132 SECRET\n");first=false;}
   unsigned key=lock?s132_lock_key(s,lock,&buttons):s132_setup_key();
   if(lock)lock->mask="";
-  if(key==S132_LOCK_SWITCH||key==S132_LOCK_RESTART){if(request)*request=key;s132_secret_clear(value,AC132_PASSWORD_MAX);return false;}
+  if(key==S132_LOCK_SWITCH||key==S132_LOCK_RESTART||key==S132_LOCK_POWEROFF){if(request)*request=key;s132_secret_clear(value,AC132_PASSWORD_MAX);return false;}
   if(key==1){s132_secret_clear(value,AC132_PASSWORD_MAX);return false;}
   if((key==0x1c||key==0x11c)&&n&&!overflow){*length=n;return true;}
   if(key==DESK_KEY_LANGUAGE){russian=!russian;continue;}
@@ -1474,6 +1513,7 @@ static bool s132_login(const struct desktop_surface *surface,uint32_t locked,boo
  bool switched=false;
  if(!s132_configured)fail("132-signed-user-pool-required");
  s132_surface=surface;
+ s132_power_ready=s132_power_port()!=0;
  struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
  struct usr_runtime *u=(struct usr_runtime *)usr_global();
  /* Serialized predesktop supervisor only: keep the larger non-secret
@@ -1502,7 +1542,7 @@ static bool s132_login(const struct desktop_surface *surface,uint32_t locked,boo
   if(!session||session->state!=USR_LOCKED)fail("132-lock-session");
   while(selection.account.identity.account_id!=session->account_id){if(selection.ordinal==UINT64_MAX||os132_select_probed(fs,&state,selection.ordinal+1,&selection)!=PO64_OK)fail("132-lock-account");}
   struct desk_lock_132 lock={.name=selection.account.name,.mask="",.password=selection.account.identity.has_password,
-   .can_switch=can_switch,.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};
+   .can_switch=can_switch,.can_poweroff=s132_power_available(),.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};
   unsigned buttons=0;
   for(;;){unsigned request=0;
    if(!lock.password){
@@ -1510,9 +1550,10 @@ static bool s132_login(const struct desktop_surface *surface,uint32_t locked,boo
     if(desk_lock_view_132(surface,&lock)!=(size_t)surface->width*surface->height)fail("132-lock-render");
     arch_puts("STYLEOS USER VIEW132 LOCK\n");
     for(;;){unsigned k=s132_lock_key(surface,&lock,&buttons);if(k==0x1c||k==0x11c)break;
-     if(k==S132_LOCK_SWITCH||k==S132_LOCK_RESTART){request=k;break;}}
+     if(k==S132_LOCK_SWITCH||k==S132_LOCK_RESTART||k==S132_LOCK_POWEROFF){request=k;break;}}
    }
    if(!request&&s132_enter_pick(surface,fs,u,&state,&selection,locked,&lock,&request))return false;
+   if(request==S132_LOCK_POWEROFF){if(!s132_request_poweroff())s132_notice(surface,"Выключение отменено или недоступно");continue;}
    if(request==S132_LOCK_RESTART){if(!s132_request_restart())s132_notice(surface,"Перезагрузка отменена или недоступна");continue;}
    if(request==S132_LOCK_SWITCH&&can_switch){
     desk132_end_profile();switched=true;
@@ -1521,7 +1562,7 @@ static bool s132_login(const struct desktop_surface *surface,uint32_t locked,boo
    }
   }
  }
- struct desk_welcome_132 view={.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};unsigned buttons=0;
+ struct desk_welcome_132 view={.can_poweroff=s132_power_available(),.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};unsigned buttons=0;
  for(;;){
   view.name=selection.account.name;view.previous=selection.ordinal!=0;
   arch_puts("STYLEOS USER CHOOSER132 NEXT BEGIN\n");
@@ -1538,7 +1579,7 @@ static bool s132_login(const struct desktop_surface *surface,uint32_t locked,boo
    if(event.mouse){int x=view.pointer_x+event.dx,y=view.pointer_y+event.dy;
     view.pointer_x=x<0?0:x>=(int)surface->width?(int)surface->width-1:x;
     view.pointer_y=y<0?0:y>=(int)surface->height?(int)surface->height-1:y;
-    if((event.buttons&1)&&!(buttons&1))action=desk_welcome_hit_132(surface,view.pointer_x,view.pointer_y);buttons=event.buttons;
+    if((event.buttons&1)&&!(buttons&1))action=desk_welcome_hit_132(surface,view.pointer_x,view.pointer_y,view.can_poweroff);buttons=event.buttons;
    }else if(!event.modifiers){
     if(event.key==0x148||event.key==0x14b)action=DESK_WELCOME_PREVIOUS;
     else if(event.key==0x150||event.key==0x14d)action=DESK_WELCOME_NEXT;
@@ -1547,6 +1588,7 @@ static bool s132_login(const struct desktop_surface *surface,uint32_t locked,boo
    }
    if(action==DESK_WELCOME_NEXT&&view.next){selection=next;break;}
    if(action==DESK_WELCOME_PREVIOUS&&view.previous){if(os132_select_probed(fs,&state,selection.ordinal-1,&selection)!=PO64_OK)fail("132-login-previous");break;}
+   if(action==DESK_WELCOME_POWEROFF){if(!s132_request_poweroff())s132_notice(surface,"Выключение отменено или недоступно");break;}
    if(action==DESK_WELCOME_RESTART){
     s132_setup_draw(surface,"Перезагрузка","Завершить работу и перезагрузить ПК","Enter - подтвердить, Esc - отмена");
     arch_puts("STYLEOS USER VIEW132 RESTART\n");

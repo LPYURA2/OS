@@ -82,6 +82,8 @@ static const char *session_notice132;
 extern bool s132_session_transition(bool,bool,bool,bool *);
 extern const char *s132_profile_name(void);
 extern bool s132_request_restart(void);
+extern bool s132_request_poweroff(void);
+extern bool s132_power_available(void);
 extern bool s132_rebind_text(const struct po64_row *,uint64_t *);
 #endif
 /* No synthetic windows are created: the port registry is empty at boot. */
@@ -1379,7 +1381,7 @@ static void click(int x, int y)
 #ifdef STYLEOS_CLEAN_INSTALLED_130
             if(d>=12&&d<70){session_action132=1;return;}
             for(unsigned i=0;i<sizeof menu_rows/sizeof *menu_rows;++i)if(contains(menu_highlight(m,i),x,y)){
-                if(i==4){session_notice132="Выключение пока недоступно";shell_refreshed=true;return;}
+                if(i==4){if(s132_power_available())session_action132=5;else {session_notice132="Выключение недоступно";shell_refreshed=true;}return;}
                 if(i==5||i==6||i==7){session_action132=i==5?1:i==6?2:4;return;}
                 if(i==3){shell_reboot_request();return;}
                 if(s865_shell_submit_command(0x301+i))return;
@@ -1805,11 +1807,15 @@ static void draw(void)
         for (unsigned i = 0; i < sizeof menu_rows/sizeof *menu_rows; ++i) {
             int y = m.y + menu_rows[i];
             struct desk_box b = menu_highlight(m, (unsigned)i);
-            if (i == 0 || (i != 4 && contains(b, mx, my))) desk_round(b, 0x76572f);
+            bool enabled=i!=4;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+            if(i==4)enabled=s132_power_available();
+#endif
+            if (i == 0 || (enabled && contains(b, mx, my))) desk_round(b, 0x76572f);
             unsigned glyph = i == 0 ? app_icon(FILES) : i == 2 ? app_icon(TASKS) : symbols[i];
-            desk_icon(m.x + 27, y + 6, 24, glyph, i == 4 ? 0x7b8595 : LIGHT);
+            desk_icon(m.x + 27, y + 6, 24, glyph, enabled ? LIGHT : 0x7b8595);
             desk_text(m.x + 76, y + 8, m.x + m.w - 10,
-                      i == 0 ? app_name(FILES) : labels[i], i == 4 ? 0x7b8595 : LIGHT);
+                      i == 0 ? app_name(FILES) : labels[i], enabled ? LIGHT : 0x7b8595);
         }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
         if(session_notice132)desk_text_scaled(m.x+12,m.y+462,m.w-24,session_notice132,GOLD,14,false,false);
@@ -2132,17 +2138,17 @@ void desk132_end_profile(void){
         for(size_t i=0;i<PA_MAX_ROWS;i++)process_rows[i]=process_next[i]=(struct pa_row){0};
 }
 static void session_transition132(void){
-    bool reboot=session_action132==3,logout=session_action132==2,switching=session_action132==4;session_action132=0;
+    bool reboot=session_action132==3,logout=session_action132==2,switching=session_action132==4,poweroff=session_action132==5;session_action132=0;
     if(update_visible){session_notice132="Закройте окно обновлений";menu=true;shell_refreshed=true;return;}
-    if((logout||reboot)&&desk_sessions_has_unsaved(desk_sessions_global())){
+    if((logout||reboot||poweroff)&&desk_sessions_has_unsaved(desk_sessions_global())){
         native_input.focus=native_input.raised=0;menu=false;
         open_window(desk_sessions_notes_unsaved(desk_sessions_global())?NOTE_WINDOW:NOTES);
-        notice=reboot?"Сохраните текст перед перезагрузкой":"Сохраните текст перед выходом";shell_refreshed=true;
+        notice=poweroff?"Сохраните текст перед выключением":reboot?"Сохраните текст перед перезагрузкой":"Сохраните текст перед выходом";shell_refreshed=true;
         (void)desk_present(&(struct desk_damage){.all=true},draw);return;
     }
-    if(reboot){
-        (void)s132_request_restart(); /* Returns on cancellation or refusal. */
-        session_notice132="Перезагрузка отменена или недоступна";menu=true;shell_refreshed=true;
+    if(reboot||poweroff){
+        if(poweroff)(void)s132_request_poweroff();else (void)s132_request_restart();
+        session_notice132=poweroff?"Выключение отменено или недоступно":"Перезагрузка отменена или недоступна";menu=true;shell_refreshed=true;
         (void)desk_present(&(struct desk_damage){.all=true},draw);return;
     }
     /* The legacy desktop currently has one shared set of drafts and view
