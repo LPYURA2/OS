@@ -765,9 +765,16 @@ static int protected_file_entry(void)
     return win[NOTES].open ? (document >= 0 ? document : (int)doc_folder) : -1;
 }
 
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+extern bool s132_profile_keyboard(bool *);
+extern bool s132_profile_save_keyboard(bool);
+#endif
 static void toggle_language(void)
 {
     russian = !russian;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(!s132_profile_save_keyboard(russian))arch_puts("STYLEOS PERSONAL KEYBOARD NOT SAVED\n");
+#endif
     arch_puts(russian ? "STYLEOS DESKTOP INPUT RU\n" : "STYLEOS DESKTOP INPUT EN\n");
 }
 
@@ -2244,6 +2251,9 @@ _Noreturn void desktop_v0_run(const struct desktop_surface *surface)
     desk_pointer_clock_init();
     arch_puts(input_flags & 1 ? "STYLEOS DESKTOP KEYBOARD PASS\n" : "STYLEOS DESKTOP KEYBOARD UNAVAILABLE\n");
     arch_puts(input_flags & 2 ? "STYLEOS DESKTOP MOUSE PASS\n" : "STYLEOS DESKTOP MOUSE UNAVAILABLE\n");
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(!s132_profile_keyboard(&russian))arch_puts("STYLEOS PERSONAL KEYBOARD UNAVAILABLE\n");
+#endif
     initial_windows();
     print_pid("STYLEOS PROCESS START pid=",
               desk_sessions_start(desk_sessions_global(), DESK_SESSION_EXPLORER));
