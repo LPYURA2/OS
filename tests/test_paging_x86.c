@@ -98,6 +98,29 @@ static void descriptor_checks(void)
     assert(!hardware_gdt_write_allowed(&e,0x80000));
 }
 
+static void inherited_table_locations(void)
+{
+    struct x86_state s=fixture();s.bits=40;s.pa_mask=(BIT(40)-1u)&ENTRY_ADDRESS;
+    struct boot_memory_map map={0};struct boot_memory_evidence e={.map=&map};
+    const uint64_t root=UINT64_C(0x7f801000),high=UINT64_C(0x140000000);
+    map.nr_reserved=3;map.reserved[0]=(struct boot_range){0x100000,0x101000};
+    map.reserved[1]=(struct boot_range){0x7e765000,0x7fe00000};
+    map.reserved[2]=(struct boot_range){high,high+PG_PAGE};
+    assert(inherited_table_location(&e,&s,0x100000));
+    assert(inherited_table_location(&e,&s,root));
+    assert(inherited_table_location(&e,&s,high));
+    assert(!inherited_table_location(&e,&s,root+1));
+    assert(!inherited_table_location(&e,&s,0));
+    assert(!inherited_table_location(&e,&s,0x80000000));
+    assert(!inherited_table_location(&e,&s,BIT(40)));
+    map.reserved[2].end--;assert(!inherited_table_location(&e,&s,high));map.reserved[2].end++;
+    map.nr_candidates=1;map.candidates[0]=(struct boot_range){root+PG_PAGE-1,root+PG_PAGE};
+    assert(!inherited_table_location(&e,&s,root));map.nr_candidates=0;
+    e.live.source=(struct boot_range){root,root+PG_PAGE};assert(!inherited_table_location(&e,&s,root));e.live.source=(struct boot_range){0};
+    map.reserved[2].end=high;assert(!inherited_table_location(&e,&s,root));
+    puts("Inherited table placement: low, actual 4 GiB guest CR3, above 4 GiB and refusal checks PASS");
+}
+
 static void old_walk_checks(void)
 {
     struct x86_state s=fixture();struct old_mapping m;
@@ -139,7 +162,7 @@ static void old_walk_checks(void)
 
 int main(void)
 {
-    modes();descriptor_checks();old_walk_checks();
+    modes();descriptor_checks();inherited_table_locations();old_walk_checks();
     puts("x86 paging mode/descriptor/old-walk checks PASS");
     return 0;
 }
