@@ -17,12 +17,17 @@ static void run(unsigned w,unsigned h,unsigned stride,enum desktop_pixel_format 
  assert(desk_welcome_hit_132(&s,348*w/1024,310*h/768)==DESK_WELCOME_PREVIOUS);
  assert(desk_welcome_hit_132(&s,677*w/1024,310*h/768)==DESK_WELCOME_NEXT);
  assert(desk_welcome_hit_132(&s,w/2,442*h/768)==DESK_WELCOME_ENTER);
+ assert(desk_welcome_hit_132(&s,w/2,372*h/768)==DESK_WELCOME_CREATE);
  assert(desk_welcome_hit_132(&s,w,0)==DESK_WELCOME_NONE);
  v.pointer_x=w-1;v.pointer_y=h-1;
  size_t count=desk_welcome_move_132(&s,&v,2,2);assert(count&&count<=234);
  memcpy(reference,p+1,n*4);assert(desk_welcome_screen_132(&s,&v)==(size_t)w*h&&!memcmp(reference,p+1,n*4));
  v.name="Другой пользователь";v.previous=true;v.next=false;v.password=true;
  assert(desk_welcome_screen_132(&s,&v)==(size_t)w*h&&memcmp(reference,p+1,n*4));
+ assert(desk_lock_screen_132(&s,"Первый","****",true)==(size_t)w*h);memcpy(reference,p+1,n*4);
+ assert(desk_lock_screen_132(&s,"Первый","****",true)==(size_t)w*h&&!memcmp(reference,p+1,n*4));
+ assert(desk_lock_screen_132(&s,"Первый","",false)==(size_t)w*h&&memcmp(reference,p+1,n*4));
+ assert(!desk_lock_screen_132(&s,NULL,"",false));
  v.hour=99;assert(!desk_welcome_screen_132(&s,&v));v.clock=false;
  v.password=false;assert(desk_welcome_screen_132(&s,&v)==(size_t)w*h);
  for(unsigned y=0;y<h;y++){for(unsigned x=0;x<w;x++)assert(p[1+(size_t)y*stride+x]!=0xdeadbeef);for(unsigned x=w;x<stride;x++)assert(p[1+(size_t)y*stride+x]==0xdeadbeef);}
