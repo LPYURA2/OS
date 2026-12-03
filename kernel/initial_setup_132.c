@@ -1,12 +1,4 @@
 #include <styleos/initial_setup_132.h>
-static enum po64_status directory(struct po64_service *fs,struct po64_snapshot s,uint64_t parent,const char *name,uint64_t *id){
- struct sd64_key k={.parent=parent};while(name[k.length]){k.name[k.length]=(uint8_t)name[k.length];++k.length;}
- struct po64_row r;enum po64_status rc=po159_lookup(fs,s,&k,&r);
- if(rc==PO64_END)return PO64_CORRUPT;
- if(rc!=PO64_OK)return rc;
- if(r.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
- *id=r.entry.target;return PO64_OK;
-}
 static bool equal(const struct sp132_preferences *a,const struct sp132_preferences *b){
  return a->language==b->language&&a->keyboard==b->keyboard&&a->region[0]==b->region[0]&&a->region[1]==b->region[1]&&a->utc_offset_minutes==b->utc_offset_minutes;
 }
@@ -29,10 +21,7 @@ enum po64_status os132_probe(struct po64_service *fs,struct os132_state *out){
  if(fs->namespace_root)return PO64_DENIED;
  struct os132_state t={0};enum po64_status rc=po64_snapshot(fs,&t.snapshot);
  if(rc!=PO64_OK)return rc;
- uint64_t data,users;
- rc=directory(fs,t.snapshot,1,"Data",&data);if(rc!=PO64_OK)return rc;
- rc=directory(fs,t.snapshot,data,"Users",&users);if(rc!=PO64_OK)return rc;
- (void)users;
+ /* ac132_scan validates the mandatory system and profile roots. */
  struct sp132_receipt receipt;
  rc=sp132_read(fs,&t.preferences,&receipt);
  if(rc!=PO64_OK&&rc!=PO64_END)return rc;

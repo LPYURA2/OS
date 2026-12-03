@@ -230,14 +230,14 @@ enum pp64_status pp64_put(struct bs_service *b,const struct pp64_layout *l,struc
  pp64_source source,void *ctx,struct pp64_pair *out){
  return pp130_put_fenced(b,l,w,a,cap,current,previous,rcap,expected,(struct sfs64_inventory){0},key,id,rev,bytes,source,ctx,out);
 }
-enum pp64_status pp64_get(struct bs_service *b,const struct pp64_layout *l,struct pp64_stream_workspace *w,
+static enum pp64_status get_record(struct bs_service *b,const struct pp64_layout *l,struct pp64_stream_workspace *w,
  struct dc64_node *a,size_t cap,struct sfs64_run *runs,size_t rcap,
- uint64_t expected,const struct sd64_key *key,uint64_t id,uint64_t rev,pp64_sink sink,void *ctx){
+ uint64_t expected,const struct pp64_pair *exact,const struct sd64_key *key,uint64_t id,uint64_t rev,pp64_sink sink,void *ctx){
  if(!args(b,l,w,a,cap,runs,rcap,key)||!expected||id<=1||!rev||!sink)return PP64_INVALID;
  struct pp64_pair pair;
  enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,runs,rcap,&pair);
  if(rc!=PP64_OK)return rc;
- if(pair.sequence!=expected)return PP64_INVALID;
+ if(pair.sequence!=expected||(exact&&(pair.dir_epoch!=exact->dir_epoch||pair.inode_epoch!=exact->inode_epoch||pair.slot!=exact->slot||pair.id_floor!=exact->id_floor)))return PP64_INVALID;
  rc=check_key(b,l,w,key,id,rev);if(rc!=PP64_OK)return rc;
  size_t len=0;enum ip64_status ir=ip64_export(b,l->owner,l->inode,&w->pair.inode.root,id,&w->source,&len);
  if(ir!=IP64_OK)return ip(ir);
@@ -258,6 +258,19 @@ enum pp64_status pp64_get(struct bs_service *b,const struct pp64_layout *l,struc
   at+=n;
  }
  return ~sum==map.file.checksum?PP64_OK:PP64_CORRUPT;
+}
+
+enum pp64_status pp64_get(struct bs_service *b,const struct pp64_layout *l,struct pp64_stream_workspace *w,
+ struct dc64_node *a,size_t cap,struct sfs64_run *runs,size_t rcap,
+ uint64_t expected,const struct sd64_key *key,uint64_t id,uint64_t rev,pp64_sink sink,void *ctx){
+ return get_record(b,l,w,a,cap,runs,rcap,expected,0,key,id,rev,sink,ctx);
+}
+enum pp64_status pp132_get_exact(struct bs_service *b,const struct pp64_layout *l,struct pp64_stream_workspace *w,
+ struct dc64_node *a,size_t cap,struct sfs64_run *runs,size_t rcap,const struct pp64_pair *exact,
+ const struct sd64_key *key,uint64_t id,uint64_t rev,pp64_sink sink,void *ctx){
+ if(!exact)return PP64_INVALID;
+ struct pp64_pair expected=*exact;
+ return get_record(b,l,w,a,cap,runs,rcap,expected.sequence,&expected,key,id,rev,sink,ctx);
 }
 
 static void pp96_wipe(void *p,size_t n){

@@ -80,6 +80,10 @@ enum pp64_status pp64_put(struct bs_service *,const struct pp64_layout *,struct 
 enum pp64_status pp64_get(struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
  struct dc64_node *,size_t node_cap,struct sfs64_run *,size_t run_cap,
  uint64_t expected,const struct sd64_key *,uint64_t id,uint64_t revision,pp64_sink,void *);
+/* Exact full-pair validation for a serialized supervisor read. */
+enum pp64_status pp132_get_exact(struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
+ struct dc64_node *,size_t,struct sfs64_run *,size_t,const struct pp64_pair *,
+ const struct sd64_key *,uint64_t,uint64_t,pp64_sink,void *);
 /* Stage 96: resumable trusted read, exclusive stable volume for the
  * entire cursor lifetime. Begin still performs synchronous metadata
  * validation. Step performs at most eight data-sector reads; each sink

@@ -53,6 +53,21 @@ static bool valid(const struct record *r,const struct sd64_key *k){
  char name[AC132_NAME_MAX+1]={0};for(unsigned i=0;i<b[11];i++){if(!b[NAME+i])return false;name[i]=(char)b[NAME+i];}
  struct sd64_key canonical;return name_key(k->parent,name,&canonical)&&!sd64_compare(k,&canonical);
 }
+/* Reuse the exact snapshot for path lookups. Required roots must exist. */
+static enum po64_status dir_at(struct po64_service *fs,struct po64_snapshot snap,uint64_t parent,const char *name,uint64_t *id){
+ struct sd64_key k=key(parent,name);struct po64_row row;
+ enum po64_status rc=po159_lookup(fs,snap,&k,&row);
+ if(rc!=PO64_OK)return rc;
+ if(row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
+ *id=row.entry.target;return PO64_OK;
+}
+static enum po64_status roots_at(struct po64_service *fs,struct po64_snapshot snap,uint64_t *accounts,uint64_t *users){
+ uint64_t system,data;enum po64_status rc=dir_at(fs,snap,1,"System",&system);
+ if(rc==PO64_OK)rc=dir_at(fs,snap,1,"Data",&data);
+ if(rc==PO64_OK)rc=dir_at(fs,snap,data,"Users",users);
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_CORRUPT:rc;
+ return dir_at(fs,snap,system,"Accounts.v1",accounts);
+}
 static enum po64_status load(struct po64_service *fs,uint64_t parent,const char *name,struct po64_row *row,struct record *r){
  struct sd64_key k;if(!name_key(parent,name,&k))return PO64_INVALID;
  enum po64_status rc=lookup(fs,k,row);if(rc!=PO64_OK)return rc;
@@ -147,18 +162,18 @@ enum po64_status ac132_create(struct po64_service *fs,struct ac132_gate *g,uint6
 static enum po64_status summarize_row(struct po64_service *fs,struct po64_snapshot snap,uint64_t users,const struct po64_row *row,struct ac132_summary *out){
  struct record r={0};
  if(row->entry.key.length>AC132_NAME_MAX||row->entry.kind!=SD64_FILE||row->bytes!=REC||!row->revision)return PO64_CORRUPT;
- /* The directory page already supplied the exact key, ID and revision.
-  * Grant and read independently validate that identity against disk. */
- uint64_t t=0;enum po64_status rc=po64_grant(fs,AC_OWNER,&row->entry.key,row->entry.target,row->revision,&t);
- if(rc==PO64_OK){
-  rc=po64_read(fs,AC_OWNER,t,sink,&r);enum po64_status retired=po64_revoke(fs,AC_OWNER,t);
-  if(rc==PO64_OK)rc=retired;
- }
+ /* One full validated mount and exact key/id/revision/data check. */
+ enum po64_status rc=po132_read_record(fs,snap,row,sink,&r);
  if(rc==PO64_OK&&(r.seen!=REC||!valid(&r,&row->entry.key)))rc=PO64_CORRUPT;
  if(rc==PO64_OK&&!po64_snapshot_available(fs,snap))rc=PO64_STALE;
  if(rc==PO64_OK){
   struct ac132_summary summary={0};summary.ready=r.b[10]!=0;
-  if(summary.ready)rc=check_profile(fs,users,row,&r,&summary.identity);
+  if(summary.ready){
+   char name[19];profile_name(row->entry.target,name);uint64_t profile=0;
+   rc=dir_at(fs,snap,users,name,&profile);
+   if(rc==PO64_END||(rc==PO64_OK&&profile!=get64(r.b+16)))rc=PO64_CORRUPT;
+   if(rc==PO64_OK)summary.identity=(struct ac132_identity){row->entry.target,profile,(enum ac132_role)r.b[8],r.b[9]!=0};
+  }
   else summary.identity=(struct ac132_identity){row->entry.target,0,(enum ac132_role)r.b[8],r.b[9]!=0};
   if(rc==PO64_OK){for(unsigned i=0;i<r.b[11];i++)summary.name[i]=(char)r.b[NAME+i];*out=summary;}
  }
@@ -172,7 +187,7 @@ enum po64_status ac132_list(struct po64_service *fs,struct po64_snapshot snap,ui
  if(!fs||!out)return PO64_INVALID;
  if(fs->namespace_root)return PO64_DENIED;
  if(!po64_snapshot_available(fs,snap))return PO64_STALE;
- uint64_t accounts,users;enum po64_status rc=roots(fs,false,&accounts,&users);
+ uint64_t accounts,users;enum po64_status rc=roots_at(fs,snap,&accounts,&users);
  if(rc!=PO64_OK)return rc;
  return list_row(fs,snap,accounts,users,ordinal,out);
 }
@@ -180,7 +195,7 @@ enum po64_status ac132_scan(struct po64_service *fs,struct po64_snapshot snap,ac
  if(!fs||!visit)return PO64_INVALID;
  if(fs->namespace_root)return PO64_DENIED;
  if(!po64_snapshot_available(fs,snap))return PO64_STALE;
- uint64_t accounts,users;enum po64_status rc=roots(fs,false,&accounts,&users);
+ uint64_t accounts,users;enum po64_status rc=roots_at(fs,snap,&accounts,&users);
  if(rc!=PO64_OK)return rc;
  /* Three rows per page reduce remount validation work; no account limit.
   * The service remains exclusive and all individual reads validate disk. */

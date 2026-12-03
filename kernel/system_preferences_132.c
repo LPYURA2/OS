@@ -55,8 +55,13 @@ static bool source(void *ctx,uint64_t at,uint8_t *p,size_t n){
  for(size_t i=0;i<n;i++)p[i]=b->data[at+i];
  return true;
 }
-static enum po64_status read_row(struct po64_service *fs,const struct po64_row *row,struct sp132_preferences *out){
+static enum po64_status read_row(struct po64_service *fs,struct po64_snapshot snap,const struct po64_row *row,struct sp132_preferences *out){
  uint64_t token=0;struct packet b={0};
+ if(!fs->namespace_root){
+  enum po64_status rc=po132_read_record(fs,snap,row,sink,&b);
+  if(rc!=PO64_OK)return rc;
+  return b.seen==SP132_BYTES&&decode(b.data,out)?PO64_OK:PO64_CORRUPT;
+ }
  enum po64_status rc=po64_grant(fs,SP132_OWNER,&row->entry.key,row->entry.target,row->revision,&token);
  if(rc!=PO64_OK)return rc;
  rc=po64_read(fs,SP132_OWNER,token,sink,&b);
@@ -73,7 +78,7 @@ static enum po64_status read_preferences(struct po64_service *fs,struct sp132_pr
  if(rc==PO64_END){*receipt=(struct sp132_receipt){snap.mount,0,0};return rc;}
  if(rc!=PO64_OK)return rc;
  struct sp132_preferences candidate;
- rc=read_row(fs,&row,&candidate);if(rc!=PO64_OK)return rc;
+ rc=read_row(fs,snap,&row,&candidate);if(rc!=PO64_OK)return rc;
  *out=candidate;*receipt=(struct sp132_receipt){snap.mount,row.entry.target,row.revision};return PO64_OK;
 }
 static enum po64_status commit_preferences(struct po64_service *fs,struct sp132_receipt expected,const struct sp132_preferences *p,bool personal){
@@ -90,7 +95,7 @@ static enum po64_status commit_preferences(struct po64_service *fs,struct sp132_
  }
  if(expected.object!=row.entry.target||expected.revision!=row.revision)return PO64_STALE;
  struct sp132_preferences old;
- rc=read_row(fs,&row,&old);if(rc!=PO64_OK)return rc;
+ rc=read_row(fs,snap,&row,&old);if(rc!=PO64_OK)return rc;
  if(old.language==p->language&&old.keyboard==p->keyboard&&old.region[0]==p->region[0]&&old.region[1]==p->region[1]&&old.utc_offset_minutes==p->utc_offset_minutes)return PO64_OK;
  uint64_t token=0;
  rc=po64_grant_access(fs,SP132_OWNER,&k,row.entry.target,row.revision,PO64_WRITE,&token);

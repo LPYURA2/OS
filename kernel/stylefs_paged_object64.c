@@ -328,6 +328,23 @@ enum po64_status po64_snapshot(struct po64_service *s,struct po64_snapshot *out)
  *out=(struct po64_snapshot){s->mount_id,s->pair.sequence};
  return PO64_OK;
 }
+enum po64_status po132_read_record(struct po64_service *s,struct po64_snapshot snap,const struct po64_row *row,pp64_sink sink,void *ctx){
+ if(!s||!row||!sink)return PO64_INVALID;
+ if(s->busy)return PO64_BUSY;
+ if(!s->active)return PO64_STALE;
+ if(s->namespace_root||s->namespace_account||s->namespace_session)return PO64_DENIED;
+ if(!span(s,row,sizeof *row)||row->entry.kind!=SD64_FILE||row->entry.target<=1||!row->revision||!sd64_key_valid(&row->entry.key))return PO64_INVALID;
+ if(!po64_snapshot_available(s,snap)||!mode(s->block,&s->layout,s->writable))return PO64_STALE;
+ struct po64_row expected=*row;
+ s->busy=true;
+ enum po64_status rc=status(pp132_get_exact(s->block,&s->layout,s->work,s->nodes,s->node_cap,s->runs,s->run_cap,
+  &s->pair,&expected.entry.key,expected.entry.target,expected.revision,sink,ctx));
+ /* Account material may be present in shared transfer scratch. */
+ volatile uint8_t *p=s->work->transfer;for(size_t i=0;i<sizeof s->work->transfer;i++)p[i]=0;
+ s->busy=false;
+ if(rc!=PO64_OK&&rc!=PO64_CANCELLED)clear(s);
+ return rc;
+}
 static enum po64_status row_read(struct po64_service *s,uint64_t index,struct sd64_record *out){
  enum dc64_status rc=dc64_entry_at(&s->work->pair.dir,index,&s->work->pair.dw,out);
  if(rc==DC64_OK)return PO64_OK;

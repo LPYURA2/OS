@@ -78,6 +78,30 @@ static bool collect_account(void *ctx,const struct ac132_summary *row){
  c->ids[c->n++]=row->identity.account_id;return true;
 }
 static bool cancel_account(void *ctx,const struct ac132_summary *row){(void)ctx;(void)row;return false;}
+struct record_read {struct po64_service *fs;uint8_t bytes[200];size_t n;bool cancel;};
+static bool record_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct record_read *r=ctx;assert(at==r->n&&n<=sizeof r->bytes-r->n);
+ struct po64_snapshot tmp;assert(po64_snapshot(r->fs,&tmp)==PO64_BUSY);
+ memcpy(r->bytes+r->n,p,n);r->n+=n;return !r->cancel;
+}
+static void record_read_test(struct po64_service *fs,struct po64_snapshot snap,struct po64_row *row){
+ struct po64_row system;struct sd64_key key={.parent=1,.length=6,.name="System"};
+ assert(po159_lookup(fs,snap,&key,&system)==PO64_OK);
+ key=(struct sd64_key){.parent=system.entry.target,.length=14,.name="Preferences.v1"};
+ assert(po159_lookup(fs,snap,&key,row)==PO64_OK);
+ struct record_read a={.fs=fs},b={.fs=fs};uint64_t before=reads,t=0;
+ assert(po64_grant(fs,12,&row->entry.key,row->entry.target,row->revision,&t)==PO64_OK);
+ assert(po64_read(fs,12,t,record_sink,&a)==PO64_OK&&po64_revoke(fs,12,t)==PO64_OK);
+ uint64_t legacy=reads-before;before=reads;
+ assert(po132_read_record(fs,snap,row,record_sink,&b)==PO64_OK&&b.n==a.n&&!memcmp(a.bytes,b.bytes,a.n));
+ uint64_t exact=reads-before;assert(exact<legacy);
+ for(size_t i=0;i<sizeof fs->work->transfer;i++)assert(!fs->work->transfer[i]);
+ before=reads;b.n=0;
+ assert(po132_read_record(fs,(struct po64_snapshot){snap.mount,snap.sequence-1},row,record_sink,&b)==PO64_STALE&&!b.n&&reads==before);
+ fs->busy=true;assert(po132_read_record(fs,snap,row,record_sink,&b)==PO64_BUSY&&!b.n);fs->busy=false;
+ b.cancel=true;assert(po132_read_record(fs,snap,row,record_sink,&b)==PO64_CANCELLED&&fs->active&&!fs->busy);
+ printf("Supervisor exact record reads: legacy=%llu exact=%llu PASS\n",(unsigned long long)legacy,(unsigned long long)exact);
+}
 static void setup_fields(void){
  uint8_t r[2]={'X','Y'};int16_t offset=99;
  assert(!os132_setup_region("",r)&&!os132_setup_region("D",r)&&!os132_setup_region("D1",r)&&!os132_setup_region("DEU",r)&&r[0]=='X'&&r[1]=='Y');
@@ -210,6 +234,7 @@ int main(int argc,char **argv){
  assert(os132_create_selected(fs,&u,&gate,0,0,&selection,first.password,&third,AC132_ADMIN,&added)==PO64_OK&&added.role==AC132_ADMIN);
  assert(os132_probe(fs,&state)==PO64_OK);
  assert(state.ready_count==3);
+ struct po64_row record_row;record_read_test(fs,state.snapshot,&record_row);
  struct scan_count scanned={0};read_start=reads;unsigned scan_writes=writes;
  assert(ac132_scan(fs,state.snapshot,collect_account,&scanned)==PO64_OK&&scanned.n==3&&writes==scan_writes);
  uint64_t scan_reads=reads-read_start;read_start=reads;
@@ -233,6 +258,7 @@ int main(int argc,char **argv){
  assert(os132_enter_selected(fs,&u,&gate,0,0,&selection,0,first.password,&sid)==PO64_OK&&sid!=99&&u.selected_session==sid&&fs->namespace_root==a.profile_id);
  assert(os132_bound_session(fs,&u)==sid);
  fs->namespace_account=b.account_id;assert(!os132_bound_session(fs,&u));fs->namespace_account=a.account_id;
+ struct record_read denied={.fs=fs};assert(po132_read_record(fs,state.snapshot,&record_row,record_sink,&denied)==PO64_DENIED&&!denied.n);
  struct pr_admission app={PR_NATIVE_USER,0,77,0x10000,0,"Explorer"};uint32_t pid=0,win=0;
  assert(pr_admit(&p,&app,&pid)==PR_OK&&usr_bind(&u,sid,pid,77)==USR_OK);
  assert(ws_open_app(&w,&p,pid,"Explorer",(struct ws_bounds){0,0,320,240},&win)==WS_OK);

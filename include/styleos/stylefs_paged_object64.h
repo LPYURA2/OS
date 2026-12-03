@@ -104,6 +104,10 @@ struct po64_row {
  uint64_t bytes,revision;
 };
 enum po64_status po64_snapshot(struct po64_service *,struct po64_snapshot *);
+/* Kernel supervisor only; denied for restricted profiles. Exact row and
+ * full pair checked in one synchronous read, no exported handle. Sink
+ * bytes are provisional until PO64_OK, and cannot reenter the service. */
+enum po64_status po132_read_record(struct po64_service *,struct po64_snapshot,const struct po64_row *,pp64_sink,void *);
 /* Trusted read-only query of allocatable data sectors at exact snapshot.
  * RW uses owned previous scratch (argument NULL). RO caller supplies a
  * disjoint run_cap-sized array. No grants, writes, or user pointers. */
