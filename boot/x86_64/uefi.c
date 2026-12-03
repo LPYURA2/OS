@@ -1,4 +1,7 @@
 #include "exit_boot.h"
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#include "physical_pool_132.h"
+#endif
 #include <styleos/arch.h>
 #include <styleos/boot_memory.h>
 #ifdef STYLEOS_INSTALLED_STYLEFS
@@ -249,6 +252,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
 #if defined(STYLEOS_TEST_PHYSICAL_ARENA_844) || (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
     status=s844_reserve(table->boot_services);
     if(status!=EFI_SUCCESS){arch_puts("STYLEOS S844 FAIL EFI reserve\n");arch_halt();}
+#endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    status=s132_pool_reserve(table->boot_services);
+    if(status==EFI_OUT_OF_RESOURCES)arch_puts("STYLEOS PM132 pool unavailable\n");
+    else if(status!=EFI_SUCCESS){arch_puts("STYLEOS PM132 EFI reservation failed\n");arch_halt();}
 #endif
     arch_puts("STYLEOS x86_64 acquiring memory map\n");
     status = styleos_exit_boot_services(table->boot_services, image, &handoff);
