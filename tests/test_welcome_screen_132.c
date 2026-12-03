@@ -18,6 +18,7 @@ static void run(unsigned w,unsigned h,unsigned stride,enum desktop_pixel_format 
  assert(desk_welcome_hit_132(&s,677*w/1024,310*h/768)==DESK_WELCOME_NEXT);
  assert(desk_welcome_hit_132(&s,w/2,442*h/768)==DESK_WELCOME_ENTER);
  assert(desk_welcome_hit_132(&s,w/2,372*h/768)==DESK_WELCOME_CREATE);
+ assert(desk_welcome_hit_132(&s,920*w/1024,727*h/768)==DESK_WELCOME_RESTART);
  assert(desk_welcome_hit_132(&s,w,0)==DESK_WELCOME_NONE);
  v.pointer_x=w-1;v.pointer_y=h-1;
  size_t count=desk_welcome_move_132(&s,&v,2,2);assert(count&&count<=234);
