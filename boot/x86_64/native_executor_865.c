@@ -111,11 +111,12 @@ unsigned s848_dispatch_raw(struct s847_raw *f,uint64_t cr2,uint64_t root){
   * The event is classified by the CPU frame, never by user program bytes. */
  const struct ps_slot *owner=&runtime860->dispatcher.slots[id];
  const struct rt862_bank_slot *context=&bank862.slots[id];
- const struct pr_entry *running=pr_find(runtime860->dispatcher.registry,owner->pid);
- if(!running||running->state!=PR_RUNNING||!owner->pid||
-    owner->pid!=context->pid||owner->handle!=context->handle||
-    owner->user_root!=root||context->root!=root||
-    running->scheduler_handle!=owner->handle||running->page_root!=root||
+ /* The trap still runs on the child CR3. Only the image-resident
+  * dispatch slot and bank are mapped here; PM132 metadata is deliberately
+  * absent. Reauthenticate the full registry after returning to safe CR3,
+  * before the event may change scheduler state or execute a syscall. */
+ if(!owner->pid||!owner->handle||owner->pid!=context->pid||
+    owner->handle!=context->handle||owner->user_root!=root||context->root!=root||
     runtime860->dispatcher.safe_root!=bank862.safe)fail848("865-current-owner");
  uint32_t isr=0;
  if(f->vector==V){
@@ -184,6 +185,24 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  if(root848()!=safe||(flags848()&0x200)||sp0!=sp1||armed848||!receipt860||
     rd848(0x390)||rd848(0x320)!=(BIT|V)||pending848(0x100)||!timer_only865(0x200))
   fail848("865-safe-return");
+ /* No registry access on child CR3. Re-read the authoritative record
+  * while serialized on safe CR3, before draining/committing the event. */
+ const struct ps_slot *returned_owner=&runtime860->dispatcher.slots[id];
+ const struct rt862_bank_slot *returned_context=&bank862.slots[id];
+ const struct pr_entry *returned_process=pr_find(runtime860->dispatcher.registry,ticket->pid);
+ if(runtime860->dispatcher.current!=(int)id||
+    runtime860->dispatcher.safe_root!=safe||bank862.safe!=safe||
+    returned_owner->pid!=ticket->pid||returned_owner->handle!=ticket->handle||
+    returned_owner->user_root!=ticket->child_root||
+    returned_context->pid!=ticket->pid||returned_context->handle!=ticket->handle||
+    returned_context->root!=ticket->child_root||!returned_process||
+    returned_process->state!=PR_RUNNING||returned_process->type!=PR_NATIVE_USER||
+    returned_process->scheduler_handle!=ticket->handle||returned_process->page_root!=ticket->child_root||
+    returned_process->cpu_ticks!=before||returned_process->resident_bytes!=resident)
+  fail848("865-safe-return-owner");
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(ticket->dispatch==1){arch_puts("STYLEOS PM132 SAFE RETURN OWNER VERIFIED\n");}
+#endif
  if(pending860.vector!=V){if(!drain865(safe,original->cs,id))fail848("865-timer-drain");}
  else if(pending848(0x200))fail848("865-irq-duplicate");
  enum rt865_frame_kind kind=s875_classify_native_frame(&pending860,frame860,cr2862,

@@ -460,6 +460,7 @@ def verify_root_lifecycle(d, minimum_peak):
     lines = complete_serial_lines(d.uart.read_bytes())
     launches, peak = root_lifecycle(lines, minimum_peak)
     require(b"STYLEOS PM132 DYNAMIC SERVICES BOUND" in lines, "dynamic runtime not bound")
+    require(b"STYLEOS PM132 SAFE RETURN OWNER VERIFIED" in lines, "safe-root registry reauthentication missing")
     caps = []
     for line in lines:
         if line.startswith(b"STYLEOS PM132 DYNAMIC CAP "):
