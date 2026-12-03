@@ -1,5 +1,8 @@
 #include <styleos/apic_pe_842.h>
 #define P UINT64_C(4096)
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+bool s132_pool_admit(const struct boot_memory_evidence *,const struct boot_info *,struct boot_range *);
+#endif
 #if defined(STYLEOS_TEST_PHYSICAL_ARENA_844) || (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
 bool s844_admit_efi(const struct boot_memory_evidence *,const struct boot_info *,struct boot_range *);
 #endif
@@ -15,7 +18,7 @@ static bool reserved_ram(const struct boot_memory_map *m,struct boot_range r,boo
 }
 static bool build_pe(const struct s790_low_request *pe,
  const struct boot_memory_map *map,const struct s842_cache *cache,
- const struct acpi806_topology *t,uint64_t msr,struct s842_root *out,bool loader_proved,struct boot_range extra){
+ const struct acpi806_topology *t,uint64_t msr,struct s842_root *out,bool loader_proved,struct boot_range extra,struct boot_range large){
  if(!out)return false;
  *out=(struct s842_root){0};
  if(!pe||!cache||!t||cache->bits<36||cache->bits>52||t->enabled_lapics!=1||t->ioapic_count!=1||t->iso_count>ACPI806_MAX_ISO)return false;
@@ -35,13 +38,17 @@ static bool build_pe(const struct s790_low_request *pe,
   if(!extra.start||extra.start>=extra.end||low.plan.count>=PG_MAX_MAPS-2)return false;
   low.plan.maps[low.plan.count++]=(struct pg_mapping){extra.start,extra.start,extra.end-extra.start,PG_WRITE};
  }
+ if(large.start||large.end){
+  if(!large.start||large.start>=large.end||low.plan.count>=PG_MAX_MAPS-2)return false;
+  low.plan.maps[low.plan.count++]=(struct pg_mapping){large.start,large.start,large.end-large.start,PG_WRITE|PG_KERNEL_LARGE};
+ }
  return s842_build(&low.plan,map,cache,lapic,io,out);
 }
 
 bool s842_build_pe(const struct s790_low_request *pe,
  const struct boot_memory_map *map,const struct s842_cache *cache,
  const struct acpi806_topology *t,uint64_t msr,struct s842_root *out){
- return build_pe(pe,map,cache,t,msr,out,false,(struct boot_range){0});
+ return build_pe(pe,map,cache,t,msr,out,false,(struct boot_range){0},(struct boot_range){0});
 }
 static uint64_t le(const unsigned char *p,unsigned count){
  uint64_t v=0;for(unsigned i=0;i<count;i++)v|=(uint64_t)p[i]<<(8u*i);return v;
@@ -93,9 +100,12 @@ bool s842_build_pe_efi(const struct s790_low_request *pe,
   for(unsigned j=0;j<2;j++)if(overlap(a,dev[j])&&(type!=11||!inside(dev[j],a)))return false;
  }
  if(covered!=pe->image.end-pe->image.start||source_covered!=e->live.source.end-e->live.source.start)return false;
- struct boot_range extra={0};
+ struct boot_range extra={0},large={0};
 #if defined(STYLEOS_TEST_PHYSICAL_ARENA_844) || (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
  if(!s844_admit_efi(e,b,&extra))return false;
 #endif
- return build_pe(pe,e->map,cache,t,msr,out,true,extra);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(!s132_pool_admit(e,b,&large))return false;
+#endif
+ return build_pe(pe,e->map,cache,t,msr,out,true,extra,large);
 }
