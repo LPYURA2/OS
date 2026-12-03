@@ -210,7 +210,7 @@ enum po64_status os132_leave(struct pv64_volume *v,struct usr_runtime *u,bool lo
  if(logout&&usr_close(u,sid)!=USR_OK)return PO64_CORRUPT;
  *sequence=snap.sequence;*locked=logout?0:sid;return PO64_OK;
 }
-enum po64_status os132_machine_ready(const struct pv64_volume *v,const struct usr_runtime *u){
+enum po64_status os132_machine_ready_confirmed(const struct pv64_volume *v,const struct usr_runtime *u,bool allow_parked){
  if(!v||!u||!u->ready||!v->attached||!v->block||!v->generation)return PO64_INVALID;
  const struct po64_service *fs=&v->objects;
  if(!fs->active||!fs->writable||fs->block!=v->block)return PO64_DENIED;
@@ -218,8 +218,11 @@ enum po64_status os132_machine_ready(const struct pv64_volume *v,const struct us
  uint32_t sid=os132_bound_session(fs,u);
  if(u->selected_session){if(!sid)return PO64_DENIED;}
  else if(fs->namespace_root||fs->namespace_account||fs->namespace_session)return PO64_DENIED;
- /* No implicit closure of parked desktops, even without an open window. */
- for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id&&u->sessions[i].id!=sid)return PO64_BUSY;
+ /* Even an empty parked desktop needs explicit terminal confirmation. */
+ for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id&&u->sessions[i].id!=sid){
+  if(u->sessions[i].state!=USR_LOCKED)return PO64_CORRUPT;
+  if(!allow_parked)return PO64_BUSY;
+ }
  for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid)return PO64_BUSY;
  unsigned devices=0;
  for(unsigned i=0;i<BS_DEVICES;i++){
@@ -238,14 +241,27 @@ enum po64_status os132_machine_ready(const struct pv64_volume *v,const struct us
  }
  return PO64_OK;
 }
-enum po64_status os132_machine_retire(struct pv64_volume *v,struct usr_runtime *u){
- enum po64_status rc=os132_machine_ready(v,u);if(rc!=PO64_OK)return rc;
+enum po64_status os132_machine_ready(const struct pv64_volume *v,const struct usr_runtime *u){
+ return os132_machine_ready_confirmed(v,u,false);
+}
+enum po64_status os132_machine_retire_confirmed(struct pv64_volume *v,struct usr_runtime *u,bool allow_parked){
+ enum po64_status rc=os132_machine_ready_confirmed(v,u,allow_parked);if(rc!=PO64_OK)return rc;
  struct bs_service *b=v->block;uint64_t generation=v->generation;
  if(u->selected_session){uint64_t seq;uint32_t locked;rc=os132_leave(v,u,true,&seq,&locked);}
  else {struct po64_snapshot snap;rc=po64_snapshot(&v->objects,&snap);if(rc==PO64_OK)rc=pv64_close(v);}
  if(rc!=PO64_OK)return rc;
  if(bs_detach(b,generation)!=BS_OK)return PO64_CORRUPT;
+ /* usr_close may compact storage, so never retain a pointer or index. */
+ for(;;){
+  uint32_t id=0;
+  for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id){id=u->sessions[i].id;break;}
+  if(!id)break;
+  if(!allow_parked||usr_close(u,id)!=USR_OK)return PO64_CORRUPT;
+ }
  return PO64_OK;
+}
+enum po64_status os132_machine_retire(struct pv64_volume *v,struct usr_runtime *u){
+ return os132_machine_retire_confirmed(v,u,false);
 }
 enum po64_status os132_create_selected(struct po64_service *fs,struct usr_runtime *u,struct ac132_gate *gate,uint64_t now,
  const struct ac132_crypto *crypto,const struct os132_selection *selected,struct ac132_secret password,const struct ac132_login *user,enum ac132_role role,struct ac132_identity *out){

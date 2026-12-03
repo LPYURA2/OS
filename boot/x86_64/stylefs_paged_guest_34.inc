@@ -1179,7 +1179,10 @@ static bool s130_pool_recovery_retired(void){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 extern void desk132_end_profile(void);
 #endif
-bool s130_reboot_installed(void){
+static bool s130_reboot_installed_confirmed(bool allow_parked){
+#ifndef STYLEOS_CLEAN_INSTALLED_130
+ (void)allow_parked;
+#endif
  s863_shell_guard();
  struct s34_guard *g=&s34_work.guard;
  struct po64_service *fs=&s34_work.volume.objects;
@@ -1203,7 +1206,7 @@ bool s130_reboot_installed(void){
  }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  struct usr_runtime *users=(struct usr_runtime*)usr_global();
- if(!recovery&&(!s132_configured||!native_audit(0)||os132_machine_ready(&s34_work.volume,users)!=PO64_OK))return false;
+ if(!recovery&&(!s132_configured||!native_audit(0)||os132_machine_ready_confirmed(&s34_work.volume,users,allow_parked)!=PO64_OK))return false;
 #endif
  g->live->ops=0;
  if(!s34_live(g)||!s34_begin(g,S34_FLUSH,0)||!ata48_sync_clean(&g->ata)||
@@ -1211,7 +1214,7 @@ bool s130_reboot_installed(void){
     !same_cache(&shell_cache863)||!shell_fixture863())return false;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  if(!recovery){
-  if(os132_machine_retire(&s34_work.volume,users)!=PO64_OK||!s130_block_retired(&disk863.s.block))fail("132-restart-retire");
+  if(os132_machine_retire_confirmed(&s34_work.volume,users,allow_parked)!=PO64_OK||!s130_block_retired(&disk863.s.block))fail("132-restart-retire");
   g->tagged=g->writable=false;
  }
 #endif
@@ -1224,6 +1227,7 @@ bool s130_reboot_installed(void){
  arch_halt();
  return false;
 }
+bool s130_reboot_installed(void){return s130_reboot_installed_confirmed(false);}
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 static uint64_t s132_generation,s132_sequence;
 static struct pv64_geometry s132_geometry;
@@ -1267,6 +1271,19 @@ static unsigned s132_setup_key(void){
   if(!e.mouse&&e.key==DESK_KEY_LANGUAGE)return e.key;
   if(!e.mouse&&!(e.modifiers&(DESK_CTRL|DESK_ALT)))return e.key|((e.modifiers&DESK_SHIFT)?0x400u:0);
  }
+}
+/* Terminal action from the ordinary desktop or chooser. Only an explicit
+ * confirmation can close other parked sessions; live owners remain refused. */
+bool s132_request_restart(void){
+ const struct usr_runtime *u=usr_global();bool parked=false;
+ if(!s132_surface||!u||!u->ready)return false;
+ for(size_t i=0;i<u->session_capacity;i++)if(u->sessions[i].id&&u->sessions[i].id!=u->selected_session){parked=true;break;}
+ if(parked){
+  s132_setup_draw(s132_surface,"Перезагрузка","Другие сеансы будут завершены","Enter - подтвердить, Esc - отмена");
+  arch_puts("STYLEOS USER VIEW132 PARKED_RESTART\n");
+  for(;;){unsigned k=s132_setup_key();if(k==1)return false;if(k==0x1c||k==0x11c)break;}
+ }
+ return s130_reboot_installed_confirmed(parked);
 }
 static uint8_t s132_setup_choice(const struct desktop_surface *s,const char *title){
  s132_setup_draw(s,title,"1: RU    2: EN","Нажмите 1 или 2");
@@ -1491,7 +1508,7 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
     s132_setup_draw(surface,"Перезагрузка","Завершить работу и перезагрузить ПК","Enter - подтвердить, Esc - отмена");
     arch_puts("STYLEOS USER VIEW132 RESTART\n");
     for(;;){unsigned k=s132_setup_key();if(k==1)break;if(k==0x1c||k==0x11c){
-     if(!s130_reboot_installed())s132_notice(surface,"Перезагрузка недоступна");break;
+     if(!s132_request_restart())s132_notice(surface,"Перезагрузка отменена или недоступна");break;
     }}break;
    }
    if(action==DESK_WELCOME_CREATE){s132_create_user(surface,fs,u,&state,&selection);if(os132_probe(fs,&state)!=PO64_OK||state.phase!=OS132_READY||os132_select_probed(fs,&state,0,&selection)!=PO64_OK)fail("132-create-user-refresh");break;}
@@ -1503,7 +1520,8 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
 /* Called only at a serialized shell boundary, before consuming more input
  * or dispatching a native task. No in-flight file transaction is abandoned.
  * Parked apps keep process/window identity; old mount grants expire. */
-bool s132_session_transition(bool logout){
+bool s132_session_transition(bool logout,bool switching){
+ if(logout&&switching)return false;
  struct s34_guard *g=&s34_work.guard;struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
  struct usr_runtime *u=(struct usr_runtime*)usr_global();struct nf89_queue *q=&s34_work.native_queue;struct ex112_queue *ex=&s34_work.explorer;
  s863_shell_guard();
@@ -1513,8 +1531,14 @@ bool s132_session_transition(bool logout){
     disk863.s.block.busy||s34_work.native_files.busy||q->busy||q->read97_id||q->write99_id||ex->state||ex->preview_reader.active||
     ex->file.writer.active||ex->cross.active||s34_work.native_streams.write.state!=NF100_IDLE||s34_work.native_streams.read.state!=NF101_IDLE)return false;
  for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state!=NF89_FREE)return false;
- if(logout&&desk_sessions_has_unsaved(desk_sessions_global()))return false;
+ if((logout||switching)&&desk_sessions_has_unsaved(desk_sessions_global()))return false;
  uint32_t sid=s132_authenticated_session();uint64_t root=fs->namespace_root;
+ /* Until native and legacy desktop state is independently parked, switch
+  * only at a clean boundary. Do not silently stop any native process. */
+ if(switching){
+  if(s46.op||ex->scope.active)return false;
+  for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid&&u->owners[i].session_id==sid)return false;
+ }
  struct ex111_scope scope=ex->scope;
  if(scope.active&&(!ex111_authorized(&scope,scope.owner.pid,scope.owner.handle,scope.owner.root)||scope.owner.session!=sid))return false;
  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;unsigned depth=s34_work.depth;
@@ -1523,9 +1547,10 @@ bool s132_session_transition(bool logout){
  ex112_discard(ex);if(ex->scope.active)fail("132-session-explorer-retire");
  (void)nf85_reconcile(&s34_work.native_files);
  s34_work.root_view=(struct dp41_view){0};s34_work.depth=0;s46_cancel();s132_sequence=seq;
- if(logout)desk132_end_profile();
- s132_login(s132_surface,locked);
- if(!logout){
+ if(logout||switching)desk132_end_profile();
+ s132_login(s132_surface,switching?0:locked);
+ if(switching){arch_puts("STYLEOS USER SWITCH132 READY\n");}
+ if(!logout&&!switching){
   if(s132_authenticated_session()!=sid||fs->namespace_root!=root)fail("132-lock-wrong-profile");
   if(parent&&s42_load(parent,first))s34_work.depth=depth;
   else if(!s42_load(root,0))fail("132-lock-view");

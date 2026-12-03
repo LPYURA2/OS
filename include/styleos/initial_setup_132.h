@@ -72,6 +72,10 @@ enum po64_status os132_leave(struct pv64_volume *,struct usr_runtime *,bool logo
  * owner, including a process without a window. No power I/O in this module. */
 enum po64_status os132_machine_ready(const struct pv64_volume *,const struct usr_runtime *);
 enum po64_status os132_machine_retire(struct pv64_volume *,struct usr_runtime *);
+/* Explicitly confirmed terminal operation. Caller guarantees all parked
+ * shell state is clean; no live process owner may be terminated here. */
+enum po64_status os132_machine_ready_confirmed(const struct pv64_volume *,const struct usr_runtime *,bool allow_parked);
+enum po64_status os132_machine_retire_confirmed(struct pv64_volume *,struct usr_runtime *,bool allow_parked);
 /* Account creation from the signed-in selection screen requires a fresh
  * administrator selection and reauthentication, not a UI-supplied role. */
 enum po64_status os132_create_selected(struct po64_service *,struct usr_runtime *,struct ac132_gate *,uint64_t,

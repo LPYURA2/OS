@@ -208,6 +208,49 @@ def cold(d, a, b, protected=False):
                                       b"STYLEOS USER CREATE132 OK")) for line in new),
             "standard account reached privileged account creation or a new session")
     print("GUEST132 cold chooser navigation and standard creation denial PASS", flush=True)
+    # Both profiles have ended their earlier sessions. Exercise actual switch
+    # (not sign-out) and assert that returning to each keeps its identity.
+    count = 8 + extra
+    keys(d, "ret")
+    alice = session(wait(d, SESSION, seconds=120, occurrence=3))
+    require(alice[:2] == a[:2] and alice[2] != first[2], "sign-out did not end previous Alice session")
+    wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=2)
+    keys(d, "ctrl-alt-s"); welcome_ordinal(d, count + 1, 0)
+    keys(d, "down"); welcome_ordinal(d, count + 2, 1); keys(d, "ret")
+    if protected:
+        view(d, "SECRET", 3); keys(d, "t", "e", "a", "7", "ret")
+    bob = session(wait(d, SESSION, seconds=120, occurrence=4))
+    require(bob[:2] == b[:2] and bob[2] != second[2], "sign-out did not end previous Bob session")
+    wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=3)
+    keys(d, "ctrl-alt-s"); welcome_ordinal(d, count + 3, 0); keys(d, "ret")
+    require(session(wait(d, SESSION, seconds=120, occurrence=5)) == alice, "switch did not retain Alice session")
+    wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=4)
+    keys(d, "ctrl-alt-s"); welcome_ordinal(d, count + 4, 0)
+    keys(d, "down"); welcome_ordinal(d, count + 5, 1); keys(d, "ret")
+    if protected:
+        view(d, "SECRET", 4); keys(d, "t", "e", "a", "7", "ret")
+    require(session(wait(d, SESSION, seconds=120, occurrence=6)) == bob, "switch did not retain Bob session")
+    wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=5)
+    keys(d, "ctrl-alt-q"); welcome_ordinal(d, count + 6, 0)
+    frame = d.screen("parked-restart")
+    d.x, d.y = frame.w // 2, frame.h * 3 // 4
+    d.click(920 * frame.w // 1024, 727 * frame.h // 768)
+    view(d, "RESTART"); keys(d, "ret")
+    view(d, "PARKED_RESTART"); d.screen("parked-restart-confirm"); keys(d, "esc")
+    view(d, "NOTICE", 2 + extra); keys(d, "ret")
+    welcome_ordinal(d, count + 7, 0)
+    keys(d, "ret")
+    require(session(wait(d, SESSION, seconds=120, occurrence=7)) == alice, "cancelled reset lost parked session")
+    wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=6)
+    keys(d, "ctrl-alt-s"); welcome_ordinal(d, count + 8, 0)
+    frame = d.screen("parked-restart-again")
+    d.x, d.y = frame.w // 2, frame.h * 3 // 4
+    d.click(920 * frame.w // 1024, 727 * frame.h // 768)
+    view(d, "RESTART", 2); keys(d, "ret")
+    view(d, "PARKED_RESTART", 2); keys(d, "ret")
+    require(d.proc.wait(timeout=120) == 0, "confirmed parked reset did not exit cleanly")
+    require(b"STYLEOS S863 RESET REQUEST Q35" in complete_serial_lines(d.uart.read_bytes()), "no guest restart receipt")
+    print("GUEST132 clean switch, retained session IDs, cancelled and confirmed parked restart PASS", flush=True)
     if protected:
         print("GUEST132 protected creation, lock/cancel/unlock, cold wrong/correct password PASS", flush=True)
 

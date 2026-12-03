@@ -79,7 +79,8 @@ static bool russian, shell_refreshed;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 static unsigned session_action132;
 static const char *session_notice132;
-extern bool s132_session_transition(bool);
+extern bool s132_session_transition(bool,bool);
+extern bool s132_request_restart(void);
 extern bool s132_rebind_text(const struct po64_row *,uint64_t *);
 #endif
 /* No synthetic windows are created: the port registry is empty at boot. */
@@ -237,7 +238,7 @@ static struct desk_box language_box(void)
 static struct desk_box start_box(void) { return (struct desk_box){9, panel_box().y + 1, 153, 51}; }
 static struct desk_box menu_box(void) {
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-    return (struct desk_box){9,panel_box().y-389,313,376};
+    return (struct desk_box){9,panel_box().y-433,313,420};
 #else
     return (struct desk_box){9,panel_box().y-273,313,260};
 #endif
@@ -946,8 +947,8 @@ static bool keyboard(unsigned key, unsigned mods)
     if(update_keyboard(key,mods))return true;
 #endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-    if(mods==(DESK_CTRL|DESK_ALT)&&(key==0x26||key==0x10)){
-        session_action132=key==0x26?1:2;return true;
+    if(mods==(DESK_CTRL|DESK_ALT)&&(key==0x26||key==0x10||key==0x1f)){
+        session_action132=key==0x26?1:key==0x10?2:4;return true;
     }
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -1142,7 +1143,7 @@ static void pick_file(int item)
 static const struct desk_box desktop_shortcuts[] = {{28,38,80,84}, {28,142,80,84}, {28,246,80,84}};
 static const int menu_rows[] = {18, 62, 103, 163, 209
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-,253,297
+,253,297,341
 #endif
 };
 
@@ -1369,6 +1370,7 @@ static void click(int x, int y)
             if(d>=201&&d<247){session_notice132="Выключение пока недоступно";shell_refreshed=true;return;}
             if(d>=247&&d<291){session_action132=1;return;}
             if(d>=291&&d<335){session_action132=2;return;}
+            if(d>=335&&d<379){session_action132=4;return;}
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
             unsigned command=d>=13&&d<58?0x301:d>=58&&d<98?0x302:
@@ -1763,12 +1765,12 @@ static void draw(void)
         desk_outline(m, STROKE);
         static const uint8_t symbols[] = {DESK_FILE_MANAGER, DESK_INFO, DESK_TASK, DESK_RESTART, DESK_POWER
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-            ,DESK_INFO,DESK_POWER
+            ,DESK_INFO,DESK_POWER,DESK_INFO
 #endif
         };
         static const char *const labels[] = {"Файлы", "О системе", processes_name, "Перезагрузить", "Выключить"
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-            ,"Заблокировать", "Выйти из сеанса"
+            ,"Заблокировать", "Выйти из сеанса", "Сменить пользователя"
 #endif
         };
         desk_fill(m.x + 17, m.y + 147, m.w - 34, 1, STROKE);
@@ -1782,7 +1784,7 @@ static void draw(void)
                       i == 0 ? app_name(FILES) : labels[i], i == 4 ? 0x7b8595 : LIGHT);
         }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-        if(session_notice132)desk_text_scaled(m.x+12,m.y+345,m.w-24,session_notice132,GOLD,14,false,false);
+        if(session_notice132)desk_text_scaled(m.x+12,m.y+389,m.w-24,session_notice132,GOLD,14,false,false);
 #endif
     }
     struct desk_box target = drop_target(mx, my);
@@ -2102,7 +2104,7 @@ void desk132_end_profile(void){
         for(size_t i=0;i<PA_MAX_ROWS;i++)process_rows[i]=process_next[i]=(struct pa_row){0};
 }
 static void session_transition132(void){
-    bool reboot=session_action132==3,logout=session_action132==2;session_action132=0;
+    bool reboot=session_action132==3,logout=session_action132==2,switching=session_action132==4;session_action132=0;
     if(update_visible){session_notice132="Закройте окно обновлений";menu=true;shell_refreshed=true;return;}
     if((logout||reboot)&&desk_sessions_has_unsaved(desk_sessions_global())){
         native_input.focus=native_input.raised=0;menu=false;
@@ -2111,11 +2113,18 @@ static void session_transition132(void){
         (void)desk_present(&(struct desk_damage){.all=true},draw);return;
     }
     if(reboot){
-        desk_reboot(); /* Returns only when reset was refused. */
-        session_notice132="Закройте приложения и повторите";menu=true;shell_refreshed=true;return;
+        (void)s132_request_restart(); /* Returns on cancellation or refusal. */
+        session_notice132="Перезагрузка отменена или недоступна";menu=true;shell_refreshed=true;
+        (void)desk_present(&(struct desk_damage){.all=true},draw);return;
     }
-    if(!s132_session_transition(logout)){
-        session_notice132=logout?"Сохраните файлы и закройте приложения":"Дождитесь завершения файловых операций";
+    /* The legacy desktop currently has one shared set of drafts and view
+     * records. Do not lose or disclose an open app by parking it yet. */
+    if(switching&&(desk_sessions_has_unsaved(desk_sessions_global())||paged_editor_open||paged_note_open||
+       win[NOTES].open||win[NOTE_WINDOW].open||win[TASKS].open||win[ABOUT].open||nwc_port_count(nwc_global()))){
+        session_notice132="Закройте приложения для смены";menu=true;shell_refreshed=true;return;
+    }
+    if(!s132_session_transition(logout,switching)){
+        session_notice132=logout||switching?"Сохраните файлы и закройте приложения":"Дождитесь завершения файловых операций";
         menu=true;shell_refreshed=true;return;
     }
     menu=false;session_notice132=0;drag=-1;drag_moved=false;mouse_down=false;
@@ -2124,7 +2133,7 @@ static void session_transition132(void){
     native_drag_cancel();native_panel_press=native_secondary_down=false;
     native_view=(struct ndb_tracker){0};native_panel=(struct ndb_task_panel){0};native_hover_drawn=(struct desk_box){0};
     process_cancel();process_selected=0;process_notice=0;process_valid=false;process_dirty=true;
-    if(logout){
+    if(logout||switching){
         initial_windows();(void)desk_sessions_start(desk_sessions_global(),DESK_SESSION_EXPLORER);
     }else{
         if(paged_editor_open)(void)s132_rebind_text(&paged_editor_row,&paged_editor_mount);

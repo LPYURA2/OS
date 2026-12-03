@@ -228,7 +228,7 @@ int main(int argc,char **argv){
  for(unsigned i=0;i<BS_GRANTS;i++)assert(!block.grants[i].token);
  assert(os132_leave(&volume,&u,false,&seq,&locked)==PO64_DENIED);
  open_volume(true);assert(fs->pair.sequence==seq&&fs->mount_id!=prior_mount);
- assert(os132_machine_ready(&volume,&u)==PO64_BUSY&&os132_machine_retire(&volume,&u)==PO64_BUSY&&volume.attached);
+ assert(os132_machine_ready(&volume,&u)==PO64_BUSY&&os132_machine_retire_confirmed(&volume,&u,true)==PO64_BUSY&&volume.attached&&usr_find(&u,sid));
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY&&state.preferences.utc_offset_minutes==60);
  assert(ac132_authenticate(fs,&gate,0,0,&first,&out)==PO64_OK);eq(a,out);
  uint32_t previous_sid=sid;
@@ -249,13 +249,13 @@ int main(int argc,char **argv){
  assert(os132_machine_ready(&volume,&u)==PO64_OK);
  uint32_t parked=0;assert(usr_create(&u,a.account_id,&parked)==USR_OK);
  assert(os132_machine_retire(&volume,&u)==PO64_BUSY&&os132_bound_session(fs,&u)==bob_sid);
- assert(usr_close(&u,parked)==USR_OK);
+ assert(os132_machine_ready_confirmed(&volume,&u,true)==PO64_OK&&usr_find(&u,parked));
  struct bs_backend extra={0,2,N,false,true,rd,0,0};uint64_t extra_gen=0;
  assert(bs_attach(&block,&extra,&extra_gen)==BS_OK);
- assert(os132_machine_retire(&volume,&u)==PO64_DENIED&&os132_bound_session(fs,&u)==bob_sid);
+ assert(os132_machine_retire_confirmed(&volume,&u,true)==PO64_DENIED&&os132_bound_session(fs,&u)==bob_sid&&usr_find(&u,parked));
  assert(bs_detach(&block,extra_gen)==BS_OK);
- fs->busy=true;assert(os132_machine_retire(&volume,&u)==PO64_BUSY);fs->busy=false;
- before=writes;assert(os132_machine_retire(&volume,&u)==PO64_OK&&!volume.attached&&!fs->active&&!u.selected_session&&!usr_find(&u,bob_sid)&&writes==before);
+ fs->busy=true;assert(os132_machine_retire_confirmed(&volume,&u,true)==PO64_BUSY&&usr_find(&u,parked));fs->busy=false;
+ before=writes;assert(os132_machine_retire_confirmed(&volume,&u,true)==PO64_OK&&!volume.attached&&!fs->active&&!u.selected_session&&!usr_find(&u,bob_sid)&&!usr_find(&u,parked)&&writes==before);
  for(unsigned i=0;i<BS_DEVICES;i++)assert(!block.devices[i].generation);
  for(unsigned i=0;i<BS_GRANTS;i++)assert(!block.grants[i].token);
  cold(true);assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY);
