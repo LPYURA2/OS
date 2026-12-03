@@ -316,6 +316,9 @@ static void welcome_scene132(void){
     struct desk_box button=welcome_box(width,height,373,421,279,45);
     desk_round(button,amber);
     boot_centered(button.y+(button.h-18)/2,"Войти",18,0x20232b);
+    struct desk_box restart=welcome_box(width,height,842,707,154,40);
+    desk_round(restart,0x243040);desk_outline(restart,0x586272);
+    welcome_text(854,719,130,"Перезагрузить",fg,16,false);
     desk_line(welcome132.pointer_x,welcome132.pointer_y,welcome132.pointer_x+8,welcome132.pointer_y+12,fg);
     desk_line(welcome132.pointer_x,welcome132.pointer_y,welcome132.pointer_x,welcome132.pointer_y+12,fg);
     desk_line(welcome132.pointer_x,welcome132.pointer_y+12,welcome132.pointer_x+8,welcome132.pointer_y+12,fg);
@@ -349,6 +352,7 @@ enum desk_welcome_action desk_welcome_hit_132(const struct desktop_surface *s,in
     if(welcome_inside(welcome_box(w,h,657,289,40,51),x,y))return DESK_WELCOME_NEXT;
     if(welcome_inside(welcome_box(w,h,373,350,279,45),x,y))return DESK_WELCOME_CREATE;
     if(welcome_inside(welcome_box(w,h,373,421,279,45),x,y))return DESK_WELCOME_ENTER;
+    if(welcome_inside(welcome_box(w,h,842,707,154,40),x,y))return DESK_WELCOME_RESTART;
     return DESK_WELCOME_NONE;
 }
 
