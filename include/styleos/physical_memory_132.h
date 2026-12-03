@@ -23,6 +23,24 @@ bool pm132_acquire(struct pm132 *,uint32_t owner,uint32_t pages,struct pm132_lea
 bool pm132_live(const struct pm132 *,struct pm132_lease);
 bool pm132_release(struct pm132 *,uint32_t owner,struct pm132_lease);
 bool pm132_stats(const struct pm132 *,struct pm132_stats *);
+/* In-place resize of an exact live lease. Growth must be adjacent; failure
+ * changes neither ledger nor receipt. Newly admitted and released pages
+ * are scrubbed. A fresh generation invalidates every older receipt. */
+bool pm132_resize(struct pm132 *,uint32_t owner,struct pm132_lease *,uint32_t pages);
+/* One relocatable kernel table backed by a dedicated, already admitted pool.
+ * Two live receipts are allowed only while moving the table; not a limit
+ * on table records. Metadata is outside the pool. Serialized supervisor. */
+struct pm132_table_store {
+ struct pm132 *pool;
+ uint32_t owner;
+ struct pm132_lease leases[2];
+ size_t bytes[2];
+};
+bool pm132_table_start(struct pm132_table_store *,struct pm132 *,uint32_t owner);
+void *pm132_table_allocate(struct pm132_table_store *,size_t);
+bool pm132_table_release(struct pm132_table_store *,void *,size_t);
+bool pm132_table_resize(struct pm132_table_store *,void *,size_t,size_t);
+bool pm132_table_matches(const struct pm132_table_store *,const void *,size_t);
 /* Shared post-ExitBootServices evidence check for an explicitly reserved
  * LoaderData range. NOT a transfer: caller still needs actual allocation
  * receipt, ownership of live dependencies and audited supervisor mappings. */

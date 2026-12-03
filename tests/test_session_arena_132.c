@@ -1,4 +1,5 @@
 #include <styleos/physical_arena_844.h>
+#include <styleos/physical_memory_132.h>
 #include <styleos/user_session_runtime.h>
 #include <assert.h>
 #include <stdio.h>
@@ -65,6 +66,41 @@ static void relocation(void){
  assert(s844_session_matches(&arena,0,0)&&s844_release(&arena,blocker.owner,blocker));
  puts("SESSION ARENA: obstructed grow, safe relocation, preserved active session PASS");
 }
+static void *pm_alloc(void *ctx,size_t n){return pm132_table_allocate(ctx,n);}
+static bool pm_resize(void *ctx,void *v,size_t old,size_t n){return pm132_table_resize(ctx,v,old,n);}
+static void pm_retire(void *ctx,void *v,size_t n){assert(pm132_table_release(ctx,v,n));}
+static void pm_session_tests(void){
+ /* Separate supervisor pages: a native arena at full capacity cannot
+  * prevent a session table from growing in already admitted kernel RAM. */
+ static _Alignas(4096) unsigned char storage[16*4096];
+ static struct pm132_page ledger[16];
+ static struct pm132 pool;static struct pm132_table_store table;
+ static struct pm132_region region={0x100000,16,storage,ledger,sizeof ledger};
+ static struct usr_runtime users;static struct pr_table registry;static struct ws_service windows;
+ assert(pm132_init(&pool,&region,1)&&pm132_table_start(&table,&pool,0x13270002));
+ void *a=pm132_table_allocate(&table,100),*b=pm132_table_allocate(&table,4096);assert(a&&b&&a!=b);
+ memset(a,0x31,100);memset(b,0x45,4096);
+ assert(!pm132_table_resize(&table,a,100,4097)&&!pm132_table_matches(&table,a,100));
+ assert(!pm132_table_release(&table,a,101)&&pm132_table_release(&table,b,4096));
+ assert(pm132_table_resize(&table,a,100,4097)&&pm132_table_matches(&table,a,4097));
+ for(size_t i=0;i<100;i++)assert(((unsigned char*)a)[i]==0x31);
+ for(size_t i=100;i<4097;i++)assert(!((unsigned char*)a)[i]);
+ assert(pm132_table_release(&table,a,4097)&&pm132_table_matches(&table,0,0));
+ pr_init(&registry);ws_init(&windows);assert(usr_init(&users,&registry,&windows)==USR_OK);
+ assert(usr_set_allocator(&users,(struct usr_allocator){&table,pm_alloc,pm_retire,pm_resize})==USR_OK);
+ struct s844_lease native;assert(s844_acquire(&arena,0x8461,S844_PAGES,&native));
+ uint32_t ids[1025];
+ for(unsigned i=0;i<1025;i++)assert(usr_create(&users,i+1,&ids[i])==USR_OK);
+ assert(pm132_table_matches(&table,users.sessions,users.session_capacity*sizeof(*users.sessions)));
+ assert(usr_select(&users,ids[0])==USR_OK);
+ for(unsigned i=1;i<1025;i++)assert(usr_find(&users,ids[i])->account_id==i+1&&usr_close(&users,ids[i])==USR_OK);
+ assert(users.selected_session==ids[0]&&usr_lock(&users)==USR_OK&&usr_close(&users,ids[0])==USR_OK);
+ struct pm132_stats stats;unsigned used;
+ assert(pm132_table_matches(&table,0,0)&&pm132_stats(&pool,&stats)&&!stats.used);
+ assert(s844_count(&arena,&used)&&used==S844_PAGES&&s844_release(&arena,native.owner,native));
+ for(size_t i=0;i<sizeof storage;i++)assert(!storage[i]);
+ puts("PM132 session backing: 1025 records while native pool full, owner isolation, exact resize and all pages reclaimed PASS");
+}
 int main(void){
  assert(s844_init(&arena,(uintptr_t)memory));
  pr_init(&p);ws_init(&w);assert(usr_init(&u,&p,&w)==USR_OK);
@@ -91,5 +127,6 @@ int main(void){
  assert(s844_count(&arena,&all_used)&&!all_used);
  for(size_t i=0;i<sizeof memory;i++)assert(!memory[i]);
  puts("SESSION ARENA: 1025 session records, OOM, native page isolation, exact ledger, all pages reclaimed PASS");
+ pm_session_tests();
  return 0;
 }

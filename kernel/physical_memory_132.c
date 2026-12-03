@@ -99,3 +99,86 @@ bool pm132_release(struct pm132 *p,uint32_t owner,struct pm132_lease l){
  for(uint32_t k=0;k<l.pages;k++)r->ledger[at+k]=(struct pm132_page){0};
  p->used-=l.pages;return true;
 }
+
+bool pm132_resize(struct pm132 *p,uint32_t owner,struct pm132_lease *l,uint32_t pages){
+ if(!ready(p)||!pages||!output_ok(p,l,sizeof *l,_Alignof(struct pm132_lease)))return false;
+ const struct pm132_region *r;uint64_t at;struct pm132_stats s;
+ if(owner!=l->owner||!locate(p,*l,&r,&at)||!inventory(p,&s))return false;
+ uint32_t old=l->pages;
+ if(pages==old)return true;
+ if(p->next==UINT64_MAX||pages>r->pages-at)return false;
+ if(pages>old){
+  for(uint32_t k=old;k<pages;k++)if(r->ledger[at+k].generation)return false;
+  wipe((unsigned char*)r->mapping+(size_t)((at+old)*P),(size_t)(pages-old)*P);
+ }else{
+  wipe((unsigned char*)r->mapping+(size_t)((at+pages)*P),(size_t)(old-pages)*P);
+  for(uint32_t k=pages;k<old;k++)r->ledger[at+k]=(struct pm132_page){0};
+ }
+ for(uint32_t k=0;k<pages;k++)r->ledger[at+k]=(struct pm132_page){p->next,owner,k?0:pages};
+ p->used=p->used-old+pages;l->pages=pages;l->generation=p->next++;return true;
+}
+
+static uint32_t table_pages(size_t n){
+ if(!n||n>SIZE_MAX-(P-1))return 0;
+ size_t pages=(n+P-1)/P;return pages<=UINT32_MAX?(uint32_t)pages:0;
+}
+static void *table_pointer(const struct pm132 *p,struct pm132_lease l){
+ const struct pm132_region *r;uint64_t at;
+ return locate(p,l,&r,&at)?(unsigned char*)r->mapping+(size_t)(at*P):0;
+}
+static bool table_audit(const struct pm132_table_store *t){
+ struct pm132_stats s;
+ if(!t||!t->owner||!ready(t->pool)||
+    !output_ok(t->pool,(void*)t,sizeof *t,_Alignof(struct pm132_table_store))||
+    !inventory(t->pool,&s))return false;
+ uint64_t used=0;
+ for(unsigned i=0;i<2;i++){
+  struct pm132_lease l=t->leases[i];
+  if(!l.generation){if(l.pa||l.owner||l.pages||t->bytes[i])return false;continue;}
+  if(l.owner!=t->owner||l.pages!=table_pages(t->bytes[i])||!table_pointer(t->pool,l))return false;
+  if(i&&t->leases[0].generation==l.generation)return false;
+  used+=l.pages;
+ }
+ return used==s.used;
+}
+bool pm132_table_start(struct pm132_table_store *t,struct pm132 *p,uint32_t owner){
+ struct pm132_stats s;
+ if(!owner||!ready(p)||!output_ok(p,t,sizeof *t,_Alignof(struct pm132_table_store))||
+    t->pool||t->owner||!inventory(p,&s)||s.used)return false;
+ for(unsigned i=0;i<2;i++)if(t->leases[i].generation||t->leases[i].pa||t->leases[i].owner||t->leases[i].pages||t->bytes[i])return false;
+ t->pool=p;t->owner=owner;return true;
+}
+void *pm132_table_allocate(struct pm132_table_store *t,size_t n){
+ uint32_t pages=table_pages(n);if(!pages||!table_audit(t))return 0;
+ for(unsigned i=0;i<2;i++)if(!t->leases[i].generation){
+  if(!pm132_acquire(t->pool,t->owner,pages,&t->leases[i]))return 0;
+  t->bytes[i]=n;return table_pointer(t->pool,t->leases[i]);
+ }
+ return 0;
+}
+bool pm132_table_release(struct pm132_table_store *t,void *p,size_t n){
+ if(!p||!n||!table_audit(t))return false;
+ for(unsigned i=0;i<2;i++)if(t->bytes[i]==n&&table_pointer(t->pool,t->leases[i])==p){
+  if(!pm132_release(t->pool,t->owner,t->leases[i]))return false;
+  t->leases[i]=(struct pm132_lease){0};t->bytes[i]=0;return true;
+ }
+ return false;
+}
+bool pm132_table_resize(struct pm132_table_store *t,void *p,size_t old,size_t n){
+ uint32_t pages=table_pages(n);if(!p||!old||!pages||!table_audit(t))return false;
+ for(unsigned i=0;i<2;i++)if(t->bytes[i]==old&&table_pointer(t->pool,t->leases[i])==p){
+  if(!pm132_resize(t->pool,t->owner,&t->leases[i],pages))return false;
+  /* Scrub the retained partial page too, not just whole page changes. */
+  size_t lo=n<old?n:old,hi=n<old?(size_t)pages*P:n;
+  wipe((unsigned char*)p+lo,hi-lo);t->bytes[i]=n;return true;
+ }
+ return false;
+}
+bool pm132_table_matches(const struct pm132_table_store *t,const void *p,size_t n){
+ if(!table_audit(t)||(!p!=!n))return false;
+ unsigned live=0,matches=0;
+ for(unsigned i=0;i<2;i++)if(t->leases[i].generation){
+  ++live;if(table_pointer(t->pool,t->leases[i])==p&&t->bytes[i]==n)++matches;
+ }
+ return p?live==1&&matches==1:live==0;
+}

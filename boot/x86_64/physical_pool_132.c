@@ -9,6 +9,12 @@ static uint64_t active_root;
 static struct pm132_lease auth_lease;
 static struct pm132 allocator;
 static struct pm132_region region;
+/* The KDF retains its full exclusive contiguous capacity. The unused tail
+ * of the same firmware reservation backs dynamic kernel session metadata. */
+static struct pm132 session_pool;
+static struct pm132_region session_region;
+static struct pm132_table_store session_store;
+#define SESSION_OWNER UINT32_C(0x13270002)
 /* Round the required data+ledger capacity to one large-page boundary.
  * No fixed image allocation and no speculative writes to firmware RAM. */
 static uint64_t reserve_bytes(void){
@@ -65,9 +71,17 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  const uint64_t pages=reserve_bytes()/P,per=P/sizeof(struct pm132_page);
  const uint64_t meta=pages/(per+1)+(pages%(per+1)!=0);
  uint64_t base=receipt.range.start+meta*P;
- region=(struct pm132_region){base,pages-meta,(void*)(uintptr_t)base,(struct pm132_page*)(uintptr_t)receipt.range.start,(size_t)(meta*P)};
- if(region.pages<AC132_WORK_BYTES/P||!pm132_init(&allocator,&region,1))return false;
- struct pm132_stats stats;if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages)return false;
+ const uint64_t auth_pages=AC132_WORK_BYTES/P;
+ if(pages-meta<=auth_pages)return false;
+ struct pm132_page *ledger=(void*)(uintptr_t)receipt.range.start;
+ region=(struct pm132_region){base,auth_pages,(void*)(uintptr_t)base,ledger,(size_t)auth_pages*sizeof *ledger};
+ const uint64_t tail=base+auth_pages*P,tail_pages=pages-meta-auth_pages;
+ session_region=(struct pm132_region){tail,tail_pages,(void*)(uintptr_t)tail,ledger+auth_pages,(size_t)tail_pages*sizeof *ledger};
+ if(!pm132_init(&allocator,&region,1)||!pm132_init(&session_pool,&session_region,1)||
+    !pm132_table_start(&session_store,&session_pool,SESSION_OWNER))return false;
+ struct pm132_stats stats;
+ if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages||
+    !pm132_stats(&session_pool,&stats)||stats.used||stats.free!=session_region.pages)return false;
  active_root=root;started=true;arch_puts("STYLEOS PM132 SUPERVISOR POOL READY\n");return true;
 }
 
@@ -83,4 +97,17 @@ bool s132_pool_crypto_begin(struct ac132_crypto *out){
 bool s132_pool_crypto_end(void){
  if(!auth_context()||!auth_lease.generation||!pm132_release(&allocator,0x132a0001u,auth_lease))return false;
  auth_lease=(struct pm132_lease){0};return true;
+}
+
+void *s132_pool_session_allocate(size_t n){
+ return auth_context()?pm132_table_allocate(&session_store,n):0;
+}
+bool s132_pool_session_release(void *p,size_t n){
+ return auth_context()&&pm132_table_release(&session_store,p,n);
+}
+bool s132_pool_session_resize(void *p,size_t old,size_t n){
+ return auth_context()&&pm132_table_resize(&session_store,p,old,n);
+}
+bool s132_pool_session_matches(const void *p,size_t n){
+ return auth_context()&&pm132_table_matches(&session_store,p,n);
 }

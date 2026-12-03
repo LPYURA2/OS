@@ -11,4 +11,9 @@ bool s132_pool_start(const struct pg_plan *,uint64_t expected_root);
 struct ac132_crypto;
 bool s132_pool_crypto_begin(struct ac132_crypto *);
 bool s132_pool_crypto_end(void);
+/* Dynamic supervisor-only session backing, independent of KDF and app RAM. */
+void *s132_pool_session_allocate(size_t);
+bool s132_pool_session_release(void *,size_t);
+bool s132_pool_session_resize(void *,size_t,size_t);
+bool s132_pool_session_matches(const void *,size_t);
 #endif

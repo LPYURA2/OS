@@ -34,9 +34,15 @@ static bool native_extent_binding(void){
 static bool native_session_storage(void){
  const struct usr_runtime *u=usr_global();
  if(!u||!u->sessions||u->session_capacity>SIZE_MAX/sizeof(*u->sessions))return false;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(!s844_session_matches(native_arena,0,0))return false;
+ return u->sessions==u->inline_sessions?s132_pool_session_matches(0,0):
+  s132_pool_session_matches(u->sessions,u->session_capacity*sizeof(*u->sessions));
+#else
  return u->sessions==u->inline_sessions?
   s844_session_matches(native_arena,0,0):
   s844_session_matches(native_arena,u->sessions,u->session_capacity*sizeof(*u->sessions));
+#endif
 }
 static bool native_audit(void *unused){
  (void)unused;
@@ -129,13 +135,25 @@ static bool session_alloc_context(void *ctx){
         read_cr3()==composed.built.root&&!(flags()&0x200);
 }
 static void *session_allocate(void *ctx,size_t n){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ return session_alloc_context(ctx)?s132_pool_session_allocate(n):0;
+#else
  return session_alloc_context(ctx)?s844_session_allocate(ctx,n):0;
+#endif
 }
 static bool session_resize(void *ctx,void *p,size_t old,size_t n){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ return session_alloc_context(ctx)&&s132_pool_session_resize(p,old,n);
+#else
  return session_alloc_context(ctx)&&s844_session_resize(ctx,p,old,n);
+#endif
 }
 static void session_release(void *ctx,void *p,size_t n){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(!session_alloc_context(ctx)||!s132_pool_session_release(p,n))fail("session-storage-release");
+#else
  if(!session_alloc_context(ctx)||!s844_session_release(ctx,p,n))fail("session-storage-release");
+#endif
 }
 static bool native_boot(struct pg_experiment *p,const struct s842_cache *cache,const struct s846_guard *guard,struct s844_arena *arena){
  if(native_ready||!p||!p->evidence||!cache||!guard||!arena||!base861)return false;

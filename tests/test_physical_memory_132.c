@@ -61,4 +61,22 @@ static void large_tests(void){
  for(unsigned i=0;i<2;i++){assert(!munmap(r[i].mapping,bytes));free(r[i].ledger);}
  printf("PM132: 4 GiB sparse host mapping, %llu pages, 64 MiB allocation and scrub/release PASS\n",(unsigned long long)s.total);
 }
-int main(void){small_tests();large_tests();return 0;}
+static void resize_tests(void){
+ struct pm132 a={0};struct pm132_region r={0x100000,16,small,meta,sizeof meta};
+ assert(pm132_init(&a,&r,1));struct pm132_lease l,block;
+ assert(pm132_acquire(&a,11,2,&l)&&pm132_acquire(&a,12,2,&block));
+ memset(small,0x55,8192);struct pm132_lease old=l;
+ assert(!pm132_resize(&a,11,&l,3)&&l.generation==old.generation&&l.pages==2&&small[8191]==0x55);
+ assert(!pm132_resize(&a,12,&l,1)&&pm132_live(&a,l));
+ assert(pm132_release(&a,12,block)&&pm132_resize(&a,11,&l,8));
+ assert(l.pa==old.pa&&l.generation!=old.generation&&!pm132_live(&a,old));
+ for(size_t i=0;i<8192;i++)assert(small[i]==0x55);
+ for(size_t i=8192;i<32768;i++)assert(!small[i]);
+ memset(small+4096,0x99,28672);old=l;
+ assert(pm132_resize(&a,11,&l,1)&&!pm132_live(&a,old)&&small[0]==0x55);
+ for(size_t i=4096;i<32768;i++)assert(!small[i]);
+ struct pm132_stats s;assert(pm132_stats(&a,&s)&&s.used==1&&s.free==15);
+ assert(pm132_release(&a,11,l)&&pm132_stats(&a,&s)&&s.used==0);
+ puts("PM132 resize: exact owner, atomic refusal, stale receipt, data preservation, scrub and reclaim PASS");
+}
+int main(void){small_tests();large_tests();resize_tests();return 0;}
