@@ -17,8 +17,12 @@ int main(void){
  struct boot_memory_map m={.ram={{0x100000,0x8000000}},.nr_ram=1};
  struct s842_cache c={.pat=0x0007040600070406,.cap=1,.def=0x806,.count=1,.bits=48,.pairs={{0x80000000,0xffff80000800}}};
  CHECK(s842_build(&p,&m,&c,0xfee00000,0xfec00000,&safe));
+ const uint64_t big=UINT64_C(0x100000000),length=66u*1024u*1024u;
+ p.maps[p.count++]=(struct pg_mapping){big,big,length,PG_WRITE|PG_KERNEL_LARGE};
+ CHECK(s842_build(&p,&m,&c,0xfee00000,0xfec00000,&safe));
  CHECK(s846_build(&safe,&c,&arena,leases,0,NULL,ta,0x220000,&a));CHECK(s846_build(&safe,&c,&arena,leases,1,NULL,tb,0x240000,&b));
  CHECK(s846_audit(&safe,&c,&arena,leases,0,NULL,&a));CHECK(s846_audit(&safe,&c,&arena,leases,1,NULL,&b));CHECK(s842_audit(&safe,&c));CHECK(s846_audit_pair(&safe,&c,&arena,leases,NULL,&a,&b));CHECK(!s846_audit_pair(&safe,&c,&arena,leases,NULL,&a,&a));CHECK(!s846_audit_pair(&safe,&c,&arena,leases,NULL,&b,&a));
+ CHECK(!find(&a,big)||!*find(&a,big));CHECK(!find(&b,big+length-4096)||!*find(&b,big+length-4096));
  CHECK(*find(&a,S846_CODE)==(leases[0].pa|5));CHECK(*find(&b,S846_CODE)==(leases[1].pa|5));
  CHECK(*find(&a,S846_DATA)==((leases[0].pa+4096)|7|(UINT64_C(1)<<63)));CHECK(*find(&a,S846_STACK)==((leases[0].pa+8192)|7|(UINT64_C(1)<<63)));
  CHECK(!find(&a,pa)||!*find(&a,pa));CHECK(!find(&b,pa)||!*find(&b,pa));CHECK(!find(&a,S846_STACK-4096)||!*find(&a,S846_STACK-4096));
