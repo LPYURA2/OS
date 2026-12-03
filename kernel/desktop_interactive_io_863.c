@@ -11,7 +11,7 @@ bool desk_clock(unsigned *h,unsigned *m){return s863_shell_clock(h,m);}
 #else
 bool desk_clock(unsigned *h,unsigned *m){(void)h;(void)m;return false;}
 #endif
-#ifdef STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW
+#if defined(STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW) || defined(STYLEOS_CLEAN_INSTALLED_130)
 extern void s863_pointer_init(void);
 extern uint64_t s863_pointer_read(void);
 extern bool s863_pointer_near(uint64_t,uint64_t);
