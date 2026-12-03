@@ -14,13 +14,15 @@ static bool physical_type(const struct s842_cache *c,uint64_t p,unsigned type){
 }
 static uint64_t cache_flags(unsigned i){return ((i&1)?8u:0u)|((i&2)?16u:0u)|((i&4)?128u:0u);}
 static bool device(const struct s842_root *r,uint64_t p){return p==r->lapic||p==r->ioapic;}
-static bool expected(const struct s842_root *r,uint64_t va,uint64_t *value){
+static bool expected(const struct s842_root *r,uint64_t va,uint64_t *value,bool large){
     const struct pg_plan *p=&r->plan;
     for(size_t i=0;i<p->count;i++){
         const struct pg_mapping *m=&p->maps[i];
         if(va>=m->va&&va-m->va<m->bytes){
+            if(large!=((m->flags&PG_KERNEL_LARGE)!=0))return false;
             uint64_t pa=m->pa+(va-m->va);
             *value=pa|1u|((m->flags&PG_WRITE)?2u:0u)|((m->flags&PG_EXEC)?0:NX);
+            if(large)*value|=128u;
             if(device(r,pa))*value|=cache_flags(r->uc_index);
             return true;
         }
@@ -36,7 +38,7 @@ static bool audit_table(const struct s842_root *r,size_t table,unsigned level,ui
     for(unsigned i=0;i<512;i++){
         uint64_t e=r->plan.tables[table][i],va=prefix|((uint64_t)i<<(12+9*(level-1)));
         if(!e)continue;
-        if(level==1){uint64_t want;if(!expected(r,va,&want)||(e&~UINT64_C(0x60))!=want)return false;(*leaves)++;}
+        if(level==1||(level==2&&(e&128u))){bool large=level==2;uint64_t want;if(!expected(r,va,&want,large)||(e&~UINT64_C(0x60))!=want)return false;*leaves+=large?512u:1u;}
         else{uint64_t pa=e&mask;if((e&~(mask|UINT64_C(0x20)))!=3u||pa<r->plan.tables_pa||pa-r->plan.tables_pa>=r->built.used*PAGE)return false;
             if(!audit_table(r,(size_t)((pa-r->plan.tables_pa)/PAGE),level-1,va,seen,leaves))return false;}
     }
@@ -51,12 +53,17 @@ static bool shape(const struct s842_root *r,const struct s842_cache *c){
     uint64_t pages=0;bool tables_covered=false;
     for(size_t i=0;i<r->plan.count;i++){
         const struct pg_mapping *m=&r->plan.maps[i];
-        if(!m->bytes||(m->va|m->pa|m->bytes)&(PAGE-1)||m->va!=m->pa||m->pa>=limit||m->bytes>limit-m->pa||m->va>=(UINT64_C(1)<<47)||m->bytes>(UINT64_C(1)<<47)-m->va||(m->flags!=0&&m->flags!=PG_WRITE&&m->flags!=PG_EXEC))return false;
-        if(m->bytes/PAGE>PG_TABLE_PAGES*512u-pages)return false;
-        pages+=m->bytes/PAGE;
+        if(!m->bytes||(m->va|m->pa|m->bytes)&(PAGE-1)||m->va!=m->pa||m->pa>=limit||m->bytes>limit-m->pa||m->va>=(UINT64_C(1)<<47)||m->bytes>(UINT64_C(1)<<47)-m->va||(m->flags!=0&&m->flags!=PG_WRITE&&m->flags!=PG_EXEC&&m->flags!=(PG_WRITE|PG_KERNEL_LARGE)))return false;
+        bool large=(m->flags&PG_KERNEL_LARGE)!=0;
+        if(large&&(m->pa<PG_LARGE_PAGE||((m->pa|m->bytes)&(PG_LARGE_PAGE-1))))return false;
+        if(!large){if(m->bytes/PAGE>PG_TABLE_PAGES*512u-pages)return false;pages+=m->bytes/PAGE;}
         if(i<r->plan.count-2){
             if(overlap(m->pa,m->pa+m->bytes,r->lapic,r->lapic+PAGE)||overlap(m->pa,m->pa+m->bytes,r->ioapic,r->ioapic+PAGE))return false;
-            for(uint64_t off=0;off<m->bytes;off+=PAGE)if(!physical_type(c,m->pa+off,6))return false;
+            /* For a large aligned leaf, an MTRR match is constant across the
+             * leaf only if no enabled mask depends on its offset bits. */
+            uint64_t step=PAGE;
+            if(large){step=PG_LARGE_PAGE;for(unsigned j=0;j<c->count;j++)if((c->pairs[j].mask&2048u)&&(c->pairs[j].mask&(PG_LARGE_PAGE-PAGE)))step=PAGE;}
+            for(uint64_t off=0;off<m->bytes;off+=step)if(!physical_type(c,m->pa+off,6))return false;
             if(m->flags==PG_WRITE&&m->pa<=r->plan.tables_pa&&r->plan.tables_pa+table_bytes<=m->pa+m->bytes)tables_covered=true;
         }
         else if(m->pa!=(i==r->plan.count-2?r->lapic:r->ioapic)||m->bytes!=PAGE||m->flags!=PG_WRITE)return false;
