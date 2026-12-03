@@ -125,8 +125,32 @@ def fresh(d):
     return a, b
 
 
+def welcome_ordinal(d, count, ordinal):
+    line = view(d, "WELCOME", count)
+    match = re.fullmatch(VIEW + rb"WELCOME ordinal=0x([0-9a-fA-F]+)", line)
+    require(match and int(match[1], 16) == ordinal, "wrong account chooser ordinal")
+
+
 def cold(d, a, b):
-    view(d, "WELCOME"); d.screen("welcome-cold")
+    try:
+        welcome_ordinal(d, 1, 0)
+    except RuntimeError:
+        # Diagnostic only: retain the original failure and deadline.
+        # QMP status and disk counters distinguish an exited guest from
+        # a live guest stalled in its storage path. No guest memory dump.
+        print(f"COLD132 process returncode={d.proc.poll()}", flush=True)
+        if d.proc.poll() is None:
+            for command in ("query-status", "query-blockstats"):
+                try:
+                    print(f"COLD132 {command}: {json.dumps(d.call(command))}", flush=True)
+                except (RuntimeError, OSError) as exc:
+                    print(f"COLD132 {command} unavailable: {exc}", flush=True)
+            try:
+                d.screen("cold-welcome-failure")
+            except (RuntimeError, OSError, ValueError) as exc:
+                print(f"COLD132 screenshot unavailable: {exc}", flush=True)
+        raise
+    d.screen("welcome-cold")
     require(not any(l.startswith(VIEW + b"CHOICE") for l in complete_serial_lines(d.uart.read_bytes())), "cold boot restarted setup")
     keys(d, "ret")
     first = session(wait(d, SESSION, seconds=120))
@@ -137,7 +161,24 @@ def cold(d, a, b):
     second = session(wait(d, SESSION, seconds=120, occurrence=2))
     require(second[:2] == b[:2], "second account/profile not durable")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120); d.screen("desktop-cold-second")
-    keys(d, "ctrl-alt-q"); view(d, "WELCOME", 4)
+    keys(d, "ctrl-alt-q"); welcome_ordinal(d, 4, 0)
+    # Exercise both chooser directions after a real reboot, and verify
+    # that the standard account cannot even start account creation.
+    keys(d, "down"); welcome_ordinal(d, 5, 1)
+    keys(d, "up"); welcome_ordinal(d, 6, 0)
+    keys(d, "down"); welcome_ordinal(d, 7, 1)
+    before = complete_serial_lines(d.uart.read_bytes())
+    keys(d, "insert")
+    view(d, "NOTICE")
+    d.screen("standard-create-denied")
+    keys(d, "ret"); welcome_ordinal(d, 8, 0)
+    after = complete_serial_lines(d.uart.read_bytes())
+    require(after[:len(before)] == before, "cold serial history changed")
+    new = after[len(before):]
+    require(not any(line.startswith((SESSION, VIEW + b"FIELD", VIEW + b"ROLE",
+                                      b"STYLEOS USER CREATE132 OK")) for line in new),
+            "standard account reached privileged account creation or a new session")
+    print("GUEST132 cold chooser navigation and standard creation denial PASS", flush=True)
 
 
 def main(efi, out):
