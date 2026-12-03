@@ -1,5 +1,6 @@
 #include <styleos/profile_session_132.h>
 #include <styleos/initial_setup_132.h>
+#include <styleos/physical_memory_132.h>
 #include <styleos/explorer_scope_111.h>
 #include <styleos/explorer_volume_115.h>
 #include <sys/random.h>
@@ -81,7 +82,42 @@ static void setup_fields(void){
  assert(os132_setup_name("Первый")&&os132_setup_name("Alice-2")&&!os132_setup_name("")&&!os132_setup_name(" Alice")&&!os132_setup_name("Alice ")&&!os132_setup_name("a/b"));
  puts("OOBE132: explicit region, UTC offset and account name validation PASS");
 }
+/* Host-only: real PM132 pages, real Argon2id and OS entropy, not the
+ * privileged guest adapter or keyboard hardware. */
+static bool setup_entropy(void *ctx,uint8_t *p,size_t n){(void)ctx;return getrandom(p,n,0)==(ssize_t)n;}
+static void protected_setup(void){
+ const size_t pages=AC132_WORK_BYTES/4096;
+ uint8_t *memory=aligned_alloc(4096,AC132_WORK_BYTES);struct pm132_page *ledger=calloc(pages,sizeof *ledger);
+ assert(memory&&ledger);struct pm132 pool={0};struct pm132_region region={0x100000000,pages,memory,ledger,pages*sizeof *ledger};
+ assert(pm132_init(&pool,&region,1));struct pm132_lease l;const uint32_t owner=0x132a0001u;
+ struct ac132_crypto crypto={memory,AC132_WORK_BYTES,setup_entropy,0};
+ const struct ac132_login account={"Protected",{(const uint8_t*)"fixture password",16}};
+ const struct ac132_secret wrong={(const uint8_t*)"wrong",5};
+ format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};struct os132_state state;
+ struct ac132_identity identity={0};struct os132_selection pick;
+ assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_NEW);
+ assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&account,&identity)==PO64_BUSY&&!identity.account_id);
+ assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_NEW&&state.has_preferences);
+ assert(pm132_acquire(&pool,owner,(uint32_t)pages,&l));
+ assert(os132_finish(fs,state.snapshot,&gate,0,&crypto,&prefs,&account,&identity)==PO64_OK&&identity.has_password);
+ assert(pm132_release(&pool,owner,l));for(size_t i=0;i<AC132_WORK_BYTES;i++)assert(!memory[i]);
+ close_volume();cold(true);assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY);
+ assert(os132_select(fs,state.snapshot,0,&pick)==PO64_OK&&pick.account.identity.has_password);
+ struct usr_runtime u={0};struct pr_table p;struct ws_service w;pr_init(&p);ws_init(&w);assert(usr_init(&u,&p,&w)==USR_OK);
+ uint32_t sid=0;assert(os132_enter_selected(fs,&u,&gate,0,0,&pick,0,account.password,&sid)==PO64_BUSY&&!sid&&!u.selected_session);
+ assert(pm132_acquire(&pool,owner,(uint32_t)pages,&l));
+ assert(os132_enter_selected(fs,&u,&gate,0,&crypto,&pick,0,wrong,&sid)==PO64_DENIED&&!sid&&!u.selected_session);
+ assert(pm132_release(&pool,owner,l));for(size_t i=0;i<AC132_WORK_BYTES;i++)assert(!memory[i]);
+ assert(os132_enter_selected(fs,&u,&gate,999,0,&pick,0,account.password,&sid)==PO64_BUSY&&!sid);
+ assert(pm132_acquire(&pool,owner,(uint32_t)pages,&l));
+ assert(os132_enter_selected(fs,&u,&gate,1000,&crypto,&pick,0,account.password,&sid)==PO64_OK&&sid&&os132_bound_session(fs,&u)==sid);
+ assert(pm132_release(&pool,owner,l));for(size_t i=0;i<AC132_WORK_BYTES;i++)assert(!memory[i]);
+ struct pm132_stats stats;assert(pm132_stats(&pool,&stats)&&stats.free==pages&&!stats.used);
+ assert(fs->namespace_root==identity.profile_id&&usr_lock(&u)==USR_OK&&!os132_bound_session(fs,&u));close_volume();
+ free(ledger);free(memory);puts("OOBE132 protected setup, cold login, wrong password, retry interval, PM132 release/wipe PASS");
+}
 int main(int argc,char **argv){
+ if(argc==2&&!strcmp(argv[1],"--protected")){protected_setup();return 0;}
  setup_fields();
  (void)argv;format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
  struct os132_state state;struct ac132_identity a={0},out={0};
