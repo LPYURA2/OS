@@ -40,7 +40,15 @@ struct desk_welcome_132 {
     const char *name; bool previous,next,password,clock;
     unsigned hour,minute; int pointer_x,pointer_y;
 };
-enum desk_welcome_action { DESK_WELCOME_NONE,DESK_WELCOME_PREVIOUS,DESK_WELCOME_NEXT,DESK_WELCOME_ENTER,DESK_WELCOME_CREATE,DESK_WELCOME_RESTART };
+enum desk_welcome_action { DESK_WELCOME_NONE,DESK_WELCOME_PREVIOUS,DESK_WELCOME_NEXT,DESK_WELCOME_ENTER,DESK_WELCOME_CREATE,DESK_WELCOME_RESTART,DESK_WELCOME_SWITCH };
+struct desk_lock_132 {
+    const char *name,*mask; bool password,can_switch,clock;
+    unsigned hour,minute; int pointer_x,pointer_y;
+};
+void desk_avatar_132(struct desk_box box);
+size_t desk_lock_view_132(const struct desktop_surface *,const struct desk_lock_132 *);
+size_t desk_lock_move_132(const struct desktop_surface *,const struct desk_lock_132 *,int,int);
+enum desk_welcome_action desk_lock_hit_132(const struct desktop_surface *,int,int,bool);
 size_t desk_lock_screen_132(const struct desktop_surface *,const char *name,const char *mask,bool password);
 /* Initial setup view; strings are trusted supervisor input, not a desktop app. */
 size_t desk_setup_screen_132(const struct desktop_surface *,const char *title,const char *value,const char *hint);

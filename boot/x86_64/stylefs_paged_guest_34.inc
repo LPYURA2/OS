@@ -1236,8 +1236,12 @@ static struct pv64_geometry s132_geometry;
 static struct sp132_preferences s132_defaults;
 static struct ac132_gate s132_gate;
 static const struct desktop_surface *s132_surface;
+static char s132_name[AC132_NAME_MAX+1];static uint32_t s132_name_sid;
 static uint32_t s132_authenticated_session(void){
  return s132_configured?os132_bound_session(&s34_work.volume.objects,usr_global()):0;
+}
+const char *s132_profile_name(void){
+ uint32_t sid=s132_authenticated_session();return sid&&sid==s132_name_sid?s132_name:0;
 }
 /* Setup owns input until the durable account is ready; no fabricated locale. */
 bool s132_profile_keyboard(bool *russian){
@@ -1270,6 +1274,28 @@ static unsigned s132_setup_key(void){
  for(;;){struct desk_event e={0};if(!desk_input_next(&e)){__asm__ volatile("pause");continue;}
   if(!e.mouse&&e.key==DESK_KEY_LANGUAGE)return e.key;
   if(!e.mouse&&!(e.modifiers&(DESK_CTRL|DESK_ALT)))return e.key|((e.modifiers&DESK_SHIFT)?0x400u:0);
+ }
+}
+/* Only the supervisor consumes lock-screen input. Mouse hit boxes are
+ * shared with the renderer; no event reaches the parked desktop. */
+enum { S132_LOCK_SWITCH=0x500, S132_LOCK_RESTART=0x501 };
+static unsigned s132_lock_key(const struct desktop_surface *s,struct desk_lock_132 *v,unsigned *buttons){
+ for(;;){struct desk_event e={0};if(!desk_input_next(&e)){__asm__ volatile("pause");continue;}
+  if(e.mouse){int ox=v->pointer_x,oy=v->pointer_y,x=ox+e.dx,y=oy+e.dy;
+   v->pointer_x=x<0?0:x>=(int)s->width?(int)s->width-1:x;
+   v->pointer_y=y<0?0:y>=(int)s->height?(int)s->height-1:y;
+   (void)desk_lock_move_132(s,v,ox,oy);
+   enum desk_welcome_action action=DESK_WELCOME_NONE;
+   if((e.buttons&1)&&!(*buttons&1))action=desk_lock_hit_132(s,v->pointer_x,v->pointer_y,v->can_switch);
+   *buttons=e.buttons;
+   if(action==DESK_WELCOME_ENTER)return 0x1c;
+   if(action==DESK_WELCOME_SWITCH)return S132_LOCK_SWITCH;
+   if(action==DESK_WELCOME_RESTART)return S132_LOCK_RESTART;
+  }else if(e.key==DESK_KEY_LANGUAGE)return e.key;
+  else if(!(e.modifiers&(DESK_CTRL|DESK_ALT))){
+   if(!e.modifiers&&e.key==0x3c&&v->can_switch)return S132_LOCK_SWITCH;
+   return e.key|((e.modifiers&DESK_SHIFT)?0x400u:0);
+  }
  }
 }
 /* Terminal action from the ordinary desktop or chooser. Only an explicit
@@ -1322,14 +1348,17 @@ static bool s132_auth_clock(uint64_t *ms){uint64_t ns=desk_pointer_clock();if(!n
 static void s132_notice(const struct desktop_surface *s,const char *label){
  s132_setup_draw(s,label,"","Enter - продолжить");arch_puts("STYLEOS USER VIEW132 NOTICE\n");for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
 }
-static bool s132_secret_field(const struct desktop_surface *s,const char *title,uint8_t *value,size_t *length,bool russian,const char *lock_name){
+static bool s132_secret_field(const struct desktop_surface *s,const char *title,uint8_t *value,size_t *length,bool russian,struct desk_lock_132 *lock,unsigned *request){
  size_t n=0;bool overflow=false;s132_secret_clear(value,AC132_PASSWORD_MAX);*length=0;
- bool first=true;
+ bool first=true;unsigned buttons=0;
  for(;;){char mask[25]={0};for(size_t i=0;i<n&&i<24;i++)mask[i]='*';
-  if(lock_name){if(desk_lock_screen_132(s,lock_name,mask,true)!=(size_t)s->width*s->height)fail("132-lock-render");}
+  if(lock){lock->mask=mask;lock->clock=desk_clock(&lock->hour,&lock->minute);
+   if(desk_lock_view_132(s,lock)!=(size_t)s->width*s->height)fail("132-lock-render");}
   else s132_setup_draw(s,title,mask,overflow?"Слишком длинный пароль, Backspace":"Enter - далее, Esc - отмена, Alt+Shift - язык");
   if(first){arch_puts("STYLEOS USER VIEW132 SECRET\n");first=false;}
-  unsigned key=s132_setup_key();
+  unsigned key=lock?s132_lock_key(s,lock,&buttons):s132_setup_key();
+  if(lock)lock->mask="";
+  if(key==S132_LOCK_SWITCH||key==S132_LOCK_RESTART){if(request)*request=key;s132_secret_clear(value,AC132_PASSWORD_MAX);return false;}
   if(key==1){s132_secret_clear(value,AC132_PASSWORD_MAX);return false;}
   if((key==0x1c||key==0x11c)&&n&&!overflow){*length=n;return true;}
   if(key==DESK_KEY_LANGUAGE){russian=!russian;continue;}
@@ -1361,8 +1390,8 @@ static void s132_setup(const struct desktop_surface *surface,struct po64_service
   struct ac132_crypto crypto={0};
   if(protected){
    if(!s132_auth_clock(&now)){s132_notice(surface,"Системные часы недоступны");continue;}
-   if(!s132_secret_field(surface,"Пароль",password,&n,prefs.keyboard==SP132_RU,0))continue;
-   if(state->phase==OS132_NEW){bool ok=s132_secret_field(surface,"Повторите пароль",confirm,&nn,prefs.keyboard==SP132_RU,0)&&n==nn;
+   if(!s132_secret_field(surface,"Пароль",password,&n,prefs.keyboard==SP132_RU,0,0))continue;
+   if(state->phase==OS132_NEW){bool ok=s132_secret_field(surface,"Повторите пароль",confirm,&nn,prefs.keyboard==SP132_RU,0,0)&&n==nn;
     unsigned diff=0;for(size_t i=0;i<n;i++)diff|=password[i]^confirm[i];s132_secret_clear(confirm,sizeof confirm);
     if(!ok||diff){s132_secret_clear(password,sizeof password);s132_notice(surface,"Пароли не совпадают");continue;}}
    if(!s132_auth_clock(&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Память авторизации недоступна");continue;}
@@ -1386,11 +1415,11 @@ static void s132_setup(const struct desktop_surface *surface,struct po64_service
  arch_puts("STYLEOS FIRST USER132 READY\n");
 }
 static bool s132_enter_pick(const struct desktop_surface *surface,struct po64_service *fs,struct usr_runtime *u,
- const struct os132_state *state,const struct os132_selection *selection,uint32_t locked){
+ const struct os132_state *state,const struct os132_selection *selection,uint32_t locked,struct desk_lock_132 *lock,unsigned *request){
  bool protected=selection->account.identity.has_password;uint8_t password[AC132_PASSWORD_MAX]={0};size_t n=0;
  uint64_t now=0;struct ac132_crypto crypto={0};uint32_t sid=0;
  if(protected){
-  if(!s132_secret_field(surface,"Пароль",password,&n,state->preferences.keyboard==SP132_RU,locked?selection->account.name:0))return false;
+  if(!s132_secret_field(surface,"Пароль",password,&n,state->preferences.keyboard==SP132_RU,lock,request))return false;
   if(!s132_auth_clock(&now)||!s132_pool_crypto_begin(&crypto)){s132_secret_clear(password,sizeof password);s132_notice(surface,"Авторизация недоступна");return false;}
  }else if(!s132_auth_clock(&now)&&(s132_gate.last_ms||s132_gate.failures)){s132_notice(surface,"Системные часы недоступны");return false;}
  s863_shell_guard();enum po64_status rc=os132_enter_selected(fs,u,&s132_gate,now,protected?&crypto:0,selection,locked,(struct ac132_secret){password,n},&sid);
@@ -1401,6 +1430,8 @@ static bool s132_enter_pick(const struct desktop_surface *surface,struct po64_se
   s132_notice(surface,rc==PO64_BUSY?"Повторите попытку позже":"Неверный пароль");return false;
  }
  if(rc!=PO64_OK||s132_authenticated_session()!=sid||!s42_load(fs->namespace_root,0)||!native_audit(0))fail("132-login-admission");
+ for(size_t i=0;i<sizeof s132_name;i++)s132_name[i]=selection->account.name[i];
+ s132_name[sizeof s132_name-1]=0;s132_name_sid=sid;
  arch_puts("STYLEOS AUTHENTICATED PROFILE132 READY\n");
  arch_puts("STYLEOS USER SESSION132");field("account",fs->namespace_account);field("profile",fs->namespace_root);field("session",sid);arch_putc('\n');return true;
 }
@@ -1419,12 +1450,12 @@ static void s132_create_user(const struct desktop_surface *surface,struct po64_s
  uint8_t password[AC132_PASSWORD_MAX]={0},confirm[AC132_PASSWORD_MAX]={0},admin[AC132_PASSWORD_MAX]={0};size_t n=0,nn=0,na=0;
  struct ac132_crypto crypto={0};bool acquired=false;uint64_t now=0;const char *message="Создание отменено";
  if(protected){
-  if(!s132_secret_field(surface,"Новый пароль",password,&n,ru,0)||!s132_secret_field(surface,"Повторите пароль",confirm,&nn,ru,0))goto done;
+  if(!s132_secret_field(surface,"Новый пароль",password,&n,ru,0,0)||!s132_secret_field(surface,"Повторите пароль",confirm,&nn,ru,0,0))goto done;
   unsigned diff=0;for(size_t i=0;i<n;i++)diff|=password[i]^confirm[i];
   if(n!=nn||diff){message="Пароли не совпадают";goto done;}
  }
  s132_secret_clear(confirm,sizeof confirm);
- if(selection->account.identity.has_password){if(!s132_secret_field(surface,"Пароль администратора",admin,&na,ru,0))goto done;}
+ if(selection->account.identity.has_password){if(!s132_secret_field(surface,"Пароль администратора",admin,&na,ru,0,0))goto done;}
  else {s132_setup_draw(surface,"Подтвердите создание",selection->account.name,"Enter - подтвердить, Esc - отмена");arch_puts("STYLEOS USER VIEW132 CONFIRM\n");for(;;){unsigned k=s132_setup_key();if(k==1)goto done;if(k==0x1c||k==0x11c)break;}}
  if(!s132_auth_clock(&now)&&(protected||na||s132_gate.last_ms||s132_gate.failures)){message="Системные часы недоступны";goto done;}
  if(protected||na){if(!s132_pool_crypto_begin(&crypto)){message="Память авторизации недоступна";goto done;}acquired=true;crypto.entropy=s132_random;}
@@ -1439,7 +1470,8 @@ static void s132_create_user(const struct desktop_surface *surface,struct po64_s
  if(acquired&&!s132_pool_crypto_end())fail("132-auth-memory-retire");
  s132_notice(surface,message);
 }
-static void s132_login(const struct desktop_surface *surface,uint32_t locked){
+static bool s132_login(const struct desktop_surface *surface,uint32_t locked,bool can_switch){
+ bool switched=false;
  if(!s132_configured)fail("132-signed-user-pool-required");
  s132_surface=surface;
  struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
@@ -1469,13 +1501,24 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
   const struct usr_session *session=usr_find(u,locked);
   if(!session||session->state!=USR_LOCKED)fail("132-lock-session");
   while(selection.account.identity.account_id!=session->account_id){if(selection.ordinal==UINT64_MAX||os132_select_probed(fs,&state,selection.ordinal+1,&selection)!=PO64_OK)fail("132-lock-account");}
-  for(;;){
-   if(!selection.account.identity.has_password){
-    if(desk_lock_screen_132(surface,selection.account.name,"",false)!=(size_t)surface->width*surface->height)fail("132-lock-render");
+  struct desk_lock_132 lock={.name=selection.account.name,.mask="",.password=selection.account.identity.has_password,
+   .can_switch=can_switch,.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};
+  unsigned buttons=0;
+  for(;;){unsigned request=0;
+   if(!lock.password){
+    lock.clock=desk_clock(&lock.hour,&lock.minute);
+    if(desk_lock_view_132(surface,&lock)!=(size_t)surface->width*surface->height)fail("132-lock-render");
     arch_puts("STYLEOS USER VIEW132 LOCK\n");
-    for(;;){unsigned k=s132_setup_key();if(k==0x1c||k==0x11c)break;}
+    for(;;){unsigned k=s132_lock_key(surface,&lock,&buttons);if(k==0x1c||k==0x11c)break;
+     if(k==S132_LOCK_SWITCH||k==S132_LOCK_RESTART){request=k;break;}}
    }
-   if(s132_enter_pick(surface,fs,u,&state,&selection,locked))return;
+   if(!request&&s132_enter_pick(surface,fs,u,&state,&selection,locked,&lock,&request))return false;
+   if(request==S132_LOCK_RESTART){if(!s132_request_restart())s132_notice(surface,"Перезагрузка отменена или недоступна");continue;}
+   if(request==S132_LOCK_SWITCH&&can_switch){
+    desk132_end_profile();switched=true;
+    if(os132_select_probed(fs,&state,0,&selection)!=PO64_OK)fail("132-switch-selection");
+    arch_puts("STYLEOS USER LOCK132 SWITCH\n");break;
+   }
   }
  }
  struct desk_welcome_132 view={.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};unsigned buttons=0;
@@ -1512,7 +1555,7 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
     }}break;
    }
    if(action==DESK_WELCOME_CREATE){s132_create_user(surface,fs,u,&state,&selection);if(os132_probe(fs,&state)!=PO64_OK||state.phase!=OS132_READY||os132_select_probed(fs,&state,0,&selection)!=PO64_OK)fail("132-create-user-refresh");break;}
-   if(action==DESK_WELCOME_ENTER){if(s132_enter_pick(surface,fs,u,&state,&selection,0))return;break;}
+   if(action==DESK_WELCOME_ENTER){if(s132_enter_pick(surface,fs,u,&state,&selection,0,0,0))return switched;break;}
    if(event.mouse)(void)desk_welcome_move_132(surface,&view,old_x,old_y);
   }
  }
@@ -1520,8 +1563,8 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
 /* Called only at a serialized shell boundary, before consuming more input
  * or dispatching a native task. No in-flight file transaction is abandoned.
  * Parked apps keep process/window identity; old mount grants expire. */
-bool s132_session_transition(bool logout,bool switching){
- if(logout&&switching)return false;
+bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed){
+ if(!changed||(logout&&switching))return false;*changed=false;
  struct s34_guard *g=&s34_work.guard;struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
  struct usr_runtime *u=(struct usr_runtime*)usr_global();struct nf89_queue *q=&s34_work.native_queue;struct ex112_queue *ex=&s34_work.explorer;
  s863_shell_guard();
@@ -1535,10 +1578,9 @@ bool s132_session_transition(bool logout,bool switching){
  uint32_t sid=s132_authenticated_session();uint64_t root=fs->namespace_root;
  /* Until native and legacy desktop state is independently parked, switch
   * only at a clean boundary. Do not silently stop any native process. */
- if(switching){
-  if(s46.op||ex->scope.active)return false;
-  for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid&&u->owners[i].session_id==sid)return false;
- }
+ bool can_switch=clean&&!s46.op&&!ex->scope.active;
+ for(size_t i=0;i<PR_MAX_PROCESSES;i++)if(u->owners[i].pid&&u->owners[i].session_id==sid)can_switch=false;
+ if(switching&&!can_switch)return false;
  struct ex111_scope scope=ex->scope;
  if(scope.active&&(!ex111_authorized(&scope,scope.owner.pid,scope.owner.handle,scope.owner.root)||scope.owner.session!=sid))return false;
  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;unsigned depth=s34_work.depth;
@@ -1548,9 +1590,9 @@ bool s132_session_transition(bool logout,bool switching){
  (void)nf85_reconcile(&s34_work.native_files);
  s34_work.root_view=(struct dp41_view){0};s34_work.depth=0;s46_cancel();s132_sequence=seq;
  if(logout||switching)desk132_end_profile();
- s132_login(s132_surface,switching?0:locked);
- if(switching){arch_puts("STYLEOS USER SWITCH132 READY\n");}
- if(!logout&&!switching){
+ *changed=s132_login(s132_surface,switching?0:locked,can_switch);
+ if(switching||*changed){arch_puts("STYLEOS USER SWITCH132 READY\n");}
+ if(!logout&&!switching&&!*changed){
   if(s132_authenticated_session()!=sid||fs->namespace_root!=root)fail("132-lock-wrong-profile");
   if(parent&&s42_load(parent,first))s34_work.depth=depth;
   else if(!s42_load(root,0))fail("132-lock-view");

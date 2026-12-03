@@ -132,7 +132,7 @@ def fresh(d, protected=False):
     view(d, "WELCOME", 5)
     frame = d.screen("welcome-restart")
     d.x, d.y = frame.w // 2, frame.h * 3 // 4
-    d.click(920 * frame.w // 1024, 727 * frame.h // 768)
+    d.click(950 * frame.w // 1024, 706 * frame.h // 768)
     view(d, "RESTART"); keys(d, "ret")
     # -no-reboot means the genuine guest reset terminates the VM. Do not
     # use a host reset to conceal a failed guest reset implementation.
@@ -215,7 +215,18 @@ def cold(d, a, b, protected=False):
     alice = session(wait(d, SESSION, seconds=120, occurrence=3))
     require(alice[:2] == a[:2] and alice[2] != first[2], "sign-out did not end previous Alice session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=2)
-    keys(d, "ctrl-alt-s"); welcome_ordinal(d, count + 1, 0)
+    frame = d.screen("desktop-before-start")
+    d.x, d.y = frame.w // 2, frame.h * 3 // 4
+    d.click(60, frame.h - 28)
+    view(d, "START")
+    d.screen("start-profile")
+    d.click(100, frame.h - 521)
+    view(d, "LOCK", 1)
+    frame = d.screen("lock-switch")
+    d.x, d.y = frame.w // 2, frame.h * 3 // 4
+    d.click(920 * frame.w // 1024, 706 * frame.h // 768)
+    wait(d, b"STYLEOS USER LOCK132 SWITCH", seconds=120)
+    welcome_ordinal(d, count + 1, 0)
     keys(d, "down"); welcome_ordinal(d, count + 2, 1); keys(d, "ret")
     if protected:
         view(d, "SECRET", 3); keys(d, "t", "e", "a", "7", "ret")
@@ -234,7 +245,7 @@ def cold(d, a, b, protected=False):
     keys(d, "ctrl-alt-q"); welcome_ordinal(d, count + 6, 0)
     frame = d.screen("parked-restart")
     d.x, d.y = frame.w // 2, frame.h * 3 // 4
-    d.click(920 * frame.w // 1024, 727 * frame.h // 768)
+    d.click(950 * frame.w // 1024, 706 * frame.h // 768)
     view(d, "RESTART"); keys(d, "ret")
     view(d, "PARKED_RESTART"); d.screen("parked-restart-confirm"); keys(d, "esc")
     view(d, "NOTICE", 2 + extra); keys(d, "ret")
@@ -245,7 +256,7 @@ def cold(d, a, b, protected=False):
     keys(d, "ctrl-alt-s"); welcome_ordinal(d, count + 8, 0)
     frame = d.screen("parked-restart-again")
     d.x, d.y = frame.w // 2, frame.h * 3 // 4
-    d.click(920 * frame.w // 1024, 727 * frame.h // 768)
+    d.click(950 * frame.w // 1024, 706 * frame.h // 768)
     view(d, "RESTART", 2); keys(d, "ret")
     view(d, "PARKED_RESTART", 2); keys(d, "ret")
     require(d.proc.wait(timeout=120) == 0, "confirmed parked reset did not exit cleanly")
