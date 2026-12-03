@@ -5,6 +5,8 @@
 #define P BOOT_MEMORY_PAGE
 static struct pm132_claim receipt;
 static bool admitted,started;
+static uint64_t active_root;
+static struct pm132_lease auth_lease;
 static struct pm132 allocator;
 static struct pm132_region region;
 /* Round the required data+ledger capacity to one large-page boundary.
@@ -66,5 +68,19 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  region=(struct pm132_region){base,pages-meta,(void*)(uintptr_t)base,(struct pm132_page*)(uintptr_t)receipt.range.start,(size_t)(meta*P)};
  if(region.pages<AC132_WORK_BYTES/P||!pm132_init(&allocator,&region,1))return false;
  struct pm132_stats stats;if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages)return false;
- started=true;arch_puts("STYLEOS PM132 SUPERVISOR POOL READY\n");return true;
+ active_root=root;started=true;arch_puts("STYLEOS PM132 SUPERVISOR POOL READY\n");return true;
+}
+
+static bool auth_context(void){
+ uint64_t live,flags;__asm__ volatile("mov %%cr3,%0;pushfq;popq %1":"=r"(live),"=r"(flags));
+ return started&&active_root&&live==active_root&&!(flags&0x200);
+}
+bool s132_pool_crypto_begin(struct ac132_crypto *out){
+ if(!out||!auth_context()||auth_lease.generation)return false;
+ if(!pm132_acquire(&allocator,0x132a0001u,AC132_WORK_BYTES/P,&auth_lease))return false;
+ *out=(struct ac132_crypto){(void*)(uintptr_t)auth_lease.pa,AC132_WORK_BYTES,0,0};return true;
+}
+bool s132_pool_crypto_end(void){
+ if(!auth_context()||!auth_lease.generation||!pm132_release(&allocator,0x132a0001u,auth_lease))return false;
+ auth_lease=(struct pm132_lease){0};return true;
 }
