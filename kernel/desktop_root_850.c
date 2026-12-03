@@ -19,8 +19,8 @@ static bool shape(const struct s842_root *base,const struct s850_gop_plan *g,con
  uint64_t pages=g->pages;if(pages>PG_TABLE_PAGES*512u)return false;
  for(size_t i=0;i<base->plan.count;i++){
   const struct pg_mapping *m=&p->maps[i];
-  if(!same_map(m,&base->plan.maps[i])||overlaps(m->pa,m->bytes,fb->pa,fb->bytes)||m->bytes/P>PG_TABLE_PAGES*512u-pages)return false;
-  pages+=m->bytes/P;
+  if(!same_map(m,&base->plan.maps[i])||overlaps(m->pa,m->bytes,fb->pa,fb->bytes))return false;
+  if(!(m->flags&PG_KERNEL_LARGE)){if(m->bytes/P>PG_TABLE_PAGES*512u-pages)return false;pages+=m->bytes/P;}
   if(i<base->plan.count-2&&m->flags==PG_WRITE&&a>=m->pa&&a-m->pa<=m->bytes&&PG_TABLE_BYTES<=m->bytes-(a-m->pa))covered=true;
  }
  if(!covered)return false;
@@ -45,11 +45,13 @@ static bool shape(const struct s842_root *base,const struct s850_gop_plan *g,con
  }
  return true;
 }
-static bool expected(const struct s842_root *base,const struct s850_desktop_root *r,uint64_t va,uint64_t *out){
+static bool expected(const struct s842_root *base,const struct s850_desktop_root *r,uint64_t va,uint64_t *out,bool large){
  for(size_t i=0;i<r->plan.count;i++){
   const struct pg_mapping *m=&r->plan.maps[i];
   if(va>=m->va&&va-m->va<m->bytes){
+   if(large!=((m->flags&PG_KERNEL_LARGE)!=0))return false;
    uint64_t pa=m->pa+(va-m->va),bits=(m->flags&PG_WRITE?2u:0u)|(m->flags&PG_EXEC?0:NX);
+   if(large)bits|=128u;
    if(i==base->plan.count)bits|=r->gop.cache_bits;
    else if(pa==base->lapic||pa==base->ioapic)bits|=cache_flags(base->uc_index);
    *out=pa|1u|bits;return true;
@@ -64,7 +66,7 @@ static bool walk(const struct s842_root *base,const struct s850_desktop_root *r,
  for(unsigned i=0;i<512;i++){
   uint64_t e=r->plan.tables[t][i],va=prefix|((uint64_t)i<<(12+9*(l-1)));
   if(!e)continue;
-  if(l==1){uint64_t w;if(!expected(base,r,va,&w)||(e&~UINT64_C(0x60))!=w)return false;(*leaves)++;}
+  if(l==1||(l==2&&(e&128u))){bool large=l==2;uint64_t w;if(!expected(base,r,va,&w,large)||(e&~UINT64_C(0x60))!=w)return false;*leaves+=large?512u:1u;}
   else{uint64_t pa=e&mask;if((e&~(mask|UINT64_C(0x20)))!=3u||pa<r->plan.tables_pa||pa-r->plan.tables_pa>=r->built.used*P||!walk(base,r,(size_t)((pa-r->plan.tables_pa)/P),l-1,va,seen,leaves))return false;}
  }
  return true;
