@@ -304,6 +304,15 @@ static int hardware_gdt_write_allowed(const struct boot_memory_evidence *e,
     return 1;
 }
 
+#if defined(STYLEOS_PAGING_X86_HOST) || defined(STYLEOS_TEST_DESKTOP_PREFLIGHT_850) || defined(STYLEOS_OWNED_SHELL_865)
+static bool inherited_table_location(const struct boot_memory_evidence *e,const struct x86_state *s,uint64_t pa){
+    /* The existing reserved-page proof also excludes image/source and rejects
+     * malformed intervals. This is not a grant or a firmware reclaim. */
+    return s&&s->bits>=32&&s->bits<=52&&pa&&pa<LOW_VA_LIMIT&&
+        !(pa&~s->pa_mask)&&hardware_gdt_write_allowed(e,pa);
+}
+#endif
+
 enum pg_error arch_paging_prepare(struct pg_experiment *x)
 {
     if (!x || !x->evidence || x->plan.arch != PG_X86) return PG_ARGUMENT;
@@ -647,15 +656,11 @@ enum pg_error arch_paging_attest_image_writable(struct pg_experiment *x,
 }
 #if (defined(STYLEOS_TEST_DESKTOP_PREFLIGHT_850) || defined(STYLEOS_OWNED_SHELL_865))
 /* Same-boot inherited walker, restricted to the already validated old root.
- * Trusts OVMF's low identity table-read contract, not arbitrary memory. */
+ * Firmware table placement is governed by actual address width, reserved
+ * memory and identity proof, not the original 128 MiB guest fixture. */
 bool s850_read_inherited_entry(void *ctx,uint64_t pa,uint16_t slot,uint64_t *out){
     struct pg_experiment *x=ctx;struct x86_state *s=&saved;
-    if(!x||!x->evidence||!out||slot>=512||!pa||(pa&4095u)||pa>=UINT64_C(0x08000000)||x->old_root!=s->cr3||read_cr3()!=s->cr3||read_flags()&BIT(9))return false;
-    const struct boot_memory_map *map=x->evidence->map;bool reserved=false;
-    if(!map||map->nr_reserved>BOOT_MEMORY_INPUT_MAX||map->nr_candidates>BOOT_MEMORY_RANGE_MAX)return false;
-    for(size_t i=0;i<map->nr_reserved;i++)if(map->reserved[i].start<=pa&&pa+4096u<=map->reserved[i].end)reserved=true;
-    for(size_t i=0;i<map->nr_candidates;i++)if(pa<map->candidates[i].end&&map->candidates[i].start<pa+4096u)return false;
-    if(!reserved)return false;
+    if(!x||!out||slot>=512||x->old_root!=s->cr3||read_cr3()!=s->cr3||read_flags()&BIT(9)||!inherited_table_location(x->evidence,s,pa))return false;
     struct old_mapping m;
     if(old_walk(s,pa,&m)!=WALK_OK||m.pa!=pa||m.type!=6u||!identity_tables(s))return false;
     *out=((const volatile uint64_t *)(uintptr_t)pa)[slot];return true;
