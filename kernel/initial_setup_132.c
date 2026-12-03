@@ -81,10 +81,16 @@ enum po64_status os132_select(struct po64_service *fs,struct po64_snapshot expec
  struct os132_state state;enum po64_status rc=os132_probe(fs,&state);
  if(rc!=PO64_OK)return rc;
  if(state.snapshot.mount!=expected.mount||state.snapshot.sequence!=expected.sequence)return PO64_STALE;
- if(state.phase!=OS132_READY)return PO64_DENIED;
+ return os132_select_probed(fs,&state,ordinal,out);
+}
+enum po64_status os132_select_probed(struct po64_service *fs,const struct os132_state *state,uint64_t ordinal,struct os132_selection *out){
+ if(!fs||!state||!out)return PO64_INVALID;
+ if(fs->namespace_root||state->phase!=OS132_READY)return PO64_DENIED;
+ struct po64_snapshot expected=state->snapshot;
+ if(!po64_snapshot_available(fs,expected))return PO64_STALE;
  uint64_t ready=0;
  for(uint64_t i=0;;i++){
-  struct ac132_summary row;rc=ac132_list(fs,expected,i,&row);
+  struct ac132_summary row;enum po64_status rc=ac132_list(fs,expected,i,&row);
   if(rc!=PO64_OK)return rc;
   if(row.ready){if(ready==ordinal){*out=(struct os132_selection){expected,ordinal,row};return PO64_OK;}++ready;}
   if(i==UINT64_MAX)return PO64_CORRUPT;
