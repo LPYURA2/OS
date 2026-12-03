@@ -89,6 +89,19 @@ static void record_read_test(struct po64_service *fs,struct po64_snapshot snap,s
  assert(po159_lookup(fs,snap,&key,&system)==PO64_OK);
  key=(struct sd64_key){.parent=system.entry.target,.length=14,.name="Preferences.v1"};
  assert(po159_lookup(fs,snap,&key,row)==PO64_OK);
+ struct sd64_key path[2]={{.parent=1,.length=6,.name="System"},{.length=14,.name="Preferences.v1"}};
+ struct po64_row found={0};uint64_t path_begin=reads;
+ assert(po132_lookup_path(fs,snap,path,2,&found)==PO64_OK&&found.entry.target==row->entry.target&&found.revision==row->revision);
+ uint64_t path_reads=reads-path_begin;path_begin=reads;
+ assert(po159_lookup(fs,snap,&path[0],&system)==PO64_OK);
+ assert(po159_lookup(fs,snap,&key,&found)==PO64_OK&&reads-path_begin>path_reads);
+ printf("Supervisor path reads: repeated=%llu exact=%llu PASS\n",(unsigned long long)(reads-path_begin),(unsigned long long)path_reads);
+ path[1].parent=1;assert(po132_lookup_path(fs,snap,path,2,&found)==PO64_INVALID);path[1].parent=0;
+ struct po64_row unchanged=found;
+ assert(po132_lookup_path(fs,(struct po64_snapshot){snap.mount,snap.sequence-1},path,2,&found)==PO64_STALE&&!memcmp(&found,&unchanged,sizeof found));
+ path[1]=(struct sd64_key){.length=1,.name="x"};
+ assert(po132_lookup_path(fs,snap,path,2,&found)==PO64_END&&!memcmp(&found,&unchanged,sizeof found));
+
  struct record_read a={.fs=fs},b={.fs=fs};uint64_t before=reads,t=0;
  assert(po64_grant(fs,12,&row->entry.key,row->entry.target,row->revision,&t)==PO64_OK);
  assert(po64_read(fs,12,t,record_sink,&a)==PO64_OK&&po64_revoke(fs,12,t)==PO64_OK);
@@ -258,6 +271,8 @@ int main(int argc,char **argv){
  assert(os132_enter_selected(fs,&u,&gate,0,0,&selection,0,first.password,&sid)==PO64_OK&&sid!=99&&u.selected_session==sid&&fs->namespace_root==a.profile_id);
  assert(os132_bound_session(fs,&u)==sid);
  fs->namespace_account=b.account_id;assert(!os132_bound_session(fs,&u));fs->namespace_account=a.account_id;
+ struct sd64_key denied_path={.parent=1,.length=6,.name="System"};struct po64_row denied_row={0};
+ assert(po132_lookup_path(fs,state.snapshot,&denied_path,1,&denied_row)==PO64_DENIED&&!denied_row.entry.target);
  struct record_read denied={.fs=fs};assert(po132_read_record(fs,state.snapshot,&record_row,record_sink,&denied)==PO64_DENIED&&!denied.n);
  struct pr_admission app={PR_NATIVE_USER,0,77,0x10000,0,"Explorer"};uint32_t pid=0,win=0;
  assert(pr_admit(&p,&app,&pid)==PR_OK&&usr_bind(&u,sid,pid,77)==USR_OK);

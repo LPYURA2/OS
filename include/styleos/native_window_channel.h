@@ -11,7 +11,13 @@
  * user-pointer copying, trap entry, actual pixel compositor or user process
  * in the ordinary desktop profile yet. A trusted arch broker must first copy
  * untrusted bytes into kernel-owned memory and authenticate the CPU context. */
-enum { NWC_PORTS = 8, NWC_EVENTS = 4, NWC_TEXT_BYTES = 32,
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* No independent eight-app limit in the installed one-window launcher. */
+enum { NWC_PORTS = PR_MAX_PROCESSES };
+#else
+enum { NWC_PORTS = 8 };
+#endif
+enum { NWC_EVENTS = 4, NWC_TEXT_BYTES = 32,
        NWC_TILE_WIDTH = 16, NWC_TILE_HEIGHT = 16,
        NWC_TILE_PIXELS = NWC_TILE_WIDTH * NWC_TILE_HEIGHT };
 

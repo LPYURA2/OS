@@ -127,6 +127,11 @@ enum po64_status po64_children(struct po64_service *,struct po64_snapshot,
 /* Trusted exact-name lookup on the validated snapshot. No new capability,
  * no scan of unrelated directory entries, no result on error. */
 enum po64_status po159_lookup(struct po64_service *,struct po64_snapshot,const struct sd64_key *,struct po64_row *);
+/* Supervisor-only exact path walk. Each component after the first has
+ * parent zero, resolved only from the preceding validated directory.
+ * One full snapshot validation; no handles or mutation. Missing final
+ * component returns END, missing intermediate component is corruption. */
+enum po64_status po132_lookup_path(struct po64_service *,struct po64_snapshot,const struct sd64_key *,size_t,struct po64_row *);
 /* Memory-only revocation check for queued results between pump and take. */
 bool po64_snapshot_available(const struct po64_service *,struct po64_snapshot);
 enum po64_status po64_child_at(struct po64_service *,struct po64_snapshot,

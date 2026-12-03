@@ -1756,7 +1756,8 @@ static void draw(void)
         struct desk_box b = task_button(n++);
         desk_round(b, i == top ? 0x202c3e : 0x172231);
         if (i == top) accent(b);
-        desk_icon(b.x + (b.w<70?(b.w-23)/2:12), b.y + 12, 23, app_icon(i), LIGHT);
+        int glyph=b.w<25?b.w-2:23;
+        if(glyph>0)desk_icon(b.x + (b.w<70?(b.w-glyph)/2:12), b.y+(b.h-glyph)/2, glyph, app_icon(i), LIGHT);
         if(b.w>=70)desk_text(b.x + 45, b.y + 14, b.x + b.w - 3,
                   modern_shell() && i == NOTES ? "Редактор" : app_name(i), LIGHT);
     }
@@ -1769,7 +1770,8 @@ static void draw(void)
         desk_round(b,focused?0x202c3e:0x172231);
         if(focused)accent(b);
         uint32_t color=task->minimized?MUTED:LIGHT;
-        desk_icon(b.x+(b.w<70?(b.w-23)/2:12),b.y+12,23,DESK_TASK,color);
+        int glyph=b.w<25?b.w-2:23;
+        if(glyph>0)desk_icon(b.x+(b.w<70?(b.w-glyph)/2:12),b.y+(b.h-glyph)/2,glyph,DESK_TASK,color);
         const struct ws_window *w=ws_find(ws_global(),task->window_id);
         if(w&&w->owner_pid==task->pid&&b.w>=70)
             desk_text(b.x+45,b.y+14,b.x+b.w-3,w->title,color);

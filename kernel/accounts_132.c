@@ -62,20 +62,24 @@ static enum po64_status dir_at(struct po64_service *fs,struct po64_snapshot snap
  *id=row.entry.target;return PO64_OK;
 }
 static enum po64_status roots_at(struct po64_service *fs,struct po64_snapshot snap,uint64_t *accounts,uint64_t *users){
- uint64_t system,data;enum po64_status rc=dir_at(fs,snap,1,"System",&system);
- if(rc==PO64_OK)rc=dir_at(fs,snap,1,"Data",&data);
- if(rc==PO64_OK)rc=dir_at(fs,snap,data,"Users",users);
+ struct sd64_key user_path[]={key(1,"Data"),key(0,"Users")};
+ struct sd64_key account_path[]={key(1,"System"),key(0,"Accounts.v1")};
+ struct po64_row row;enum po64_status rc=po132_lookup_path(fs,snap,user_path,2,&row);
  if(rc!=PO64_OK)return rc==PO64_END?PO64_CORRUPT:rc;
- return dir_at(fs,snap,system,"Accounts.v1",accounts);
+ if(row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
+ uint64_t u=row.entry.target;
+ rc=po132_lookup_path(fs,snap,account_path,2,&row);
+ if(rc!=PO64_OK)return rc;
+ if(row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
+ *users=u;*accounts=row.entry.target;return PO64_OK;
 }
 static enum po64_status load(struct po64_service *fs,uint64_t parent,const char *name,struct po64_row *row,struct record *r){
  struct sd64_key k;if(!name_key(parent,name,&k))return PO64_INVALID;
- enum po64_status rc=lookup(fs,k,row);if(rc!=PO64_OK)return rc;
+ struct po64_snapshot snap;enum po64_status rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)return rc;
+ rc=po159_lookup(fs,snap,&k,row);if(rc!=PO64_OK)return rc;
  if(row->entry.kind!=SD64_FILE||row->bytes!=REC||!row->revision)return PO64_CORRUPT;
- uint64_t t=0;rc=po64_grant(fs,AC_OWNER,&k,row->entry.target,row->revision,&t);if(rc!=PO64_OK)return rc;
- *r=(struct record){0};rc=po64_read(fs,AC_OWNER,t,sink,r);enum po64_status retired=po64_revoke(fs,AC_OWNER,t);
+ *r=(struct record){0};rc=po132_read_record(fs,snap,row,sink,r);
  if(rc!=PO64_OK)return rc;
- if(retired!=PO64_OK)return retired;
  return r->seen==REC&&valid(r,&k)?PO64_OK:PO64_CORRUPT;
 }
 static bool crypto_ready(const struct ac132_crypto *c){return c&&c->work&&c->work_bytes>=AC132_WORK_BYTES&&!((uintptr_t)c->work&7u);}

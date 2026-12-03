@@ -18,6 +18,42 @@ static uint32_t admit(uint64_t handle,const char *label)
     assert(pr_admit(&processes,&a,&pid)==PR_OK);
     return pid;
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static void installed_capacity(void){
+    static struct pr_table p;
+    static struct ws_service w;
+    static struct usr_runtime u;
+    static struct nwc_service n;
+    pr_init(&p);ws_init(&w);
+    assert(usr_init(&u,&p,&w)==USR_OK&&nwc_start(&n,&p,&u,&w)==NWC_OK);
+    uint32_t sid[2],pid[PR_MAX_PROCESSES],win[PR_MAX_PROCESSES];
+    assert(usr_create(&u,1001,&sid[0])==USR_OK&&usr_create(&u,1002,&sid[1])==USR_OK);
+    for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
+        uint64_t handle=100+i,root=handle*4096;
+        struct pr_admission a={PR_NATIVE_USER,0,handle,root,4096,"Capacity.tea"};
+        assert(usr_select(&u,sid[i%2])==USR_OK);
+        assert(pr_admit(&p,&a,&pid[i])==PR_OK);
+        assert(usr_bind(&u,sid[i%2],pid[i],handle)==USR_OK);
+        assert(ws_open_app(&w,&p,pid[i],"Capacity",(struct ws_bounds){12,20,500,300},&win[i])==WS_OK);
+        assert(nwc_claim(&n,pid[i],handle,root,win[i])==NWC_OK);
+        assert(nwc_send_key(&n,win[i],'A',0,true)==NWC_OK);
+        assert(nwc_receive(&n,pid[i],handle,root,win[i],&event)==NWC_OK);
+    }
+    assert(nwc_port_count(&n)==PR_MAX_PROCESSES&&ws_snapshot(&w,0,0)==PR_MAX_PROCESSES);
+    for(unsigned session=0;session<2;session++){
+        struct nwc_task tasks[NWC_PORTS];assert(usr_select(&u,sid[session])==USR_OK);
+        assert(nwc_task_snapshot(&n,tasks,NWC_PORTS)==PR_MAX_PROCESSES/2);
+        for(unsigned i=0;i<PR_MAX_PROCESSES;i++)
+            assert(nwc_send_key(&n,win[i],'B',0,true)==(i%2==session?NWC_OK:NWC_DENIED));
+    }
+    for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
+        assert(ws_close_app(&w,pid[i],win[i])==WS_OK);
+        assert(nwc_reconcile(&n)==1);
+    }
+    assert(!nwc_port_count(&n)&&!ws_snapshot(&w,0,0));
+    printf("Installed IPC capacity: %u process-owned windows, isolation and cleanup PASS\n",PR_MAX_PROCESSES);
+}
+#endif
 int main(void)
 {
     pr_init(&processes);ws_init(&windows);
@@ -244,6 +280,9 @@ int main(void)
     assert(usr_reconcile(&users)==1);
     assert(nwc_reconcile(&ipc)==1 && nwc_port_count(&ipc)==0);
     assert(nwc_receive(&ipc,pid_b,32,131072,win_b,&event)==NWC_MISSING);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    installed_capacity();
+#endif
     puts("NATIVE WINDOW CHANNEL HOST PASS: real PID, selected sessions, copied input/tile, overflow, restart, fault and cleanup");
     return 0;
 }

@@ -4,7 +4,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <styleos/process_runtime.h>
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* The installed native launcher admits one window per process. Do not
+ * impose a second, smaller window table than the scheduler registry. */
+enum { WS_MAX_WINDOWS = PR_MAX_PROCESSES, WS_TITLE_BYTES = 80 };
+#else
 enum { WS_MAX_WINDOWS = 24, WS_TITLE_BYTES = 80 };
+#endif
 enum ws_role { WS_APP_WINDOW = 1, WS_INSTALL_DIALOG = 2 };
 enum ws_install_state { WS_INSTALL_REVIEWED = 1, WS_INSTALL_INCOMPATIBLE = 2 };
 enum ws_status { WS_OK = 0, WS_INVALID, WS_DENIED, WS_FULL, WS_MISSING };

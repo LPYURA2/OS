@@ -474,13 +474,7 @@ enum po64_status po64_child_at(struct po64_service *s,struct po64_snapshot snap,
 /* Exact key lookup for trusted callers, using the existing on-disk B-tree.
  * Do not weaken the full mounted-snapshot validation or permit access
  * outside a scoped Data subtree. Do not fetch unrelated file inodes. */
-enum po64_status po159_lookup(struct po64_service *s,struct po64_snapshot snap,const struct sd64_key *key,struct po64_row *out){
- if(!s||!key||!out||!snap.mount||!snap.sequence)return PO64_INVALID;
- if(s->busy)return PO64_BUSY;
- if(!s->active)return PO64_STALE;
- if(!span(s,key,sizeof *key)||!span(s,out,sizeof *out)||!sep(key,sizeof *key,out,sizeof *out)||!sd64_key_valid(key))return PO64_INVALID;
- if(snap.mount!=s->mount_id||snap.sequence!=s->pair.sequence)return PO64_STALE;
- enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+static enum po64_status lookup_validated(struct po64_service *s,const struct sd64_key *key,struct po64_row *out){
  if(!scope_parent(s,key->parent))return PO64_DENIED;
  uint64_t count=s->work->pair.dir.count;
  if(key->parent!=1){
@@ -499,6 +493,36 @@ enum po64_status po159_lookup(struct po64_service *s,struct po64_snapshot snap,c
   enum ip64_status ir=ip64_stat(s->block,s->layout.owner,s->layout.inode,&s->work->pair.inode.root,id,&s->work->pair.iw,&file);
   if(ir!=IP64_OK){clear(s);return ir==IP64_IO?PO64_IO:PO64_CORRUPT;}
   row.bytes=file.bytes;row.revision=file.revision;
+ }
+ *out=row;return PO64_OK;
+}
+enum po64_status po159_lookup(struct po64_service *s,struct po64_snapshot snap,const struct sd64_key *key,struct po64_row *out){
+ if(!s||!key||!out||!snap.mount||!snap.sequence)return PO64_INVALID;
+ if(s->busy)return PO64_BUSY;
+ if(!s->active)return PO64_STALE;
+ if(!span(s,key,sizeof *key)||!span(s,out,sizeof *out)||!sep(key,sizeof *key,out,sizeof *out)||!sd64_key_valid(key))return PO64_INVALID;
+ if(snap.mount!=s->mount_id||snap.sequence!=s->pair.sequence)return PO64_STALE;
+ enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+ return lookup_validated(s,key,out);
+}
+enum po64_status po132_lookup_path(struct po64_service *s,struct po64_snapshot snap,const struct sd64_key *parts,size_t count,struct po64_row *out){
+ if(!s||!parts||!out||!count||count>DC64_PATH_MAX||!snap.mount||!snap.sequence)return PO64_INVALID;
+ if(s->busy)return PO64_BUSY;
+ if(!s->active)return PO64_STALE;
+ if(s->namespace_root||s->namespace_account||s->namespace_session)return PO64_DENIED;
+ if(!span(s,parts,count*sizeof *parts)||!span(s,out,sizeof *out)||!sep(parts,count*sizeof *parts,out,sizeof *out))return PO64_INVALID;
+ for(size_t i=0;i<count;i++){
+  struct sd64_key k=parts[i];if(i){if(k.parent)return PO64_INVALID;k.parent=1;}
+  if(!sd64_key_valid(&k))return PO64_INVALID;
+ }
+ if(!po64_snapshot_available(s,snap))return PO64_STALE;
+ enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+ struct po64_row row={0};
+ for(size_t i=0;i<count;i++){
+  struct sd64_key k=parts[i];if(i)k.parent=row.entry.target;
+  rc=lookup_validated(s,&k,&row);
+  if(rc!=PO64_OK)return rc==PO64_END&&i+1<count?PO64_CORRUPT:rc;
+  if(i+1<count&&row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
  }
  *out=row;return PO64_OK;
 }

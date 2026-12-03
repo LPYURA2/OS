@@ -11,4 +11,6 @@ for cc in gcc clang; do
  "$out/$cc-roots" | tee "$out/$cc-roots.log"
  "$cc" -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_physical_arena_844.c kernel/physical_arena_844.c -o "$out/$cc-legacy"
  "$out/$cc-legacy" | tee "$out/$cc-legacy.log"
+ "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 tests/test_native_window_channel.c kernel/{native_window_channel,user_session_runtime,process_runtime,window_service}.c -o "$out/$cc-installed-ipc"
+ "$out/$cc-installed-ipc" | tee "$out/$cc-installed-ipc.log"
 done
