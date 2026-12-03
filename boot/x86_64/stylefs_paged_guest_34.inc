@@ -1428,11 +1428,14 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
        &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,S34_RUNS)!=PO64_OK||
     fs->pair.sequence!=s132_sequence||os132_probe(fs,&state)!=PO64_OK)fail("132-login-mount");
  desk_pointer_clock_init();
+ arch_puts("STYLEOS USER CHOOSER132 CLOCK INITIALIZED\n");
  if(locked&&state.phase!=OS132_READY)fail("132-lock-state");
  if(state.phase!=OS132_READY)s132_setup(surface,fs,&state,&s132_gate);
  s132_defaults=state.preferences;
  struct os132_selection selection,next;
+ arch_puts("STYLEOS USER CHOOSER132 FIRST BEGIN\n");
  if(os132_select(fs,state.snapshot,0,&selection)!=PO64_OK)fail("132-login-empty");
+ arch_puts("STYLEOS USER CHOOSER132 FIRST READY\n");
  if(locked){
   const struct usr_session *session=usr_find(u,locked);
   if(!session||session->state!=USR_LOCKED)fail("132-lock-session");
@@ -1449,9 +1452,12 @@ static void s132_login(const struct desktop_surface *surface,uint32_t locked){
  struct desk_welcome_132 view={.pointer_x=(int)surface->width/2,.pointer_y=(int)surface->height*3/4};unsigned buttons=0;
  for(;;){
   view.name=selection.account.name;view.previous=selection.ordinal!=0;
+  arch_puts("STYLEOS USER CHOOSER132 NEXT BEGIN\n");
   enum po64_status rc=os132_select(fs,state.snapshot,selection.ordinal+1,&next);
   if(rc!=PO64_OK&&rc!=PO64_END)fail("132-login-enumeration");
+  arch_puts("STYLEOS USER CHOOSER132 NEXT READY\n");
   view.next=rc==PO64_OK;view.password=selection.account.identity.has_password;view.clock=desk_clock(&view.hour,&view.minute);
+  arch_puts("STYLEOS USER CHOOSER132 DRAW BEGIN\n");
   if(desk_welcome_screen_132(surface,&view)!=(size_t)surface->width*surface->height)fail("132-login-render");
   arch_puts("STYLEOS USER VIEW132 WELCOME");field("ordinal",selection.ordinal);arch_putc('\n');
   for(;;){
