@@ -36,7 +36,7 @@ bool s844_runtime_start(uint64_t);
 #include <styleos/desktop_interactive_863.h>
 #if defined(STYLEOS_TEST_DESKTOP_RTC_RUNTIME_863) || (defined(STYLEOS_TEST_DESKTOP_CLOCK_SERVICE_863) || defined(STYLEOS_OWNED_SHELL_865))
 #include <styleos/rtc_runtime_863.h>
-#ifdef STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW
+#if defined(STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW) || defined(STYLEOS_CLEAN_INSTALLED_130)
 #include <styleos/pointer_clock_863.h>
 #endif
 #endif
@@ -332,7 +332,7 @@ static uint64_t live_hash863(const volatile unsigned char *p,size_t n){
  for(size_t i=0;i<n;i++){h^=p[i];h*=UINT64_C(1099511628211);}return h;
 }
 #endif
-#ifdef STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW
+#if defined(STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW) || defined(STYLEOS_CLEAN_INSTALLED_130)
 /* This is a CPUID-visible fixture limit, not a general SMP topology proof.
  * Never infer physical CPU count or authorize AP startup from this check. */
 static bool preview_single_cpu863(void){
@@ -368,7 +368,7 @@ static _Alignas(4096) union {
 _Static_assert(sizeof rtc_page863==4096,"RTC page extent");
 #define rtc_runtime863 (rtc_page863.state)
 static bool rtc_preflight863,rtc_admitted863;
-#ifdef STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW
+#if defined(STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW) || defined(STYLEOS_CLEAN_INSTALLED_130)
 static _Alignas(4096) union {struct pc863_clock clock;unsigned char page[4096];} pointer_page863;
 _Static_assert(sizeof pointer_page863==4096,"pointer clock extent");
 static bool pointer_preflight863,pointer_attempted863;
@@ -415,7 +415,7 @@ static void rtc_admit863(void)
  rtc_admitted863=true;
  if(!rtc_runtime_bind_863(&rtc_runtime863,&rtc_ops863,&rtc_runtime863,shell_root863,1,initial))fail("863-rtc-bind");
 }
-#ifdef STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW
+#if defined(STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW) || defined(STYLEOS_CLEAN_INSTALLED_130)
 /* Read-only TSC calibrated against three consecutive edges from the
  * already admitted RTC service. No PIT programming or new port grant. */
 static uint64_t pointer_counter863(void){
@@ -1677,7 +1677,7 @@ _Noreturn void s850_preflight(const struct s842_root *base,const struct s842_cac
     !identity((uintptr_t)&rtc_page863,PG_WRITE)||
     !identity((uintptr_t)&rtc_page863+sizeof rtc_page863-1,PG_WRITE))fail("863-rtc-preflight-page");
  rtc_preflight863=true;
-#ifdef STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW
+#if defined(STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW) || defined(STYLEOS_CLEAN_INSTALLED_130)
  if(pointer_preflight863||
     arch_paging_attest_image_writable(p,(uintptr_t)&pointer_page863,sizeof pointer_page863)!=PG_OK||
     !identity((uintptr_t)&pointer_page863,PG_WRITE)||
