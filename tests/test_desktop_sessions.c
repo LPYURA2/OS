@@ -115,9 +115,21 @@ static void pid_exhaustion(void)
     puts("PASS: PID exhaustion refuses new processes without corrupting state");
 }
 
+static void profile_end(void){
+    struct desk_sessions *s=desk_sessions_global();desk_sessions_init(s);
+    uint32_t first=desk_sessions_start(s,DESK_SESSION_EDITOR);
+    memcpy(s->editor.content,"private",7);s->editor.length=7;s->editor.dirty=true;
+    assert(!desk_sessions_end_profile(s)&&!memcmp(s->editor.content,"private",7));
+    s->editor.dirty=false;uint32_t next=s->next_pid,shell=s->shell_pid;
+    assert(desk_sessions_end_profile(s)&&s->next_pid==next&&s->shell_pid==shell);
+    assert(!desk_sessions_pid(s,DESK_SESSION_EDITOR)&&!s->editor.length&&s->editor.document==-1);
+    for(size_t i=0;i<sizeof s->editor.content;i++)assert(!s->editor.content[i]&&!s->notes.content[i]);
+    assert(desk_sessions_start(s,DESK_SESSION_EDITOR)>first);
+    puts("PASS: clean logout clears personal drafts and retains monotonic shell PID sequence");
+}
 int main(void)
 {
-    basic(); shell_restart_preserves_draft(); stop_and_reopen(); pid_exhaustion();
+    basic(); shell_restart_preserves_draft(); stop_and_reopen(); pid_exhaustion(); profile_end();
     puts("DESKTOP SESSION TESTS: PASS");
     return 0;
 }
