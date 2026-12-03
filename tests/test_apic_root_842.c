@@ -28,5 +28,19 @@ int main(void){
  CHECK(s842_build(&p,&m,&c,lapic,io,&r));r.plan.tables_pa+=1;CHECK(!s842_audit(&r,&c));
  CHECK(s842_build(&p,&m,&c,lapic,io,&r));r.plan.maps[1].flags=PG_WRITE;CHECK(!s842_audit(&r,&c));
  CHECK(s842_build(&p,&m,&c,lapic,io,&r));r.built.used--;CHECK(!s842_audit(&r,&c));
+ /* A 66 MiB supervisor reservation above 4 GiB needs no 4 KiB leaf table
+  * per 2 MiB of data. Exact NX/WB/supervisor permissions are still audited. */
+ q=p;const uint64_t large=UINT64_C(0x100000000),length=66u*1024u*1024u;
+ q.maps[q.count++]=(struct pg_mapping){large,large,length,PG_WRITE|PG_KERNEL_LARGE};
+ CHECK(s842_build(&q,&m,&c,lapic,io,&r)&&s842_audit(&r,&c)&&r.built.used<PG_TABLE_PAGES);
+ struct pg_lookup at;CHECK(pg_lookup(&r.plan,large+length-1,&at)==PG_OK&&at.pa==large+length-1&&at.flags==(PG_WRITE|PG_KERNEL_LARGE));
+ uint64_t *entry=0;for(size_t t=0;t<r.built.used;t++)for(size_t j=0;j<512;j++)if(tables[t][j]==(large|UINT64_C(0x8000000000000083)))entry=&tables[t][j];
+ CHECK(entry);uint64_t saved=*entry;*entry|=4;CHECK(!s842_audit(&r,&c)&&pg_lookup(&r.plan,large,&at)==PG_RIGHTS);*entry=saved;
+ *entry|=0x1000;CHECK(!s842_audit(&r,&c));*entry=saved;*entry|=0x60;CHECK(s842_audit(&r,&c));
+ q.maps[2].flags|=PG_EXEC;CHECK(!s842_build(&q,&m,&c,lapic,io,&r));q.maps[2].flags=PG_WRITE|PG_KERNEL_LARGE;
+ q.maps[2].bytes-=4096;CHECK(!s842_build(&q,&m,&c,lapic,io,&r));q.maps[2].bytes=length;
+ /* Interior UC page cannot be hidden behind a large WB leaf. */
+ bad=c;bad.count=2;bad.cap=2;bad.pairs[1]=(struct cache800_pair){large+4096,UINT64_C(0xfffffffff800)};
+ CHECK(!s842_build(&q,&m,&bad,lapic,io,&r));
  printf("S842 detached root model: %u PASS (not guest evidence)\n",n);return 0;
 }
