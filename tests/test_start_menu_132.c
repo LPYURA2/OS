@@ -1,0 +1,64 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <styleos/desktop_v0.h>
+#include "../sdk/native/include/styleos/theme_v1.h"
+enum { WINDOW=STY_THEME_WINDOW,LIGHT=STY_THEME_TEXT,MUTED=STY_THEME_MUTED,GOLD=STY_THEME_ACCENT,STROKE=0x586272,PANEL=STY_THEME_PANEL,NOTE_WINDOW=4 };
+static int width,height,mx,my;
+static bool menu,shell_refreshed,russian,power=true,allow=true;
+static unsigned session_action132,command,opened;
+static const char *session_notice132;
+static int clamp(int x,int a,int b){return x<a?a:x>b?b:x;}
+static bool contains(struct desk_box b,int x,int y){return x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h;}
+static struct desk_box panel_box(void){return(struct desk_box){0,height-54,width,54};}
+static struct desk_box menu_box(void){return(struct desk_box){9,panel_box().y-340,284,332};}
+static const char *s132_profile_name(void){return "Пользователь";}
+static bool s132_power_available(void){return power;}
+static bool s865_shell_submit_command(unsigned c){if(!allow)return false;command=c;return true;}
+static void open_window(int id){opened=(unsigned)id;}
+static void shell_reboot_request(void){session_action132=3;}
+static void arch_puts(const char *s){(void)s;}
+#include <styleos/start_apps_132.h>
+static size_t installed_count;static unsigned launched;
+static bool catalog_ok=true;
+bool s132_start_apps_page(size_t offset,struct start132_app *out,size_t cap,size_t *count,bool *more){
+ if(!catalog_ok)return false;
+ *count=offset<installed_count?installed_count-offset:0;*more=*count>cap;if(*more)*count=cap;
+ for(size_t i=0;i<*count;i++){out[i]=(struct start132_app){.slot=(unsigned)(offset+i),.session=1,.parent=3,.id=offset+i+10,.revision=2};snprintf(out[i].title,sizeof out[i].title,"App %zu",offset+i);}return true;
+}
+bool s132_start_app_launch(const struct start132_app *entry){if(!allow)return false;assert(entry->session==1&&entry->parent==3&&entry->id==entry->slot+10&&entry->revision==2);launched=entry->slot+1;return true;}
+#include "../kernel/desktop_start_132.inc"
+static void scene(void){desk_wallpaper();struct desk_box p=panel_box();desk_fill(p.x,p.y,p.w,p.h,PANEL);desk_icon(69,p.y+8,32,DESK_LOGO,LIGHT);start132_draw();}
+static void reset(void){menu=true;start132_reset();session_action132=command=opened=0;session_notice132=0;allow=power=true;}
+static void hit(struct desk_box b){assert(start132_click(b.x+b.w/2,b.y+b.h/2));}
+static void preview(uint32_t *p,const char *prefix,unsigned page){char path[512];snprintf(path,sizeof path,"%s-%u-preview.ppm",prefix,page);FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n%d %d\n255\n",width,height);for(int y=0;y<height;y++)for(int x=0;x<width;x++){uint32_t c=p[(size_t)y*(width+8)+x];unsigned char b[3]={c>>16,c>>8,c};assert(fwrite(b,1,3,f)==3);}assert(!fclose(f));}
+static void run(int w,int h,const char *prefix){width=w;height=h;mx=w-1;my=0;size_t stride=(size_t)w+8,n=stride*h;uint32_t *raw=malloc((n+2)*4);assert(raw);struct desktop_surface s={(uintptr_t)(raw+1),n*4,w,h,stride,DESKTOP_BGR_BYTES};desk_draw_init(&s);
+ for(unsigned page=START132_NONE;page<=START132_PERSONAL;page++){
+  reset();start132_open(page);struct desk_box m=menu_box(),side=start132_side(page);assert(m.y>=0&&m.y+m.h<=panel_box().y);
+  for(unsigned i=0;i<7;i++){struct desk_box b=start132_row(i);assert(contains(m,b.x,b.y)&&contains(m,b.x+b.w-1,b.y+b.h-1));}
+  if(side.w){assert(side.x>=m.x+m.w&&side.x+side.w<=w&&side.y>=0&&side.y+side.h<=panel_box().y);unsigned count;const char *heading;assert(start132_items(page,&count,&heading));for(unsigned i=0;i<count;i++){struct desk_box b=start132_side_row(page,i);assert(contains(side,b.x,b.y)&&contains(side,b.x+b.w-1,b.y+b.h-1));}}
+  for(size_t i=0;i<n+2;i++)raw[i]=0xdeadbeef;
+  assert(desk_present(&(struct desk_damage){.all=true},scene)==(size_t)w*h);assert(raw[0]==0xdeadbeef&&raw[n+1]==0xdeadbeef);
+  for(int y=0;y<h;y++)for(size_t x=w;x<stride;x++)assert(raw[1+(size_t)y*stride+x]==0xdeadbeef);
+  if(prefix)preview(raw+1,prefix,page);
+ }
+ reset();hit(start132_row(0));assert(start132_page==START132_PROFILE&&!session_action132);hit(start132_side_row(start132_page,0));assert(start132_page==START132_PERSONAL);hit(start132_side_row(start132_page,0));assert(command==0x306&&!menu);
+ reset();hit(start132_row(0));hit(start132_side_row(start132_page,1));assert(session_action132==4&&!menu);
+ reset();hit(start132_row(0));hit(start132_side_row(start132_page,2));assert(session_action132==2&&!menu);
+ reset();hit(start132_row(0));hit(start132_side_row(start132_page,3));assert(session_action132==1&&!menu);
+ reset();hit(start132_row(1));assert(command==0x301&&!menu);
+ reset();hit(start132_row(3));assert(command==0x303&&!menu);
+ reset();hit(start132_row(5));hit(start132_side_row(start132_page,1));assert(command==0x305&&!menu);
+ reset();hit(start132_row(5));hit(start132_side_row(start132_page,2));assert(opened==NOTE_WINDOW&&!menu);
+ reset();hit(start132_row(6));hit(start132_side_row(start132_page,0));assert(session_action132==3&&!menu);
+ reset();hit(start132_row(6));power=false;hit(start132_side_row(start132_page,1));assert(!session_action132&&menu&&session_notice132);power=true;hit(start132_side_row(start132_page,1));assert(session_action132==5&&!menu);
+ reset();allow=false;hit(start132_row(1));assert(menu&&!command);assert(start132_click(w-1,0)&&!menu&&!command);
+ reset();assert(start132_key(0x150,0)&&start132_selection==0);assert(start132_key(0x14d,0)&&start132_page==START132_PROFILE&&start132_selection==0);assert(start132_key(0x14b,0)&&start132_page==START132_NONE);assert(start132_key(1,0)&&!menu);
+ reset();installed_count=65;hit(start132_row(5));assert(start132_apps_count==5);hit(start132_side_row(start132_page,4));
+ for(unsigned off=0;off<65;off+=4){assert(start132_apps_offset==off+4&&start132_installed[0].slot==off);if(off+4<65)hit(start132_side_row(start132_page,start132_apps_count-1));}
+ assert(start132_apps_count==2&&start132_installed[0].slot==64);hit(start132_side_row(start132_page,0));assert(!menu&&launched==65);
+ reset();catalog_ok=false;hit(start132_row(5));assert(start132_apps_count==5&&start132_apps[4].action==SM_UNAVAILABLE);hit(start132_side_row(start132_page,4));assert(menu);catalog_ok=true;installed_count=0;
+ free(raw);printf("START132 %dx%d: all panels, pixel bounds, profile/power/application actions, refusal, keyboard and outside-click PASS\n",w,h);
+}
+int main(int argc,char **argv){run(800,600,0);run(1280,800,argc>1?argv[1]:0);run(1920,1080,0);return 0;}

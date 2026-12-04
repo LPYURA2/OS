@@ -1008,6 +1008,13 @@ static enum po64_status apps107(struct po64_service *s,struct po64_snapshot snap
  }
  return PO64_END;
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static enum po64_status s132_start_apps_parent(uint64_t *out){
+ struct po64_service *s=&s34_work.volume.objects;struct po64_snapshot snap;
+ if(!out||!s132_authenticated_session()||!s->namespace_root)return PO64_DENIED;
+ enum po64_status rc=po64_snapshot(s,&snap);return rc==PO64_OK?apps107(s,snap,out):rc;
+}
+#endif
 #endif
 static bool s46_commit(uint64_t protected_id){
  struct po64_service *s=&s34_work.volume.objects;
