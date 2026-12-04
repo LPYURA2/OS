@@ -169,7 +169,7 @@ static enum po64_status summarize_row(struct po64_service *fs,struct po64_snapsh
  /* One full validated mount and exact key/id/revision/data check. */
  enum po64_status rc=view?po132_view_record(view,row,sink,&r):po132_read_record(fs,snap,row,sink,&r);
  if(rc==PO64_OK&&(r.seen!=REC||!valid(&r,&row->entry.key)))rc=PO64_CORRUPT;
- if(rc==PO64_OK&&!po64_snapshot_available(fs,snap))rc=PO64_STALE;
+ if(rc==PO64_OK&&!view&&!po64_snapshot_available(fs,snap))rc=PO64_STALE;
  if(rc==PO64_OK){
   struct ac132_summary summary={0};summary.ready=r.b[10]!=0;
   if(summary.ready){
@@ -199,7 +199,7 @@ enum po64_status ac132_list(struct po64_service *fs,struct po64_snapshot snap,ui
  if(rc!=PO64_OK)return rc;
  return list_row(fs,snap,accounts,users,ordinal,out);
 }
-struct account_scan {struct po64_service *fs;struct po64_snapshot snap;ac132_visitor visit;void *ctx;};
+struct account_scan {ac132_visitor visit;void *ctx;};
 static enum po64_status view_dir(struct po132_view *v,uint64_t parent,const char *name,uint64_t *id){
  struct sd64_key k=key(parent,name);struct po64_row row;
  enum po64_status rc=po132_view_lookup(v,&k,&row);
@@ -207,8 +207,9 @@ static enum po64_status view_dir(struct po132_view *v,uint64_t parent,const char
  if(row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
  *id=row.entry.target;return PO64_OK;
 }
-static enum po64_status scan_view(struct po132_view *v,void *ctx){
- struct account_scan *c=ctx;uint64_t system,data,accounts,users;
+enum po64_status ac132_scan_view(struct po132_view *v,ac132_visitor visit,void *ctx){
+ if(!v||!visit)return PO64_INVALID;
+ uint64_t system,data,accounts,users;
  enum po64_status rc=view_dir(v,1,"System",&system);
  if(rc==PO64_OK)rc=view_dir(v,1,"Data",&data);
  if(rc==PO64_OK)rc=view_dir(v,data,"Users",&users);
@@ -221,19 +222,23 @@ static enum po64_status scan_view(struct po132_view *v,void *ctx){
   if(rc!=PO64_OK)return rc;
   for(size_t i=0;i<n;i++){
    struct ac132_summary summary;
-   rc=summarize_row(c->fs,c->snap,v,users,&rows[i],&summary);
+   rc=summarize_row(0,(struct po64_snapshot){0},v,users,&rows[i],&summary);
    if(rc!=PO64_OK)return rc;
-   if(!c->visit(c->ctx,&summary))return PO64_CANCELLED;
-   if(!po64_snapshot_available(c->fs,c->snap))return PO64_STALE;
+   if(!visit(ctx,&summary))return PO64_CANCELLED;
+   /* Next view operation and final view retirement revalidate the exact
+    * snapshot even if a visitor cancels; no nested filesystem call. */
   }
   if(n<3)return PO64_OK;
   if(first>UINT64_MAX-n)return PO64_CORRUPT;
   first+=n;
  }
 }
+static enum po64_status scan_view(struct po132_view *v,void *ctx){
+ struct account_scan *c=ctx;return ac132_scan_view(v,c->visit,c->ctx);
+}
 enum po64_status ac132_scan(struct po64_service *fs,struct po64_snapshot snap,ac132_visitor visit,void *ctx){
  if(!fs||!visit)return PO64_INVALID;
- struct account_scan c={fs,snap,visit,ctx};return po132_read_view(fs,snap,scan_view,&c);
+ struct account_scan c={visit,ctx};return po132_read_view(fs,snap,scan_view,&c);
 }
 static enum po64_status store_record(struct po64_service *fs,const struct po64_row *row,struct record *r){
  uint64_t t=0;enum po64_status rc=po64_grant_access(fs,AC_OWNER,&row->entry.key,row->entry.target,row->revision,PO64_WRITE,&t);

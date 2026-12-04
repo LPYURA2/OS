@@ -27,6 +27,24 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
       - name: Build clean installed kernel
         run: python3 tools/build.py --arch x86_64 --desktop-owned-shell-865 --installed-stylefs --clean-installed-stylefs --output build/users-guest-kernel
+      - name: Package exact source and boot build
+        if: matrix.scenario == 'passwordless'
+        run: |
+          set -eu
+          mkdir -p build/checkpoint-132
+          git archive --format=zip --output=build/checkpoint-132/StyleOS-source.zip HEAD
+          git rev-parse HEAD > build/checkpoint-132/COMMIT.txt
+          cp build/users-guest-kernel/x86_64/BOOTX64.EFI build/checkpoint-132/
+          cp build/users-guest-kernel/x86_64/StyleOS-owned-shell-865.iso build/checkpoint-132/
+          cp build/users-guest-kernel/x86_64/styleos.img build/checkpoint-132/StyleOS-bootstrap.img
+          cp build/users-guest-kernel/x86_64/owned-shell-compiler.json build/checkpoint-132/
+          (cd build/checkpoint-132 && sha256sum COMMIT.txt StyleOS-source.zip BOOTX64.EFI StyleOS-owned-shell-865.iso StyleOS-bootstrap.img owned-shell-compiler.json > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        if: matrix.scenario == 'passwordless'
+        with:
+          name: styleos-132-checkpoint-${{ github.sha }}
+          path: build/checkpoint-132/
+          if-no-files-found: error
       - name: Installed guest acceptance
         run: |
           set -o pipefail

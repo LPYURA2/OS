@@ -71,6 +71,20 @@ static enum po64_status read_row(struct po64_service *fs,struct po64_snapshot sn
  if(b.seen!=SP132_BYTES||!decode(b.data,out))return PO64_CORRUPT;
  return PO64_OK;
 }
+enum po64_status sp132_read_view(struct po132_view *v,struct sp132_preferences *out){
+ if(!v||!out)return PO64_INVALID;
+ struct sd64_key system=key(1,"System");struct po64_row dir,row;
+ enum po64_status rc=po132_view_lookup(v,&system,&dir);
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_CORRUPT:rc;
+ if(dir.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
+ struct sd64_key k=key(dir.entry.target,"Preferences.v1");
+ rc=po132_view_lookup(v,&k,&row);
+ if(rc!=PO64_OK)return rc;
+ if(row.entry.kind!=SD64_FILE||row.bytes!=SP132_BYTES||!row.revision)return PO64_CORRUPT;
+ struct packet b={0};rc=po132_view_record(v,&row,sink,&b);
+ if(rc!=PO64_OK)return rc;
+ return b.seen==SP132_BYTES&&decode(b.data,out)?PO64_OK:PO64_CORRUPT;
+}
 static enum po64_status read_preferences(struct po64_service *fs,struct sp132_preferences *out,struct sp132_receipt *receipt,bool personal){
  if(!out||!receipt)return PO64_INVALID;
  struct po64_snapshot snap;struct sd64_key k;struct po64_row row;

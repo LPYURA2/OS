@@ -14,6 +14,9 @@ bool sp132_valid(const struct sp132_preferences *);
 /* PO64_END returns an absent receipt (mount,0,0), leaves settings unchanged.
  * Other failures publish neither settings nor receipt. */
 enum po64_status sp132_read(struct po64_service *,struct sp132_preferences *,struct sp132_receipt *);
+/* Read system preferences in an existing trusted unrestricted view.
+ * PO64_END leaves settings unchanged. Publish only after outer audit. */
+enum po64_status sp132_read_view(struct po132_view *,struct sp132_preferences *);
 /* Exact compare-and-swap. No retry after uncertain durability. Successful
  * writes are visible to the next read, without any restart or cached copy. */
 enum po64_status sp132_commit(struct po64_service *,struct sp132_receipt,const struct sp132_preferences *);

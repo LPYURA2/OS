@@ -16,19 +16,25 @@ static bool probe_row(void *ctx,const struct ac132_summary *row){
  }
  return true;
 }
+static enum po64_status probe_view(struct po132_view *v,void *ctx){
+ struct probe_scan *scan=ctx;
+ struct os132_state *t=scan->state;
+ enum po64_status rc=sp132_read_view(v,&t->preferences);
+ if(rc!=PO64_OK&&rc!=PO64_END)return rc;
+ t->has_preferences=rc==PO64_OK;
+ rc=ac132_scan_view(v,probe_row,scan);
+ return rc==PO64_END?PO64_OK:rc;
+}
 enum po64_status os132_probe(struct po64_service *fs,struct os132_state *out){
  if(!fs||!out)return PO64_INVALID;
  if(fs->namespace_root)return PO64_DENIED;
  struct os132_state t={0};enum po64_status rc=po64_snapshot(fs,&t.snapshot);
  if(rc!=PO64_OK)return rc;
- /* ac132_scan validates the mandatory system and profile roots. */
- struct sp132_receipt receipt;
- rc=sp132_read(fs,&t.preferences,&receipt);
- if(rc!=PO64_OK&&rc!=PO64_END)return rc;
- t.has_preferences=rc==PO64_OK;
+ /* One unrestricted validated snapshot for settings and all accounts.
+  * Retain pre/post media checks and do not publish partial summaries. */
  struct probe_scan scan={.state=&t};
- rc=ac132_scan(fs,t.snapshot,probe_row,&scan);
- if(rc!=PO64_OK&&rc!=PO64_END)return rc==PO64_CANCELLED?PO64_CORRUPT:rc;
+ rc=po132_read_view(fs,t.snapshot,probe_view,&scan);
+ if(rc!=PO64_OK)return rc==PO64_CANCELLED?PO64_CORRUPT:rc;
  if(!po64_snapshot_available(fs,t.snapshot))return PO64_STALE;
  if(!scan.any)t.phase=OS132_NEW;
  else if(t.has_preferences&&scan.admin)t.phase=OS132_READY;

@@ -37,6 +37,10 @@ enum po64_status ac132_list(struct po64_service *,struct po64_snapshot,uint64_t,
  * Stage aggregate results and publish only after PO64_OK. */
 typedef bool (*ac132_visitor)(void *,const struct ac132_summary *);
 enum po64_status ac132_scan(struct po64_service *,struct po64_snapshot,ac132_visitor,void *);
+/* Compose into an already validated unrestricted read view. All lookups
+ * and record reads use this view's exact snapshot; no alternate filesystem
+ * or snapshot may be passed. Publish only after outer view succeeds. */
+enum po64_status ac132_scan_view(struct po132_view *,ac132_visitor,void *);
 /* Reauthenticate own account; empty replacement removes password. */
 enum po64_status ac132_change_password(struct po64_service *,struct ac132_gate *,uint64_t,const struct ac132_crypto *,const struct ac132_login *,struct ac132_secret);
 /* Reauthenticate admin, verify target ID, preserve last ready admin. Runtime

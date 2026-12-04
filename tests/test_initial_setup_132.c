@@ -286,6 +286,20 @@ int main(int argc,char **argv){
  assert(ac132_scan(fs,(struct po64_snapshot){state.snapshot.mount,state.snapshot.sequence-1},collect_account,&scanned)==PO64_STALE&&scanned.n==3);
  assert(ac132_scan(fs,state.snapshot,cancel_account,0)==PO64_CANCELLED&&writes==scan_writes);
  printf("AC132 scan reads: paged=%llu repeated=%llu PASS\n",(unsigned long long)scan_reads,(unsigned long long)ordinal_reads);
+ /* Compare the combined login probe to the former separate operations
+  * on the identical committed snapshot. No bypass of exact media checks. */
+ struct sp132_preferences separate_prefs;struct sp132_receipt separate_receipt;
+ struct scan_count separate_scan={0};
+ read_start=reads;
+ assert(sp132_read(fs,&separate_prefs,&separate_receipt)==PO64_OK);
+ assert(ac132_scan(fs,state.snapshot,collect_account,&separate_scan)==PO64_OK&&separate_scan.n==3);
+ uint64_t separate_reads=reads-read_start;read_start=reads;
+ struct os132_state joined={0};
+ assert(os132_probe(fs,&joined)==PO64_OK&&joined.phase==OS132_READY&&joined.ready_count==3&&
+        joined.snapshot.mount==state.snapshot.mount&&joined.snapshot.sequence==state.snapshot.sequence&&
+        joined.preferences.utc_offset_minutes==separate_prefs.utc_offset_minutes&&writes==scan_writes);
+ uint64_t joined_reads=reads-read_start;assert(joined_reads<separate_reads);
+ printf("CHOOSER132 combined validated view: separate=%llu combined=%llu PASS\n",(unsigned long long)separate_reads,(unsigned long long)joined_reads);
  assert(ac132_scan(fs,state.snapshot,scan_exclusive,fs)==PO64_OK&&!fs->busy&&writes==scan_writes);
  assert(ac132_scan(fs,state.snapshot,scan_media_fault,fs)==PO64_CORRUPT&&!fs->busy&&!fs->active&&writes==scan_writes);
  close_volume();cold(true);assert(os132_probe(fs,&state)==PO64_OK&&state.ready_count==3);
