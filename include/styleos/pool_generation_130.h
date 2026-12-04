@@ -16,10 +16,53 @@
  * theoretical namespace limit. Keep extent budget independent.
  * Bounded scratch, not a change to the disk format or unlimited capacity. */
 enum { PG130_NODES=16384, PG130_RUNS=32768 };
+/* The scratch bound comes from the two on-disk metadata banks, not a
+ * compiled population quota. Each run occupies >=16 bytes of inode page
+ * payload and >=1 data sector. A directory leaf holds at most 14 entries;
+ * allow one extra entry while validating creation. No disk format change. */
+struct pg130_scratch {
+    struct pv64_geometry geometry;
+    struct dc64_node *nodes;
+    struct sfs64_run *runs,*previous;
+    size_t node_cap,run_cap,bytes;
+};
+static inline bool pg130_scratch_size(const struct pv64_geometry *g,size_t *nodes,size_t *runs,size_t *bytes){
+    if(!g||!nodes||!runs||!bytes||g->start>UINT64_MAX-g->sectors||g->sectors<2||
+       g->dir_sectors<18||(g->dir_sectors-2)%16||g->inode_sectors<18||(g->inode_sectors-2)%16||
+       g->dir_sectors>g->sectors-2||g->inode_sectors>g->sectors-2-g->dir_sectors)return false;
+    uint64_t data=g->sectors-2-g->dir_sectors-g->inode_sectors;
+    if(!g->data_start||g->data_start>=data)return false;
+    uint64_t dp=(g->dir_sectors-2)/16,ip=(g->inode_sectors-2)/16;
+    const uint64_t per=(IP64_PAGE-IP64_HEADER)/SFS64_MAP_RECORD;
+    if(dp>(SIZE_MAX/sizeof(struct dc64_node)-1)/SD64_FANOUT||ip>UINT64_MAX/per)return false;
+    size_t n=(size_t)(dp*SD64_FANOUT+1);
+    uint64_t count=ip*per;if(count>data-g->data_start)count=data-g->data_start;
+    if(!count||count>(SIZE_MAX-n*sizeof(struct dc64_node))/(2*sizeof(struct sfs64_run)))return false;
+    *nodes=n;*runs=(size_t)count;*bytes=n*sizeof(struct dc64_node)+(size_t)count*2*sizeof(struct sfs64_run);return true;
+}
+static inline bool pg130_scratch_bind(struct pg130_scratch *s,const struct pv64_geometry *g,void *memory,size_t bytes){
+    size_t n=0,r=0,b=0;uintptr_t p=(uintptr_t)memory;
+    if(!s||!p||p%_Alignof(struct dc64_node)||p%_Alignof(struct sfs64_run)||
+       !pg130_scratch_size(g,&n,&r,&b)||bytes!=b||b>UINTPTR_MAX-p||
+       !((uintptr_t)s+sizeof *s<=p||p+b<=(uintptr_t)s)||
+       !((uintptr_t)g+sizeof *g<=p||p+b<=(uintptr_t)g))return false;
+    struct sfs64_run *runs=(void *)(p+n*sizeof(struct dc64_node));
+    *s=(struct pg130_scratch){*g,memory,runs,runs+r,n,r,b};return true;
+}
+static inline bool pg130_scratch_matches(const struct pg130_scratch *s,const struct pv64_geometry *g){
+    struct pg130_scratch q;
+    return s&&g&&s->geometry.start==g->start&&s->geometry.sectors==g->sectors&&
+       s->geometry.dir_sectors==g->dir_sectors&&s->geometry.inode_sectors==g->inode_sectors&&s->geometry.data_start==g->data_start&&
+       pg130_scratch_bind(&q,g,s->nodes,s->bytes)&&q.nodes==s->nodes&&q.runs==s->runs&&q.previous==s->previous&&
+       q.node_cap==s->node_cap&&q.run_cap==s->run_cap;
+}
 struct pg130_workspace {
+    struct pg130_scratch scratch; /* installed callers bind before admission */
     struct pp64_stream_workspace work;
+#if !defined(STYLEOS_PM132_NATIVE_EXECUTOR) && !defined(STYLEOS_SINGLE_POOL_BOOT_130)
     struct dc64_node nodes[PG130_NODES];
     struct sfs64_run runs[PG130_RUNS],previous[PG130_RUNS];
+#endif
     struct bs_service block;
     /* Persistent, caller-owned mounts and writer: not on the kernel stack.
      * Retain the broker's monotonic serial across every close/reopen. */
@@ -28,6 +71,30 @@ struct pg130_workspace {
     /* Private immutable import map, separate from writer scratch. */
     uint8_t import_map[IP64_MAP_MAX];
 };
+/* Historical callers without a bound scratch retain their old fixture
+ * arrays; production signed boot, live mounts and offline tools bind one. */
+#if defined(STYLEOS_PM132_NATIVE_EXECUTOR) || defined(STYLEOS_SINGLE_POOL_BOOT_130)
+static inline struct dc64_node *pg130_nodes(struct pg130_workspace *w){return w->scratch.nodes;}
+static inline struct sfs64_run *pg130_runs(struct pg130_workspace *w){return w->scratch.runs;}
+static inline struct sfs64_run *pg130_previous(struct pg130_workspace *w){return w->scratch.previous;}
+static inline size_t pg130_node_cap(const struct pg130_workspace *w){return w->scratch.node_cap;}
+static inline size_t pg130_run_cap(const struct pg130_workspace *w){return w->scratch.run_cap;}
+#else
+static inline struct dc64_node *pg130_nodes(struct pg130_workspace *w){return w->scratch.bytes?w->scratch.nodes:w->nodes;}
+static inline struct sfs64_run *pg130_runs(struct pg130_workspace *w){return w->scratch.bytes?w->scratch.runs:w->runs;}
+static inline struct sfs64_run *pg130_previous(struct pg130_workspace *w){return w->scratch.bytes?w->scratch.previous:w->previous;}
+static inline size_t pg130_node_cap(const struct pg130_workspace *w){return w->scratch.bytes?w->scratch.node_cap:PG130_NODES;}
+static inline size_t pg130_run_cap(const struct pg130_workspace *w){return w->scratch.bytes?w->scratch.run_cap:PG130_RUNS;}
+#endif
+static inline bool pg130_workspace_matches(const struct pg130_workspace *w,const struct pv64_geometry *g){
+    if(!w)return false;
+#if !defined(STYLEOS_PM132_NATIVE_EXECUTOR) && !defined(STYLEOS_SINGLE_POOL_BOOT_130)
+    if(!w->scratch.bytes)return true;
+#endif
+    return pg130_scratch_matches(&w->scratch,g)&&
+        ((uintptr_t)w+sizeof *w<=(uintptr_t)w->scratch.nodes||
+         (uintptr_t)w->scratch.nodes+w->scratch.bytes<=(uintptr_t)w);
+}
 struct pg130_source { im_read read; void *context; uint64_t size; };
 enum pg130_boundary { PG130_HELD, PG130_DATA, PG130_STAGED,
     PG130_COMMITTED, PG130_ACCEPTED, PG130_CHECKPOINT, PG130_RELEASED };

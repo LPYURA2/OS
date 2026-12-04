@@ -17,6 +17,8 @@ jobs:
             args: ""
           - scenario: protected
             args: "--protected"
+          - scenario: disk-500gb
+            args: "--disk-bytes 500000000000"
           - scenario: capacity
             args: "--capacity-only"
           - scenario: capacity-16g

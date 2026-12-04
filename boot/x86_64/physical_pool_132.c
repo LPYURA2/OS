@@ -36,6 +36,7 @@ static unsigned runtime_last_capacity[4];
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 static struct nb132_bank native_backing132;
 static struct nr132_bank native_roots132;
+static struct pm132_table_store stylefs_store;
 #endif
 /* Round the required data+ledger capacity to one large-page boundary.
  * No fixed image allocation and no speculative writes to firmware RAM. */
@@ -120,6 +121,9 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
     !pm132_table_start_shared(&device_store,&session_pool,0x13270003u)||
     !pm132_table_start_shared(&grant_store,&session_pool,0x13270004u)||
     !pm132_table_start_shared(&volume_store,&session_pool,0x13270005u))return false;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!pm132_table_start_shared(&stylefs_store,&session_pool,0x13271004u))return false;
+#endif
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
  for(unsigned i=0;i<12;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
 #endif
@@ -167,6 +171,11 @@ void *s132_pool_table_allocate(unsigned kind,size_t n){return auth_context()?pm1
 bool s132_pool_table_release(unsigned kind,void *p,size_t n){return auth_context()&&pm132_table_release(storage(kind),p,n);}
 bool s132_pool_table_resize(unsigned kind,void *p,size_t old,size_t n){return auth_context()&&pm132_table_resize(storage(kind),p,old,n);}
 
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+void *s132_pool_stylefs_allocate(size_t n){return auth_context()?pm132_table_allocate(&stylefs_store,n):0;}
+bool s132_pool_stylefs_matches(const void *p,size_t n){return auth_context()&&pm132_table_matches(&stylefs_store,p,n);}
+bool s132_pool_stylefs_release(void *p,size_t n){return auth_context()&&pm132_table_release(&stylefs_store,p,n);}
+#endif
 /* Historical non-dynamic adapter. Installed profile uses the owned
  * relocatable receipt ledger below. */
 #ifndef STYLEOS_DYNAMIC_RUNTIME_132

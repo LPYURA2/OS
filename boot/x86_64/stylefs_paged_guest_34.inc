@@ -284,6 +284,37 @@ static _Alignas(4096) union {
 } s130_private;
 _Static_assert(sizeof s130_private%4096==0,"update pages");
 static bool s130_private_admitted;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Exactly one shared scratch lease: signed generation verification and
+ * ordinary Data mounts are mutually exclusive. No borrowed app pointers. */
+static bool s130_scratch_ready(const struct pv64_geometry *g){
+ struct pg130_workspace *w=&s130_private.pool.work;
+ return w->scratch.bytes&&pg130_workspace_matches(w,g)&&s132_pool_stylefs_matches(w->scratch.nodes,w->scratch.bytes);
+}
+static bool s130_scratch_open(const struct pv64_geometry *g){
+ struct pg130_workspace *w=&s130_private.pool.work;
+ if(w->scratch.bytes)return s130_scratch_ready(g);
+ size_t n,r,b;if(!pg130_scratch_size(g,&n,&r,&b))return false;
+ void *p=s132_pool_stylefs_allocate(b);if(!p)return false;
+ if(!pg130_scratch_bind(&w->scratch,g,p,b)||!s130_scratch_ready(g)){
+  if(!s132_pool_stylefs_release(p,b))fail("132-stylefs-scratch-release");
+  w->scratch=(struct pg130_scratch){0};return false;
+ }
+ arch_puts("STYLEOS PM132 STYLEFS SCRATCH");field("nodes",n);field("runs",r);field("bytes",b);arch_putc('\n');
+ return true;
+}
+#define S130_NODES pg130_nodes(&s130_private.pool.work)
+#define S130_RUNS pg130_runs(&s130_private.pool.work)
+#define S130_PREVIOUS pg130_previous(&s130_private.pool.work)
+#define S130_NODE_CAP pg130_node_cap(&s130_private.pool.work)
+#define S130_RUN_CAP pg130_run_cap(&s130_private.pool.work)
+#else
+#define S130_NODES s34_work.nodes
+#define S130_RUNS s34_work.current
+#define S130_PREVIOUS s34_work.previous
+#define S130_NODE_CAP S34_OBJECTS
+#define S130_RUN_CAP S34_RUNS
+#endif
 static uint64_t s130_data_root(void){
  return s34_work.volume.objects.namespace_root?s34_work.volume.objects.namespace_root:1;
 }
@@ -1659,8 +1690,12 @@ static bool s132_login(const struct desktop_surface *surface,uint32_t locked,boo
  s863_shell_guard();
  if(!u||!u->ready||u->selected_session||!s865_executor_idle()||!native_audit(0))fail("132-login-supervisor");
  arch_puts("STYLEOS USER CHOOSER132 MOUNT BEGIN\n");
- if(pv64_mount(v,&disk863.s.block,s132_generation,BLOCK_SHELL_OWNER,&s132_geometry,true,
-       &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,S34_RUNS)!=PO64_OK||
+ if(
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    !s130_scratch_ready(&s132_geometry)||s130_private.pool.work.volume.attached||s130_private.pool.work.writer.active||
+#endif
+    pv64_mount(v,&disk863.s.block,s132_generation,BLOCK_SHELL_OWNER,&s132_geometry,true,
+       &s34_work.stream,S130_NODES,S130_NODE_CAP,S130_RUNS,S130_PREVIOUS,S130_RUN_CAP)!=PO64_OK||
     fs->pair.sequence!=s132_sequence)fail("132-login-mount");
  arch_puts("STYLEOS USER CHOOSER132 PROBE BEGIN\n");
  if(os132_probe(fs,&state)!=PO64_OK)fail("132-login-probe");
@@ -1874,6 +1909,9 @@ static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
  struct pc130_control *control=&s130_private.pool.control;
  struct iu_io probe={g,s34_physical_read,s130_probe_no_write,s130_probe_no_flush};
  bool ok=pc130_open(control,&probe,g->ata.sectors,false)&&
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+         s130_scratch_open(&control->geometry)&&
+#endif
          pg130_context_match(&s130_private.pool.work,control,g->ata.sectors,context);
  g->pool_probe=false;
  if(!ok||g->denied)return false;
@@ -2199,7 +2237,11 @@ static bool s130_pool_control_open(void){
  const struct pg130_boot_context *ctx=installed_pool_boot_context();
  const struct iu_io io={g,s130_pool_read,s130_pool_write,s130_pool_flush};
  if(!ctx||!g->pool_worker||!pc130_open(c,&io,g->ata.sectors,false)||
-    !c->writable||!c->hold.writable||c->hold.state.phase!=UR130_FREE)return false;
+    !c->writable||!c->hold.writable||c->hold.state.phase!=UR130_FREE
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    ||!s130_scratch_ready(&c->geometry)
+#endif
+    )return false;
  const struct installed_part *data=&c->layout.part[IP130_POOL],*control=&c->layout.part[IP130_CONTROL];
  return g->ata.sectors==ctx->disk_sectors&&data->first==g->data.first&&data->sectors==g->data.sectors&&
      control->first==g->control.first&&control->sectors==g->control.sectors&&
@@ -2223,8 +2265,8 @@ static bool s130_pool_resume(uint64_t sequence){
  const struct bs_backend backend={g,identity?identity:1,g->data.sectors,true,false,s34_read,s34_write,s34_flush};
  if(bs_attach(&disk863.s.block,&backend,&gen)!=BS_OK){p->uncertain=true;return false;}
  bool ok=pv130_mount_subtree(v,&disk863.s.block,gen,BLOCK_SHELL_OWNER,&c->geometry,
-      &s34_work.stream,s34_work.nodes,S34_OBJECTS,s34_work.current,s34_work.previous,
-      S34_RUNS,(struct sfs64_inventory){0},3)==PO64_OK&&v->objects.pair.sequence==sequence;
+      &s34_work.stream,S130_NODES,S130_NODE_CAP,S130_RUNS,S130_PREVIOUS,
+      S130_RUN_CAP,(struct sfs64_inventory){0},3)==PO64_OK&&v->objects.pair.sequence==sequence;
  if(ok){
   uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
   installed_refresh(parent,first);ok=s34_work.root_view.valid;

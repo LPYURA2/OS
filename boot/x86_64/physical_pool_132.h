@@ -37,6 +37,9 @@ bool s132_pool_root_release(struct pm132_lease *);
 bool s132_pool_roots_match(const struct pm132_lease *,size_t);
 #endif
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+void *s132_pool_stylefs_allocate(size_t);
+bool s132_pool_stylefs_matches(const void *,size_t);
+bool s132_pool_stylefs_release(void *,size_t);
 struct nr132_bank;
 struct nr132_bank *s132_pool_native_open(void);
 bool s132_pool_native_matches(const struct nr132_bank *);

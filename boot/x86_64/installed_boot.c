@@ -169,6 +169,13 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     if(!pc130_open(&pool_control,&io,d.sectors,false)||!pool_control.hold.writable){
         arch_puts("STYLEOS POOL REFUSE JOURNAL\n");return EFI_DEVICE_ERROR;
     }
+    size_t nodes,runs,scratch_bytes;uint8_t *scratch=0;
+    if(!pg130_scratch_size(&pool_control.geometry,&nodes,&runs,&scratch_bytes)||
+       !allocate_image(bs,scratch_bytes,&scratch))return EFI_OUT_OF_RESOURCES;
+    if(!pg130_scratch_bind(&pool_work.scratch,&pool_control.geometry,scratch,scratch_bytes)){
+        free_image(bs,scratch);return EFI_DEVICE_ERROR;
+    }
+    build_note("STYLEOS POOL SCRATCH NODES ",nodes);build_note("STYLEOS POOL SCRATCH RUNS ",runs);
     /* Always recover through the same controller. FREE is read-only.
      * A non-FREE journal is resolved before any executable is loaded. */
     unsigned phase=pool_control.hold.state.phase;
@@ -176,6 +183,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     if(!pg130_recover(&pool_work,&pool_control,installed_boot_key,&recovery)||
        !pc130_open(&pool_control,&io,d.sectors,false)||!pool_control.hold.writable||
        pool_control.hold.state.phase!=UR130_FREE){
+        free_image(bs,scratch);pool_work.scratch=(struct pg130_scratch){0};
         arch_puts("STYLEOS POOL REFUSE RECOVERY\n");return EFI_DEVICE_ERROR;
     }
     if(phase!=UR130_FREE)build_note("STYLEOS POOL RECOVERED ",recovery.new_build);
@@ -184,8 +192,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
      * Not a StyleFS file-size limit or production resource policy. */
     if(!pg130_load(&pool_work,&pool_control,installed_boot_key,64u*1024u*1024u,
                    allocate_image,free_image,bs,&buffer,&length,&m,&selected)){
+        free_image(bs,scratch);pool_work.scratch=(struct pg130_scratch){0};
         arch_puts("STYLEOS POOL REFUSE GENERATION\n");return EFI_DEVICE_ERROR;
     }
+    free_image(bs,scratch);pool_work.scratch=(struct pg130_scratch){0};
     if(length<IM_HEADER||m.bytes!=length-IM_HEADER||m.build!=recovery.new_build){
         free_image(bs,buffer);return EFI_DEVICE_ERROR;
     }

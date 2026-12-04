@@ -596,7 +596,7 @@ def verify_root_lifecycle(d, minimum_peak):
     print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
 
 
-def main(efi, out, protected=False, capacity_only=False, memory_mib=4096):
+def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
@@ -607,8 +607,8 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096):
         subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", key], check=True)
         public.write_bytes(raw_public(key))
         sign(efi, pkg, 13226, key)
-    install_signed_pool(pkg, public, disk, DISK_BYTES)
-    require(disk.stat().st_size == DISK_BYTES, "disk geometry")
+    install_signed_pool(pkg, public, disk, disk_bytes)
+    require(disk.stat().st_size == disk_bytes, "disk geometry")
     if capacity_only:
         with guest(out / "capacity", disk, protected, memory_mib) as d:
             wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
@@ -627,6 +627,12 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096):
     program = helper(out)
     with guest(out / "fresh", disk, protected) as d:
         a, b = fresh(d, protected)
+        lines = complete_serial_lines(d.uart.read_bytes())
+        receipts = [re.fullmatch(rb"STYLEOS PM132 STYLEFS SCRATCH nodes=0x([0-9a-f]+) runs=0x([0-9a-f]+) bytes=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 STYLEFS SCRATCH")]
+        require(len(receipts)==1 and receipts[0], "missing geometry-backed StyleFS scratch receipt")
+        nodes, runs, scratch = (int(x,16) for x in receipts[0].groups())
+        if disk_bytes >= 500_000_000_000: require(nodes>16384 and runs>32768, "old StyleFS workspace ceiling")
+        print(f"GUEST132 StyleFS geometry: disk={disk_bytes} nodes={nodes} runs={runs} scratch={scratch} PASS", flush=True)
         verify_root_lifecycle(d, 1)
     verify(program, disk, public, pkg)
     with guest(out / "cold", disk, protected) as d:
@@ -647,6 +653,7 @@ if __name__ == "__main__":
     p.add_argument("--protected", action="store_true", help="exercise a password-protected second account with TCG RDRAND")
     p.add_argument("--capacity-only", action="store_true", help="requires separate CI-only kernel")
     p.add_argument("--memory-mib", type=int, default=4096, choices=(4096,16384))
+    p.add_argument("--disk-bytes",type=int,default=DISK_BYTES,choices=(DISK_BYTES,500_000_000_000))
     args = p.parse_args()
     if args.memory_mib != 4096 and not args.capacity_only: p.error("alternate RAM requires isolated capacity scenario")
-    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib)
+    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes)

@@ -15,10 +15,22 @@
 struct image { int fd; uint64_t first,sectors; };
 struct source { int fd; uint64_t size; };
 static struct pp64_stream_workspace work;
-static struct dc64_node nodes[PG130_NODES];
-static struct sfs64_run runs[PG130_RUNS],previous[PG130_RUNS];
 static struct bs_service block;
 static struct pg130_workspace pool_workspace;
+static bool host_scratch(const struct pv64_geometry *g){
+    struct pg130_scratch *s=&pool_workspace.scratch;
+    if(s->bytes&&pg130_scratch_matches(s,g))return true;
+    if(pool_workspace.volume.attached||pool_workspace.volume.objects.active||pool_workspace.writer.active||block.busy)return false;
+    size_t n,r,b;if(!pg130_scratch_size(g,&n,&r,&b))return false;
+    void *p=malloc(b);struct pg130_scratch next;
+    if(!p||!pg130_scratch_bind(&next,g,p,b)){free(p);return false;}
+    free(s->nodes);*s=next;return true;
+}
+#define HOST_NODES pool_workspace.scratch.nodes
+#define HOST_RUNS pool_workspace.scratch.runs
+#define HOST_PREVIOUS pool_workspace.scratch.previous
+#define HOST_NODE_CAP pool_workspace.scratch.node_cap
+#define HOST_RUN_CAP pool_workspace.scratch.run_cap
 
 static bool read_sector(void *opaque,uint64_t n,uint8_t *out){
     const struct image *image=opaque;
@@ -132,7 +144,7 @@ static bool provision(struct image *image,const struct pv64_geometry *g){
     struct pp64_pair pair;
     if(ok)ok=dc64_provision(&block,1,layout.dir,g->dir_sectors)==DC64_OK&&
              ir64_provision(&block,1,layout.inode,g->inode_sectors,data,g->data_start)==IP64_OK&&
-             pp64_provision_ids(&block,&layout,&work.pair,nodes,PG130_NODES,runs,PG130_RUNS,&pair)==PP64_OK;
+             pp64_provision_ids(&block,&layout,&work.pair,HOST_NODES,HOST_NODE_CAP,HOST_RUNS,HOST_RUN_CAP,&pair)==PP64_OK;
     bool retired=bs_revoke_owner(&block,1)==BS_OK&&bs_detach(&block,generation)==BS_OK;
     return ok&&retired;
 }
@@ -223,13 +235,13 @@ static bool visit(struct image disk,const struct installed_part *part,unsigned r
     bool redundant=false;
     if(!installed_volume_open(read_sector,&disk,part,&g,&redundant)||(format&&!redundant))return false;
     struct image image={disk.fd,part->first,part->sectors};
-    if(format&&!provision(&image,&g))return false;
+    if(!host_scratch(&g)||(format&&!provision(&image,&g)))return false;
     const struct bs_backend be={&image,1,image.sectors,format,false,read_sector,
                                 format?write_sector:NULL,format?flush:NULL};
     uint64_t generation=0;
     if(bs_attach(&block,&be,&generation)!=BS_OK)return false;
     struct pv64_volume v={0};
-    bool ok=pv64_mount(&v,&block,generation,1,&g,format,&work,nodes,PG130_NODES,runs,format?previous:NULL,PG130_RUNS)==PO64_OK&&
+    bool ok=pv64_mount(&v,&block,generation,1,&g,format,&work,HOST_NODES,HOST_NODE_CAP,HOST_RUNS,format?HOST_PREVIOUS:NULL,HOST_RUN_CAP)==PO64_OK&&
             v.objects.pair.id_floor;
     if(ok&&(role==POOL_FIXTURE_ROLE||role==POOL_EMPTY_ROLE))
         ok=pool_tree(&v.objects,format,role==POOL_FIXTURE_ROLE);
@@ -263,13 +275,13 @@ static bool pool_signed_file(struct image disk,const struct installed_pool_disk 
     const struct installed_part *part=&p->part[IP130_POOL];
     struct pv64_geometry g;bool redundant=false;
     if(!installed_volume_open(read_sector,&disk,part,&g,&redundant)||
-       (seed&&(!p->redundant||!redundant)))return false;
+       (seed&&(!p->redundant||!redundant))||!host_scratch(&g))return false;
     struct image image={disk.fd,part->first,part->sectors};
     const struct bs_backend be={&image,1,image.sectors,seed,false,read_sector,
                                  seed?write_sector:NULL,seed?flush:NULL};
     uint64_t gen=0;struct pv64_volume v={0};
     if(bs_attach(&block,&be,&gen)!=BS_OK)return false;
-    bool ok=pv64_mount(&v,&block,gen,1,&g,seed,&work,nodes,PG130_NODES,runs,seed?previous:NULL,PG130_RUNS)==PO64_OK;
+    bool ok=pv64_mount(&v,&block,gen,1,&g,seed,&work,HOST_NODES,HOST_NODE_CAP,HOST_RUNS,seed?HOST_PREVIOUS:NULL,HOST_RUN_CAP)==PO64_OK;
     struct po64_service *fs=&v.objects;
     struct po64_snapshot snap;struct po64_row row;
     struct sd64_key k=key(2,"Generation.supdate");
@@ -322,7 +334,7 @@ static bool pool_signed(struct image disk,const char *pub,const char *package,bo
         struct pc130_control control;
         struct pg130_report report;
         bool recovered=pc130_open(&control,&recovery_io,disk.sectors,false)&&
-                       pg130_recover(&pool_workspace,&control,key_bytes,&report);
+                       host_scratch(&control.geometry)&&pg130_recover(&pool_workspace,&control,key_bytes,&report);
         if(recovered&&report.phase!=UR130_FREE)
             printf("POOL RECOVERED build=%llu phase=%u\n",(unsigned long long)report.new_build,report.phase);
         return recovered;
@@ -343,7 +355,7 @@ static bool pool_signed(struct image disk,const char *pub,const char *package,bo
     }else if(ok&&update){
         struct pg130_source input={file_source,&src,src.size};struct pg130_report report;
         ok=pc130_open(&control,&io,disk.sectors,false)&&
-           pg130_replace(&pool_workspace,&control,key_bytes,&input,&report,pool_event,&cut);
+           host_scratch(&control.geometry)&&pg130_replace(&pool_workspace,&control,key_bytes,&input,&report,pool_event,&cut);
         if(ok)printf("POOL UPDATE PASS old=%llu new=%llu before-free=%llu after-free=%llu retired=%llu previous-only=%llu\n",
            (unsigned long long)report.old_build,(unsigned long long)report.new_build,
            (unsigned long long)report.free_before,(unsigned long long)report.free_after,
@@ -373,7 +385,7 @@ static bool pool_context_test(struct image disk,const char *pub,unsigned mode){
     uint8_t *bytes=NULL;size_t length=0;
     struct pg130_boot_context receipt;
     if(!ok||!pc130_open(&control,&io,disk.sectors,false)||
-       !pg130_load(&pool_workspace,&control,public_key,64u*1024u*1024u,pool_alloc,pool_free,NULL,
+       !host_scratch(&control.geometry)||!pg130_load(&pool_workspace,&control,public_key,64u*1024u*1024u,pool_alloc,pool_free,NULL,
                     &bytes,&length,&manifest,&selected))return false;
     free(bytes);
     if(!pg130_context_make(&control,disk.sectors,1,public_key,&manifest,&selected,&receipt)||
@@ -435,7 +447,7 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
     const struct iu_io io={&disk,read_sector,write_sector,flush};
     struct pc130_control control;
     if(!ok||!pc130_open(&control,&io,disk.sectors,false)||!control.hold.writable||
-       control.hold.state.phase!=UR130_FREE)return false;
+       control.hold.state.phase!=UR130_FREE||!host_scratch(&control.geometry))return false;
     const struct installed_part *part=&control.layout.part[IP130_POOL];
     struct image image={disk.fd,part->first,part->sectors};
     bool write=mode==0||mode==3;
@@ -443,8 +455,8 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
                                  write?write_sector:NULL,write?flush:NULL};
     uint64_t gen=0;struct pv64_volume v={0};
     if(bs_attach(&block,&be,&gen)!=BS_OK)return false;
-    ok=pv64_mount(&v,&block,gen,1,&control.geometry,write,&work,nodes,PG130_NODES,runs,
-                  write?previous:NULL,PG130_RUNS)==PO64_OK;
+    ok=pv64_mount(&v,&block,gen,1,&control.geometry,write,&work,HOST_NODES,HOST_NODE_CAP,HOST_RUNS,
+                  write?HOST_PREVIOUS:NULL,HOST_RUN_CAP)==PO64_OK;
     uint64_t folder=0;
     if(ok)ok=check_entry(&v.objects,3,"Обновления",NULL,false,&folder);
     if(ok&&mode==0)ok=import_file(&v.objects,folder,filename,package);
@@ -504,6 +516,7 @@ static bool initial_preferences(struct image disk,bool create,char **args){
     struct installed_pool_disk pool;struct pv64_geometry g;bool redundant=false;
     if(!installed_pool_open(read_sector,&disk,disk.sectors,&pool)||!pool.redundant||
        !installed_volume_open(read_sector,&disk,&pool.part[IP130_POOL],&g,&redundant)||!redundant)return false;
+    if(!host_scratch(&g))return false;
     if(create){
         uint8_t sector[512];const struct installed_part *control=&pool.part[IP130_CONTROL];
         for(uint64_t i=0;i<control->sectors;i++){
@@ -515,7 +528,7 @@ static bool initial_preferences(struct image disk,bool create,char **args){
     struct bs_backend be={&image,1,image.sectors,create,false,read_sector,create?write_sector:NULL,create?flush:NULL};
     uint64_t generation=0;struct pv64_volume v={0};
     if(bs_attach(&block,&be,&generation)!=BS_OK)return false;
-    bool ok=pv64_mount(&v,&block,generation,1,&g,create,&work,nodes,PG130_NODES,runs,create?previous:NULL,PG130_RUNS)==PO64_OK;
+    bool ok=pv64_mount(&v,&block,generation,1,&g,create,&work,HOST_NODES,HOST_NODE_CAP,HOST_RUNS,create?HOST_PREVIOUS:NULL,HOST_RUN_CAP)==PO64_OK;
     struct sp132_receipt receipt;
     if(ok&&create){
         struct po64_snapshot snap;struct po64_row system,entry;struct sd64_key k=key(1,"System");
@@ -591,11 +604,12 @@ int main(int argc,char **argv){
         struct pv64_geometry g;bool redundant=false;
         const struct installed_part *part=&layout.part[INST_DATA];
         if(!layout.redundant||!installed_volume_open(read_sector,&disk,part,&g,&redundant)||!redundant)return 1;
+        if(!host_scratch(&g))return 1;
         struct image image={disk.fd,part->first,part->sectors};
         struct bs_backend be={&image,1,image.sectors,true,false,read_sector,write_sector,flush};
         uint64_t generation=0,parent=0;struct pv64_volume v={0};
         if(bs_attach(&block,&be,&generation)!=BS_OK)return 1;
-        bool ok=pv64_mount(&v,&block,generation,1,&g,true,&work,nodes,PG130_NODES,runs,previous,PG130_RUNS)==PO64_OK&&
+        bool ok=pv64_mount(&v,&block,generation,1,&g,true,&work,HOST_NODES,HOST_NODE_CAP,HOST_RUNS,HOST_PREVIOUS,HOST_RUN_CAP)==PO64_OK&&
                 check_entry(&v.objects,1,"Обновления",NULL,false,&parent)&&
                 import_file(&v.objects,parent,full_update?"Full.supdate":
                             bad_update?"Bad.supdate":"Update.supdate",argv[3]);
