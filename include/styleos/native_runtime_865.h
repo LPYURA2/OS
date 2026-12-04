@@ -9,6 +9,7 @@
  * No auto-run of arbitrary disk data, no session/window grant.
  * Current native ABI: one code page, one data page, one stack page. */
 #ifdef STYLEOS_OWNED_SHELL_865
+struct rt865_launch_request;
 enum ps_status s865_native_launch(const struct rt865_launch_request *,uint32_t *);
 /* Trusted immutable, pre-authorized ELF only. No caller from CPL3 or
  * arbitrary file execution. Exact digest originates in supervisor policy.
