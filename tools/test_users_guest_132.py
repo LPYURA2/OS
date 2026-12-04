@@ -61,25 +61,45 @@ def guest(out, disk, protected=False, memory_mib=4096):
     if protected:
         # TCG must expose RDRAND for the real guest entropy provider.
         command[1:1] = ["-cpu", "qemu64,+rdrand"]
-    (out / "command.json").write_text(json.dumps(command, indent=2))
-    with (out / "qemu.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as proc:
-        d = Desktop(proc, uart, out)
-        try:
-            require("QMP" in d.receive(), "QMP handshake")
-            d.call("qmp_capabilities")
-            d.call("cont")
-            yield d
-        finally:
-            if proc.poll() is None:
-                try:
-                    d.call("quit")
-                except (RuntimeError, BrokenPipeError):
-                    pass
+    # Hosted CI may have less physical RAM/commit allowance than the guest.
+    # Capacity-only 16 GiB uses a disposable, sparse shared file backing:
+    # guest physical geometry and all hardware checks stay unchanged.
+    # Do not preallocate, retain, or upload guest RAM.
+    with contextlib.ExitStack() as cleanup:
+        if memory_mib > 4096:
+            backing = out / ".guest-ram"
+            with backing.open("xb") as f:
+                f.truncate(memory_mib * 1024 * 1024)
+            cleanup.callback(backing.unlink, missing_ok=True)
+            machine = command.index("-machine") + 1
+            command[machine] += ",memory-backend=styleos-ram"
+            path = str(backing.resolve()).replace(",", ",,")
+            command[1:1] = ["-object", f"memory-backend-file,id=styleos-ram,size={memory_mib}M,mem-path={path},share=on,prealloc=off"]
+        (out / "command.json").write_text(json.dumps(command, indent=2))
+        with (out / "qemu.log").open("wb") as log, subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as proc:
+            d = Desktop(proc, uart, out)
             try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+                require("QMP" in d.receive(), "QMP handshake")
+                d.call("qmp_capabilities")
+                d.call("cont")
+                yield d
+            finally:
+                if proc.poll() is None:
+                    try:
+                        d.call("quit")
+                    except (RuntimeError, BrokenPipeError):
+                        pass
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                # Preserve the original QMP/startup exception, rather than
+                # masking it during Popen.__exit__ on a terminated guest.
+                try:
+                    proc.stdin.close()
+                except BrokenPipeError:
+                    pass
 
 
 def verify(program, disk, public, pkg):
