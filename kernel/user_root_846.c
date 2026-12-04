@@ -344,4 +344,115 @@ bool nr132_build(const struct s842_root *safe,const struct s842_cache *c,const s
  r.root.ready=true;if(!nr132_audit(safe,c,b,slot,g,&r))return false;
  *out=r;return true;
 }
+
+/* Root metadata is authenticated by its own shared-pool owner, not trusted
+ * merely because it has an address inside PM132. Audit a stack snapshot
+ * through the existing external-record checks; table pages never relocate. */
+static bool nr132_bank_shape(const struct nr132_bank *b){
+ if(!b||!b->backing||!nb132_external(b->backing,b,sizeof *b,_Alignof(struct nr132_bank))||
+    !b->store.owner||b->store.owner==b->backing->metadata.owner||
+    b->store.pool!=b->backing->metadata.pool||!b->store.shared||
+    b->capacity>SIZE_MAX/sizeof(*b->records)||(!b->capacity!=!b->records)||
+    !pm132_table_matches(&b->store,b->records,b->capacity*sizeof(*b->records)))return false;
+ size_t n=b->capacity>b->backing->capacity?b->capacity:b->backing->capacity;
+ for(size_t i=0;i<n;i++){
+  const struct nr132_root *r=i<b->capacity?b->records+i:0;
+  const struct pm132_lease *l=i<b->backing->capacity?b->backing->leases+2*i:0;
+  bool live=l&&l[0].generation;
+  if(live){
+   if(!r||!r->root.ready||!nr132_same(r->backing.image,l[0])||!nr132_same(r->backing.tables,l[1]))return false;
+  }else if(r){
+   const unsigned char *p=(const unsigned char*)r;
+   for(size_t j=0;j<sizeof *r;j++)if(p[j])return false;
+  }
+ }
+ return true;
+}
+bool nr132_bank_open(struct nr132_bank *b,struct nb132_bank *backing,uint32_t owner){
+ if(!b||!backing||!owner||!nb132_external(backing,b,sizeof *b,_Alignof(struct nr132_bank))||
+    b->backing||b->records||b->capacity||backing->capacity||owner==backing->metadata.owner||
+    !pm132_table_start_shared(&b->store,backing->metadata.pool,owner))return false;
+ b->backing=backing;return nr132_bank_shape(b);
+}
+static bool nr132_bank_inputs(const struct nr132_bank *b,const struct s842_root *safe,const struct s842_cache *c,const struct s846_guard *g){
+ return nr132_bank_shape(b)&&safe&&c&&safe->plan.capacity&&safe->plan.capacity<=PG_TABLE_PAGES&&
+  nb132_external(b->backing,safe,sizeof *safe,_Alignof(struct s842_root))&&
+  nb132_external(b->backing,c,sizeof *c,_Alignof(struct s842_cache))&&
+  nb132_external(b->backing,safe->plan.tables,safe->plan.capacity*P,P)&&
+  (!g||nb132_external(b->backing,g,sizeof *g,_Alignof(struct s846_guard)))&&
+  separate(b,sizeof *b,safe,sizeof *safe)&&separate(b,sizeof *b,c,sizeof *c)&&
+  separate(b,sizeof *b,safe->plan.tables,safe->plan.capacity*P)&&
+  (!g||separate(b,sizeof *b,g,sizeof *g))&&s842_audit(safe,c)&&
+  nr132_hidden(safe,b->backing->backing)&&nr132_hidden(safe,b->store.pool);
+}
+static bool nr132_bank_grow(struct nr132_bank *b){
+ size_t old=b->capacity,max=SIZE_MAX/sizeof(*b->records);
+ if(old>=max)return false;
+ size_t n=old?(old>max/2?max:old*2):(max<4?max:4);
+ size_t prior=old*sizeof(*b->records);
+ for(;;){
+  size_t bytes=n*sizeof(*b->records);
+  if(b->records&&pm132_table_resize(&b->store,b->records,prior,bytes)){b->capacity=n;return true;}
+  struct nr132_root *p=pm132_table_allocate(&b->store,bytes);
+  if(p){
+   for(size_t i=0;i<old;i++)p[i]=b->records[i];
+   if(b->records&&!pm132_table_release(&b->store,b->records,prior)){
+    (void)pm132_table_release(&b->store,p,bytes);return false;
+   }
+   b->records=p;b->capacity=n;return true;
+  }
+  if(n==old+1)return false;
+  n=old+(n-old)/2;
+ }
+}
+static bool nr132_bank_trim(struct nr132_bank *b){
+ size_t n=b->capacity;
+ while(n&&!b->records[n-1].root.ready)--n;
+ size_t old=b->capacity*sizeof(*b->records);
+ if(!n&&b->records){
+  if(!pm132_table_release(&b->store,b->records,old))return false;
+  b->records=0;b->capacity=0;
+ }else if(n&&n<=b->capacity/2&&pm132_table_resize(&b->store,b->records,old,n*sizeof(*b->records)))b->capacity=n;
+ return true;
+}
+bool nr132_bank_create(struct nr132_bank *b,const struct s842_root *safe,const struct s842_cache *c,size_t slot,struct s846_extent e,const struct s846_guard *g){
+ if(!nr132_bank_inputs(b,safe,c,g)||!extent_ok(e)||slot>b->capacity||slot>b->backing->capacity||
+    (slot<b->capacity&&b->records[slot].root.ready))return false;
+ if(slot==b->capacity&&!nr132_bank_grow(b))return false;
+ struct nb132_pair pair;
+ if(!nb132_reserve(b->backing,slot,e.code+e.data+e.stack,&pair)){
+  (void)nr132_bank_trim(b);return false;
+ }
+ struct nr132_root r={0};
+ if(!nr132_build(safe,c,b->backing,slot,e,g,&r)){
+  if(nb132_retire(b->backing,slot,pair))(void)nr132_bank_trim(b);
+  return false;
+ }
+ b->records[slot]=r;return nr132_bank_shape(b);
+}
+bool nr132_bank_read(const struct nr132_bank *b,const struct s842_root *safe,const struct s842_cache *c,size_t slot,const struct s846_guard *g,struct nr132_root *out){
+ if(!nr132_bank_inputs(b,safe,c,g)||slot>=b->capacity||!b->records[slot].root.ready||
+    !nr132_record(safe,c,b->backing,g,out)||!separate(b,sizeof *b,out,sizeof *out))return false;
+ struct nr132_root r=b->records[slot];
+ if(!nr132_audit(safe,c,b->backing,slot,g,&r))return false;
+ *out=r;return true;
+}
+bool nr132_bank_audit(const struct nr132_bank *b,const struct s842_root *safe,const struct s842_cache *c,const struct s846_guard *g){
+ if(!nr132_bank_inputs(b,safe,c,g))return false;
+ for(size_t i=0;i<b->capacity;i++)if(b->records[i].root.ready){
+  struct nr132_root r=b->records[i];
+  if(!nr132_audit(safe,c,b->backing,i,g,&r))return false;
+ }
+ return true;
+}
+bool nr132_bank_retire(struct nr132_bank *b,const struct s842_root *safe,const struct s842_cache *c,size_t slot,const struct s846_guard *g,struct nb132_pair pair,uint64_t root){
+ struct nr132_root r={0};
+ if(!nr132_bank_read(b,safe,c,slot,g,&r)||root!=r.root.built.root||
+    !nr132_same(pair.image,r.backing.image)||!nr132_same(pair.tables,r.backing.tables)||
+    !nb132_retire(b->backing,slot,pair))return false;
+ volatile unsigned char *p=(volatile unsigned char*)(b->records+slot);
+ for(size_t i=0;i<sizeof r;i++)p[i]=0;
+ return nr132_bank_trim(b)&&nr132_bank_shape(b);
+}
+
 #endif

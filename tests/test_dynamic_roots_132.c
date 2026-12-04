@@ -187,6 +187,34 @@ int main(void){
  assert(s849_retire(&fp,0,wide_pa,wide_gen)&&rt862_bank_release(&contexts,&dispatcher,sr,0,wide_pid,wide_gen,wide_pa)==PS_OK);
  assert(nb132_retire(&bank,0,wide));
  puts("PM132 expanded ELF: exact six-page admission, wrong initial stack denied, full reclaim PASS");
+ /* Root records now occupy a distinct owner store inside the existing
+  * metadata pool. No static roots[] array is used by this lifecycle. */
+ struct nr132_bank records={0};assert(nr132_bank_open(&records,&bank,31));
+ assert(!nr132_bank_open(&records,&bank,31));
+ for(unsigned i=0;i<N;i++){
+  assert(nr132_bank_create(&records,&safe,&c,i,extent,&g));
+  struct nr132_root copy={0};
+  assert(nr132_bank_read(&records,&safe,&c,i,&g,&copy));
+  assert(copy.root.ready&&copy.backing.image.pages==3&&copy.root.built.root==copy.backing.tables.pa);
+ }
+ assert(records.capacity>=N&&nr132_bank_audit(&records,&safe,&c,&g));
+ struct nr132_root first={0},last_copy={0},unchanged={0};
+ assert(nr132_bank_read(&records,&safe,&c,0,&g,&first)&&nr132_bank_read(&records,&safe,&c,64,&g,&last_copy));
+ assert(!nr132_bank_read(&records,&safe,&c,64,&g,&records.records[64]));
+ assert(!nr132_bank_create(&records,&safe,&c,64,extent,&g));
+ assert(!nr132_bank_retire(&records,&safe,&c,64,&g,first.backing,last_copy.root.built.root));
+ ++records.records[64].backing.image.generation;
+ assert(!nr132_bank_read(&records,&safe,&c,64,&g,&unchanged)&&!unchanged.root.ready);
+ --records.records[64].backing.image.generation;
+ assert(nr132_bank_retire(&records,&safe,&c,64,&g,last_copy.backing,last_copy.root.built.root));
+ assert(nr132_bank_create(&records,&safe,&c,64,extent,&g));
+ assert(!nr132_bank_retire(&records,&safe,&c,64,&g,last_copy.backing,last_copy.root.built.root));
+ for(unsigned i=N;i>0;i--){
+  struct nr132_root copy={0};assert(nr132_bank_read(&records,&safe,&c,i-1,&g,&copy));
+  assert(nr132_bank_retire(&records,&safe,&c,i-1,&g,copy.backing,copy.root.built.root));
+ }
+ assert(!records.capacity&&!records.records&&nr132_bank_audit(&records,&safe,&c,&g)&&pm132_table_matches(&records.store,0,0));
+ puts("PM132 root record store: 65 dynamic records, exact pairs, alias/stale refusal, stable slots and full reclaim PASS (host model)");
  struct pm132_stats st;assert(nb132_audit(&bank)&&!bank.capacity&&pm132_stats(&p,&st)&&!st.used&&pm132_stats(&meta,&st)&&!st.used);
  clean(r[0]);clean(r[1]);clean(m);
  printf("PM132 detached roots: %u exact roots, %u with backing above 4 GiB, cross-root and stale denial, W^X, guards, full reclaim PASS (host model)\n",N,high);
