@@ -22,7 +22,7 @@ static struct pm132 session_pool;
 static struct pm132_region session_region;
 static struct pm132_table_store session_store,device_store,grant_store,volume_store;
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
-static struct pm132_table_store runtime_store[12];
+static struct pm132_table_store runtime_store[13];
 static struct kr132_table root_receipts;
 static const struct ntr104_registry *approval_registry;
 static struct kr132_table approval_live_table;
@@ -125,7 +125,7 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  if(!pm132_table_start_shared(&stylefs_store,&session_pool,0x13271004u))return false;
 #endif
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
- for(unsigned i=0;i<12;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
+ for(unsigned i=0;i<13;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
 #endif
  struct pm132_stats stats;
  if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages||
@@ -294,6 +294,7 @@ bool s132_pool_runtime_bind(void){
   kr132_configure(&w->dynamic_windows,runtime_allocator(1))&&
   kr132_configure(&u->dynamic_owners,runtime_allocator(2))&&
   kr132_configure(&n->dynamic_ports,runtime_allocator(3))&&
+  kr132_configure(&n->dynamic_input,runtime_allocator(12))&&
   kr132_configure(&park_table,runtime_allocator(4))&&
   kr132_configure(&explorer_live_table,runtime_allocator(8))&&
   kr132_configure(&approval_live_table,runtime_allocator(10))&&
@@ -337,7 +338,7 @@ bool s132_pool_runtime_matches(void){
  if(!auth_context()||!u||!n)return false;
  const struct kr132_table *tables[]={&pr_global()->dynamic_processes,&ws_global()->dynamic_windows,&u->dynamic_owners,&n->dynamic_ports,&park_table};
  const size_t widths[]={sizeof(struct pr_entry),sizeof(struct ws_window),sizeof(struct usr_owner),sizeof(struct nwc_port),sizeof(struct ex132_park)};
- struct pm132_table_binding bindings[12];
+ struct pm132_table_binding bindings[13];
  for(unsigned i=0;i<5;i++){
   const struct kr132_table *t=tables[i];
   if(!kr132_shape(t,widths[i])||t->allocator.context!=&runtime_store[i]||
@@ -376,7 +377,11 @@ bool s132_pool_runtime_matches(void){
  bindings[10]=(struct pm132_table_binding){&runtime_store[10],al->data,(size_t)al->capacity*sizeof(struct s865_window_launch)};
  if(!root_receipts_shape())return false;
  bindings[11]=(struct pm132_table_binding){&runtime_store[11],root_receipts.data,(size_t)root_receipts.capacity*sizeof(struct pm132_lease)};
- if(!pm132_tables_match(&session_pool,bindings,12))return false;
+ const struct kr132_table *input=&n->dynamic_input;
+ if(!kr132_shape(input,sizeof(struct nwc_pending))||input->allocator.context!=&runtime_store[12]||
+    input->allocator.allocate!=runtime_allocate||input->allocator.release!=runtime_release||input->allocator.resize!=runtime_resize)return false;
+ bindings[12]=(struct pm132_table_binding){&runtime_store[12],input->data,(size_t)input->capacity*sizeof(struct nwc_pending)};
+ if(!pm132_tables_match(&session_pool,bindings,13))return false;
  if(scheduler_table&&(scheduler_last[0]!=scheduler_table->capacity||scheduler_last[1]!=cpu_table->capacity)){
   arch_puts("STYLEOS PM132 SCHEDULER CAP");
   for(unsigned i=0;i<2;i++){

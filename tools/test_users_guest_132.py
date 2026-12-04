@@ -253,7 +253,7 @@ def welcome_ordinal(d, count, ordinal):
     require(match and int(match[1], 16) == ordinal, "wrong account chooser ordinal")
 
 
-def cold(d, a, b, protected=False):
+def initial_welcome(d):
     try:
         wait(d, b"STYLEOS ATA48 SECTOR IO READY", seconds=120)
         welcome_ordinal(d, 1, 0)
@@ -283,6 +283,10 @@ def cold(d, a, b, protected=False):
             except (RuntimeError, OSError, ValueError) as exc:
                 print(f"COLD132 screenshot unavailable: {exc}", flush=True)
         raise
+
+
+def cold(d, a, b, protected=False):
+    initial_welcome(d)
     # The cold chooser is now rendered before the optional monotonic
     # calibration finishes. Protected operations must still use an actual
     # validated clock (the existing password/retry tests remain unchanged).
@@ -430,7 +434,7 @@ def cold(d, a, b, protected=False):
 
 
 def poweroff(d, a):
-    welcome_ordinal(d, 1, 0)
+    initial_welcome(d)
     keys(d, "ret")
     alice = session(wait(d, SESSION, seconds=120))
     require(alice[:2] == a[:2], "shutdown boot lost profile identity")

@@ -32,6 +32,8 @@ struct nwc_event {
     bool down;
     uint8_t size, bytes[NWC_TEXT_BYTES];
 };
+/* Spill records are kernel-only; stable 1-based indices survive table growth. */
+struct nwc_pending {struct nwc_event event;unsigned next;};
 /* Exactly one small XRGB8888 tile per independently owned window. This is a
  * proof-of-ownership buffer, not yet a graphical window or a framebuffer. */
 struct nwc_tile {
@@ -71,7 +73,7 @@ struct nwc_port {
     uint32_t next_sequence;
     uint64_t input_epoch; /* events belong to one selection interval */
     struct nwc_event events[NWC_EVENTS];
-    unsigned head, length;
+    unsigned head, length, spill_head, spill_tail;
     struct nwc_tile tile;
     bool has_tile, keyboard_text;
     struct nwc_frame frame;
@@ -85,7 +87,7 @@ struct nwc_service {
     const struct pr_table *registry;
     const struct usr_runtime *sessions;
     const struct ws_service *windows;
-    struct kr132_table dynamic_ports;
+    struct kr132_table dynamic_ports, dynamic_input;
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
     struct nwc_port ports[1];
 #else
@@ -227,6 +229,8 @@ size_t nwc_task_page(const struct nwc_service *,size_t first,struct nwc_task *,s
 enum nwc_status nwc_task_set_minimized(struct nwc_service *,const struct nwc_task *,bool);
 /* Discard stale ports after the process/window service reconciles exit/fault;
  * do not kill a process, delete a window or free physical RAM here. */
+/* Exact FIFO ownership/sequence audit, including all spill records. */
+bool nwc_input_audit(const struct nwc_service *);
 size_t nwc_reconcile(struct nwc_service *);
 size_t nwc_port_count(const struct nwc_service *);
 /* Empty singleton bootstrapped by ordinary x86 desktop. */

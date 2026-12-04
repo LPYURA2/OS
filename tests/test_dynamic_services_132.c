@@ -14,16 +14,16 @@ static void *alloc(void *p,size_t n){return pm132_table_allocate(p,n);}
 static void release(void *p,void *v,size_t n){assert(pm132_table_release(p,v,n));}
 static bool resize(void *p,void *v,size_t old,size_t n){return pm132_table_resize(p,v,old,n);}
 static struct kr132_allocator allocator(struct pm132_table_store *s){return (struct kr132_allocator){s,alloc,release,resize};}
-static void verify(struct pm132 *pool,struct pm132_table_store store[5],struct kr132_table *tables[5],const size_t widths[5]){
- struct pm132_table_binding b[5];
- for(unsigned i=0;i<5;i++){
+static void verify(struct pm132 *pool,struct pm132_table_store store[6],struct kr132_table *tables[6],const size_t widths[6]){
+ struct pm132_table_binding b[6];
+ for(unsigned i=0;i<6;i++){
   assert(kr132_shape(tables[i],widths[i]));
   b[i]=(struct pm132_table_binding){&store[i],tables[i]->data,tables[i]->capacity*widths[i]};
  }
- assert(pm132_tables_match(pool,b,5));
+ assert(pm132_tables_match(pool,b,6));
  struct pm132_table_binding saved=b[0];b[0].bytes++;
- assert(!pm132_tables_match(pool,b,5));b[0]=saved;
- saved=b[1];b[1]=b[0];assert(!pm132_tables_match(pool,b,5));b[1]=saved;
+ assert(!pm132_tables_match(pool,b,6));b[0]=saved;
+ saved=b[1];b[1]=b[0];assert(!pm132_tables_match(pool,b,6));b[1]=saved;
 }
 int main(void){
  /* One shared physical ledger; independently owned metadata, no fixed number
@@ -31,14 +31,14 @@ int main(void){
  const size_t pages=1800,bytes=pages*P;
  unsigned char *mem=aligned_alloc(P,bytes);struct pm132_page *ledger=calloc(pages,sizeof *ledger);
  assert(mem&&ledger);struct pm132_region region={UINT64_C(0x100000000),pages,mem,ledger,pages*sizeof *ledger};
- struct pm132 pool={0};struct pm132_table_store store[5]={0};
+ struct pm132 pool={0};struct pm132_table_store store[6]={0};
  assert(pm132_init(&pool,&region,1));
  struct pr_table p;struct ws_service w;struct usr_runtime u={0};struct nwc_service n={0};
  pr_init(&p);ws_init(&w);assert(usr_init(&u,&p,&w)==USR_OK&&nwc_start(&n,&p,&u,&w)==NWC_OK);
  struct kr132_table parks={0};
- struct kr132_table *tables[]={&p.dynamic_processes,&w.dynamic_windows,&u.dynamic_owners,&n.dynamic_ports,&parks};
- const size_t widths[]={sizeof(struct pr_entry),sizeof(struct ws_window),sizeof(struct usr_owner),sizeof(struct nwc_port),sizeof(struct ex132_park)};
- for(unsigned i=0;i<5;i++)assert(pm132_table_start_shared(&store[i],&pool,0x500+i)&&kr132_configure(tables[i],allocator(&store[i])));
+ struct kr132_table *tables[]={&p.dynamic_processes,&w.dynamic_windows,&u.dynamic_owners,&n.dynamic_ports,&parks,&n.dynamic_input};
+ const size_t widths[]={sizeof(struct pr_entry),sizeof(struct ws_window),sizeof(struct usr_owner),sizeof(struct nwc_port),sizeof(struct ex132_park),sizeof(struct nwc_pending)};
+ for(unsigned i=0;i<6;i++)assert(pm132_table_start_shared(&store[i],&pool,0x500+i)&&kr132_configure(tables[i],allocator(&store[i])));
  verify(&pool,store,tables,widths);
  /* Same typed backing and allocator as installed parked Explorer metadata.
   * Exercise stable indices, growth and reclamation independently of mounts. */
@@ -88,6 +88,25 @@ int main(void){
  struct nwc_event event;assert(nwc_receive(&n,pid[64],65,66*P,win[64],&event)==NWC_OK&&event.window_id==win[64]);
  assert(nwc_receive(&n,pid[64],1,66*P,win[64],&event)==NWC_DENIED);
  assert(usr_select(&u,sid[0])==USR_OK&&usr_visible_windows(&u,0,0)==40&&nwc_task_snapshot(&n,0,0)==40);
+ /* Real input API: interleave two queues, force relocation, preserve every
+  * key in FIFO order, reject orphan/cyclic records, and scrub on switch. */
+ for(unsigned i=0;i<257;i++){
+  assert(nwc_post_keyboard(&n,win[0],i+1,0,0)==NWC_OK);
+  assert(nwc_post_keyboard(&n,win[1],i+1,0,0)==NWC_OK);
+ }
+ assert(nwc_input_audit(&n)&&n.dynamic_input.capacity>=506);verify(&pool,store,tables,widths);
+ struct nwc_pending *pending=n.dynamic_input.data;unsigned next=pending[0].next;
+ pending[0].next=1;assert(!nwc_input_audit(&n));pending[0].next=next;assert(nwc_input_audit(&n));
+ for(unsigned i=0;i<257;i++){
+  assert(nwc_receive(&n,pid[1],2,3*P,win[1],&event)==NWC_OK&&event.code==i+1&&event.sequence==i+1);
+  assert(nwc_receive(&n,pid[0],1,2*P,win[0],&event)==NWC_OK&&event.code==i+1&&event.sequence==i+1);
+ }
+ assert(nwc_input_audit(&n)&&!n.dynamic_input.capacity);verify(&pool,store,tables,widths);
+ for(unsigned i=0;i<65;i++)assert(nwc_send_key(&n,win[0],i+1,0,true)==NWC_OK);
+ assert(usr_select(&u,sid[1])==USR_OK);nwc_reconcile(&n);
+ assert(!n.dynamic_input.capacity&&nwc_input_audit(&n)&&nwc_receive(&n,pid[0],1,2*P,win[0],&event)==NWC_DENIED);
+ assert(usr_select(&u,sid[0])==USR_OK&&nwc_receive(&n,pid[0],1,2*P,win[0],&event)==NWC_EMPTY);
+ puts("PM132 input FIFO: 514 interleaved events, order, cycle refusal, session scrub and full reclaim PASS");
  struct nwc_task page[8],token={0};
  assert(nwc_task_page(&n,32,page,8)==40&&page[0].window_id==win[32]&&page[7].window_id==win[39]);
  assert(ndb_task_get(&n,win[39],&token)&&ndb_task_current(&n,&token));
@@ -127,6 +146,12 @@ int main(void){
   * identities and exact receipts. Force registry growth until refusal. */
  struct pm132_stats stats;assert(pm132_stats(&pool,&stats));struct pm132_lease guards[1800]={0};unsigned count=0;
  while(pm132_acquire(&pool,0x888,1,&guards[count]))++count;
+ for(unsigned i=0;i<NWC_EVENTS;i++)assert(nwc_send_key(&n,win[0],i+1,0,true)==NWC_OK);
+ uint32_t seq=nwc_records_const(&n)[0].next_sequence;
+ assert(nwc_send_key(&n,win[0],99,0,true)==NWC_FULL&&nwc_records_const(&n)[0].next_sequence==seq&&
+        !n.dynamic_input.capacity&&nwc_input_audit(&n));
+ for(unsigned i=0;i<NWC_EVENTS;i++)assert(nwc_receive(&n,pid[0],1,2*P,win[0],&event)==NWC_OK&&event.code==i+1);
+ assert(nwc_receive(&n,pid[0],1,2*P,win[0],&event)==NWC_EMPTY);
  /* Slack in the last allocated page may admit additional records even
   * when the ledger has no free pages. Keep going until a real page is needed. */
  unsigned extra_count=0;
@@ -140,6 +165,9 @@ int main(void){
  }
  verify(&pool,store,tables,widths);
  for(unsigned i=0;i<count;i++)assert(pm132_release(&pool,0x888,guards[i]));
+ for(unsigned i=0;i<65;i++)assert(nwc_send_key(&n,win[0],i+1,0,true)==NWC_OK);
+ assert(nwc_input_audit(&n)&&n.dynamic_input.capacity);
+ puts("PM132 input FIFO: atomic physical OOM refusal and pending input retirement PASS");
  for(unsigned i=0;i<extra_count;i++){uint32_t id=N+i+1;assert(pr_transition(&p,id,1000+i,PR_EXITED)==PR_OK&&pr_reap(&p,id,1000+i)==PR_OK);}
  for(unsigned i=0;i<N;i++){
   assert(pr_transition(&p,pid[i],i+1,PR_EXITED)==PR_OK);
@@ -147,7 +175,7 @@ int main(void){
   assert(!pr_find(&p,pid[i])&&!ws_find(&w,win[i]));
  }
  verify(&pool,store,tables,widths);
- for(unsigned i=0;i<5;i++)assert(!tables[i]->data&&!tables[i]->capacity);
+ for(unsigned i=0;i<6;i++)assert(!tables[i]->data&&!tables[i]->capacity);
  assert(pm132_stats(&pool,&stats)&&stats.used==0);
  for(size_t i=0;i<bytes;i++)assert(!mem[i]);
  free(mem);free(ledger);

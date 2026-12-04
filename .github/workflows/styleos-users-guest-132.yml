@@ -72,3 +72,4 @@ jobs:
             build/users-guest-132/*/command.json
             build/users-guest-132/*/*.ppm
             build/users-guest-kernel/x86_64/owned-shell-compiler.json
+            build/users-guest-kernel/x86_64/kernel.map

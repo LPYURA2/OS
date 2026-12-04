@@ -166,11 +166,64 @@ bool nwc_keyboard_text(const struct nwc_service *s,uint32_t win){
  const struct nwc_port *p=find_port(s,win);
  return selected(s,p)&&p->keyboard_text;
 }
+/* Keep the inline ring as a fast path, not as the installed queue limit.
+ * Overflow records are independently owned, with stable indices rather
+ * than pointers into a relocatable allocation. */
+static struct nwc_pending *pending(struct nwc_service *s,unsigned id){
+    return id&&id<=s->dynamic_input.capacity?(struct nwc_pending*)s->dynamic_input.data+id-1:0;
+}
+static void clear_input(struct nwc_service *s,struct nwc_port *p){
+    struct nwc_pending *a=s->dynamic_input.data;
+    for(unsigned i=0;i<s->dynamic_input.capacity;i++)if(a[i].event.window_id==p->window_id)zero(a+i,sizeof *a);
+    p->spill_head=p->spill_tail=0;
+    zero(p->events,sizeof p->events);p->head=0;p->length=0;
+    kr132_reclaim(&s->dynamic_input,sizeof *a);
+}
+static bool event_valid(const struct nwc_event *e,uint32_t win,uint32_t seq){
+    if(e->window_id!=win||e->sequence!=seq||e->size>NWC_TEXT_BYTES)return false;
+    if(e->kind==NWC_POINTER){
+        if(e->size!=8||(e->code&~7u)||(e->modifiers&~15u)||e->down!=((e->code&1u)!=0))return false;
+        for(unsigned k=8;k<NWC_TEXT_BYTES;k++)if(e->bytes[k])return false;
+        return true;
+    }
+    if(e->kind==NWC_DEEP_DROP)return nwc_drop_event_valid(e);
+    return e->kind==NWC_KEY||e->kind==NWC_TEXT;
+}
+bool nwc_input_audit(const struct nwc_service *s){
+    if(!consistent(s)||!kr132_shape(&s->dynamic_input,sizeof(struct nwc_pending)))return false;
+    const struct nwc_pending *a=s->dynamic_input.data;
+    size_t visited=0,occupied=0;
+    for(unsigned i=0;i<s->dynamic_input.capacity;i++){
+        if(a[i].event.window_id){++occupied;continue;}
+        const unsigned char *p=(const unsigned char*)(a+i);
+        for(size_t j=0;j<sizeof *a;j++)if(p[j])return false;
+    }
+    for(unsigned i=0;i<nwc_capacity(s);i++){
+        const struct nwc_port *p=nwc_records_const(s)+i;
+        if(!p->window_id){if(p->length||p->head||p->spill_head||p->spill_tail)return false;continue;}
+        if(p->head>=NWC_EVENTS||!p->next_sequence||p->length>=p->next_sequence)return false;
+        const unsigned inline_count=p->length<NWC_EVENTS?p->length:NWC_EVENTS;
+        const uint32_t first=p->next_sequence-p->length;
+        for(unsigned j=0;j<inline_count;j++)if(!event_valid(&p->events[(p->head+j)%NWC_EVENTS],p->window_id,first+j))return false;
+        const unsigned extra=p->length-inline_count;
+        if(extra>s->dynamic_input.capacity||(!extra)!=(!p->spill_head)||(!extra)!=(!p->spill_tail))return false;
+        unsigned id=p->spill_head;
+        for(unsigned j=0;j<extra;j++){
+            if(!id||id>s->dynamic_input.capacity||visited>=occupied)return false;
+            const struct nwc_pending *n=a+id-1;
+            if(!event_valid(&n->event,p->window_id,first+inline_count+j))return false;
+            if(j+1==extra&&id!=p->spill_tail)return false;
+            ++visited;id=n->next;
+        }
+        if(id)return false;
+    }
+    return visited==occupied;
+}
 /* Preserve window contents and port identity, not queued input from before
  * a lock or account switch. Sequence numbers are never rewound. */
 static void sync_input(struct nwc_service *s,struct nwc_port *p){
     if(p->input_epoch==s->sessions->selection_epoch)return;
-    zero(p->events,sizeof p->events);p->head=0;p->length=0;
+    clear_input(s,p);
     p->input_epoch=s->sessions->selection_epoch;
 }
 static enum nwc_status enqueue(struct nwc_service *s,uint32_t win,
@@ -181,9 +234,19 @@ static enum nwc_status enqueue(struct nwc_service *s,uint32_t win,
     if(!p)return NWC_MISSING;
     if(!selected(s,p))return NWC_DENIED;
     sync_input(s,p);
-    if(p->length==NWC_EVENTS)return NWC_FULL;
     if(!p->next_sequence || p->next_sequence==UINT32_MAX)return NWC_OVERFLOW;
-    struct nwc_event *out=&p->events[(p->head+p->length)%NWC_EVENTS];
+    struct nwc_event *out;
+    if(p->length<NWC_EVENTS)out=&p->events[(p->head+p->length)%NWC_EVENTS];
+    else {
+        if(!kr132_enabled(&s->dynamic_input))return NWC_FULL;
+        if(p->spill_tail){const struct nwc_pending *last=pending(s,p->spill_tail);if(!last||last->next||last->event.window_id!=win)return NWC_STALE;}
+        unsigned i=0;
+        for(;i<s->dynamic_input.capacity;i++)if(!pending(s,i+1)->event.window_id)break;
+        if(i==s->dynamic_input.capacity&&!kr132_grow(&s->dynamic_input,sizeof(struct nwc_pending)))return NWC_FULL;
+        struct nwc_pending *n=pending(s,i+1);zero(n,sizeof *n);
+        if(p->spill_tail)pending(s,p->spill_tail)->next=i+1;else p->spill_head=i+1;
+        p->spill_tail=i+1;out=&n->event;
+    }
     *out=*event;out->sequence=p->next_sequence++;out->window_id=win;
     ++p->length;
     return NWC_OK;
@@ -244,8 +307,18 @@ enum nwc_status nwc_receive(struct nwc_service *s,uint32_t pid,uint64_t handle,
     if(!authentic(p,pid,handle,root) || !selected(s,p))return NWC_DENIED;
     sync_input(s,p);
     if(!p->length)return NWC_EMPTY;
+    if(!kr132_separate(&s->dynamic_input,sizeof(struct nwc_pending),out,sizeof *out))return NWC_INVALID;
+    struct nwc_pending *n=0;
+    if(p->length>NWC_EVENTS){
+        n=pending(s,p->spill_head);
+        if(!n||!event_valid(&n->event,win,p->next_sequence-p->length+NWC_EVENTS))return NWC_STALE;
+    }
     *out=p->events[p->head];
-    zero(&p->events[p->head],sizeof(p->events[p->head]));
+    if(n){
+        p->events[p->head]=n->event;p->spill_head=n->next;
+        if(!p->spill_head)p->spill_tail=0;
+        zero(n,sizeof *n);kr132_reclaim(&s->dynamic_input,sizeof *n);
+    }else zero(&p->events[p->head],sizeof(p->events[p->head]));
     p->head=(p->head+1)%NWC_EVENTS;--p->length;
     return NWC_OK;
 }
@@ -644,7 +717,7 @@ size_t nwc_reconcile(struct nwc_service *s)
     size_t count=0;
     for(unsigned i=0;i<nwc_capacity(s);++i)
         if(nwc_records_const(s)[i].window_id){
-            if(!valid_port(s,&nwc_records_const(s)[i])){zero(&nwc_records(s)[i],sizeof(struct nwc_port));++count;}
+            if(!valid_port(s,&nwc_records_const(s)[i])){clear_input(s,&nwc_records(s)[i]);zero(&nwc_records(s)[i],sizeof(struct nwc_port));++count;}
             else sync_input(s,&nwc_records(s)[i]);
         }
     kr132_reclaim(&s->dynamic_ports,sizeof(struct nwc_port));

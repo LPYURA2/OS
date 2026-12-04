@@ -122,25 +122,15 @@ bool rt864_services_boundary(uint64_t live_root){
   if(!q->window_id){if(!zero_bytes(q,sizeof *q))return false;continue;}
   const struct pr_entry *p=pr_find(ps->registry,q->owner_pid);
   const struct ws_window *w=ws_find(n->windows,q->window_id);
-  if(!p||!boundary_live(p->state)||p->page_root!=q->user_root||p->scheduler_handle!=q->scheduler_handle||!w||w->role!=WS_APP_WINDOW||w->owner_pid!=q->owner_pid||!q->next_sequence||!q->input_epoch||q->input_epoch>u->selection_epoch||q->head>=NWC_EVENTS||q->length>NWC_EVENTS||q->length>=q->next_sequence)return false;
+  if(!p||!boundary_live(p->state)||p->page_root!=q->user_root||p->scheduler_handle!=q->scheduler_handle||!w||w->role!=WS_APP_WINDOW||w->owner_pid!=q->owner_pid||!q->next_sequence||!q->input_epoch||q->input_epoch>u->selection_epoch)return false;
   unsigned matches=0;
   for(unsigned j=0;j<usr_owner_capacity(u);j++)if(usr_owner_records_const(u)[j].pid==q->owner_pid&&usr_owner_records_const(u)[j].session_id==q->session_id&&usr_owner_records_const(u)[j].scheduler_handle==q->scheduler_handle)++matches;
   if(matches!=1)return false;
   for(unsigned j=0;j<i;j++)if(nwc_records_const(n)[j].window_id==q->window_id)return false;
-  for(unsigned j=0;j<q->length;j++){
-   const struct nwc_event *e=&q->events[(q->head+j)%NWC_EVENTS];
-   if(e->window_id!=q->window_id||e->sequence!=q->next_sequence-q->length+j||e->size>NWC_TEXT_BYTES)return false;
-   if(e->kind==NWC_POINTER){
-    if(e->size!=8||(e->code&~7u)||(e->modifiers&~15u)||e->down!=((e->code&1u)!=0))return false;
-    for(unsigned k=8;k<NWC_TEXT_BYTES;++k)if(e->bytes[k])return false;
-   }else if(e->kind==NWC_DEEP_DROP){
-    if(!nwc_drop_event_valid(e))return false;
-   }else if(e->kind!=NWC_KEY&&e->kind!=NWC_TEXT)return false;
-  }
   if(!nwc_frame_valid(q,w))return false;
   if(q->has_tile&&(!q->tile.generation||q->tile.window_id!=q->window_id||!q->tile.width||!q->tile.height||q->tile.width>NWC_TILE_WIDTH||q->tile.height>NWC_TILE_HEIGHT))return false;
  }
- return true;
+ return nwc_input_audit(n);
 }
 /* Shared shell boundary: an inherited root cannot carry native dispatch
  * authority. An owned root must present a fresh privileged CPU snapshot.
