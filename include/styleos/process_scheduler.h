@@ -26,9 +26,17 @@ struct ps_dispatcher {
     struct pr_table *registry;
     uint64_t safe_root;
     struct ps_slot slots[PS_MAX_SLOTS];
+    struct kr132_table dynamic_slots;
     int current; /* -1 means kernel dispatcher */
     unsigned next, dispatches;
 };
+/* Opt-in backing for the serialized supervisor scheduler. The installed
+ * runtime must not enable this until its context/root banks share the same
+ * slot contract. Fixed-profile consumers keep their original backing. */
+static inline unsigned ps_capacity(const struct ps_dispatcher *d){return kr132_enabled(&d->dynamic_slots)?d->dynamic_slots.capacity:PS_MAX_SLOTS;}
+static inline struct ps_slot *ps_records(struct ps_dispatcher *d){return kr132_enabled(&d->dynamic_slots)?d->dynamic_slots.data:d->slots;}
+static inline const struct ps_slot *ps_records_const(const struct ps_dispatcher *d){return kr132_enabled(&d->dynamic_slots)?d->dynamic_slots.data:d->slots;}
+bool ps_configure(struct ps_dispatcher *,struct kr132_allocator);
 /* All arguments come from the trusted kernel, never an app request. */
 enum ps_status ps_init(struct ps_dispatcher *, struct pr_table *, uint64_t safe_root);
 enum ps_status ps_register(struct ps_dispatcher *, unsigned slot,

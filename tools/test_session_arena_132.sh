@@ -19,4 +19,6 @@ for cc in gcc clang; do
  "$out/$cc-dynamic" | tee "$out/$cc-dynamic.log"
  "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 -DSTYLEOS_DYNAMIC_RUNTIME_132 tests/test_dynamic_fx_132.c kernel/{physical_memory_132,fx_context_849}.c -o "$out/$cc-dynamic-fx"
  "$out/$cc-dynamic-fx" | tee "$out/$cc-dynamic-fx.log"
+ "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 -DSTYLEOS_DYNAMIC_RUNTIME_132 tests/test_dynamic_scheduler_132.c kernel/{physical_memory_132,process_runtime,process_scheduler}.c -o "$out/$cc-dynamic-scheduler"
+ "$out/$cc-dynamic-scheduler" | tee "$out/$cc-dynamic-scheduler.log"
 done
