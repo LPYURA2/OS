@@ -277,6 +277,9 @@ bool nb132_audit(const struct nb132_bank *b){
  }
  return true;
 }
+bool nb132_external(const struct nb132_bank *b,const void *p,size_t n,size_t alignment){
+ return alignment&&!(alignment&(alignment-1))&&nb132_audit(b)&&nb_output(b,p,n,alignment);
+}
 bool nb132_init(struct nb132_bank *b,struct pm132 *p,struct pm132 *meta,uint32_t owner,uint32_t metadata_owner){
  if(!b||!owner||!metadata_owner||!nb_separate(p,meta)||
     !output_ok(p,b,sizeof *b,_Alignof(struct nb132_bank))||!output_ok(meta,b,sizeof *b,_Alignof(struct nb132_bank))||

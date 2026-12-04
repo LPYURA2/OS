@@ -20,5 +20,7 @@ bool nb132_init(struct nb132_bank *,struct pm132 *backing,struct pm132 *metadata
 bool nb132_audit(const struct nb132_bank *);
 bool nb132_reserve(struct nb132_bank *,size_t slot,uint32_t image_pages,struct nb132_pair *);
 bool nb132_get(const struct nb132_bank *,size_t slot,struct nb132_pair *);
+/* External supervisor records must not alias either pool or its ledger. */
+bool nb132_external(const struct nb132_bank *,const void *,size_t,size_t alignment);
 bool nb132_retire(struct nb132_bank *,size_t slot,struct nb132_pair);
 #endif

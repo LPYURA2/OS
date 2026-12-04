@@ -1,0 +1,130 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <styleos/native_root_132.h>
+#include <styleos/runtime_bank_862.h>
+#include <styleos/fx_context_849.h>
+#define N 65u
+#define P UINT64_C(4096)
+#define NX (UINT64_C(1)<<63)
+static _Alignas(4096) uint64_t safe_tables[PG_TABLE_PAGES][512];
+static struct nr132_root roots[N];
+static struct s842_root safe;
+static struct pr_table registry;
+static struct ws_service windows;
+static struct dpr_service dispatcher;
+static struct rt862_bank contexts;
+static struct s849_bank fp;
+static void *alloc(void *p,size_t n){return pm132_table_allocate(p,n);}
+static void release(void *p,void *v,size_t n){assert(pm132_table_release(p,v,n));}
+static bool resize(void *p,void *v,size_t a,size_t b){return pm132_table_resize(p,v,a,b);}
+static struct kr132_allocator allocator(struct pm132_table_store *p){return (struct kr132_allocator){p,alloc,release,resize};}
+
+static struct pm132_region make(uint64_t pa,size_t pages){
+ void *m=aligned_alloc(P,pages*P);struct pm132_page *l=calloc(pages,sizeof *l);assert(m&&l);memset(m,0,pages*P);
+ return (struct pm132_region){pa,pages,m,l,pages*sizeof *l};
+}
+static void clean(struct pm132_region r){for(size_t i=0;i<r.pages*P;i++)assert(!((unsigned char*)r.mapping)[i]);free(r.mapping);free(r.ledger);}
+static uint64_t *leaf(struct nr132_root *r,uint64_t va){
+ size_t t=0;for(unsigned i=0;i<3;i++){
+  uint64_t e=r->root.plan.tables[t][(va>>(39-9*i))&511u];if(!(e&1))return 0;
+  uint64_t pa=e&UINT64_C(0x000ffffffffff000);assert(pa>=r->root.plan.tables_pa);
+  t=(size_t)((pa-r->root.plan.tables_pa)/P);assert(t<r->root.built.used);
+ }
+ return &r->root.plan.tables[t][(va>>12)&511u];
+}
+static bool absent(struct nr132_root *r,uint64_t va){uint64_t *e=leaf(r,va);return !e||!*e;}
+int main(void){
+ struct pm132_region r[]={make(0x800000,1024),make(UINT64_C(0x100000000),2048)},m=make(0x2000000,512);
+ struct pm132 p={0},meta={0};struct nb132_bank bank={0};assert(pm132_init(&p,r,2)&&pm132_init(&meta,&m,1)&&nb132_init(&bank,&p,&meta,10,11));
+ struct pg_plan plan={.arch=PG_X86,.pa_bits=48,.tables=safe_tables,.tables_pa=0x200000,.capacity=PG_TABLE_PAGES,.count=5,.probe=PG_PROBE,
+  .maps={{0x200000,0x200000,0x63000,PG_WRITE},{0x400000,0x400000,P,PG_EXEC},
+   {0x800000,0x800000,1024*P,PG_WRITE|PG_KERNEL_LARGE},{UINT64_C(0x100000000),UINT64_C(0x100000000),2048*P,PG_WRITE|PG_KERNEL_LARGE},
+   {0x2000000,0x2000000,512*P,PG_WRITE|PG_KERNEL_LARGE}}};
+ struct boot_memory_map memory={.ram={{0x100000,0x8000000}},.nr_ram=1};
+ struct s842_cache c={.pat=0x0007040600070406,.cap=1,.def=0x806,.count=1,.bits=48,.pairs={{0x80000000,0xffff80000800}}};
+ struct s846_guard g={{0x260000,0x261000,0x262000}};
+ struct s846_extent extent={1,1,1};struct nb132_pair v[N];unsigned high=0;
+ assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
+ for(unsigned i=0;i<N;i++){
+  assert(nb132_reserve(&bank,i,3,&v[i]));
+  if(v[i].image.pa>=UINT64_C(0x100000000)||v[i].tables.pa>=UINT64_C(0x100000000))++high;
+  assert(nr132_build(&safe,&c,&bank,i,extent,&g,&roots[i]));
+  assert(!nr132_build(&safe,&c,&bank,i,extent,&g,&roots[i]));
+ }
+ assert(high&&bank.capacity>=N);
+ /* Use the actual constructed roots (not arbitrary root numbers) in the
+  * already prepared dynamic context/scheduler/FP models. This does not
+  * load a .tea, switch CR3 or execute a user instruction. */
+ struct pm132_table_store stores[4]={0};
+ for(unsigned i=0;i<4;i++)assert(pm132_table_start_shared(&stores[i],&meta,20+i));
+ pr_init(&registry);ws_init(&windows);
+ uint64_t sr=safe.built.root;
+ assert(dpr_start(&dispatcher,&registry,&windows,sr)==DPR_OK);
+ assert(rt862_bank_open(&contexts,&dispatcher,sr,0x5b,0x63));
+ assert(kr132_configure(&registry.dynamic_processes,allocator(&stores[0])));
+ assert(ps_configure(&dispatcher.dispatcher,allocator(&stores[1])));
+ assert(rt862_bank_configure(&contexts,&dispatcher,allocator(&stores[2])));
+ struct s849_caps caps={.leaf1_edx=(1u<<0)|(1u<<24)|(1u<<25)|(1u<<26),.mxcsr_mask=0xffbf,.cr0=0x22,.cr4=0x600};
+ assert(s865_fx_open(&fp,&caps)&&s849_configure(&fp,allocator(&stores[3])));
+ uint32_t ids[N];
+ for(unsigned i=0;i<N;i++){
+  uint64_t root=roots[i].root.built.root,gen=v[i].image.generation;
+  assert(nr132_audit(&safe,&c,&bank,i,&g,&roots[i]));
+  assert(s865_fx_bind(&fp,i,root,gen));
+  struct up_context initial={.pc=S846_CODE,.sp=S846_STACK+P,.status=2,.cs=0x5b,.ss=0x63};initial.gpr[0]=100+i;
+  assert(rt863_bank_admit_initial(&contexts,&dispatcher,sr,i,gen,root,"App",&initial,&ids[i])==PS_OK);
+ }
+ for(unsigned round=0;round<2;round++)for(unsigned i=0;i<N;i++){
+  unsigned slot;uint32_t pid;assert(dpr_dispatch(&dispatcher,&slot,&pid)==PS_OK&&slot==i&&pid==ids[i]);
+  uint64_t root=roots[i].root.built.root,gen=v[i].image.generation;
+  struct rt862_selection t={slot,dispatcher.dispatcher.dispatches,pid,gen,root,sr};
+  struct up_context out={0};struct s849_image img={0};
+  assert(nr132_audit(&safe,&c,&bank,i,&g,&roots[i])&&rt862_bank_enter(&contexts,&dispatcher,&t,sr,&out));
+  assert(out.gpr[0]==100+i+round&&s849_dispatch(&fp,i,root,gen,&img));
+  if(round)assert(img.bytes[160]==i+1);
+  img.bytes[160]=(uint8_t)(i+1);assert(s849_suspend(&fp,i,root,gen,&img));
+  struct rt860_tick tick={.slot=i,.dispatch=t.dispatch,.pid=pid,.handle=gen,.child_root=root,.safe_root=sr,
+   .frame_va=S846_IST+P-16-sizeof(struct s847_raw),.vector=0x50,.isr=1,.eoi=1,.safe_flags=2,
+   .frame={.rip=out.pc,.rsp=out.sp,.cs=out.cs,.ss=out.ss,.rflags=out.status,.vector=0x50}};
+  for(unsigned j=0;j<15;j++)tick.frame.gpr[j]=out.gpr[j];
+  tick.frame.gpr[0]++;assert(rt862_bank_tick(&contexts,&dispatcher,&t,sr,&tick)==PS_OK);
+ }
+ for(unsigned i=N;i>0;i--){unsigned j=i-1;uint64_t root=roots[j].root.built.root,gen=v[j].image.generation;
+  assert(rt865_bank_stop_ready(&contexts,&dispatcher,sr,j,ids[j],gen,root,true)==PS_OK);
+  assert(s849_retire(&fp,j,root,gen));
+  assert(rt862_bank_release(&contexts,&dispatcher,sr,j,ids[j],gen,root)==PS_OK);
+ }
+ assert(!rt862_capacity(&contexts)&&!ps_capacity(&dispatcher.dispatcher)&&!pr_capacity(&registry)&&!s849_capacity(&fp));
+ for(unsigned i=0;i<4;i++)assert(pm132_table_matches(&stores[i],0,0));
+ puts("PM132 joined host model: exact constructed roots + integer/FP/scheduler identity, 130 modeled ticks and complete context reclaim PASS");
+ for(unsigned i=0;i<N;i++){
+  struct nr132_root *a=&roots[i];assert(nr132_audit(&safe,&c,&bank,i,&g,a));
+  assert(*leaf(a,S846_CODE)==(v[i].image.pa|5));
+  assert(*leaf(a,S846_DATA)==((v[i].image.pa+P)|7|NX));
+  assert(*leaf(a,S846_STACK)==((v[i].image.pa+2*P)|7|NX));
+  assert(absent(a,S846_STACK-P)&&absent(a,S846_STACK+P));
+  for(unsigned j=0;j<3;j++){assert(*leaf(a,S846_IST+j*3*P)==(g.pa[j]|3|NX));assert(absent(a,S846_IST+j*3*P-P));}
+  for(unsigned j=0;j<N;j++)assert(absent(a,v[j].image.pa)&&absent(a,v[j].tables.pa));
+  assert(absent(a,m.pa));
+ }
+ struct nr132_root *a=&roots[64];uint64_t *e=leaf(a,S846_DATA),old=*e;
+ *e=v[0].image.pa|7|NX;assert(!nr132_audit(&safe,&c,&bank,64,&g,a));*e=old;
+ *e&=~NX;assert(!nr132_audit(&safe,&c,&bank,64,&g,a));*e=old;
+ ++a->backing.tables.generation;assert(!nr132_audit(&safe,&c,&bank,64,&g,a));--a->backing.tables.generation;
+ assert(!nr132_audit(&safe,&c,&bank,63,&g,a));
+ plan.count=4;assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
+ assert(!nr132_audit(&safe,&c,&bank,64,&g,a));
+ plan.count=5;assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
+ assert(nr132_audit(&safe,&c,&bank,64,&g,a));
+ struct nr132_root vacant={0};assert(!nr132_build(&safe,&c,&bank,64,(struct s846_extent){2,1,1},&g,&vacant)&&!vacant.root.ready);
+ assert(!nr132_build(&safe,&c,&bank,64,extent,&g,(struct nr132_root*)a->root.plan.tables));
+ assert(nb132_retire(&bank,64,v[64])&& !nr132_audit(&safe,&c,&bank,64,&g,a));
+ assert(nb132_reserve(&bank,64,3,&v[64]));assert(!nr132_audit(&safe,&c,&bank,64,&g,a));
+ memset(a,0,sizeof *a);assert(nr132_build(&safe,&c,&bank,64,extent,&g,a));
+ for(unsigned i=N;i>0;i--)assert(nb132_retire(&bank,i-1,v[i-1]));
+ struct pm132_stats st;assert(nb132_audit(&bank)&&!bank.capacity&&pm132_stats(&p,&st)&&!st.used&&pm132_stats(&meta,&st)&&!st.used);
+ clean(r[0]);clean(r[1]);clean(m);
+ printf("PM132 detached roots: %u exact roots, %u with backing above 4 GiB, cross-root and stale denial, W^X, guards, full reclaim PASS (host model)\n",N,high);
+}
