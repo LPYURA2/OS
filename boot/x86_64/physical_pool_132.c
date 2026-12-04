@@ -5,6 +5,7 @@
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
 #include <styleos/explorer_queue_112.h>
 #include <styleos/fx_context_849.h>
+#include <styleos/runtime_bank_862.h>
 #endif
 #include <styleos/arch.h>
 #define P BOOT_MEMORY_PAGE
@@ -20,8 +21,9 @@ static struct pm132 session_pool;
 static struct pm132_region session_region;
 static struct pm132_table_store session_store,device_store,grant_store,volume_store;
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
-static struct pm132_table_store runtime_store[6];
-static const struct kr132_table *fx_table;
+static struct pm132_table_store runtime_store[8];
+static const struct kr132_table *fx_table,*scheduler_table,*cpu_table;
+static unsigned scheduler_last[2];
 static struct kr132_table park_table;
 static unsigned runtime_last_capacity[4];
 #endif
@@ -99,7 +101,7 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
     !pm132_table_start_shared(&grant_store,&session_pool,0x13270004u)||
     !pm132_table_start_shared(&volume_store,&session_pool,0x13270005u))return false;
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
- for(unsigned i=0;i<6;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
+ for(unsigned i=0;i<8;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
 #endif
  struct pm132_stats stats;
  if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages||
@@ -169,6 +171,13 @@ static void runtime_release(void *ctx,void *p,size_t n){
 static struct kr132_allocator runtime_allocator(unsigned i){
  return (struct kr132_allocator){&runtime_store[i],runtime_allocate,runtime_release,runtime_resize};
 }
+bool s132_pool_scheduler_bind(struct ps_dispatcher *d,struct rt862_bank *b){
+ const struct dpr_service *service=dpr_global_state();
+ if(!auth_context()||!d||!b||!service||scheduler_table||cpu_table||d!=&service->dispatcher||
+    !pm132_table_matches(&runtime_store[6],0,0)||!pm132_table_matches(&runtime_store[7],0,0)||
+    !ps_configure(d,runtime_allocator(6))||!rt862_bank_configure(b,service,runtime_allocator(7)))return false;
+ scheduler_table=&d->dynamic_slots;cpu_table=&b->dynamic_slots;return true;
+}
 bool s132_pool_fx_configure(struct s849_bank *b){
  if(!auth_context()||!b||fx_table||!pm132_table_matches(&runtime_store[5],0,0)||
     !s849_configure(b,runtime_allocator(5)))return false;
@@ -206,7 +215,7 @@ bool s132_pool_runtime_matches(void){
  if(!auth_context()||!u||!n)return false;
  const struct kr132_table *tables[]={&pr_global()->dynamic_processes,&ws_global()->dynamic_windows,&u->dynamic_owners,&n->dynamic_ports,&park_table};
  const size_t widths[]={sizeof(struct pr_entry),sizeof(struct ws_window),sizeof(struct usr_owner),sizeof(struct nwc_port),sizeof(struct ex132_park)};
- struct pm132_table_binding bindings[6];
+ struct pm132_table_binding bindings[8];
  for(unsigned i=0;i<5;i++){
   const struct kr132_table *t=tables[i];
   if(!kr132_shape(t,widths[i])||t->allocator.context!=&runtime_store[i]||
@@ -218,7 +227,24 @@ bool s132_pool_runtime_matches(void){
     fx_table->allocator.release!=runtime_release||fx_table->allocator.resize!=runtime_resize))return false;
  bindings[5]=(struct pm132_table_binding){&runtime_store[5],fx_table?fx_table->data:0,
   fx_table?(size_t)fx_table->capacity*sizeof(struct s849_slot):0};
- if(!pm132_tables_match(&session_pool,bindings,6))return false;
+ const struct kr132_table *sched[]={scheduler_table,cpu_table};
+ const size_t widths2[]={sizeof(struct ps_slot),sizeof(struct rt862_bank_slot)};
+ if(!scheduler_table!=!cpu_table)return false;
+ for(unsigned i=0;i<2;i++){
+  const struct kr132_table *t=sched[i];
+  if(t&&(!kr132_shape(t,widths2[i])||t->allocator.context!=&runtime_store[6+i]||
+    t->allocator.allocate!=runtime_allocate||t->allocator.release!=runtime_release||t->allocator.resize!=runtime_resize))return false;
+  bindings[6+i]=(struct pm132_table_binding){&runtime_store[6+i],t?t->data:0,t?(size_t)t->capacity*widths2[i]:0};
+ }
+ if(!pm132_tables_match(&session_pool,bindings,8))return false;
+ if(scheduler_table&&(scheduler_last[0]!=scheduler_table->capacity||scheduler_last[1]!=cpu_table->capacity)){
+  arch_puts("STYLEOS PM132 SCHEDULER CAP");
+  for(unsigned i=0;i<2;i++){
+   scheduler_last[i]=sched[i]->capacity;arch_putc(' ');
+   for(int sh=28;sh>=0;sh-=4)arch_putc("0123456789abcdef"[(sched[i]->capacity>>sh)&15]);
+  }
+  arch_putc('\n');
+ }
  bool changed=false;for(unsigned i=0;i<4;i++)if(runtime_last_capacity[i]!=tables[i]->capacity)changed=true;
  if(changed){
   arch_puts("STYLEOS PM132 DYNAMIC CAP");

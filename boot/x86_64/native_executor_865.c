@@ -1,6 +1,9 @@
 /* Authenticated native execution core, no test workload dependency unless
  * the explicitly selected CI observer flag is present. */
 #include "native_executor_865.h"
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+#include "physical_pool_132.h"
+#endif
 #if defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
 bool s865_sample_wait_allowed(uint32_t,uint64_t,uint64_t);
 static struct {uint64_t generation,window;} input_wait70[PS_MAX_SLOTS];
@@ -194,8 +197,8 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
   fail848("865-safe-return");
  /* No registry access on child CR3. Re-read the authoritative record
   * while serialized on safe CR3, before draining/committing the event. */
- const struct ps_slot *returned_owner=&runtime860->dispatcher.slots[id];
- const struct rt862_bank_slot *returned_context=&bank862.slots[id];
+ const struct ps_slot *returned_owner=ps_slot_const(&runtime860->dispatcher,id);
+ const struct rt862_bank_slot *returned_context=rt862_slot_const(&bank862,id);
  const struct pr_entry *returned_process=pr_find(runtime860->dispatcher.registry,ticket->pid);
  if(trap_ticket.slot!=id||trap_ticket.dispatch!=ticket->dispatch||trap_ticket.pid!=ticket->pid||
     trap_ticket.handle!=ticket->handle||trap_ticket.child_root!=ticket->child_root||trap_ticket.safe_root!=safe||
@@ -240,7 +243,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  if(kind==RT865_SYSCALL && (pending860.gpr[0]==S865_CALL_SHELL_REDRAW||
      pending860.gpr[0]==S865_CALL_SHELL_EVENT||pending860.gpr[0]==S865_CALL_SHELL_DECIDE)){
   const struct pr_entry *caller=pr_find(runtime860->dispatcher.registry,ticket->pid);
-  struct rt862_bank_slot *slot=&bank862.slots[id];
+  struct rt862_bank_slot *slot=&rt862_records(&bank862)[id];
   if(!caller||caller->state!=PR_READY||caller->scheduler_handle!=ticket->handle||
      caller->page_root!=ticket->child_root||slot->pid!=ticket->pid||
      slot->handle!=ticket->handle||slot->root!=ticket->child_root||
@@ -261,7 +264,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  const uint64_t operation=pending860.gpr[0];
  if(kind==RT865_SYSCALL&&operation>=NF91_READ&&operation<=EX153_STATE){
   const struct pr_entry *caller=pr_find(runtime860->dispatcher.registry,ticket->pid);
-  struct rt862_bank_slot *slot=&bank862.slots[id];
+  struct rt862_bank_slot *slot=&rt862_records(&bank862)[id];
   if(!caller||caller->state!=PR_READY||caller->scheduler_handle!=ticket->handle||
      caller->page_root!=ticket->child_root||slot->pid!=ticket->pid||
      slot->handle!=ticket->handle||slot->root!=ticket->child_root||
@@ -301,7 +304,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  const bool drop=operation>=DD_CALL_OFFER && operation<=DD_CALL_CANCEL;
  if(kind==RT865_SYSCALL && (drop||pending860.gpr[0]==NWC_CALL_PIXEL||pending860.gpr[0]==NWC_CALL_TILE||pending860.gpr[0]==NWC_CALL_INPUT||pending860.gpr[0]==NWC_CALL_FRAME||operation==NWC_CALL_PATCH||operation==NWC_CALL_FRAME_GEN||operation==NWC_CALL_TEXT)){
   const struct pr_entry *caller=pr_find(runtime860->dispatcher.registry,ticket->pid);
-  struct rt862_bank_slot *slot=&bank862.slots[id];
+  struct rt862_bank_slot *slot=&rt862_records(&bank862)[id];
   if(!caller||caller->state!=PR_READY||caller->scheduler_handle!=ticket->handle||
      caller->page_root!=ticket->child_root||slot->pid!=ticket->pid||
      slot->handle!=ticket->handle||slot->root!=ticket->child_root||
@@ -489,7 +492,7 @@ enum ps_status s865_executor_launch(unsigned id,const struct s846_root *child,
  uint8_t *scratch,size_t capacity,bool (*audit)(void *),void *opaque,struct nte_loaded *image,uint32_t *pid){
  if(!runtime860||!bank862.safe||root848()!=bank862.safe||(flags848()&0x200)||
     armed848||receipt860||frame860||cr2862||runtime860->dispatcher.current!=-1||
-    id>=S846_ROOT_COUNT||id>=PS_MAX_SLOTS||bank862.slots[id].pid||
+    id>=S846_ROOT_COUNT||id>=PS_MAX_SLOTS||rt862_slot_const(&bank862,id)->pid||
     !child||!arena||!lease||!audit||!s844_lease_live(arena,*lease)||!audit(opaque))return PS_EVIDENCE;
  struct rt858_live live=live848();
  if(rt861_dispatcher(&live)!=runtime860||
@@ -508,7 +511,7 @@ enum ps_status s875_executor_admit(unsigned id,const struct s846_root *child,
  const struct s844_arena *arena,const struct s844_lease *lease,const struct nai75_layout *image,
  const char *name,bool (*audit)(void *),void *opaque,uint32_t *pid){
  if(!s865_executor_idle()||runtime860->dispatcher.current!=-1||
-    id>=S846_ROOT_COUNT||id>=PS_MAX_SLOTS||bank862.slots[id].pid||
+    id>=S846_ROOT_COUNT||id>=PS_MAX_SLOTS||rt862_slot_const(&bank862,id)->pid||
     !child||!arena||!lease||!image||!name||!pid||!audit||
     !s844_lease_live(arena,*lease)||!audit(opaque))return PS_EVIDENCE;
  if(!image->stack_pages||image->stack_pages>NAI75_STACK_PAGES)return PS_EVIDENCE;
@@ -536,20 +539,20 @@ static void retire865_identity(const struct rt862_selection *t,bool (*audit)(voi
     t->slot>=S846_ROOT_COUNT)
   fail848("865-terminal-boundary");
  const unsigned id=t->slot;
- const struct ps_slot *s=&runtime860->dispatcher.slots[id];
+ const struct ps_slot *s=ps_slot_const(&runtime860->dispatcher,id);
  const struct pr_entry *p=pr_find(runtime860->dispatcher.registry,t->pid);
  if(!p||(p->state!=PR_EXITED&&p->state!=PR_FAULTED)||
     s->pid!=t->pid||s->handle!=t->handle||s->user_root!=t->child_root||
-    bank862.slots[id].pid!=t->pid||bank862.slots[id].handle!=t->handle||
-    bank862.slots[id].root!=t->child_root||!audit(opaque))
+    rt862_slot_const(&bank862,id)->pid!=t->pid||rt862_slot_const(&bank862,id)->handle!=t->handle||
+    rt862_slot_const(&bank862,id)->root!=t->child_root||!audit(opaque))
   fail848("865-terminal-owner");
  for(unsigned i=0;i<ws_capacity(runtime860->windows);i++)if(ws_records_const(runtime860->windows)[i].id&&
     ws_records_const(runtime860->windows)[i].owner_pid==t->pid)fail848("865-terminal-window");
  if(!s865_fx_retire(id,t->child_root,t->handle,t->safe_root)||
     !retire(opaque,id,t->child_root,t->handle)||
     rt862_bank_release(&bank862,runtime860,t->safe_root,id,t->pid,t->handle,t->child_root)!=PS_OK||
-    pr_find(runtime860->dispatcher.registry,t->pid)||bank862.slots[id].pid||
-    runtime860->dispatcher.slots[id].pid||!audit(opaque))fail848("865-terminal-release");
+    pr_find(runtime860->dispatcher.registry,t->pid)||rt862_slot_const(&bank862,id)->pid||
+    ps_slot_const(&runtime860->dispatcher,id)->pid||!audit(opaque))fail848("865-terminal-release");
 }
 
 void s865_retire_terminal(const struct rt862_selection *t,bool (*audit)(void *),
@@ -599,6 +602,10 @@ bool s865_executor_boot(uint64_t safe,uint64_t lapic,bool (*audit)(void *),void 
  wr848(0x80,0);wr848(0xf0,(svr&~255u)|0x1ffu);wr848(0x320,BIT|V);wr848(0x3e0,3);
  if(rd848(0x320)!=(BIT|V)||rd848(0x3e0)!=3||rd848(0x80)||rd848(0xf0)!=((svr&~255u)|0x1ffu)||
     !s865_fx_guest_open(safe)||!rt862_bank_open(&bank862,runtime860,safe,sel.cs,sel.ss))return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_scheduler_bind(&runtime860->dispatcher,&bank862))return false;
+ arch_puts("STYLEOS PM132 SCHEDULER BOUND\n");
+#endif
  active848=true;
  return s865_executor_idle()&&audit(opaque);
 }
@@ -616,7 +623,7 @@ bool s865_input_parked(uint32_t pid,uint64_t handle,uint64_t root){
  const struct pr_entry *p=pr_find(pr_global(),pid);
  if(!p||p->state!=PR_WAITING||p->scheduler_handle!=handle||p->page_root!=root)return false;
  for(unsigned i=0;i<PS_MAX_SLOTS;i++){
-  const struct rt862_bank_slot *s=&bank862.slots[i];
+  const struct rt862_bank_slot *s=rt862_slot_const(&bank862,i);
   if(s->pid!=pid||s->handle!=handle||s->root!=root||input_wait70[i].generation!=handle)continue;
   enum nwc_wait_condition c=nwc_wait_condition((struct nwc_service *)nwc_global(),pid,handle,root,input_wait70[i].window);
   return c==NWC_WAIT_EMPTY||c==NWC_WAIT_BLOCKED;
@@ -692,7 +699,7 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
  /* The volume pump ran at the safe supervisor boundary before this scan.
   * Waiters never retain user addresses or execute while parked. */
  for(unsigned j=0;j<PS_MAX_SLOTS;++j){
-  const struct rt862_bank_slot *s=&bank862.slots[j];
+  const struct rt862_bank_slot *s=rt862_slot_const(&bank862,j);
   if(!file_wait95[j].generation)continue;
   if(!s->pid||s->handle!=file_wait95[j].generation)fail848("95-wait-generation");
   const struct pr_entry *p=pr_find(runtime860->dispatcher.registry,s->pid);
@@ -711,7 +718,7 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
   * port with a hidden window/locked session stays parked; restore plus
   * deliverable input wakes it. Revocation still wakes to observe refusal. */
  for(unsigned j=0;j<PS_MAX_SLOTS;++j){
-  const struct rt862_bank_slot *s=&bank862.slots[j];
+  const struct rt862_bank_slot *s=rt862_slot_const(&bank862,j);
   if(!input_wait70[j].generation)continue;
   if(!s->pid||s->handle!=input_wait70[j].generation){
    input_wait70[j].generation=0;input_wait70[j].window=0;continue;
@@ -740,7 +747,7 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
  enum ps_status status=dpr_dispatch(runtime860,&id,&pid);
  if(status==PS_EMPTY)return;
  if(status!=PS_OK||id>=S846_ROOT_COUNT)fail848("native-poll-select");
- const struct ps_slot *owner=&runtime860->dispatcher.slots[id];
+ const struct ps_slot *owner=ps_slot_const(&runtime860->dispatcher,id);
  const struct rt862_selection ticket={id,runtime860->dispatcher.dispatches,pid,owner->handle,owner->user_root,bank862.safe};
  struct up_context ctx={0};
  if(!rt862_bank_enter(&bank862,runtime860,&ticket,bank862.safe,&ctx))fail848("native-poll-context");

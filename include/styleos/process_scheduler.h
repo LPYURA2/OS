@@ -36,6 +36,9 @@ struct ps_dispatcher {
 static inline unsigned ps_capacity(const struct ps_dispatcher *d){return kr132_enabled(&d->dynamic_slots)?d->dynamic_slots.capacity:PS_MAX_SLOTS;}
 static inline struct ps_slot *ps_records(struct ps_dispatcher *d){return kr132_enabled(&d->dynamic_slots)?d->dynamic_slots.data:d->slots;}
 static inline const struct ps_slot *ps_records_const(const struct ps_dispatcher *d){return kr132_enabled(&d->dynamic_slots)?d->dynamic_slots.data:d->slots;}
+static inline const struct ps_slot *ps_slot_const(const struct ps_dispatcher *d,unsigned i){
+ static const struct ps_slot empty={0};return i<ps_capacity(d)?&ps_records_const(d)[i]:&empty;
+}
 bool ps_configure(struct ps_dispatcher *,struct kr132_allocator);
 /* All arguments come from the trusted kernel, never an app request. */
 enum ps_status ps_init(struct ps_dispatcher *, struct pr_table *, uint64_t safe_root);

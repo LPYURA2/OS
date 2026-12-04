@@ -77,21 +77,22 @@ bool rt864_services_boundary(uint64_t live_root){
  if(!d||!d->started||!u||!u->ready||!n||!n->ready||
     d->dispatcher.safe_root!=live_root||d->dispatcher.registry!=pr_global()||d->windows!=ws_global()||
     u->processes!=pr_global()||u->windows!=ws_global()||n->registry!=pr_global()||n->windows!=ws_global()||n->sessions!=u||
-    d->dispatcher.current!=-1||d->dispatcher.next>=PS_MAX_SLOTS)return 0;
+    d->dispatcher.current!=-1||!kr132_shape(&d->dispatcher.dynamic_slots,sizeof(struct ps_slot))||
+    (ps_capacity(&d->dispatcher)?d->dispatcher.next>=ps_capacity(&d->dispatcher):d->dispatcher.next!=0))return 0;
  const struct ps_dispatcher *ps=&d->dispatcher;
  /* Native user contexts only; do not invent kernel tasks from UI sessions. */
- for(unsigned i=0;i<PS_MAX_SLOTS;i++){
-  const struct ps_slot *s=&ps->slots[i];
+ for(unsigned i=0;i<ps_capacity(ps);i++){
+  const struct ps_slot *s=&ps_records_const(ps)[i];
   if(!s->pid){if(s->handle||s->user_root)return 0;continue;}
   const struct pr_entry *p=pr_find(ps->registry,s->pid);
   if(!p||p->type!=PR_NATIVE_USER||!s->handle||!page(s->user_root)||s->user_root==live_root||
      p->scheduler_handle!=s->handle||p->page_root!=s->user_root||
      (!boundary_live(p->state)&&p->state!=PR_EXITED&&p->state!=PR_FAULTED))return 0;
-  for(unsigned j=0;j<i;j++)if(ps->slots[j].pid&&(ps->slots[j].pid==s->pid||ps->slots[j].handle==s->handle||ps->slots[j].user_root==s->user_root))return 0;
+  for(unsigned j=0;j<i;j++)if(ps_records_const(ps)[j].pid&&(ps_records_const(ps)[j].pid==s->pid||ps_records_const(ps)[j].handle==s->handle||ps_records_const(ps)[j].user_root==s->user_root))return 0;
  }
  for(unsigned i=0;i<pr_capacity(ps->registry);i++){
   const struct pr_entry *p=&pr_records_const(ps->registry)[i];if(p->state==PR_UNUSED)continue;
-  unsigned matches=0;for(unsigned j=0;j<PS_MAX_SLOTS;j++)if(ps->slots[j].pid==p->pid&&p->pid)matches++;
+  unsigned matches=0;for(unsigned j=0;j<ps_capacity(ps);j++)if(ps_records_const(ps)[j].pid==p->pid&&p->pid)matches++;
   if(matches!=1||p->type!=PR_NATIVE_USER||(!boundary_live(p->state)&&p->state!=PR_EXITED&&p->state!=PR_FAULTED))return 0;
   for(unsigned j=0;j<i;j++)if(pr_records_const(ps->registry)[j].state!=PR_UNUSED&&pr_records_const(ps->registry)[j].pid==p->pid)return 0;
  }

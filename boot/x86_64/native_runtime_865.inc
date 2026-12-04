@@ -54,7 +54,7 @@ static bool native_extent_binding(void){
   * bank slot may outlive its wiped root until synchronous bank release.
   * Every coexisting bank/lease identity must agree, not just page count. */
  for(unsigned i=0;i<S846_ROOT_COUNT;++i){
-  const struct rt862_bank_slot *slot=&bank862.slots[i];
+  const struct rt862_bank_slot *slot=rt862_slot_const(&bank862,i);
   if(!slot->pid)continue;
   if(!native_leases[i].generation){
    const struct pr_entry *p=pr_find(pr_global(),slot->pid);
@@ -101,7 +101,7 @@ static bool native_accounting(void){
  unsigned used=0,total=0,count=0;
  if(!s844_native_count(native_arena,&used)||!native_session_storage()||!native_extent_binding()||!native_table_binding())return false;
  for(unsigned i=0;i<S846_ROOT_COUNT;++i){
-  const struct rt862_bank_slot *slot=&bank862.slots[i];
+  const struct rt862_bank_slot *slot=rt862_slot_const(&bank862,i);
   const struct s844_lease l=native_leases[i];
   const struct s846_extent e=native_extents[i];
   if(!slot->pid){
@@ -122,7 +122,7 @@ static bool native_accounting(void){
   const struct s844_lease live=native_arena->slots[(l.pa-native_arena->base)/4096u];
   if(live.pa!=l.pa||live.pages!=l.pages||live.owner!=l.owner||
      live.generation!=l.generation)return false;
-  for(unsigned j=0;j<i;++j)if(bank862.slots[j].pid==slot->pid||
+  for(unsigned j=0;j<i;++j)if(rt862_slot_const(&bank862,j)->pid==slot->pid||
      (native_leases[j].generation&&native_leases[j].generation==l.generation))return false;
   total+=l.pages;++count;
  }
@@ -140,7 +140,7 @@ volatile uint8_t *s865_native_data_span(unsigned id,uint32_t pid,uint64_t gen,ui
  const struct pr_entry *caller=pr_find(pr_global(),pid);
  const struct s844_lease lease=native_leases[id];
  if(!caller||caller->state!=PR_READY||caller->scheduler_handle!=gen||caller->page_root!=root||
-    bank862.slots[id].pid!=pid||bank862.slots[id].handle!=gen||bank862.slots[id].root!=root||
+    rt862_slot_const(&bank862,id)->pid!=pid||rt862_slot_const(&bank862,id)->handle!=gen||rt862_slot_const(&bank862,id)->root!=root||
     !native_roots[id].ready||native_roots[id].built.root!=root||
     lease.generation!=gen||lease.owner!=S846_OWNER_A+id||!native_audit(0))return 0;
  /* The audit verifies every PTE and all live leases; never dereference
@@ -312,11 +312,11 @@ enum ps_status s865_native_stop(uint32_t pid,uint64_t generation,bool authorized
   return PS_STATE;
  if(!native_audit(0))return PS_EVIDENCE;
  unsigned id=0;
- while(id<S846_ROOT_COUNT&&bank862.slots[id].pid!=pid)++id;
- if(id==S846_ROOT_COUNT||bank862.slots[id].handle!=generation||
+ while(id<S846_ROOT_COUNT&&rt862_slot_const(&bank862,id)->pid!=pid)++id;
+ if(id==S846_ROOT_COUNT||rt862_slot_const(&bank862,id)->handle!=generation||
     native_leases[id].generation!=generation||
     !s844_lease_live(native_arena,native_leases[id])||
-    bank862.slots[id].root!=native_roots[id].built.root)return PS_EVIDENCE;
+    rt862_slot_const(&bank862,id)->root!=native_roots[id].built.root)return PS_EVIDENCE;
  return s865_executor_stop(id,pid,generation,native_roots[id].built.root,
                            authorized,native_audit,native_release,0);
 }
@@ -963,7 +963,7 @@ if(index==1){
  const struct pr_entry *p=pr_find(pr_global(),c.out.pid);
  if(!p)fail("file92-owner");
  unsigned slot=0;
- while(slot<S846_ROOT_COUNT&&bank862.slots[slot].pid!=p->pid)++slot;
+ while(slot<S846_ROOT_COUNT&&rt862_slot_const(&bank862,slot)->pid!=p->pid)++slot;
  uint64_t token=0;
  if(slot==S846_ROOT_COUNT||s92_file_probe_grant(p->pid,p->scheduler_handle,p->page_root,&token)!=PO64_OK)
   fail("file92-grant");

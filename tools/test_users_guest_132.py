@@ -460,6 +460,15 @@ def verify_root_lifecycle(d, minimum_peak):
     lines = complete_serial_lines(d.uart.read_bytes())
     launches, peak = root_lifecycle(lines, minimum_peak)
     require(b"STYLEOS PM132 DYNAMIC SERVICES BOUND" in lines, "dynamic runtime not bound")
+    require(b"STYLEOS PM132 SCHEDULER BOUND" in lines, "dynamic scheduler not bound")
+    schedule_caps = []
+    for line in lines:
+        if line.startswith(b"STYLEOS PM132 SCHEDULER CAP "):
+            match = re.fullmatch(rb"STYLEOS PM132 SCHEDULER CAP ([0-9a-f]{8}) ([0-9a-f]{8})", line)
+            require(match, "malformed scheduler capacity receipt")
+            schedule_caps.append(tuple(int(x, 16) for x in match.groups()))
+    require(schedule_caps and all(max(c[i] for c in schedule_caps) >= minimum_peak for i in range(2)) and
+            schedule_caps[-1] == (0, 0), "dynamic scheduler/context capacity or reclamation missing")
     require(b"STYLEOS PM132 SAFE RETURN OWNER VERIFIED" in lines, "safe-root registry reauthentication missing")
     require(b"STYLEOS PM132 FX SAFE COMMIT VERIFIED" in lines, "safe-root FP commit missing")
     fp_live, fp_peak, fp_generation, fp_capacity = {}, 0, 0, 0

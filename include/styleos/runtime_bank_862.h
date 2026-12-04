@@ -6,7 +6,7 @@
  * slot or scheduling cursor: the existing registry/dispatcher own these.
  * The architecture must authenticate the live CPU/IRQ/FP and audit mappings.
  * Inputs are trusted, distinct kernel objects; no user pointer ABI. */
-struct rt862_bank_slot { uint32_t pid; uint64_t handle, root; struct up_context context; };
+struct rt862_bank_slot { uint32_t pid; uint64_t handle, root; struct up_context context; struct s846_extent extent; };
 struct rt862_bank { uint64_t safe; uint16_t cs,ss; struct kr132_table dynamic_slots; struct rt862_bank_slot slots[PS_MAX_SLOTS];
 #ifdef STYLEOS_OWNED_SHELL_865
  /* Zero triple means historical three-page context; expanded entries are
@@ -19,10 +19,13 @@ struct rt862_bank { uint64_t safe; uint16_t cs,ss; struct kr132_table dynamic_sl
 static inline unsigned rt862_capacity(const struct rt862_bank *b){return kr132_enabled(&b->dynamic_slots)?b->dynamic_slots.capacity:PS_MAX_SLOTS;}
 static inline struct rt862_bank_slot *rt862_records(struct rt862_bank *b){return kr132_enabled(&b->dynamic_slots)?b->dynamic_slots.data:b->slots;}
 static inline const struct rt862_bank_slot *rt862_records_const(const struct rt862_bank *b){return kr132_enabled(&b->dynamic_slots)?b->dynamic_slots.data:b->slots;}
+static inline const struct rt862_bank_slot *rt862_slot_const(const struct rt862_bank *b,unsigned i){
+ static const struct rt862_bank_slot empty={0};return i<rt862_capacity(b)?&rt862_records_const(b)[i]:&empty;
+}
 bool rt862_bank_configure(struct rt862_bank *,const struct dpr_service *,struct kr132_allocator);
 static inline struct s846_extent rt862_extent(const struct rt862_bank *b,unsigned slot){
 #ifdef STYLEOS_OWNED_SHELL_865
- if(kr132_enabled(&b->dynamic_slots))return (struct s846_extent){1,1,1};
+ if(kr132_enabled(&b->dynamic_slots))return rt862_slot_const(b,slot)->extent;
  struct s846_extent e=b->extents[slot];
  if(e.code||e.data||e.stack)return e;
 #else

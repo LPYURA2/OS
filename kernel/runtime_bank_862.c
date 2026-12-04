@@ -40,7 +40,7 @@ static bool binding(const struct rt862_bank *b,const struct dpr_service *d){
 #ifdef STYLEOS_OWNED_SHELL_865
    if(!kr132_enabled(&b->dynamic_slots)&&!zero(&b->extents[i],sizeof b->extents[i]))return false;
 #endif
-   if(c->handle||c->root||!zero(&c->context,sizeof c->context)||slot->pid||slot->handle||slot->user_root||s->current==(int)i)return false;
+   if(c->handle||c->root||!zero(&c->extent,sizeof c->extent)||!zero(&c->context,sizeof c->context)||slot->pid||slot->handle||slot->user_root||s->current==(int)i)return false;
    continue;
   }
   for(unsigned j=0;j<i;j++)if(records[j].pid&&(records[j].pid==c->pid||records[j].handle==c->handle||records[j].root==c->root))return false;
@@ -171,6 +171,7 @@ enum ps_status rt862_bank_admit(struct rt862_bank *b,struct dpr_service *d,uint6
  uint32_t assigned=0;enum ps_status status=dpr_admit(d,slot,handle,child,0,label,&assigned);
  if(status!=PS_OK){if(grew)kr132_reclaim(&b->dynamic_slots,sizeof(struct rt862_bank_slot));return status;}
  rt862_records(b)[slot]=(struct rt862_bank_slot){.pid=assigned,.handle=handle,.root=child,.context={.pc=S846_CODE,.sp=S846_STACK+PAGE,.status=2,.cs=b->cs,.ss=b->ss}};
+ if(kr132_enabled(&b->dynamic_slots))rt862_records(b)[slot].extent=(struct s846_extent){1,1,1};
  *pid=assigned;return PS_OK;
 }
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -262,7 +263,7 @@ enum ps_status rt865_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
     !apart(lease,sizeof *lease,image,sizeof *image)||!apart(lease,sizeof *lease,initial,sizeof *initial)||
     !apart(pid,sizeof *pid,child,sizeof *child)||!apart(pid,sizeof *pid,lease,sizeof *lease)||
     !apart(pid,sizeof *pid,image,sizeof *image)||!apart(pid,sizeof *pid,initial,sizeof *initial)||
-    kr132_enabled(&b->dynamic_slots)||slot>=S846_ROOT_COUNT||slot>=PS_MAX_SLOTS||!child->ready||child->built.error!=PG_OK||
+    !slot_admissible(b,d,slot)||slot>=S846_ROOT_COUNT||slot>=PS_MAX_SLOTS||!child->ready||child->built.error!=PG_OK||
     !root(child->built.root)||child->built.root==live||child->built.root!=child->plan.tables_pa||
     !child->built.used||child->built.used>child->plan.capacity||child->plan.capacity!=PG_TABLE_PAGES||
     child->plan.arch!=PG_X86||child->plan.count<3||child->plan.count>PG_MAX_MAPS||
@@ -294,7 +295,7 @@ enum ps_status rt875_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
     !apart(pid,sizeof *pid,child,sizeof *child)||!apart(pid,sizeof *pid,lease,sizeof *lease)||
     !apart(pid,sizeof *pid,image,sizeof *image)||!apart(pid,sizeof *pid,initial,sizeof *initial)||
     !binding(b,d)||live!=b->safe||d->dispatcher.current!=-1||
-    kr132_enabled(&b->dynamic_slots)||slot>=S846_ROOT_COUNT||slot>=PS_MAX_SLOTS||!child->ready||child->built.error!=PG_OK||
+    !slot_admissible(b,d,slot)||slot>=S846_ROOT_COUNT||slot>=PS_MAX_SLOTS||!child->ready||child->built.error!=PG_OK||
     !root(child->built.root)||child->built.root==live||child->built.root!=child->plan.tables_pa||
     !child->built.used||child->built.used>child->plan.capacity||child->plan.capacity!=PG_TABLE_PAGES||
     child->plan.arch!=PG_X86||child->plan.count<3||child->plan.count>PG_MAX_MAPS||
@@ -323,7 +324,8 @@ enum ps_status rt875_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
  uint32_t assigned=0;
  enum ps_status status=rt862_bank_admit(b,d,live,slot,lease->generation,child->built.root,name,&assigned);
  if(status!=PS_OK)return status;
- b->extents[slot]=e;b->slots[slot].context=proposed;*pid=assigned;
+ if(kr132_enabled(&b->dynamic_slots))rt862_records(b)[slot].extent=e;else b->extents[slot]=e;
+ rt862_records(b)[slot].context=proposed;*pid=assigned;
  return PS_OK;
 }
 #endif
@@ -341,7 +343,7 @@ enum ps_status rt865_launch_prepared(struct rt862_bank *b,struct dpr_service *d,
     !region(scratch,capacity,1)||!capacity||
     !region(image,sizeof *image,_Alignof(struct nte_loaded))||
     !region(pid,sizeof *pid,_Alignof(uint32_t))||!audit||
-    kr132_enabled(&b->dynamic_slots)||slot>=S846_ROOT_COUNT||slot>=PS_MAX_SLOTS||
+    !slot_admissible(b,d,slot)||slot>=S846_ROOT_COUNT||slot>=PS_MAX_SLOTS||
     !binding(b,d)||live!=b->safe||d->dispatcher.current!=-1||
     !child->ready||child->built.error!=PG_OK||!root(child->built.root)||
     child->built.root==live||child->built.root!=child->plan.tables_pa||
@@ -352,7 +354,7 @@ enum ps_status rt865_launch_prepared(struct rt862_bank *b,struct dpr_service *d,
     child->lease.pa!=lease->pa||child->lease.generation!=lease->generation||
     child->lease.owner!=lease->owner||child->lease.pages!=lease->pages||
     !s844_lease_live(arena,*lease))return PS_EVIDENCE;
- if(b->slots[slot].pid)return PS_STATE;
+ if(rt862_slot_const(b,slot)->pid)return PS_STATE;
  /* Never let a reader's scratch or output alias the dispatcher, bank,
   * registry, root descriptors, target tables, arena or request. Other
   * live architecture objects remain the trusted caller's responsibility. */
@@ -362,7 +364,7 @@ enum ps_status rt865_launch_prepared(struct rt862_bank *b,struct dpr_service *d,
   sizeof *child,sizeof *arena,sizeof *lease,sizeof *request,capacity,sizeof *image,
   sizeof *pid,S844_BYTES,PG_TABLE_BYTES};
  for(unsigned i=0;i<sizeof ptr/sizeof ptr[0];i++){
-  if(!region(ptr[i],bytes[i],1)||!kr132_separate(&d->dispatcher.registry->dynamic_processes,sizeof(struct pr_entry),ptr[i],bytes[i])||!kr132_separate(&d->windows->dynamic_windows,sizeof(struct ws_window),ptr[i],bytes[i]))return PS_ARGUMENT;
+  if(!region(ptr[i],bytes[i],1)||!kr132_separate(&b->dynamic_slots,sizeof(struct rt862_bank_slot),ptr[i],bytes[i])||!kr132_separate(&d->dispatcher.dynamic_slots,sizeof(struct ps_slot),ptr[i],bytes[i])||!kr132_separate(&d->dispatcher.registry->dynamic_processes,sizeof(struct pr_entry),ptr[i],bytes[i])||!kr132_separate(&d->windows->dynamic_windows,sizeof(struct ws_window),ptr[i],bytes[i]))return PS_ARGUMENT;
   for(unsigned j=0;j<i;j++)if(!apart(ptr[i],bytes[i],ptr[j],bytes[j]))return PS_ARGUMENT;
  }
  const struct rt865_launch_request copy=*request;
