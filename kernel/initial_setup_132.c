@@ -37,17 +37,21 @@ enum po64_status os132_probe(struct po64_service *fs,struct os132_state *out){
  if(t.phase!=OS132_RESUME)t.pending=(struct ac132_summary){0};
  *out=t;return PO64_OK;
 }
-enum po64_status os132_finish(struct po64_service *fs,struct po64_snapshot expected,
+enum po64_status os132_finish_diagnose(struct po64_service *fs,struct po64_snapshot expected,
  struct ac132_gate *gate,uint64_t now,const struct ac132_crypto *crypto,const struct sp132_preferences *p,
- const struct ac132_login *login,struct ac132_identity *out){
+ const struct ac132_login *login,struct ac132_identity *out,enum os132_finish_stage *stage){
+ if(stage)*stage=OS132_FINISH_VALIDATE;
  if(!fs||!gate||!login||!login->name||!out||!sp132_valid(p)||login->password.length>AC132_PASSWORD_MAX||(!login->password.bytes&&login->password.length))return PO64_INVALID;
  if(fs->namespace_root||!fs->writable)return PO64_DENIED;
+ if(stage)*stage=OS132_FINISH_PROBE;
  struct os132_state state;enum po64_status rc=os132_probe(fs,&state);
  if(rc!=PO64_OK)return rc;
+ if(stage)*stage=OS132_FINISH_SNAPSHOT;
  if(state.snapshot.mount!=expected.mount||state.snapshot.sequence!=expected.sequence)return PO64_STALE;
  if(state.phase==OS132_READY)return PO64_DENIED;
  struct ac132_identity created;
  if(state.phase==OS132_RESUME){
+  if(stage)*stage=OS132_FINISH_RESUME;
   if(!equal(&state.preferences,p))return PO64_DENIED;
   /* Exactly one pending first administrator, so another login cannot
    * complete a different account. Authentication applies retry policy. */
@@ -55,13 +59,22 @@ enum po64_status os132_finish(struct po64_service *fs,struct po64_snapshot expec
   if(rc==PO64_OK&&created.account_id!=state.pending.identity.account_id)return PO64_CORRUPT;
  }else{
   struct sp132_preferences old;struct sp132_receipt receipt;
+  if(stage)*stage=OS132_FINISH_PREF_READ;
   rc=sp132_read(fs,&old,&receipt);if(rc!=PO64_OK&&rc!=PO64_END)return rc;
+  if(stage)*stage=OS132_FINISH_PREF_COMMIT;
   rc=sp132_commit(fs,receipt,p);if(rc!=PO64_OK)return rc;
+  if(stage)*stage=OS132_FINISH_CREATE;
   rc=ac132_create(fs,gate,now,crypto,0,login,AC132_ADMIN,&created);
  }
  if(rc!=PO64_OK)return rc;
+ if(stage)*stage=OS132_FINISH_IDENTITY;
  if(created.role!=AC132_ADMIN||!created.account_id||!created.profile_id)return PO64_CORRUPT;
- *out=created;return PO64_OK;
+ *out=created;if(stage)*stage=OS132_FINISH_DONE;return PO64_OK;
+}
+enum po64_status os132_finish(struct po64_service *fs,struct po64_snapshot expected,
+ struct ac132_gate *gate,uint64_t now,const struct ac132_crypto *crypto,const struct sp132_preferences *p,
+ const struct ac132_login *login,struct ac132_identity *out){
+ return os132_finish_diagnose(fs,expected,gate,now,crypto,p,login,out,0);
 }
 enum po64_status os132_enter(struct po64_service *fs,struct usr_runtime *u,struct ac132_gate *gate,uint64_t now,
  const struct ac132_crypto *crypto,const struct ac132_login *login,uint32_t *session){

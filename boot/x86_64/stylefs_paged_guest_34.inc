@@ -1534,15 +1534,21 @@ static void s132_setup(const struct desktop_surface *surface,struct po64_service
    if(!s132_auth_clock(&now)&&(gate->last_ms||gate->failures)&&!s132_auth_clock_wait(surface,&now)){s132_notice(surface,"Системные часы недоступны");continue;}
   }
   struct ac132_identity created;const struct ac132_login login={chosen,{password,n}};
-  s863_shell_guard();enum po64_status rc=os132_finish(fs,state->snapshot,gate,now,protected?&crypto:0,&prefs,&login,&created);
+  enum os132_finish_stage stage=OS132_FINISH_VALIDATE;
+  s863_shell_guard();enum po64_status rc=os132_finish_diagnose(fs,state->snapshot,gate,now,protected?&crypto:0,&prefs,&login,&created,&stage);
   s132_secret_clear(password,sizeof password);
   if(protected&&!s132_pool_crypto_end())fail("132-auth-memory-retire");
+  arch_puts("STYLEOS USER SETUP132 SUBMIT");field("stage",stage);field("status",rc);arch_putc('\n');
   if(rc==PO64_OK)break;
-  if(rc!=PO64_BUSY&&rc!=PO64_DENIED)fail("132-setup-commit");
+  if(rc!=PO64_BUSY&&rc!=PO64_DENIED)fail("132-setup-submit");
   if(os132_probe(fs,state)!=PO64_OK||state->phase==OS132_READY)fail("132-setup-reprobe");
   s132_notice(surface,rc==PO64_BUSY?"Авторизация временно недоступна":"Не удалось подтвердить пароль");
  }
- if(os132_probe(fs,state)!=PO64_OK||state->phase!=OS132_READY)fail("132-setup-commit");
+ enum po64_status verified=os132_probe(fs,state);
+ arch_puts("STYLEOS USER SETUP132 VERIFY");field("status",verified);
+ if(verified==PO64_OK)field("phase",state->phase);
+ arch_putc('\n');
+ if(verified!=PO64_OK||state->phase!=OS132_READY)fail("132-setup-verify");
  arch_puts("STYLEOS FIRST USER132 READY\n");
 }
 static bool s132_enter_pick(const struct desktop_surface *surface,struct po64_service *fs,struct usr_runtime *u,

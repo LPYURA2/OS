@@ -25,6 +25,17 @@ enum po64_status os132_probe(struct po64_service *,struct os132_state *);
 enum po64_status os132_finish(struct po64_service *,struct po64_snapshot,
  struct ac132_gate *,uint64_t,const struct ac132_crypto *,const struct sp132_preferences *,
  const struct ac132_login *,struct ac132_identity *);
+/* Supervisor-only progress code; no credentials, names or account data.
+ * The reported stage identifies the operation that returned the status.
+ * The optional stage output is independent of the identity result. */
+enum os132_finish_stage {
+ OS132_FINISH_VALIDATE=1, OS132_FINISH_PROBE, OS132_FINISH_SNAPSHOT,
+ OS132_FINISH_PREF_READ, OS132_FINISH_PREF_COMMIT, OS132_FINISH_CREATE,
+ OS132_FINISH_RESUME, OS132_FINISH_IDENTITY, OS132_FINISH_DONE
+};
+enum po64_status os132_finish_diagnose(struct po64_service *,struct po64_snapshot,
+ struct ac132_gate *,uint64_t,const struct ac132_crypto *,const struct sp132_preferences *,
+ const struct ac132_login *,struct ac132_identity *,enum os132_finish_stage *);
 /* Login-screen admission for configured systems; use this instead of direct
  * ac132_enter_session from the future setup/login supervisor. Does not
  * grant administrative privileges or expose the trusted mount. */

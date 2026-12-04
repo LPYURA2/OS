@@ -174,10 +174,11 @@ static void protected_setup(void){
  format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};struct os132_state state;
  struct ac132_identity identity={0};struct os132_selection pick;
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_NEW);
- assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&account,&identity)==PO64_BUSY&&!identity.account_id);
+ enum os132_finish_stage stage=0;
+ assert(os132_finish_diagnose(fs,state.snapshot,&gate,0,0,&prefs,&account,&identity,&stage)==PO64_BUSY&&stage==OS132_FINISH_CREATE&&!identity.account_id);
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_NEW&&state.has_preferences);
  assert(pm132_acquire(&pool,owner,(uint32_t)pages,&l));
- assert(os132_finish(fs,state.snapshot,&gate,0,&crypto,&prefs,&account,&identity)==PO64_OK&&identity.has_password);
+ assert(os132_finish_diagnose(fs,state.snapshot,&gate,0,&crypto,&prefs,&account,&identity,&stage)==PO64_OK&&stage==OS132_FINISH_DONE&&identity.has_password);
  assert(pm132_release(&pool,owner,l));for(size_t i=0;i<AC132_WORK_BYTES;i++)assert(!memory[i]);
  close_volume();cold(true);assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY);
  assert(os132_select(fs,state.snapshot,0,&pick)==PO64_OK&&pick.account.identity.has_password);
@@ -240,7 +241,8 @@ int main(int argc,char **argv){
  assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY&&state.has_preferences);
  boot_inspect(OS132_READY,state.snapshot.sequence);
  assert(os132_probe(fs,&state)==PO64_OK);
- assert(os132_finish(fs,old,&gate,0,0,&prefs,&second,&out)==PO64_STALE&&!out.account_id);
+ enum os132_finish_stage stage=0;
+ assert(os132_finish_diagnose(fs,old,&gate,0,0,&prefs,&second,&out,&stage)==PO64_STALE&&stage==OS132_FINISH_SNAPSHOT&&!out.account_id);
  unsigned before=writes;assert(os132_finish(fs,state.snapshot,&gate,0,0,&prefs,&second,&out)==PO64_DENIED&&writes==before&&!out.account_id);
  assert(os132_select(fs,state.snapshot,0,&selection)==PO64_OK&&selection.account.identity.account_id==a.account_id);
  assert(os132_select(fs,state.snapshot,1,&other)==PO64_END&&!other.account.identity.account_id);
