@@ -1,4 +1,7 @@
 #include <styleos/physical_memory_132.h>
+#ifdef STYLEOS_DYNAMIC_BACKING_CANDIDATE_132
+#include <styleos/native_backing_132.h>
+#endif
 #define P BOOT_MEMORY_PAGE
 static bool span(uintptr_t start,size_t n,struct boot_range *r){
  if(!start||!n||n>UINTPTR_MAX-start)return false;
@@ -232,3 +235,102 @@ bool pm132_tables_match(const struct pm132 *p,const struct pm132_table_binding *
  }
  return true;
 }
+
+#ifdef STYLEOS_DYNAMIC_BACKING_CANDIDATE_132
+/* The candidate stores receipts outside the image/table backing pool. The
+ * original PM132 exact inventory check can therefore consume the complete
+ * flat receipt array without relaxing its anti-alias contract. */
+static bool nb_separate(const struct pm132 *a,const struct pm132 *b){
+ if(a==b||!ready(a)||!ready(b)||!output_ok(a,b,sizeof *b,_Alignof(struct pm132))||
+    !output_ok(b,a,sizeof *a,_Alignof(struct pm132))||
+    !output_ok(a,b->regions,b->count*sizeof(*b->regions),_Alignof(struct pm132_region))||
+    !output_ok(b,a->regions,a->count*sizeof(*a->regions),_Alignof(struct pm132_region)))return false;
+ for(size_t i=0;i<a->count;i++){
+  struct boot_range pa,va,meta;
+  if(!region(a->regions+i,&pa,&va,&meta)||
+     !output_ok(b,(void*)(uintptr_t)va.start,va.end-va.start,P)||
+     !output_ok(b,(void*)(uintptr_t)meta.start,meta.end-meta.start,_Alignof(struct pm132_page)))return false;
+  for(size_t j=0;j<b->count;j++){
+   struct boot_range x,y,z;if(!region(b->regions+j,&x,&y,&z)||overlap(pa,x))return false;
+  }
+ }
+ return true;
+}
+static bool nb_pages(uint32_t n){return n>=3&&n<=STYLEOS_NATIVE_CODE_PAGES+STYLEOS_NATIVE_DATA_PAGES+STYLEOS_NATIVE_STACK_PAGES;}
+static bool nb_same(struct pm132_lease a,struct pm132_lease b){return a.pa==b.pa&&a.generation==b.generation&&a.owner==b.owner&&a.pages==b.pages;}
+static bool nb_output(const struct nb132_bank *b,const void *out,size_t bytes,size_t align){
+ struct boot_range x,y;
+ return output_ok(b->backing,out,bytes,align)&&output_ok(b->metadata.pool,out,bytes,align)&&
+  span((uintptr_t)b,sizeof *b,&x)&&span((uintptr_t)out,bytes,&y)&&!overlap(x,y);
+}
+bool nb132_audit(const struct nb132_bank *b){
+ if(!b||!b->owner||!nb_separate(b->backing,b->metadata.pool)||
+    !output_ok(b->backing,b,sizeof *b,_Alignof(struct nb132_bank))||
+    !output_ok(b->metadata.pool,b,sizeof *b,_Alignof(struct nb132_bank))||
+    b->capacity>SIZE_MAX/(2*sizeof(*b->leases))||(!b->capacity!=!b->leases)||
+    !b->metadata.shared||!pm132_table_matches(&b->metadata,b->leases,b->capacity*2*sizeof(*b->leases))||
+    !pm132_owner_matches(b->backing,b->owner,b->leases,b->capacity*2))return false;
+ for(size_t i=0;i<b->capacity;i++){
+  const struct pm132_lease *l=b->leases+2*i;
+  if(!l[0].generation!=!l[1].generation)return false;
+  if(l[0].generation&&(!nb_pages(l[0].pages)||l[1].pages!=PG_TABLE_PAGES))return false;
+ }
+ return true;
+}
+bool nb132_init(struct nb132_bank *b,struct pm132 *p,struct pm132 *meta,uint32_t owner,uint32_t metadata_owner){
+ if(!b||!owner||!metadata_owner||!nb_separate(p,meta)||
+    !output_ok(p,b,sizeof *b,_Alignof(struct nb132_bank))||!output_ok(meta,b,sizeof *b,_Alignof(struct nb132_bank))||
+    b->backing||b->owner||b->leases||b->capacity||!pm132_owner_matches(p,owner,0,0)||
+    !pm132_table_start_shared(&b->metadata,meta,metadata_owner))return false;
+ b->backing=p;b->owner=owner;return nb132_audit(b);
+}
+static bool nb_grow(struct nb132_bank *b){
+ const size_t width=2*sizeof(*b->leases),max=SIZE_MAX/width;
+ size_t old=b->capacity;if(old==max)return false;
+ size_t n=old?(old>max/2?max:old*2):(max<4?max:4);
+ for(;;){
+  if(b->leases&&pm132_table_resize(&b->metadata,b->leases,old*width,n*width)){
+   b->capacity=n;return true;
+  }
+  struct pm132_lease *v=pm132_table_allocate(&b->metadata,n*width);
+  if(v){
+   for(size_t i=0;i<2*old;i++)v[i]=b->leases[i];
+   if(b->leases&&!pm132_table_release(&b->metadata,b->leases,old*width)){
+    (void)pm132_table_release(&b->metadata,v,n*width);return false;
+   }
+   b->leases=v;b->capacity=n;return true;
+  }
+  if(n==old+1)return false;
+  n=old+(n-old)/2;
+ }
+}
+bool nb132_reserve(struct nb132_bank *b,size_t slot,uint32_t pages,struct nb132_pair *out){
+ if(!nb132_audit(b)||!nb_output(b,out,sizeof *out,_Alignof(struct nb132_pair))||!nb_pages(pages)||
+    slot>b->capacity||(slot<b->capacity&&b->leases[2*slot].generation))return false;
+ struct nb132_pair v={0};
+ if(!pm132_acquire(b->backing,b->owner,pages,&v.image))return false;
+ if(!pm132_acquire(b->backing,b->owner,PG_TABLE_PAGES,&v.tables)){
+  (void)pm132_release(b->backing,b->owner,v.image);return false;
+ }
+ if(slot==b->capacity&&!nb_grow(b)){
+  (void)pm132_release(b->backing,b->owner,v.tables);
+  (void)pm132_release(b->backing,b->owner,v.image);return false;
+ }
+ b->leases[2*slot]=v.image;b->leases[2*slot+1]=v.tables;*out=v;return true;
+}
+bool nb132_get(const struct nb132_bank *b,size_t slot,struct nb132_pair *out){
+ if(!nb132_audit(b)||!nb_output(b,out,sizeof *out,_Alignof(struct nb132_pair))||slot>=b->capacity||!b->leases[2*slot].generation)return false;
+ *out=(struct nb132_pair){b->leases[2*slot],b->leases[2*slot+1]};return true;
+}
+bool nb132_retire(struct nb132_bank *b,size_t slot,struct nb132_pair v){
+ if(!nb132_audit(b)||slot>=b->capacity||!v.image.generation||
+    !nb_same(v.image,b->leases[2*slot])||!nb_same(v.tables,b->leases[2*slot+1]))return false;
+ if(!pm132_release(b->backing,b->owner,v.tables)||!pm132_release(b->backing,b->owner,v.image))return false;
+ b->leases[2*slot]=(struct pm132_lease){0};b->leases[2*slot+1]=(struct pm132_lease){0};
+ size_t n=b->capacity;while(n&&!b->leases[2*(n-1)].generation)--n;
+ const size_t width=2*sizeof(*b->leases);
+ if(!n){if(!pm132_table_release(&b->metadata,b->leases,b->capacity*width))return false;b->leases=0;b->capacity=0;}
+ else if(n<=b->capacity/2&&pm132_table_resize(&b->metadata,b->leases,b->capacity*width,n*width))b->capacity=n;
+ return nb132_audit(b);
+}
+#endif

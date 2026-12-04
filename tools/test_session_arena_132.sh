@@ -23,4 +23,6 @@ for cc in gcc clang; do
  "$out/$cc-dynamic-scheduler" | tee "$out/$cc-dynamic-scheduler.log"
  "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 -DSTYLEOS_DYNAMIC_RUNTIME_132 tests/test_dynamic_bank_132.c kernel/{runtime_bank_862,physical_memory_132,process_runtime,process_scheduler,desktop_process_runtime,window_service,process_api,process_view,process_inspector,runtime_tick_860,process_entry_847,process_trap_847,user_copy_772}.c -o "$out/$cc-dynamic-bank"
  "$out/$cc-dynamic-bank" | tee "$out/$cc-dynamic-bank.log"
+ "$cc" "${flags[@]}" -DSTYLEOS_DYNAMIC_BACKING_CANDIDATE_132 tests/test_native_backing_132.c kernel/physical_memory_132.c -o "$out/$cc-native-backing"
+ "$out/$cc-native-backing" | tee "$out/$cc-native-backing.log"
 done
