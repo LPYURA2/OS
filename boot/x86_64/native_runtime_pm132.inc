@@ -227,6 +227,16 @@ static void native_pm_capacity_acceptance(void){
  for(unsigned i=0;i<N;i++)if(s865_native_stop(pids[i],generations[i],true)!=PS_OK)fail("132-capacity-stop");
  if(!native_accounting()||native_bank132->capacity||rt862_capacity(&bank862)||ps_capacity(&runtime860->dispatcher)||
     !s132_pool_native_stats(&after)||before.used!=after.used)fail("132-capacity-reclaim");
+ /* Real mapped supervisor backing beyond the entire previous 70 MiB
+  * reservation. Touch both ends and prove owner release; no test in ISO. */
+ const size_t big=UINT64_C(80)*1024*1024;
+ volatile uint8_t *memory=s132_pool_session_allocate(big);
+ if(!memory||memory[0]||memory[big-1])fail("132-capacity-large-alloc");
+ memory[0]=0x52;memory[big-1]=0x73;
+ if(memory[0]!=0x52||memory[big-1]!=0x73||!s132_pool_session_matches((const void*)memory,big)||
+    !s132_pool_session_release((void*)memory,big)||!s132_pool_session_matches(0,0)||
+    !s132_pool_native_stats(&after)||before.used!=after.used)fail("132-capacity-large-release");
+ arch_puts("STYLEOS PM132 80 MIB LEASE RECLAIMED\n");
  arch_puts("STYLEOS PM132 CAPACITY PASS");field("executed",N);field("reclaimed",1);arch_putc('\n');
 }
 #endif

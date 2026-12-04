@@ -12,6 +12,28 @@ static bool physical_type(const struct s842_cache *c,uint64_t p,unsigned type){
     return cache800_physical_type(p,c->bits,c->cap,c->def,c->pairs,c->count,&a)&&
         cache800_physical_type(p+PAGE-1,c->bits,c->cap,c->def,c->pairs,c->count,&b)&&a.mtrr_enabled&&b.mtrr_enabled&&a.type==type&&b.type==type;
 }
+/* A contiguous variable MTRR mask changes membership only at the two
+ * boundaries of its power-of-two extent. Audit each constant-membership
+ * interval, not millions of repeated page samples. Non-contiguous masks
+ * retain the old exhaustive 4KiB proof. */
+static bool large_wb(const struct s842_cache *c,uint64_t start,uint64_t bytes){
+ const uint64_t width=(UINT64_C(1)<<c->bits)-1,end=start+bytes;
+ for(unsigned j=0;j<c->count;j++)if(c->pairs[j].mask&2048u){
+  uint64_t mask=c->pairs[j].mask&width&~(PAGE-1),low=width^mask;
+  if(low&(low+1)){for(uint64_t a=start;a<end;a+=PAGE)if(!physical_type(c,a,6))return false;return true;}
+ }
+ for(uint64_t a=start;a<end;){
+  uint64_t next=end;
+  for(unsigned j=0;j<c->count;j++)if(c->pairs[j].mask&2048u){
+   uint64_t mask=c->pairs[j].mask&width&~(PAGE-1),lo=c->pairs[j].base&mask,hi=lo+(width^mask)+1;
+   if(a<lo&&lo<next)next=lo;
+   if(a<hi&&hi<next)next=hi;
+  }
+  if(!physical_type(c,a,6))return false;
+  a=next;
+ }
+ return true;
+}
 static uint64_t cache_flags(unsigned i){return ((i&1)?8u:0u)|((i&2)?16u:0u)|((i&4)?128u:0u);}
 static bool device(const struct s842_root *r,uint64_t p){return p==r->lapic||p==r->ioapic;}
 static bool expected(const struct s842_root *r,uint64_t va,uint64_t *value,bool large){
@@ -59,11 +81,8 @@ static bool shape(const struct s842_root *r,const struct s842_cache *c){
         if(!large){if(m->bytes/PAGE>PG_TABLE_PAGES*512u-pages)return false;pages+=m->bytes/PAGE;}
         if(i<r->plan.count-2){
             if(overlap(m->pa,m->pa+m->bytes,r->lapic,r->lapic+PAGE)||overlap(m->pa,m->pa+m->bytes,r->ioapic,r->ioapic+PAGE))return false;
-            /* For a large aligned leaf, an MTRR match is constant across the
-             * leaf only if no enabled mask depends on its offset bits. */
-            uint64_t step=PAGE;
-            if(large){step=PG_LARGE_PAGE;for(unsigned j=0;j<c->count;j++)if((c->pairs[j].mask&2048u)&&(c->pairs[j].mask&(PG_LARGE_PAGE-PAGE)))step=PAGE;}
-            for(uint64_t off=0;off<m->bytes;off+=step)if(!physical_type(c,m->pa+off,6))return false;
+            if(large){if(!large_wb(c,m->pa,m->bytes))return false;}
+            else for(uint64_t off=0;off<m->bytes;off+=PAGE)if(!physical_type(c,m->pa+off,6))return false;
             if(m->flags==PG_WRITE&&m->pa<=r->plan.tables_pa&&r->plan.tables_pa+table_bytes<=m->pa+m->bytes)tables_covered=true;
         }
         else if(m->pa!=(i==r->plan.count-2?r->lapic:r->ioapic)||m->bytes!=PAGE||m->flags!=PG_WRITE)return false;

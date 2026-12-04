@@ -29,4 +29,9 @@ bool pm132_efi_regions(const struct boot_memory_evidence *,const struct boot_inf
 /* Select an aligned span from fresh conventional WB descriptors and reserve
  * it via the exact claim path. No output except an actual held receipt. */
 EFI_STATUS pm132_efi_claim_aligned(struct efi_boot_services *,struct pm132_claim *,uint64_t bytes,uint64_t alignment,void *,UINTN *);
+/* Resource-derived reservation of one largest aligned conventional WB
+ * extent, keeping an explicit firmware headroom in that descriptor.
+ * The result still requires final-map proof and safe-root admission. */
+EFI_STATUS pm132_efi_claim_largest(struct efi_boot_services *,struct pm132_claim *,uint64_t minimum,
+ uint64_t alignment,uint64_t keep,void *,UINTN *);
 #endif

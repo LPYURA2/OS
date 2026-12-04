@@ -7,31 +7,33 @@ static bool start132_keyboard_focus;
 static bool start132_key(unsigned key,unsigned mods);
 enum start132_action { SM_NONE, SM_EXPLORER, SM_TASKS, SM_ABOUT, SM_EDITOR,
  SM_NOTES, SM_LOCK, SM_SWITCH, SM_LOGOUT, SM_RESTART, SM_OFF, SM_LANGUAGE, SM_PERSONAL, SM_APP_NEXT, SM_APP_PREVIOUS, SM_APP_LAUNCH, SM_UNAVAILABLE };
+enum start132_mini { MI_USER=100,MI_FOLDER,MI_GEAR,MI_MONITOR,MI_SLIDERS,MI_GRID,MI_POWER,
+ MI_USERS,MI_LOGOUT,MI_LOCK,MI_RESTART,MI_PAPER,MI_NOTE,MI_INFO,MI_ARROW,MI_KEYBOARD };
 struct start132_item { const char *label; unsigned glyph; enum start132_action action; enum start132_page page; };
 static const struct start132_item start132_main[]={
- {"Профиль",DESK_INFO,SM_NONE,START132_PROFILE},
- {"Проводник",DESK_APP_EXPLORER,SM_EXPLORER,START132_NONE},
- {"Параметры",DESK_APP_SETTINGS,SM_NONE,START132_SETTINGS},
- {"Панель процессов",DESK_APP_PROCESSES,SM_TASKS,START132_NONE},
- {"Управление",DESK_TASK,SM_NONE,START132_MANAGE},
- {"Все приложения",DESK_APP_DOCUMENTS,SM_NONE,START132_APPS},
- {"Питание",DESK_POWER,SM_NONE,START132_POWER}};
+ {"Профиль",MI_USER,SM_NONE,START132_PROFILE},
+ {"Проводник",MI_FOLDER,SM_EXPLORER,START132_NONE},
+ {"Параметры",MI_GEAR,SM_NONE,START132_SETTINGS},
+ {"Панель процессов",MI_MONITOR,SM_TASKS,START132_NONE},
+ {"Управление",MI_SLIDERS,SM_NONE,START132_MANAGE},
+ {"Все приложения",MI_GRID,SM_NONE,START132_APPS},
+ {"Питание",MI_POWER,SM_NONE,START132_POWER}};
 static const struct start132_item start132_profile[]={
- {"Настройки пользователя",DESK_APP_SETTINGS,SM_PERSONAL,START132_NONE},
- {"Смена пользователя",DESK_INFO,SM_SWITCH,START132_NONE},
- {"Завершение сеанса",DESK_POWER,SM_LOGOUT,START132_NONE},
- {"Заблокировать",DESK_INFO,SM_LOCK,START132_NONE}};
+ {"Настройки пользователя",MI_GEAR,SM_PERSONAL,START132_NONE},
+ {"Смена пользователя",MI_USERS,SM_SWITCH,START132_NONE},
+ {"Завершение сеанса",MI_LOGOUT,SM_LOGOUT,START132_NONE},
+ {"Заблокировать",MI_LOCK,SM_LOCK,START132_NONE}};
 static const struct start132_item start132_settings[]={
- {"Язык ввода",DESK_APP_SETTINGS,SM_LANGUAGE,START132_NONE},
- {"О системе",DESK_INFO,SM_ABOUT,START132_NONE}};
+ {"Язык ввода",MI_KEYBOARD,SM_LANGUAGE,START132_NONE},
+ {"О системе",MI_INFO,SM_ABOUT,START132_NONE}};
 static const struct start132_item start132_manage[]={
- {"Панель процессов",DESK_APP_PROCESSES,SM_TASKS,START132_NONE},
- {"О системе",DESK_INFO,SM_ABOUT,START132_NONE}};
+ {"Панель процессов",MI_MONITOR,SM_TASKS,START132_NONE},
+ {"О системе",MI_INFO,SM_ABOUT,START132_NONE}};
 static const struct start132_item start132_builtin[]={
- {"Проводник",DESK_APP_EXPLORER,SM_EXPLORER,START132_NONE},
- {"Текстовый редактор",DESK_APP_EDITOR,SM_EDITOR,START132_NONE},
- {"Заметки",DESK_APP_NOTES,SM_NOTES,START132_NONE},
- {"Панель процессов",DESK_APP_PROCESSES,SM_TASKS,START132_NONE}};
+ {"Проводник",MI_FOLDER,SM_EXPLORER,START132_NONE},
+ {"Текстовый редактор",MI_PAPER,SM_EDITOR,START132_NONE},
+ {"Заметки",MI_NOTE,SM_NOTES,START132_NONE},
+ {"Панель процессов",MI_MONITOR,SM_TASKS,START132_NONE}};
 #include <styleos/start_apps_132.h>
 /* The page is a transfer buffer, never a limit on the installed population. */
 enum { START132_APP_PAGE=4 };
@@ -48,21 +50,21 @@ static void start132_apps_refresh(size_t offset){
  start132_apps_clear();size_t count=0;bool more=false;start132_apps_offset=offset;
  if(!offset){
   for(unsigned i=0;i<sizeof start132_builtin/sizeof *start132_builtin;i++)start132_apps[start132_apps_count++]=start132_builtin[i];
-  if(!s132_start_apps_page(0,start132_installed,1,&count,&more))start132_apps[start132_apps_count++]=(struct start132_item){"Каталог недоступен",DESK_INFO,SM_UNAVAILABLE,START132_NONE};
-  else if(count)start132_apps[start132_apps_count++]=(struct start132_item){"Другие приложения",DESK_APP_DOCUMENTS,SM_APP_NEXT,START132_NONE};
+  if(!s132_start_apps_page(0,start132_installed,1,&count,&more))start132_apps[start132_apps_count++]=(struct start132_item){"Каталог недоступен",MI_INFO,SM_UNAVAILABLE,START132_NONE};
+  else if(count)start132_apps[start132_apps_count++]=(struct start132_item){"Другие приложения",MI_GRID,SM_APP_NEXT,START132_NONE};
  }else{
   if(s132_start_apps_page(offset-START132_APP_PAGE,start132_installed,START132_APP_PAGE,&count,&more)){
-   for(size_t i=0;i<count;i++)start132_apps[start132_apps_count++]=(struct start132_item){start132_installed[i].title,DESK_APP_DOCUMENTS,SM_APP_LAUNCH,START132_NONE};
-  }else {more=false;start132_apps[start132_apps_count++]=(struct start132_item){"Каталог недоступен",DESK_INFO,SM_UNAVAILABLE,START132_NONE};}
-  start132_apps[start132_apps_count++]=(struct start132_item){"Назад",DESK_FOLDER,SM_APP_PREVIOUS,START132_NONE};
-  if(more&&offset<=SIZE_MAX-START132_APP_PAGE)start132_apps[start132_apps_count++]=(struct start132_item){"Далее",DESK_APP_DOCUMENTS,SM_APP_NEXT,START132_NONE};
+   for(size_t i=0;i<count;i++)start132_apps[start132_apps_count++]=(struct start132_item){start132_installed[i].title,MI_GRID,SM_APP_LAUNCH,START132_NONE};
+  }else {more=false;start132_apps[start132_apps_count++]=(struct start132_item){"Каталог недоступен",MI_INFO,SM_UNAVAILABLE,START132_NONE};}
+  start132_apps[start132_apps_count++]=(struct start132_item){"Назад",MI_ARROW,SM_APP_PREVIOUS,START132_NONE};
+  if(more&&offset<=SIZE_MAX-START132_APP_PAGE)start132_apps[start132_apps_count++]=(struct start132_item){"Далее",MI_ARROW,SM_APP_NEXT,START132_NONE};
  }
 }
 static const struct start132_item start132_power[]={
- {"Перезагрузка",DESK_RESTART,SM_RESTART,START132_NONE},
- {"Выключение",DESK_POWER,SM_OFF,START132_NONE}};
+ {"Перезагрузка",MI_RESTART,SM_RESTART,START132_NONE},
+ {"Выключение",MI_POWER,SM_OFF,START132_NONE}};
 static const struct start132_item start132_personal[]={
- {"Язык ввода",DESK_APP_SETTINGS,SM_LANGUAGE,START132_NONE}};
+ {"Язык ввода",MI_KEYBOARD,SM_LANGUAGE,START132_NONE}};
 static const struct start132_item *start132_items(enum start132_page page,unsigned *n,const char **heading){
  #define MENU132_CASE(p,items,title) case p:*n=sizeof(items)/sizeof(*(items));*heading=title;return items
  switch(page){
@@ -80,16 +82,20 @@ static struct desk_box start132_row(unsigned i){
  struct desk_box m=menu_box();
  return (struct desk_box){m.x+8,m.y+8+(i?58+(int)(i-1)*40:0),m.w-16,i?40:54};
 }
+/* Only profile/power flyouts lose the redundant heading, matching the
+ * owner's reference. Main list, avatar frame, input and application grid
+ * geometry remain unchanged. */
+static int start132_header(enum start132_page page){return page==START132_PROFILE||page==START132_POWER?8:48;}
 static struct desk_box start132_side(enum start132_page page){
  unsigned n;const char *heading; (void)start132_items(page,&n,&heading);
  if(!n)return (struct desk_box){0};
  unsigned anchor=page==START132_POWER?6:page==START132_APPS?5:page==START132_MANAGE?4:page==START132_SETTINGS?2:0;
  struct desk_box m=menu_box(),a=start132_row(anchor);
- int h=48+(int)n*42+8;
+ int h=start132_header(page)+(int)n*42+8;
  return (struct desk_box){m.x+m.w+4,clamp(a.y-8,8,panel_box().y-8-h),310,h};
 }
 static struct desk_box start132_side_row(enum start132_page page,unsigned i){
- struct desk_box b=start132_side(page);return (struct desk_box){b.x+8,b.y+48+(int)i*42,b.w-16,40};
+ struct desk_box b=start132_side(page);return (struct desk_box){b.x+8,b.y+start132_header(page)+(int)i*42,b.w-16,40};
 }
 static void start132_reset(void){start132_apps_clear();start132_page=START132_NONE;start132_selection=-1;start132_keyboard_focus=false;}
 static void start132_open(enum start132_page page){
@@ -164,6 +170,45 @@ static bool start132_key(unsigned key,unsigned mods){
  }return true;}
  return true; /* menu owns unmodified input */
 }
+/* Start-only line miniatures following the owner's reference. A pen lift
+ * separates contours; the 24px viewport has an interior stroke margin.
+ * These never modify desktop or application icon assets. */
+static void start132_mini(int x,int y,unsigned symbol,uint32_t color){
+ #define M_BREAK 255,255
+ #define M_ICON(name,...) static const uint8_t name[]={__VA_ARGS__}
+ M_ICON(user,12,2,15,3,16,6,15,9,12,10,9,9,8,6,9,3,12,2,M_BREAK,3,21,3,18,5,15,8,13,16,13,19,15,21,18,21,21,3,21);
+ M_ICON(folder,2,6,2,4,9,4,12,7,21,7,21,20,2,20,2,6,21,6);
+ M_ICON(gear,9,2,14,2,15,5,17,5,19,4,21,7,19,10,19,13,22,15,20,19,17,18,15,19,14,22,9,22,8,19,6,18,3,19,1,15,4,13,4,10,2,8,4,4,7,5,9,2,M_BREAK,12,8,15,9,16,12,15,15,12,16,9,15,8,12,9,9,12,8);
+ M_ICON(monitor,2,4,21,4,21,20,2,20,2,4,M_BREAK,4,12,8,12,10,8,14,16,16,12,19,12);
+ M_ICON(sliders,2,5,8,5,M_BREAK,12,5,21,5,M_BREAK,8,3,12,3,12,7,8,7,8,3,M_BREAK,2,12,15,12,M_BREAK,19,12,21,12,M_BREAK,15,10,19,10,19,14,15,14,15,10,M_BREAK,2,19,5,19,M_BREAK,9,19,21,19,M_BREAK,5,17,9,17,9,21,5,21,5,17);
+ M_ICON(grid,3,3,10,3,10,10,3,10,3,3,M_BREAK,14,3,21,3,21,10,14,10,14,3,M_BREAK,3,14,10,14,10,21,3,21,3,14,M_BREAK,14,14,21,14,21,21,14,21,14,14);
+ M_ICON(power,7,4,4,7,3,10,3,14,5,18,8,21,15,21,19,18,21,14,21,10,19,6,17,4,M_BREAK,12,2,12,12);
+ M_ICON(users,8,2,11,3,12,6,11,9,8,10,5,9,4,6,5,3,8,2,M_BREAK,2,21,2,16,5,13,11,13,14,16,14,21,2,21,M_BREAK,16,5,19,6,20,9,19,11,16,12,14,10,M_BREAK,16,15,19,15,22,18,22,21,17,21);
+ M_ICON(logout,11,3,3,3,3,21,11,21,M_BREAK,8,12,21,12,16,7,M_BREAK,21,12,16,17);
+ M_ICON(lock,7,10,7,6,9,3,15,3,17,6,17,10,M_BREAK,4,10,20,10,20,21,4,21,4,10,M_BREAK,12,14,12,17);
+ M_ICON(restart,20,6,17,3,13,2,8,3,4,7,3,12,4,16,8,20,13,21,18,19,21,15,M_BREAK,21,2,21,7,16,7);
+ M_ICON(paper,5,2,15,2,20,7,20,21,5,21,5,2,M_BREAK,15,2,15,7,20,7,M_BREAK,8,11,17,11,M_BREAK,8,15,17,15);
+ M_ICON(note,4,3,20,3,20,15,14,21,4,21,4,3,M_BREAK,14,21,14,15,20,15,M_BREAK,7,7,17,7,M_BREAK,7,11,17,11);
+ M_ICON(info,8,3,16,3,21,8,21,16,16,21,8,21,3,16,3,8,8,3,M_BREAK,12,7,12,8,M_BREAK,12,11,12,17);
+ M_ICON(arrow,5,5,12,12,5,19,M_BREAK,12,12,21,12);
+ M_ICON(keyboard,2,5,21,5,21,19,2,19,2,5,M_BREAK,5,9,7,9,M_BREAK,10,9,12,9,M_BREAK,15,9,17,9,M_BREAK,6,14,18,14);
+ const uint8_t *path=0;size_t bytes=0;
+ #define M_CASE(id,name) case id:path=name;bytes=sizeof name;break
+ switch(symbol){M_CASE(MI_USER,user);M_CASE(MI_FOLDER,folder);M_CASE(MI_GEAR,gear);M_CASE(MI_MONITOR,monitor);
+  M_CASE(MI_SLIDERS,sliders);M_CASE(MI_GRID,grid);M_CASE(MI_POWER,power);M_CASE(MI_USERS,users);M_CASE(MI_LOGOUT,logout);
+  M_CASE(MI_LOCK,lock);M_CASE(MI_RESTART,restart);M_CASE(MI_PAPER,paper);M_CASE(MI_NOTE,note);M_CASE(MI_INFO,info);
+  M_CASE(MI_ARROW,arrow);M_CASE(MI_KEYBOARD,keyboard);default:return;}
+ #undef M_CASE
+ #undef M_ICON
+ #undef M_BREAK
+ for(size_t i=2;i<bytes;i+=2){
+  if(path[i]==255||path[i-2]==255)continue;
+  int ax=path[i-2],ay=path[i-1],bx=path[i],by=path[i+1];
+  desk_line(x+ax,y+ay,x+bx,y+by,color);
+  int dx=bx-ax,dy=by-ay;if(dx<0)dx=-dx;if(dy<0)dy=-dy;
+  desk_line(x+ax+(dx<dy),y+ay+(dx>=dy),x+bx+(dx<dy),y+by+(dx>=dy),color);
+ }
+}
 static void start132_draw(void){
     if(menu){
         struct desk_box m=menu_box(),side=start132_side(start132_page);
@@ -175,13 +220,15 @@ static void start132_draw(void){
                 bool focus=start132_page==START132_NONE&&start132_keyboard_focus&&start132_selection==(int)i;
                 if(selected||focus||contains(b,mx,my)){desk_round(b,STY_THEME_BUTTON);desk_fill(b.x,b.y+5,3,b.h-10,GOLD);}
                 if(i==0){
-                    desk_avatar_132((struct desk_box){b.x+12,b.y+7,40,40});
+                    desk_round((struct desk_box){b.x+12,b.y+7,40,40},STY_THEME_BUTTON);
+                    desk_outline((struct desk_box){b.x+12,b.y+7,40,40},STROKE);
+                    start132_mini(b.x+20,b.y+15,MI_USER,selected||focus?GOLD:LIGHT);
                     const char *name=s132_profile_name();
                     desk_text_scaled(b.x+65,b.y+7,b.w-92,name?name:"Профиль",LIGHT,19,true,false);
                     desk_text_scaled(b.x+65,b.y+29,b.w-92,"Локальный профиль",MUTED,14,false,false);
                     desk_fill(m.x+12,b.y+b.h+2,m.w-24,1,STROKE);
                 }else{
-                    desk_icon(b.x+14,b.y+8,24,item->glyph,LIGHT);
+                    start132_mini(b.x+14,b.y+8,item->glyph,selected||focus?GOLD:LIGHT);
                     desk_text_scaled(b.x+54,b.y+11,b.w-79,item->label,LIGHT,18,false,false);
                 }
                 if(item->page!=START132_NONE){int x=b.x+b.w-15,y=b.y+b.h/2;desk_line(x-3,y-4,x+1,y,GOLD);desk_line(x+1,y,x-3,y+4,GOLD);}
@@ -191,13 +238,15 @@ static void start132_draw(void){
         if(side.w&&desk_clip_visible(side)){
             unsigned n;const char *heading;const struct start132_item *items=start132_items(start132_page,&n,&heading);
             desk_round(side,WINDOW);desk_outline(side,STROKE);
-            desk_text_scaled(side.x+15,side.y+14,side.w-30,heading,LIGHT,19,true,false);
-            desk_fill(side.x+12,side.y+40,side.w-24,1,STROKE);
+            if(start132_header(start132_page)>8){
+                desk_text_scaled(side.x+15,side.y+14,side.w-30,heading,LIGHT,19,true,false);
+                desk_fill(side.x+12,side.y+40,side.w-24,1,STROKE);
+            }
             for(unsigned i=0;i<n;++i){
                 const struct start132_item *item=&items[i];struct desk_box b=start132_side_row(start132_page,i);
                 bool enabled=item->action!=SM_UNAVAILABLE&&(item->action!=SM_OFF||s132_power_available());
                 if(enabled&&(contains(b,mx,my)||(start132_keyboard_focus&&start132_selection==(int)i))){desk_round(b,STY_THEME_BUTTON);desk_fill(b.x,b.y+5,3,b.h-10,GOLD);}
-                desk_icon(b.x+12,b.y+8,24,item->glyph,enabled?LIGHT:MUTED);
+                start132_mini(b.x+12,b.y+8,item->glyph,enabled?LIGHT:MUTED);
                 const char *label=item->action==SM_LANGUAGE?(russian?"Язык ввода: RU / EN":"Язык ввода: EN / RU"):item->label;
                 desk_text_scaled(b.x+50,b.y+11,b.w-62,label,enabled?LIGHT:MUTED,18,false,false);
             }

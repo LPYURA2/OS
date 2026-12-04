@@ -42,5 +42,11 @@ int main(void){
  /* Interior UC page cannot be hidden behind a large WB leaf. */
  bad=c;bad.count=2;bad.cap=2;bad.pairs[1]=(struct cache800_pair){large+4096,UINT64_C(0xfffffffff800)};
  CHECK(!s842_build(&q,&m,&bad,lapic,io,&r));
+ /* Large mapped span with an interior UC island: constant-membership
+  * interval proof must refuse it without sampling only the endpoints. */
+ q.maps[2].bytes=UINT64_C(12)*1024*1024*1024;
+ CHECK(s842_build(&q,&m,&c,lapic,io,&r)&&s842_audit(&r,&c));
+ bad=c;bad.count=2;bad.cap=2;bad.pairs[1]=(struct cache800_pair){large+UINT64_C(7)*1024*1024*1024+4096,UINT64_C(0xfffffffff800)};
+ CHECK(!s842_build(&q,&m,&bad,lapic,io,&r));
  printf("S842 detached root model: %u PASS (not guest evidence)\n",n);return 0;
 }

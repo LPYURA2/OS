@@ -3,8 +3,9 @@
 #include "physical_claim_132.h"
 #include <styleos/paging.h>
 #include <styleos/physical_memory_132.h>
-/* Bootstrap pool sized for the existing password KDF, ledger and former
- * image-resident child table budget, rounded to 2 MiB. Not a general RAM grant. */
+/* Resource-derived largest conventional WB extent, with explicit firmware
+ * headroom and the existing password KDF minimum. Final-map and root proof
+ * remain mandatory; fragmented other extents are not yet managed here. */
 EFI_STATUS s132_pool_reserve(struct efi_boot_services *);
 bool s132_pool_admit(const struct boot_memory_evidence *,const struct boot_info *,struct boot_range *);
 bool s132_pool_start(const struct pg_plan *,uint64_t expected_root);

@@ -1,4 +1,5 @@
 #include "physical_claim_132.h"
+#include <styleos/paging.h>
 #define P BOOT_MEMORY_PAGE
 #define WB UINT64_C(8)
 #define ALLOWED (UINT64_C(0x1f)|UINT64_C(0x4000))
@@ -88,13 +89,15 @@ bool pm132_efi_regions(const struct boot_memory_evidence *e,const struct boot_in
 /* Select a fresh aligned conventional extent, then repeat validation through
  * the exact allocation path. No assumption that the largest physical address
  * is usable RAM. Caller owns the scratch map; no data pages touched here. */
-EFI_STATUS pm132_efi_claim_aligned(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t bytes,uint64_t alignment,void *map,UINTN *capacity){
+static EFI_STATUS claim_aligned(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t bytes,uint64_t alignment,
+ uint64_t keep,bool adaptive,void *map,UINTN *capacity){
  struct boot_range control,buffer,len,services;
  if(!bs||!bs->get_memory_map||!claim||!capacity||(uintptr_t)claim%_Alignof(struct pm132_claim)||
     (uintptr_t)capacity%_Alignof(UINTN)||(uintptr_t)map%_Alignof(struct efi_memory_descriptor)||
     !obj(claim,sizeof *claim,&control)||!obj(capacity,sizeof *capacity,&len)||!obj(map,*capacity,&buffer)||!obj(bs,sizeof *bs,&services)||
     overlap(control,buffer)||overlap(control,len)||overlap(control,services)||overlap(buffer,len)||overlap(buffer,services)||overlap(len,services)||
-    claim->held||!bytes||alignment<P||(alignment&(alignment-1))||(bytes&(alignment-1)))return EFI_INVALID_PARAMETER;
+    claim->held||!bytes||alignment<P||(alignment&(alignment-1))||(bytes&(alignment-1))||
+    (adaptive&&(!keep||(keep&(alignment-1)))))return EFI_INVALID_PARAMETER;
  UINTN n=*capacity,key=0,stride=0;uint32_t version=0;
  EFI_STATUS rc=bs->get_memory_map(&n,map,&key,&stride,&version);
  if(rc==EFI_BUFFER_TOO_SMALL){*capacity=n;return rc;}
@@ -109,14 +112,31 @@ EFI_STATUS pm132_efi_claim_aligned(struct efi_boot_services *bs,struct pm132_cla
   /* Identity mapping needs the lower canonical half of the 4-level root. */
   if(hi>(UINT64_C(1)<<47))hi=UINT64_C(1)<<47;
   if(hi<=lo||bytes>hi-lo)continue;
-  uint64_t base=(hi-bytes)&~(alignment-1);
-  struct boot_range candidate={base,base+bytes};
-  if(base<lo||hi-lo<best_span||overlap(candidate,control)||overlap(candidate,buffer)||overlap(candidate,len)||overlap(candidate,services))continue;
-  best=(struct boot_range){base,base+bytes};best_span=hi-lo;
+  uint64_t wanted=bytes;
+  if(adaptive){
+   /* The detached identity mapper reserves its probe at PG_ALIAS. Leave
+    * a separate firmware budget; never claim MMIO or RuntimeServices. */
+   if(hi>PG_ALIAS)hi=PG_ALIAS;
+   if(hi<=lo||keep>=hi-lo)continue;
+   wanted=(hi-lo-keep)&~(alignment-1);
+   if(wanted<bytes)continue;
+  }
+  uint64_t base=(hi-wanted)&~(alignment-1);
+  struct boot_range candidate={base,base+wanted};
+  uint64_t score=adaptive?wanted:hi-lo;
+  if(base<lo||score<best_span||overlap(candidate,control)||overlap(candidate,buffer)||overlap(candidate,len)||overlap(candidate,services))continue;
+  best=candidate;best_span=score;
  }
  if(!best.start)return EFI_OUT_OF_RESOURCES;
  struct pm132_claim chosen={best,false};rc=pm132_efi_claim(bs,&chosen,1,map,capacity);
  /* Even failed rollback must retain the exact receipt. */
  if(rc==EFI_SUCCESS||chosen.held)*claim=chosen;
  return rc;
+}
+
+EFI_STATUS pm132_efi_claim_aligned(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t bytes,uint64_t alignment,void *map,UINTN *capacity){
+ return claim_aligned(bs,claim,bytes,alignment,0,false,map,capacity);
+}
+EFI_STATUS pm132_efi_claim_largest(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t minimum,uint64_t alignment,uint64_t keep,void *map,UINTN *capacity){
+ return claim_aligned(bs,claim,minimum,alignment,keep,true,map,capacity);
 }

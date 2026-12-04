@@ -42,7 +42,7 @@ def keys(d, *names):
 
 
 @contextlib.contextmanager
-def guest(out, disk, protected=False):
+def guest(out, disk, protected=False, memory_mib=4096):
     out.mkdir()
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")
@@ -50,7 +50,7 @@ def guest(out, disk, protected=False):
     nvram, uart = out / "vars.fd", out / "serial.log"
     shutil.copyfile(var, nvram)
     command = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg,thread=single",
-               "-smp", "1", "-m", "4096M", "-display", "none", "-vga", "std", "-net", "none",
+               "-smp", "1", "-m", f"{memory_mib}M", "-display", "none", "-vga", "std", "-net", "none",
                "-serial", f"file:{uart}", "-monitor", "none", "-qmp", "stdio", "-no-reboot", "-S",
                "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
                "-drive", f"if=pflash,format=raw,file={nvram}",
@@ -332,7 +332,7 @@ def cold(d, a, b, protected=False):
     d.click(100, frame.h - 360)
     wait(d, b"STYLEOS START132 PROFILE", seconds=120)
     d.screen("start-profile")
-    d.click(410, frame.h - 315)
+    d.click(410, frame.h - 366)
     wait(d, b"STYLEOS START132 PERSONAL", seconds=120)
     d.screen("start-personal")
     keys(d, "esc")
@@ -346,7 +346,7 @@ def cold(d, a, b, protected=False):
     keys(d, "esc")
     d.click(100, frame.h - 360)
     wait(d, b"STYLEOS START132 PROFILE", seconds=120, occurrence=2)
-    d.click(410, frame.h - 200)
+    d.click(410, frame.h - 240)
     view(d, "LOCK", 1)
     frame = d.screen("lock-switch")
     d.x, d.y = frame.w // 2, frame.h * 3 // 4
@@ -505,8 +505,17 @@ def root_lifecycle(lines, minimum_peak):
     return launches, peak
 
 
+def verify_adaptive_pool(lines, minimum_mib=256):
+    matches = [re.fullmatch(rb"STYLEOS NATIVE RUNTIME READY slots=0x[0-9a-f]+ pages=0x([0-9a-f]+) root=0x[0-9a-f]+", x) for x in lines if x.startswith(b"STYLEOS NATIVE RUNTIME READY")]
+    require(len(matches) == 1 and matches[0], "missing adaptive PM132 capacity receipt")
+    pages = int(matches[0].group(1), 16)
+    require(pages * 4096 >= minimum_mib * 1024 * 1024, "physical pool still below adaptive target")
+    print(f"GUEST132 adaptive PM132: {pages} pages ({pages*4096//1048576} MiB) PASS", flush=True)
+
+
 def verify_no_legacy_arena(lines):
     require(b"STYLEOS PM132 LEGACY ARENA ABSENT" in lines, "native boot still depends on legacy arena")
+    verify_adaptive_pool(lines)
     require(b"STYLEOS PM132 LAZY LEDGER READY" in lines, "installed allocator did not enable lazy ledger")
     require(not any(x.startswith((b"STYLEOS S844 RESERVE", b"STYLEOS S844 ADMIT", b"STYLEOS S858 ARENA")) for x in lines),
             "legacy firmware reservation or runtime arena present")
@@ -567,7 +576,7 @@ def verify_root_lifecycle(d, minimum_peak):
     print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
 
 
-def main(efi, out, protected=False, capacity_only=False):
+def main(efi, out, protected=False, capacity_only=False, memory_mib=4096):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
@@ -581,11 +590,13 @@ def main(efi, out, protected=False, capacity_only=False):
     install_signed_pool(pkg, public, disk, DISK_BYTES)
     require(disk.stat().st_size == DISK_BYTES, "disk geometry")
     if capacity_only:
-        with guest(out / "capacity", disk, protected) as d:
+        with guest(out / "capacity", disk, protected, memory_mib) as d:
             wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
             lines = complete_serial_lines(d.uart.read_bytes())
             verify_no_legacy_arena(lines)
+            if memory_mib >= 16384: verify_adaptive_pool(lines, 4096)
             require(b"STYLEOS PM132 PROCESS PANEL 40 ROWS PASS" in lines, "process panel paging not proved")
+            require(b"STYLEOS PM132 80 MIB LEASE RECLAIMED" in lines, "physical lease beyond old pool not proved")
             executed = [re.fullmatch(rb"STYLEOS PM132 CAPACITY EXECUTED slot=0x([0-9a-f]+) pid=0x([0-9a-f]+) ticks=0x([0-9a-f]+) counter=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 CAPACITY EXECUTED")]
             require(len(executed) == 40 and all(executed), "40 execution receipts required")
             receipts = [tuple(int(x,16) for x in m.groups()) for m in executed]
@@ -615,5 +626,7 @@ if __name__ == "__main__":
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--protected", action="store_true", help="exercise a password-protected second account with TCG RDRAND")
     p.add_argument("--capacity-only", action="store_true", help="requires separate CI-only kernel")
+    p.add_argument("--memory-mib", type=int, default=4096, choices=(4096,16384))
     args = p.parse_args()
-    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only)
+    if args.memory_mib != 4096 and not args.capacity_only: p.error("alternate RAM requires isolated capacity scenario")
+    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib)

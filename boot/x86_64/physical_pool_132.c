@@ -39,7 +39,7 @@ static struct nr132_bank native_roots132;
 #endif
 /* Round the required data+ledger capacity to one large-page boundary.
  * No fixed image allocation and no speculative writes to firmware RAM. */
-static uint64_t reserve_bytes(void){
+static uint64_t minimum_reserve_bytes(void){
  uint64_t pages=AC132_WORK_BYTES/P;
  uint64_t meta=(pages*sizeof(struct pm132_page)+P-1)/P;
  /* Replace the previous 32 * 128 KiB image-resident child table bank
@@ -48,6 +48,10 @@ static uint64_t reserve_bytes(void){
  uint64_t data=pages+meta+(UINT64_C(4)*1024*1024)/P;
  return (data*P+PG_LARGE_PAGE-1)&~(PG_LARGE_PAGE-1);
 }
+/* Keep RAM for firmware's final map and EBS. This is not a session pool
+ * quota. Fragmented small machines may use the exact minimum fallback. */
+#define FIRMWARE_KEEP (UINT64_C(64)*1024*1024)
+static uint64_t reserved_bytes(void){return receipt.range.end-receipt.range.start;}
 EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
  if(!bs||!bs->allocate_pool||!bs->free_pool||!bs->get_memory_map||receipt.held)return EFI_INVALID_PARAMETER;
  UINTN size=0,key=0,stride=0;uint32_t version=0;
@@ -59,7 +63,10 @@ EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
   rc=bs->allocate_pool(EFI_LOADER_DATA,capacity,&map);
   if(rc!=EFI_SUCCESS||!map)return rc==EFI_SUCCESS?EFI_OUT_OF_RESOURCES:rc;
   size=capacity;
-  rc=pm132_efi_claim_aligned(bs,&receipt,reserve_bytes(),PG_LARGE_PAGE,map,&size);
+  rc=pm132_efi_claim_largest(bs,&receipt,minimum_reserve_bytes(),PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size);
+  if(rc==EFI_OUT_OF_RESOURCES&&!receipt.held){size=capacity;
+   rc=pm132_efi_claim_aligned(bs,&receipt,minimum_reserve_bytes(),PG_LARGE_PAGE,map,&size);
+  }
   EFI_STATUS freed=bs->free_pool(map);
   if(freed!=EFI_SUCCESS)return EFI_ABORTED;
   if(rc!=EFI_BUFFER_TOO_SMALL)return rc;
@@ -70,7 +77,7 @@ bool s132_pool_admit(const struct boot_memory_evidence *e,const struct boot_info
  if(!out||admitted||started)return false;
  if(!receipt.held){*out=(struct boot_range){0};return true;}
  struct boot_range d;uint64_t attr;
- if((receipt.range.start|receipt.range.end)&(PG_LARGE_PAGE-1)||receipt.range.end-receipt.range.start!=reserve_bytes()||
+ if((receipt.range.start|receipt.range.end)&(PG_LARGE_PAGE-1)||receipt.range.end<=receipt.range.start||reserved_bytes()<minimum_reserve_bytes()||
     !pm132_efi_reserved_proof(e,b,receipt.range,&d,&attr)||(attr&~UINT64_C(0x401f)))return false;
  admitted=true;*out=receipt.range;return true;
 }
@@ -85,7 +92,7 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  for(size_t i=0;i<plan->count;i++){
   const struct pg_mapping *m=&plan->maps[i];
   if(m->flags!= (PG_WRITE|PG_KERNEL_LARGE))continue;
-  if(m->va!=receipt.range.start||m->pa!=m->va||m->bytes!=reserve_bytes())return false;
+  if(m->va!=receipt.range.start||m->pa!=m->va||m->bytes!=reserved_bytes())return false;
   ++found;
  }
  if(found!=1)return false;
@@ -94,11 +101,11 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
   if(pg_lookup(plan,a,&p)!=PG_OK||pg_lookup(plan,a+PG_LARGE_PAGE-1,&q)!=PG_OK||
      p.pa!=a||q.pa!=a+PG_LARGE_PAGE-1||p.flags!=(PG_WRITE|PG_KERNEL_LARGE)||q.flags!=p.flags)return false;
  }
- const uint64_t pages=reserve_bytes()/P,per=P/sizeof(struct pm132_page);
+ const uint64_t pages=reserved_bytes()/P,per=P/sizeof(struct pm132_page);
  const uint64_t meta=pages/(per+1)+(pages%(per+1)!=0);
  uint64_t base=receipt.range.start+meta*P;
  const uint64_t auth_pages=AC132_WORK_BYTES/P;
- if(pages-meta<=auth_pages)return false;
+ if(pages-meta<=auth_pages||pages-meta>SIZE_MAX/sizeof(struct pm132_page))return false;
  struct pm132_page *ledger=(void*)(uintptr_t)receipt.range.start;
  region=(struct pm132_region){base,auth_pages,(void*)(uintptr_t)base,ledger,(size_t)auth_pages*sizeof *ledger};
  const uint64_t tail=base+auth_pages*P,tail_pages=pages-meta-auth_pages;

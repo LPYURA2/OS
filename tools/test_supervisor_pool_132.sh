@@ -20,6 +20,8 @@ for cc in gcc clang; do
  "$cc" "${flags[@]}" tests/test_supervisor_pool_132.c boot/x86_64/{physical_pool_132,physical_claim_132}.c kernel/{physical_memory_132,physical_mapping_132,physical_arena_844,paging}.c -o "$out/$cc-reserve"
  "$out/$cc-reserve" | tee "$out/$cc-reserve.log"
  "$out/$cc-reserve" insufficient | tee "$out/$cc-reserve-insufficient.log"
+ "$out/$cc-reserve" large | tee "$out/$cc-reserve-large.log"
+ "$out/$cc-reserve" fallback | tee "$out/$cc-reserve-fallback.log"
 done
 bash tools/test_physical_claim_132.sh "$out/claims"
 bash tools/test_physical_memory_132.sh "$out/allocator"
