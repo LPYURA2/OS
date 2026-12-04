@@ -5,9 +5,16 @@
 #include <styleos/physical_memory_132.h>
 /* Resource-derived largest conventional WB extent, with explicit firmware
  * headroom and the existing password KDF minimum. Final-map and root proof
- * remain mandatory; fragmented other extents are not yet managed here. */
+ * remain mandatory. Additional admitted ranges use the current safe-root
+ * representation; unrepresentable reservations remain inaccessible. */
 EFI_STATUS s132_pool_reserve(struct efi_boot_services *);
 bool s132_pool_admit(const struct boot_memory_evidence *,const struct boot_info *,struct boot_range *);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+bool s132_pool_admit_more(const struct boot_memory_evidence *,const struct boot_info *,const struct boot_range **,size_t *);
+#ifdef STYLEOS_PM132_NATIVE_ACCEPTANCE
+bool s132_pool_accept_regions(void);
+#endif
+#endif
 bool s132_pool_start(const struct pg_plan *,uint64_t expected_root);
 /* Short-lived, exclusive KDF scratch; only in the active supervisor root. */
 struct ac132_crypto;

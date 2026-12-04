@@ -216,4 +216,38 @@ static void lazy_tests(void){
  assert(!munmap(m,mb)&&!munmap(v,bytes));
  puts("PM132 lazy 16 GiB: untouched metadata inaccessible, exact first-fit/resize, external alias refusal, initialized corruption denial, 65-page high water PASS");
 }
-int main(void){small_tests();large_tests();resize_tests();owner_tests();group_tests();receipt_tests();lazy_tests();return 0;}
+static void lazy_multi_tests(void){
+ enum {N=3};const size_t pages[]={16,4096,4096};
+ struct pm132_region r[N];uint64_t marks[N]={9,9,9};struct pm132 pool={0};struct pm132_stats st;
+ for(unsigned i=0;i<N;i++){
+  size_t data=pages[i]*4096,meta=pages[i]*sizeof(struct pm132_page),rounded=(meta+4095)&~(size_t)4095;
+  void *v=mmap(NULL,data,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0);
+  void *m=mmap(NULL,rounded,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+  assert(v!=MAP_FAILED&&m!=MAP_FAILED);
+  r[i]=(struct pm132_region){UINT64_C(0x100000000)*(i+1),pages[i],v,m,meta};
+ }
+ assert(!pm132_init_lazy_many(&pool,r,N,r[0].mapping)&&!pool.ready);
+ assert(!pm132_init_lazy_many(&pool,r,N,(uint64_t*)r[1].ledger)&&!pool.ready);
+ assert(pm132_init_lazy_many(&pool,r,N,marks)&&!marks[0]&&!marks[1]&&!marks[2]);
+ assert(pm132_stats(&pool,&st)&&st.total==8208&&st.free==8208&&!pool.initialized);
+ for(unsigned i=0;i<N;i++)assert(!mprotect(r[i].ledger,4096,PROT_READ|PROT_WRITE));
+ struct pm132_lease l,b,c,save={123,456,7,8};
+ assert(!pm132_acquire(&pool,7,1,(void*)marks));
+ assert(pm132_acquire(&pool,7,16,&l)&&l.pa==r[0].pa&&marks[0]==16);
+ assert(pm132_acquire(&pool,8,2,&b)&&b.pa==r[1].pa&&marks[1]==2&&!marks[2]);
+ assert(pm132_acquire_region(&pool,2,9,3,&c)&&c.pa==r[2].pa&&marks[2]==3&&pool.initialized==21);
+ assert(!pm132_acquire_region(&pool,3,7,1,&save)&&save.pa==123);
+ assert(pm132_resize(&pool,9,&c,5)&&marks[2]==5&&pool.initialized==23);
+ assert(pm132_release(&pool,7,l)&&pm132_release(&pool,8,b)&&pm132_release(&pool,9,c));
+ r[2].ledger[4].owner=9;
+ assert(!pm132_acquire(&pool,7,1,&save)&&save.pa==123&&!pm132_stats(&pool,&st));
+ r[2].ledger[4].owner=0;marks[1]++;assert(!pm132_stats(&pool,&st));marks[1]--;
+ assert(pm132_stats(&pool,&st)&&st.used==0&&st.free==8208&&st.largest_run==4096);
+ assert(pm132_acquire_region(&pool,2,7,1,&l)&&l.pa==r[2].pa&&pm132_release(&pool,7,l));
+ for(unsigned i=0;i<N;i++){
+  assert(!munmap(r[i].mapping,pages[i]*4096));
+  assert(!munmap(r[i].ledger,(r[i].ledger_bytes+4095)&~(size_t)4095));
+ }
+ puts("PM132 fragmented lazy pool: three independent high-water marks, untouched ledger protection, exact placement, cross-region corruption refusal and reclaim PASS");
+}
+int main(void){small_tests();large_tests();resize_tests();owner_tests();group_tests();receipt_tests();lazy_tests();lazy_multi_tests();return 0;}

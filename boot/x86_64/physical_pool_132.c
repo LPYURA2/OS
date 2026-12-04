@@ -11,6 +11,16 @@
 #include <styleos/arch.h>
 #define P BOOT_MEMORY_PAGE
 static struct pm132_claim receipt;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Storage bounded only by the existing root plan representation. The first
+ * claim retains KDF backing; remaining reservations are optional mappings. */
+static struct pm132_claim extra_receipts[PG_MAX_MAPS-1];
+static struct boot_range extra_ranges[PG_MAX_MAPS-1];
+static size_t extra_count;
+static bool more_admitted;
+static struct pm132_region session_regions[PG_MAX_MAPS];
+static uint64_t session_marks[PG_MAX_MAPS];
+#endif
 static bool admitted,started;
 static uint64_t active_root;
 static struct pm132_lease auth_lease;
@@ -61,6 +71,9 @@ EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
  for(unsigned attempt=0;attempt<STYLEOS_EBS_MAX_ATTEMPTS;attempt++){
   if(!size||stride<40||stride>4096||size>STYLEOS_MAX_MEMORY_MAP-stride*8)return EFI_INVALID_PARAMETER;
   UINTN capacity=size+stride*8;void *map=0;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  if(stride*(2*PG_MAX_MAPS)<=STYLEOS_MAX_MEMORY_MAP-capacity)capacity+=stride*(2*PG_MAX_MAPS);
+#endif
   rc=bs->allocate_pool(EFI_LOADER_DATA,capacity,&map);
   if(rc!=EFI_SUCCESS||!map)return rc==EFI_SUCCESS?EFI_OUT_OF_RESOURCES:rc;
   size=capacity;
@@ -68,6 +81,19 @@ EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
   if(rc==EFI_OUT_OF_RESOURCES&&!receipt.held){size=capacity;
    rc=pm132_efi_claim_aligned(bs,&receipt,minimum_reserve_bytes(),PG_LARGE_PAGE,map,&size);
   }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  if(rc==EFI_SUCCESS){
+   while(extra_count<PG_MAX_MAPS-1){
+    size=capacity;
+    EFI_STATUS more=pm132_efi_claim_largest(bs,&extra_receipts[extra_count],PG_LARGE_PAGE,PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size);
+    if(more==EFI_SUCCESS){++extra_count;continue;}
+    /* Stop on known resource exhaustion; unknown/partial ownership is fatal. */
+    if(extra_receipts[extra_count].held||more==EFI_ABORTED){rc=EFI_ABORTED;break;}
+    if(more!=EFI_OUT_OF_RESOURCES&&more!=EFI_BUFFER_TOO_SMALL){rc=more;break;}
+    break;
+   }
+  }
+#endif
   EFI_STATUS freed=bs->free_pool(map);
   if(freed!=EFI_SUCCESS)return EFI_ABORTED;
   if(rc!=EFI_BUFFER_TOO_SMALL)return rc;
@@ -82,6 +108,29 @@ bool s132_pool_admit(const struct boot_memory_evidence *e,const struct boot_info
     !pm132_efi_reserved_proof(e,b,receipt.range,&d,&attr)||(attr&~UINT64_C(0x401f)))return false;
  admitted=true;*out=receipt.range;return true;
 }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+bool s132_pool_admit_more(const struct boot_memory_evidence *e,const struct boot_info *b,const struct boot_range **ranges,size_t *count){
+ if(!ranges||!count||more_admitted||started||(!admitted&&extra_count))return false;
+ for(size_t i=0;i<extra_count;i++){
+  struct boot_range v=extra_receipts[i].range,d;uint64_t attr;
+  if(!extra_receipts[i].held||v.start>=v.end||((v.start|v.end)&(PG_LARGE_PAGE-1))||
+     !pm132_efi_reserved_proof(e,b,v,&d,&attr)||(attr&~UINT64_C(0x401f)))return false;
+  if(v.start<receipt.range.end&&receipt.range.start<v.end)return false;
+  for(size_t j=0;j<i;j++)if(v.start<extra_ranges[j].end&&extra_ranges[j].start<v.end)return false;
+  extra_ranges[i]=v;
+ }
+ more_admitted=true;*ranges=extra_ranges;*count=extra_count;return true;
+}
+static bool mapped_claim(const struct pg_plan *plan,struct boot_range r){
+ for(uint64_t a=r.start;a<r.end;a+=PG_LARGE_PAGE){
+  struct pg_lookup p,q;
+  if(pg_lookup(plan,a,&p)!=PG_OK||pg_lookup(plan,a+PG_LARGE_PAGE-1,&q)!=PG_OK||
+     p.pa!=a||q.pa!=a+PG_LARGE_PAGE-1||p.flags!=(PG_WRITE|PG_KERNEL_LARGE)||q.flags!=p.flags)return false;
+ }
+ return true;
+}
+static bool same_range(struct boot_range r,const struct pg_mapping *m){return m->va==r.start&&m->pa==m->va&&m->bytes==r.end-r.start;}
+#endif
 /* Caller has just activated the exact audited S850 supervisor root with WB
  * MTRR/PAT and IRQs disabled; children omit PG_KERNEL_LARGE mappings. */
 bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
@@ -90,6 +139,19 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  if(!receipt.held)return !admitted;
  if(!admitted)return false;
  unsigned found=0;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!more_admitted)return false;
+ size_t nregions=1;bool selected[PG_MAX_MAPS-1]={0};
+ for(size_t i=0;i<plan->count;i++){
+  const struct pg_mapping *m=&plan->maps[i];
+  if(m->flags!=(PG_WRITE|PG_KERNEL_LARGE))continue;
+  if(same_range(receipt.range,m)){++found;continue;}
+  size_t j=0;while(j<extra_count&&!same_range(extra_ranges[j],m))++j;
+  if(j==extra_count||selected[j]||!mapped_claim(plan,extra_ranges[j]))return false;
+  selected[j]=true;++nregions;
+ }
+ if(found!=1||!mapped_claim(plan,receipt.range))return false;
+#else
  for(size_t i=0;i<plan->count;i++){
   const struct pg_mapping *m=&plan->maps[i];
   if(m->flags!= (PG_WRITE|PG_KERNEL_LARGE))continue;
@@ -102,6 +164,7 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
   if(pg_lookup(plan,a,&p)!=PG_OK||pg_lookup(plan,a+PG_LARGE_PAGE-1,&q)!=PG_OK||
      p.pa!=a||q.pa!=a+PG_LARGE_PAGE-1||p.flags!=(PG_WRITE|PG_KERNEL_LARGE)||q.flags!=p.flags)return false;
  }
+#endif
  const uint64_t pages=reserved_bytes()/P,per=P/sizeof(struct pm132_page);
  const uint64_t meta=pages/(per+1)+(pages%(per+1)!=0);
  uint64_t base=receipt.range.start+meta*P;
@@ -111,9 +174,22 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  region=(struct pm132_region){base,auth_pages,(void*)(uintptr_t)base,ledger,(size_t)auth_pages*sizeof *ledger};
  const uint64_t tail=base+auth_pages*P,tail_pages=pages-meta-auth_pages;
  session_region=(struct pm132_region){tail,tail_pages,(void*)(uintptr_t)tail,ledger+auth_pages,(size_t)tail_pages*sizeof *ledger};
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ session_regions[0]=session_region;size_t next=1;uint64_t total=tail_pages,unmapped=0;
+ for(size_t i=0;i<extra_count;i++){
+  struct boot_range r=extra_ranges[i];uint64_t count=(r.end-r.start)/P;
+  if(!selected[i]){unmapped+=count;continue;}
+  uint64_t ledger_pages=count/(per+1)+(count%(per+1)!=0),data=count-ledger_pages;
+  if(!data||data>SIZE_MAX/sizeof(struct pm132_page)||data>UINT64_MAX-total)return false;
+  uint64_t at=r.start+ledger_pages*P;
+  session_regions[next++]=(struct pm132_region){at,data,(void*)(uintptr_t)at,(void*)(uintptr_t)r.start,(size_t)data*sizeof(struct pm132_page)};
+  total+=data;
+ }
+ if(next!=nregions)return false;
+#endif
  if(!pm132_init(&allocator,&region,1)||
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-    !pm132_init_lazy(&session_pool,&session_region)||
+    !pm132_init_lazy_many(&session_pool,session_regions,nregions,session_marks)||
 #else
     !pm132_init(&session_pool,&session_region,1)||
 #endif
@@ -129,10 +205,20 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
 #endif
  struct pm132_stats stats;
  if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages||
-    !pm132_stats(&session_pool,&stats)||stats.used||stats.free!=session_region.pages)return false;
+    !pm132_stats(&session_pool,&stats)||stats.used||
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    stats.free!=total
+#else
+    stats.free!=session_region.pages
+#endif
+    )return false;
  active_root=root;started=true;arch_puts("STYLEOS PM132 SUPERVISOR POOL READY\n");
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  arch_puts("STYLEOS PM132 LAZY LEDGER READY\n");
+ arch_puts("STYLEOS PM132 REGIONS count=");paging_hex(nregions);arch_puts(" unmapped-pages=");paging_hex(unmapped);arch_putc('\n');
+ for(size_t i=0;i<nregions;i++){
+  arch_puts("STYLEOS PM132 REGION pa=");paging_hex(session_regions[i].pa);arch_puts(" pages=");paging_hex(session_regions[i].pages);arch_putc('\n');
+ }
 #endif
  return true;
 }
@@ -265,6 +351,24 @@ bool s132_pool_native_matches(const struct nr132_bank *b){
     b->store.owner==0x13271003u&&b->store.pool==&session_pool&&
     !root_receipts.capacity&&s132_pool_roots_match();
 }
+#ifdef STYLEOS_PM132_NATIVE_ACCEPTANCE
+bool s132_pool_accept_regions(void){
+ if(!auth_context()||session_pool.count<2)return false;
+ struct pm132_stats before,after;
+ if(!pm132_stats(&session_pool,&before))return false;
+ for(size_t i=0;i<session_pool.count;i++){
+  struct pm132_lease l;
+  if(!pm132_acquire_region(&session_pool,i,0x1327fff0u,1,&l))return false;
+  const struct pm132_region *r=session_pool.regions+i;
+  if(l.pa<r->pa||(l.pa-r->pa)/P>=r->pages)return false;
+  volatile uint8_t *p=(void*)(uintptr_t)l.pa;
+  if(p[0]||p[P-1])return false;
+  p[0]=0x52;p[P-1]=0x76;
+  if(p[0]!=0x52||p[P-1]!=0x76||!pm132_release(&session_pool,l.owner,l)||p[0]||p[P-1])return false;
+ }
+ return pm132_stats(&session_pool,&after)&&before.used==after.used&&before.total==after.total;
+}
+#endif
 bool s132_pool_native_stats(struct pm132_stats *s){return auth_context()&&pm132_stats(&session_pool,s);}
 #endif
 bool s132_pool_scheduler_bind(struct ps_dispatcher *d,struct rt862_bank *b){

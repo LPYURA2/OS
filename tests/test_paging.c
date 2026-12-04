@@ -229,8 +229,22 @@ static void damaged_descriptors(enum pg_arch arch)
     assert_mapping(&p, PG_ALIAS, p.maps[1].pa, PG_WRITE);
 }
 
+static void table_demand_test(void){
+ struct pg_plan p=single(PG_X86);
+ p.count=5;
+ p.maps[0]=(struct pg_mapping){0x1000,0x1000,PG_PAGE,PG_WRITE};
+ p.maps[1]=(struct pg_mapping){0x200000,0x200000,PG_LARGE_PAGE,PG_WRITE|PG_KERNEL_LARGE};
+ p.maps[2]=(struct pg_mapping){0x40000000,0x40000000,2*PG_LARGE_PAGE,PG_WRITE|PG_KERNEL_LARGE};
+ p.maps[3]=(struct pg_mapping){UINT64_C(0x100000000),UINT64_C(0x100000000),UINT64_C(3)*1024*1024*1024,PG_WRITE|PG_KERNEL_LARGE};
+ p.maps[4]=(struct pg_mapping){PG_ALIAS+3*PG_PAGE,0x9000,PG_PAGE,PG_WRITE};
+ struct pg_result built=pg_build(&p);assert(built.error==PG_OK&&pg_x64_table_demand(&p)==built.used);
+ size_t demand=built.used;p.capacity=1;assert(pg_x64_table_demand(&p)==demand);
+ p.maps[4].va=p.maps[0].va;assert(!pg_x64_table_demand(&p));
+ puts("PG x64 demand: mixed pages, disjoint GiB prefixes and exact builder equality PASS");
+}
 int main(void)
 {
+    table_demand_test();
     for (enum pg_arch arch = PG_X86; arch <= PG_ARM; ++arch) {
         successful_build(arch);
         input_refusals(arch);

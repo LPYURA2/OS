@@ -15,8 +15,9 @@ struct pm132_region {
 };
 struct pm132 { const struct pm132_region *regions; size_t count; uint64_t next, total, used; bool ready;
  /* Monotonic initialized ledger prefix. For eager pools this equals total.
-  * Lazy single-region pools never interpret the untouched tail as receipts. */
- uint64_t initialized; bool lazy;
+  * Each lazy region has an independent initialized prefix. The single-region
+  * compatibility API uses the aggregate directly. */
+ uint64_t initialized; bool lazy; uint64_t *initialized_regions;
 };
 struct pm132_lease { uint64_t pa, generation; uint32_t owner, pages; };
 struct pm132_stats { uint64_t total, used, free, largest_run; };
@@ -28,6 +29,11 @@ bool pm132_init(struct pm132 *,const struct pm132_region *,size_t);
  * Uninitialized metadata is never read, and is overwritten before a lease
  * is published. Only the initialized prefix participates in inventory. */
 bool pm132_init_lazy(struct pm132 *,const struct pm132_region *);
+/* Caller owns n separate writable counters outside every managed region,
+ * ledger and control object; counters remain private for the pool lifetime. */
+bool pm132_init_lazy_many(struct pm132 *,const struct pm132_region *,size_t,uint64_t *);
+/* Trusted supervisor placement; same full inventory proof as ordinary acquire. */
+bool pm132_acquire_region(struct pm132 *,size_t,uint32_t owner,uint32_t pages,struct pm132_lease *);
 bool pm132_acquire(struct pm132 *,uint32_t owner,uint32_t pages,struct pm132_lease *);
 bool pm132_live(const struct pm132 *,struct pm132_lease);
 bool pm132_release(struct pm132 *,uint32_t owner,struct pm132_lease);

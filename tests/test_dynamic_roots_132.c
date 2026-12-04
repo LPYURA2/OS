@@ -51,7 +51,7 @@ static void fixture(void){
 static bool absent(struct nr132_root *r,uint64_t va){uint64_t *e=leaf(r,va);return !e||!*e;}
 int main(void){
  struct pm132_region r[]={make(0x800000,1024),make(UINT64_C(0x100000000),2048)},m=make(0x2000000,512);
- struct pm132 p={0},meta={0};struct nb132_bank bank={0};assert(pm132_init(&p,r,2)&&pm132_init(&meta,&m,1)&&nb132_init(&bank,&p,&meta,10,11));
+ struct pm132 p={0},meta={0};uint64_t marks[2];struct nb132_bank bank={0};assert(pm132_init_lazy_many(&p,r,2,marks)&&pm132_init(&meta,&m,1)&&nb132_init(&bank,&p,&meta,10,11));
  struct pg_plan plan={.arch=PG_X86,.pa_bits=48,.tables=safe_tables,.tables_pa=0x200000,.capacity=PG_TABLE_PAGES,.count=6,.probe=PG_PROBE,
   .maps={{0x200000,0x200000,0x63000,PG_WRITE},{0x400000,0x400000,P,PG_EXEC},
    {0x800000,0x800000,1024*P,PG_WRITE|PG_KERNEL_LARGE},{UINT64_C(0x100000000),UINT64_C(0x100000000),2048*P,PG_WRITE|PG_KERNEL_LARGE},

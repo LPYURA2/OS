@@ -34,6 +34,9 @@ struct pg_plan {
 };
 struct pg_result { uint64_t root; size_t used; enum pg_error error; };
 struct pg_lookup { uint64_t pa; unsigned flags; };
+/* Detached x64 geometry only: exact number of occupied table prefixes,
+ * independent of backing capacity. pg_build still validates physical rights. */
+size_t pg_x64_table_demand(const struct pg_plan *);
 struct pg_result pg_build(const struct pg_plan *);
 enum pg_error pg_lookup(const struct pg_plan *, uint64_t va, struct pg_lookup *);
 const char *pg_error_name(enum pg_error);

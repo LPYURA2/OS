@@ -529,6 +529,20 @@ def root_lifecycle(lines, minimum_peak):
     return launches, peak
 
 
+def verify_regions(lines, require_multiple=False):
+    headers = [re.fullmatch(rb"STYLEOS PM132 REGIONS count=0x([0-9a-f]+) unmapped-pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGIONS ")]
+    require(len(headers) == 1 and headers[0], "missing region inventory")
+    count, excluded = (int(x, 16) for x in headers[0].groups())
+    rows = [re.fullmatch(rb"STYLEOS PM132 REGION pa=0x([0-9a-f]+) pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGION ")]
+    require(count >= (2 if require_multiple else 1) and len(rows) == count and all(rows), "physical regions missing")
+    spans = sorted(tuple(int(x,16) for x in row.groups()) for row in rows)
+    require(all(pa and pages and pa % 4096 == 0 for pa,pages in spans), "invalid physical region")
+    require(all(pa+pages*4096<=next_pa for (pa,pages),(next_pa,_) in zip(spans,spans[1:])), "overlapping regions")
+    runtime = [re.fullmatch(rb"STYLEOS NATIVE RUNTIME READY slots=0x[0-9a-f]+ pages=0x([0-9a-f]+) root=0x[0-9a-f]+", x) for x in lines if x.startswith(b"STYLEOS NATIVE RUNTIME READY")]
+    require(len(runtime)==1 and runtime[0] and int(runtime[0].group(1),16)==sum(pages for _,pages in spans), "allocator total mismatch")
+    print(f"GUEST132 PM132 regions={count} total={sum(pages for _,pages in spans)*4096//1048576} MiB unmapped={excluded} pages PASS", flush=True)
+
+
 def verify_adaptive_pool(lines, minimum_mib=256):
     matches = [re.fullmatch(rb"STYLEOS NATIVE RUNTIME READY slots=0x[0-9a-f]+ pages=0x([0-9a-f]+) root=0x[0-9a-f]+", x) for x in lines if x.startswith(b"STYLEOS NATIVE RUNTIME READY")]
     require(len(matches) == 1 and matches[0], "missing adaptive PM132 capacity receipt")
@@ -540,6 +554,7 @@ def verify_adaptive_pool(lines, minimum_mib=256):
 def verify_no_legacy_arena(lines):
     require(b"STYLEOS PM132 LEGACY ARENA ABSENT" in lines, "native boot still depends on legacy arena")
     verify_adaptive_pool(lines)
+    verify_regions(lines)
     require(b"STYLEOS PM132 LAZY LEDGER READY" in lines, "installed allocator did not enable lazy ledger")
     require(not any(x.startswith((b"STYLEOS S844 RESERVE", b"STYLEOS S844 ADMIT", b"STYLEOS S858 ARENA")) for x in lines),
             "legacy firmware reservation or runtime arena present")
@@ -619,6 +634,8 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
             lines = complete_serial_lines(d.uart.read_bytes())
             verify_no_legacy_arena(lines)
             if memory_mib >= 16384: verify_adaptive_pool(lines, 4096)
+            verify_regions(lines, True)
+            require(b"STYLEOS PM132 EVERY REGION ALLOCATED AND RECLAIMED" in lines, "physical placement across regions not proved")
             require(b"STYLEOS PM132 PROCESS PANEL 40 ROWS PASS" in lines, "process panel paging not proved")
             require(b"STYLEOS PM132 80 MIB LEASE RECLAIMED" in lines, "physical lease beyond old pool not proved")
             executed = [re.fullmatch(rb"STYLEOS PM132 CAPACITY EXECUTED slot=0x([0-9a-f]+) pid=0x([0-9a-f]+) ticks=0x([0-9a-f]+) counter=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 CAPACITY EXECUTED")]

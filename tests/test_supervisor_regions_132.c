@@ -1,0 +1,58 @@
+/* Exercise the exact installed multi-region reservation and post-EBS proof.
+ * Host firmware stub only; no synthetic physical address is dereferenced. */
+#include "../boot/x86_64/physical_pool_132.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define MIB UINT64_C(1048576)
+#define P UINT64_C(4096)
+static struct efi_memory_descriptor fw[24];
+static size_t nr;
+static unsigned allocations,alloc_buffers,free_buffers;
+static EFI_STATUS EFIAPI getmap(UINTN *n,struct efi_memory_descriptor *out,UINTN *key,UINTN *stride,uint32_t *version){
+ *stride=sizeof fw[0];*version=1;*key=1;
+ if(!out||*n<nr*sizeof fw[0]){*n=nr*sizeof fw[0];return EFI_BUFFER_TOO_SMALL;}
+ *n=nr*sizeof fw[0];memcpy(out,fw,*n);return EFI_SUCCESS;
+}
+static EFI_STATUS EFIAPI alloc_pool(uint32_t type,UINTN n,void **out){assert(type==2);++alloc_buffers;*out=malloc(n);return *out?EFI_SUCCESS:EFI_OUT_OF_RESOURCES;}
+static EFI_STATUS EFIAPI free_pool(void *p){++free_buffers;free(p);return EFI_SUCCESS;}
+static EFI_STATUS EFIAPI alloc(uint32_t type,uint32_t mem,UINTN pages,uint64_t *a){
+ assert(type==2&&mem==2&&pages&&(*a&(PG_LARGE_PAGE-1))==0);
+ uint64_t end=*a+pages*P;
+ for(size_t i=0;i<nr;i++){
+  struct efi_memory_descriptor old=fw[i];uint64_t hi=old.physical_start+old.number_of_pages*P;
+  if(old.type!=7||old.attribute!=8||*a<old.physical_start||end>hi)continue;
+  ++allocations;assert(nr+2<=sizeof fw/sizeof fw[0]);
+  fw[i]=(struct efi_memory_descriptor){.type=2,.physical_start=*a,.number_of_pages=pages,.attribute=8};
+  if(old.physical_start<*a)fw[nr++]=(struct efi_memory_descriptor){.type=7,.physical_start=old.physical_start,.number_of_pages=(*a-old.physical_start)/P,.attribute=8};
+  if(end<hi)fw[nr++]=(struct efi_memory_descriptor){.type=7,.physical_start=end,.number_of_pages=(hi-end)/P,.attribute=8};
+  return EFI_SUCCESS;
+ }
+ return EFI_OUT_OF_RESOURCES;
+}
+static EFI_STATUS EFIAPI release(uint64_t a,UINTN n){(void)a;(void)n;return EFI_ABORTED;}
+int main(void){
+ fw[0]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x100000000),.number_of_pages=256*MIB/P,.attribute=8};
+ fw[1]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x02000000),.number_of_pages=192*MIB/P,.attribute=8};
+ fw[2]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x200000000),.number_of_pages=80*MIB/P,.attribute=8};
+ fw[3]=(struct efi_memory_descriptor){.type=6,.physical_start=UINT64_C(0x300000000),.number_of_pages=512*MIB/P,.attribute=UINT64_C(0x8000000000000008)};
+ fw[4]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x400000000),.number_of_pages=512*MIB/P,.attribute=1};
+ nr=5;
+ struct efi_boot_services bs={.allocate_pages=(void*)alloc,.free_pages=(void*)release,.get_memory_map=getmap,.allocate_pool=alloc_pool,.free_pool=free_pool};
+ assert(s132_pool_reserve(&bs)==EFI_SUCCESS&&allocations==3&&alloc_buffers==free_buffers);
+ assert(fw[0].number_of_pages==192*MIB/P&&fw[1].number_of_pages==128*MIB/P&&fw[2].number_of_pages==16*MIB/P);
+ struct boot_memory_map map={0};
+ for(size_t i=0;i<nr;i++)if(fw[i].type==2)map.reserved[map.nr_reserved++]=(struct boot_range){fw[i].physical_start,fw[i].physical_start+fw[i].number_of_pages*P};
+ struct boot_info boot={.magic=STYLEOS_BOOT_MAGIC,.version=1,.size=sizeof boot,.arch=STYLEOS_ARCH_X86_64,.platform=STYLEOS_PLATFORM_UEFI,.flags=STYLEOS_BOOT_EXITED_SERVICES,.memory_map=(uintptr_t)fw,.memory_map_size=nr*sizeof fw[0],.descriptor_size=sizeof fw[0],.descriptor_version=1};
+ struct boot_memory_evidence e={.live={{0x100000,0x110000},{0x102000,0x104000},{0x104000,0x104100},{(uintptr_t)fw,(uintptr_t)fw+nr*sizeof fw[0]}},.workspace={0x105000,0x106000},.map=&map};
+ struct boot_range main={0};const struct boot_range *more=0;size_t n=99;
+ assert(s132_pool_admit(&e,&boot,&main)&&main.start==fw[0].physical_start&&main.end-main.start==192*MIB);
+ fw[2].type=7;assert(!s132_pool_admit_more(&e,&boot,&more,&n)&&!more&&n==99);fw[2].type=2;
+ map.candidates[0]=map.reserved[1];map.nr_candidates=1;assert(!s132_pool_admit_more(&e,&boot,&more,&n)&&!more&&n==99);map.nr_candidates=0;
+ assert(s132_pool_admit_more(&e,&boot,&more,&n)&&n==2&&more[0].start==fw[1].physical_start&&more[1].start==fw[2].physical_start);
+ assert(more[0].end-more[0].start==128*MIB&&more[1].end-more[1].start==16*MIB);
+ assert(!s132_pool_admit_more(&e,&boot,&more,&n));
+ puts("PM132 installed firmware: 192+128+16 MiB distinct WB claims; runtime/UC exclusion, changed descriptor/candidate refusal, exact final-map proof PASS");
+ return 0;
+}

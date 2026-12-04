@@ -6,6 +6,23 @@ bool s132_pool_admit(const struct boot_memory_evidence *,const struct boot_info 
 #if defined(STYLEOS_TEST_PHYSICAL_ARENA_844) || (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
 bool s844_admit_efi(const struct boot_memory_evidence *,const struct boot_info *,struct boot_range *);
 #endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/desktop_display.h>
+#include <styleos/user_root_846.h>
+bool s132_pool_admit_more(const struct boot_memory_evidence *,const struct boot_info *,const struct boot_range **,size_t *);
+static bool fits_desktop(const struct pg_plan *base,uint64_t lapic,uint64_t io){
+ const struct desktop_surface *s=desktop_platform_surface();
+ if(!desktop_surface_valid(s)||s->base&(P-1)||base->count>PG_MAX_MAPS-6)return false;
+ struct pg_plan plan=*base;
+ uint64_t bytes=(UINT64_C(4)*s->stride*s->height+P-1)&~(P-1);
+ plan.maps[plan.count++]=(struct pg_mapping){lapic,lapic,P,PG_WRITE};
+ plan.maps[plan.count++]=(struct pg_mapping){io,io,P,PG_WRITE};
+ plan.maps[plan.count++]=(struct pg_mapping){s->base,s->base,bytes,PG_WRITE};
+ for(unsigned i=0;i<3;i++)plan.maps[plan.count++]=(struct pg_mapping){S846_IST+3*i*P,0,P,PG_WRITE};
+ size_t needed=pg_x64_table_demand(&plan);
+ return needed&&needed<=plan.capacity;
+}
+#endif
 static bool inside(struct boot_range a,struct boot_range b){return a.start<a.end&&b.start<=a.start&&a.end<=b.end;}
 static bool overlap(struct boot_range a,struct boot_range b){return a.start<b.end&&b.start<a.end;}
 static bool reserved_ram(const struct boot_memory_map *m,struct boot_range r,bool loader_proved){
@@ -18,7 +35,7 @@ static bool reserved_ram(const struct boot_memory_map *m,struct boot_range r,boo
 }
 static bool build_pe(const struct s790_low_request *pe,
  const struct boot_memory_map *map,const struct s842_cache *cache,
- const struct acpi806_topology *t,uint64_t msr,struct s842_root *out,bool loader_proved,struct boot_range extra,struct boot_range large){
+ const struct acpi806_topology *t,uint64_t msr,struct s842_root *out,bool loader_proved,struct boot_range extra,struct boot_range large,const struct boot_range *more,size_t count){
  if(!out)return false;
  *out=(struct s842_root){0};
  if(!pe||!cache||!t||cache->bits<36||cache->bits>52||t->enabled_lapics!=1||t->ioapic_count!=1||t->iso_count>ACPI806_MAX_ISO)return false;
@@ -42,13 +59,28 @@ static bool build_pe(const struct s790_low_request *pe,
   if(!large.start||large.start>=large.end||low.plan.count>=PG_MAX_MAPS-2)return false;
   low.plan.maps[low.plan.count++]=(struct pg_mapping){large.start,large.start,large.end-large.start,PG_WRITE|PG_KERNEL_LARGE};
  }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ /* Select only claims representable by the actual S842/S850 closure. A
+  * rejected optional range never grants memory. The primary root must pass
+  * independently; the final build overwrites any failed scratch trial. */
+ if(count&&!s842_build(&low.plan,map,cache,lapic,io,out))return false;
+ for(size_t i=0;i<count;i++){
+  if(low.plan.count>=PG_MAX_MAPS-2)break;
+  struct boot_range r=more[i];
+  if(!r.start||r.start>=r.end)return false;
+  low.plan.maps[low.plan.count++]=(struct pg_mapping){r.start,r.start,r.end-r.start,PG_WRITE|PG_KERNEL_LARGE};
+  if(!fits_desktop(&low.plan,lapic,io)||!s842_build(&low.plan,map,cache,lapic,io,out))--low.plan.count;
+ }
+#else
+ if(more||count)return false;
+#endif
  return s842_build(&low.plan,map,cache,lapic,io,out);
 }
 
 bool s842_build_pe(const struct s790_low_request *pe,
  const struct boot_memory_map *map,const struct s842_cache *cache,
  const struct acpi806_topology *t,uint64_t msr,struct s842_root *out){
- return build_pe(pe,map,cache,t,msr,out,false,(struct boot_range){0},(struct boot_range){0});
+ return build_pe(pe,map,cache,t,msr,out,false,(struct boot_range){0},(struct boot_range){0},0,0);
 }
 static uint64_t le(const unsigned char *p,unsigned count){
  uint64_t v=0;for(unsigned i=0;i<count;i++)v|=(uint64_t)p[i]<<(8u*i);return v;
@@ -107,5 +139,9 @@ bool s842_build_pe_efi(const struct s790_low_request *pe,
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  if(!s132_pool_admit(e,b,&large))return false;
 #endif
- return build_pe(pe,e->map,cache,t,msr,out,true,extra,large);
+ const struct boot_range *more=0;size_t count=0;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!s132_pool_admit_more(e,b,&more,&count))return false;
+#endif
+ return build_pe(pe,e->map,cache,t,msr,out,true,extra,large,more,count);
 }

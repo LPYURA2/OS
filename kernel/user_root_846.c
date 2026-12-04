@@ -220,29 +220,7 @@ bool s875_root_build(const struct s842_root *safe,const struct s842_cache *c,
  * levels. No page-table scratch or physical lease is needed to size it.
  * The full build and walk still prove every mapping, permission and owner. */
 static size_t table_demand(const struct pg_plan *p){
- size_t total=1;
- for(unsigned shift=39;shift>=21;shift-=9){
-  struct {uint64_t first,last;} spans[PG_MAX_MAPS];
-  size_t count=0;
-  for(size_t i=0;i<p->count;i++){
-   const struct pg_mapping *m=&p->maps[i];
-   if(!range(m->va,m->bytes)||(m->flags&PG_KERNEL_LARGE))return 0;
-   uint64_t lo=m->va>>shift,hi=(m->va+m->bytes-1)>>shift;
-   size_t j=count++;
-   while(j&&spans[j-1].first>lo){spans[j]=spans[j-1];--j;}
-   spans[j].first=lo;spans[j].last=hi;
-  }
-  uint64_t last=0;bool have=false;
-  for(size_t i=0;i<count;i++){
-   uint64_t lo=spans[i].first,hi=spans[i].last;
-   if(have&&hi<=last)continue;
-   if(have&&lo<=last)lo=last+1;
-   uint64_t added=hi-lo+1;
-   if(added>PG_TABLE_PAGES-total)return 0;
-   total+=(size_t)added;last=hi;have=true;
-  }
- }
- return total;
+ size_t n=pg_x64_table_demand(p);return n<=PG_TABLE_PAGES?n:0;
 }
 #endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130

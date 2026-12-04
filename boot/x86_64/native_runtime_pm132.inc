@@ -237,6 +237,8 @@ static void native_pm_capacity_acceptance(void){
     !s132_pool_session_release((void*)memory,big)||!s132_pool_session_matches(0,0)||
     !s132_pool_native_stats(&after)||before.used!=after.used)fail("132-capacity-large-release");
  arch_puts("STYLEOS PM132 80 MIB LEASE RECLAIMED\n");
+ if(!s132_pool_accept_regions()||!native_accounting())fail("132-capacity-regions");
+ arch_puts("STYLEOS PM132 EVERY REGION ALLOCATED AND RECLAIMED\n");
  arch_puts("STYLEOS PM132 CAPACITY PASS");field("executed",N);field("reclaimed",1);arch_putc('\n');
 }
 #endif

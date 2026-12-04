@@ -98,6 +98,36 @@ static struct pg_result refused(enum pg_error error)
     return (struct pg_result){0, 0, error};
 }
 
+size_t pg_x64_table_demand(const struct pg_plan *p){
+    if(!p||p->arch!=PG_X86||!p->count||p->count>PG_MAX_MAPS)return 0;
+    for(size_t i=0;i<p->count;i++){
+        const struct pg_mapping *m=&p->maps[i];
+        if(!m->bytes||m->va>=PG_VA_LIMIT||m->bytes>PG_VA_LIMIT-m->va||((m->va|m->bytes)&(PG_PAGE-1))||
+           ((m->flags&PG_KERNEL_LARGE)&&((m->va|m->bytes)&(PG_LARGE_PAGE-1))))return 0;
+        for(size_t j=0;j<i;j++)if(overlap(m->va,m->bytes,p->maps[j].va,p->maps[j].bytes))return 0;
+    }
+    size_t total=1;
+    for(unsigned shift=39;shift>=21;shift-=9){
+        struct {uint64_t lo,hi;} spans[PG_MAX_MAPS];size_t n=0;
+        for(size_t i=0;i<p->count;i++){
+            const struct pg_mapping *m=&p->maps[i];
+            if(shift==21&&(m->flags&PG_KERNEL_LARGE))continue;
+            uint64_t lo=m->va>>shift,hi=(m->va+m->bytes-1)>>shift;
+            size_t j=n++;while(j&&spans[j-1].lo>lo){spans[j]=spans[j-1];--j;}
+            spans[j].lo=lo;spans[j].hi=hi;
+        }
+        uint64_t last=0;bool have=false;
+        for(size_t i=0;i<n;i++){
+            uint64_t lo=spans[i].lo,hi=spans[i].hi;
+            if(have&&hi<=last)continue;
+            if(have&&lo<=last)lo=last+1;
+            if(hi-lo+1>SIZE_MAX-total)return 0;
+            total+=(size_t)(hi-lo+1);last=hi;have=true;
+        }
+    }
+    return total;
+}
+
 struct pg_result pg_build(const struct pg_plan *p)
 {
     enum pg_error error = validate(p);
