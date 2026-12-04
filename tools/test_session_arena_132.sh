@@ -15,6 +15,6 @@ for cc in gcc clang; do
  "$out/$cc-legacy" | tee "$out/$cc-legacy.log"
  "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 tests/test_native_window_channel.c kernel/{native_window_channel,user_session_runtime,process_runtime,window_service}.c -o "$out/$cc-installed-ipc"
  "$out/$cc-installed-ipc" | tee "$out/$cc-installed-ipc.log"
- "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 -DSTYLEOS_DYNAMIC_RUNTIME_132 tests/test_dynamic_services_132.c kernel/{physical_memory_132,process_runtime,window_service,user_session_runtime,native_window_channel,process_api,process_view,process_inspector}.c -o "$out/$cc-dynamic"
+ "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 -DSTYLEOS_DYNAMIC_RUNTIME_132 -DSTYLEOS_INSTALLED_STYLEFS tests/test_dynamic_services_132.c kernel/{physical_memory_132,process_runtime,window_service,user_session_runtime,native_window_channel,process_api,process_view,process_inspector,native_desktop_bridge,desktop_draw,desktop_display}.c -o "$out/$cc-dynamic"
  "$out/$cc-dynamic" | tee "$out/$cc-dynamic.log"
 done

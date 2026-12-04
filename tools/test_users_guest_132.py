@@ -469,6 +469,17 @@ def verify_root_lifecycle(d, minimum_peak):
             caps.append(tuple(int(x, 16) for x in match.groups()))
     require(caps and all(max(c[i] for c in caps) > 0 for i in range(4)), "not all dynamic services exercised")
     require(caps[-1] == (0, 0, 0, 0), "dynamic services not fully reclaimed")
+    parks = []
+    for line in lines:
+        if line.startswith(b"STYLEOS PM132 PARK TABLE "):
+            match = re.fullmatch(rb"STYLEOS PM132 PARK TABLE capacity=0x([0-9a-f]+) used=0x([0-9a-f]+)", line)
+            require(match, "malformed parked table receipt")
+            capacity, used = (int(x, 16) for x in match.groups())
+            require(used <= capacity and (used or not capacity), "invalid parked table storage")
+            parks.append((capacity, used))
+    if any(line.startswith(b"STYLEOS USER EXPLORER132 PARK ") for line in lines):
+        require(parks and max(used for _, used in parks) >= minimum_peak and parks[-1] == (0, 0),
+                "parked table lifetime or reclamation missing")
     print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
 
 

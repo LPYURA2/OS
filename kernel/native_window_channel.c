@@ -64,20 +64,36 @@ static bool task_allowed(const struct nwc_service *s,const struct nwc_port *p)
     const struct ws_window *w=ws_find(s->windows,p->window_id);
     return u&&u->state==USR_ACTIVE&&w&&w->visible;
 }
-size_t nwc_task_snapshot(const struct nwc_service *s,struct nwc_task *out,size_t cap)
+static struct nwc_task task_token(const struct nwc_service *s,const struct nwc_port *p)
+{
+    const struct ws_window *w=ws_find(s->windows,p->window_id);
+    return (struct nwc_task){.window_id=p->window_id,.pid=p->owner_pid,
+        .session_id=p->session_id,.generation=p->scheduler_handle,.root=p->user_root,
+        .minimized=w->minimized};
+}
+bool nwc_task_lookup(const struct nwc_service *s,uint32_t window,struct nwc_task *out)
+{
+    if(!consistent(s)||!out||!window)return false;
+    const struct nwc_port *p=find_port(s,window);
+    if(!task_allowed(s,p))return false;
+    *out=task_token(s,p);
+    return true;
+}
+size_t nwc_task_page(const struct nwc_service *s,size_t first,struct nwc_task *out,size_t cap)
 {
     if(!consistent(s)||(cap&&!out))return 0;
     size_t n=0;
     for(unsigned i=0;i<nwc_capacity(s);++i){
         const struct nwc_port *p=&nwc_records_const(s)[i];
         if(!task_allowed(s,p))continue;
-        const struct ws_window *w=ws_find(s->windows,p->window_id);
-        if(n<cap)out[n]=(struct nwc_task){.window_id=p->window_id,.pid=p->owner_pid,
-            .session_id=p->session_id,.generation=p->scheduler_handle,.root=p->user_root,
-            .minimized=w->minimized};
+        if(n>=first&&n-first<cap)out[n-first]=task_token(s,p);
         ++n;
     }
     return n;
+}
+size_t nwc_task_snapshot(const struct nwc_service *s,struct nwc_task *out,size_t cap)
+{
+    return nwc_task_page(s,0,out,cap);
 }
 enum nwc_status nwc_task_set_minimized(struct nwc_service *s,const struct nwc_task *t,bool minimized)
 {

@@ -218,6 +218,10 @@ struct nwc_task {
     bool minimized;
 };
 size_t nwc_task_snapshot(const struct nwc_service *,struct nwc_task *,size_t capacity);
+/* Current-session-only direct lookup; output unchanged on refusal. Page
+ * returns total eligible tasks; first is an ordinal, not an identity. */
+bool nwc_task_lookup(const struct nwc_service *,uint32_t window,struct nwc_task *);
+size_t nwc_task_page(const struct nwc_service *,size_t first,struct nwc_task *,size_t capacity);
 /* Serialized safe-root compositor action; exact snapshot and current session
  * required, including the old minimized bit. No focus or event mutation. */
 enum nwc_status nwc_task_set_minimized(struct nwc_service *,const struct nwc_task *,bool);

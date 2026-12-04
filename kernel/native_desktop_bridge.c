@@ -45,29 +45,34 @@ static bool same(struct ndb_seen a,struct ndb_seen b)
     return a.window_id==b.window_id && a.generation==b.generation &&
            geometry(a,b);
 }
+static bool visible_record(const struct nwc_service *ipc,const struct ws_window *window,
+                           int width,int height,struct ndb_seen *out)
+{
+    if(!ipc||!ipc->ready||!window||!window->id||window->role!=WS_APP_WINDOW||
+       width<=0||height<=0)return false;
+    const struct nwc_frame *frame=nwc_visible_frame(ipc,window->id);
+    struct desk_box rect;
+    uint32_t generation;
+    if(frame){
+        rect=frame_clip(&window->bounds,&frame->rect[0],width,height);
+        generation=frame->generation;
+    }else{
+        struct nwc_tile tile;
+        if(nwc_visible_tile(ipc,window->id,&tile)!=NWC_OK)return false;
+        rect=clipped(&window->bounds,&tile,width,height);
+        generation=tile.generation;
+    }
+    if(!rect.w)return false;
+    *out=(struct ndb_seen){window->id,generation,rect,window->bounds};
+    return true;
+}
 static unsigned snapshot(const struct nwc_service *ipc,int width,int height,
                          struct ndb_seen out[NWC_PORTS])
 {
-    if(!ipc || !ipc->ready || !ipc->windows || width<=0 || height<=0)return 0;
+    if(!ipc||!ipc->ready||!ipc->windows)return 0;
     unsigned count=0;
-    for(unsigned i=0;i<ws_capacity(ipc->windows) && count<NWC_PORTS;++i){
-        const struct ws_window *window=&ws_records_const(ipc->windows)[i];
-        if(!window->id || window->role!=WS_APP_WINDOW)continue;
-        const struct nwc_frame *frame=nwc_visible_frame(ipc,window->id);
-        struct desk_box rect;
-        uint32_t generation;
-        if(frame){
-            rect=frame_clip(&window->bounds,&frame->rect[0],width,height);
-            generation=frame->generation;
-        }else{
-            struct nwc_tile tile;
-            if(nwc_visible_tile(ipc,window->id,&tile)!=NWC_OK)continue;
-            rect=clipped(&window->bounds,&tile,width,height);
-            generation=tile.generation;
-        }
-        if(!rect.w)continue;
-        out[count++]=(struct ndb_seen){window->id,generation,rect,window->bounds};
-    }
+    for(unsigned i=0;i<ws_capacity(ipc->windows)&&count<NWC_PORTS;++i)
+        if(visible_record(ipc,&ws_records_const(ipc->windows)[i],width,height,&out[count]))++count;
     return count;
 }
 /* Stable default registry order, with one explicitly raised visible surface
@@ -268,16 +273,19 @@ unsigned ndb_paint(const struct nwc_service *ipc,int width,int height,
 {
     return ndb_paint_rects(ipc,width,height,plot,0,opaque);
 }
-/* Reuse snapshot instead of a second, inconsistent definition of the
- * visible region. Later painted entries are in front. */
+/* Hit testing follows paint order without a fixed-size intermediate list. */
+static bool contains(struct ndb_seen v,int x,int y)
+{
+    return x>=v.rect.x&&y>=v.rect.y&&(int64_t)x-v.rect.x<v.rect.w&&(int64_t)y-v.rect.y<v.rect.h;
+}
 uint32_t ndb_hit_top(const struct nwc_service *ipc,int width,int height,uint32_t top,int x,int y)
 {
-    struct ndb_seen seen[NWC_PORTS]={0};
-    unsigned n=ordered(ipc,width,height,top,seen);
-    while(n){
-        const struct ndb_seen *v=&seen[--n];
-        if(x>=v->rect.x&&y>=v->rect.y&&(int64_t)x-v->rect.x<v->rect.w&&(int64_t)y-v->rect.y<v->rect.h)
-            return v->window_id;
+    if(!ipc||!ipc->ready||!ipc->windows)return 0;
+    struct ndb_seen v;
+    if(top&&visible_record(ipc,ws_find(ipc->windows,top),width,height,&v)&&contains(v,x,y))return top;
+    for(unsigned i=ws_capacity(ipc->windows);i>0;--i){
+        const struct ws_window *w=&ws_records_const(ipc->windows)[i-1];
+        if(w->id!=top&&visible_record(ipc,w,width,height,&v)&&contains(v,x,y))return v.window_id;
     }
     return 0;
 }
@@ -287,10 +295,8 @@ uint32_t ndb_hit(const struct nwc_service *ipc,int width,int height,int x,int y)
 }
 static bool focus_visible(const struct nwc_service *ipc,int width,int height,uint32_t id)
 {
-    struct ndb_seen seen[NWC_PORTS]={0};
-    unsigned n=snapshot(ipc,width,height,seen);
-    for(unsigned i=0;i<n;++i)if(seen[i].window_id==id)return true;
-    return false;
+    struct ndb_seen v;
+    return ipc&&ipc->windows&&id&&visible_record(ipc,ws_find(ipc->windows,id),width,height,&v);
 }
 bool ndb_route_pointer(struct nwc_service *ipc,struct ndb_input *input,int width,int height,
                         int x,int y,uint32_t buttons,uint32_t modifiers,
@@ -357,16 +363,20 @@ enum nwc_status ndb_request_close(struct nwc_service *ipc,const struct ndb_input
 bool ndb_cycle_focus(const struct nwc_service *ipc,struct ndb_input *input,int width,int height)
 {
     if(!input||input->capture)return false;
-    struct ndb_seen seen[NWC_PORTS]={0};
-    unsigned count=snapshot(ipc,width,height,seen);
-    if(!count){input->focus=0;input->raised=0;return false;}
-    for(unsigned i=0;i<count;++i)if(seen[i].window_id==input->focus){
-        if(count==1)return false;
-        input->focus=seen[(i+count-1)%count].window_id;
-        input->raised=input->focus;
-        return true;
+    if(!ipc||!ipc->ready||!ipc->windows){input->focus=0;input->raised=0;return false;}
+    uint32_t last=0,previous=0,target=0;
+    bool found=false;
+    unsigned count=0;
+    for(unsigned i=0;i<ws_capacity(ipc->windows);++i){
+        struct ndb_seen v;
+        if(!visible_record(ipc,&ws_records_const(ipc->windows)[i],width,height,&v))continue;
+        if(v.window_id==input->focus){found=true;target=previous;}
+        previous=last=v.window_id;
+        ++count;
     }
-    input->focus=seen[count-1].window_id;
+    if(!count){input->focus=0;input->raised=0;return false;}
+    if(found&&count==1)return false;
+    input->focus=target?target:last;
     input->raised=input->focus;
     return true;
 }
@@ -429,12 +439,7 @@ const struct nwc_task *ndb_task_hit(const struct ndb_task_panel *panel,int width
 
 bool ndb_task_get(const struct nwc_service *ipc,uint32_t window,struct nwc_task *out)
 {
-    if(!window||!out)return false;
-    struct nwc_task tasks[NWC_PORTS];
-    size_t n=nwc_task_snapshot(ipc,tasks,NWC_PORTS);
-    if(n>NWC_PORTS)return false;
-    for(size_t i=0;i<n;++i)if(tasks[i].window_id==window){*out=tasks[i];return true;}
-    return false;
+    return nwc_task_lookup(ipc,window,out);
 }
 bool ndb_task_current(const struct nwc_service *ipc,const struct nwc_task *token)
 {

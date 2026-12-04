@@ -5,22 +5,24 @@
 #include <styleos/physical_memory_132.h>
 #include <styleos/native_window_channel.h>
 #include <styleos/process_api.h>
+#include <styleos/native_desktop_bridge.h>
+#include <styleos/explorer_queue_112.h>
 #define N 65u
 #define P 4096u
 static void *alloc(void *p,size_t n){return pm132_table_allocate(p,n);}
 static void release(void *p,void *v,size_t n){assert(pm132_table_release(p,v,n));}
 static bool resize(void *p,void *v,size_t old,size_t n){return pm132_table_resize(p,v,old,n);}
 static struct kr132_allocator allocator(struct pm132_table_store *s){return (struct kr132_allocator){s,alloc,release,resize};}
-static void verify(struct pm132 *pool,struct pm132_table_store store[4],struct kr132_table *tables[4],const size_t widths[4]){
- struct pm132_table_binding b[4];
- for(unsigned i=0;i<4;i++){
+static void verify(struct pm132 *pool,struct pm132_table_store store[5],struct kr132_table *tables[5],const size_t widths[5]){
+ struct pm132_table_binding b[5];
+ for(unsigned i=0;i<5;i++){
   assert(kr132_shape(tables[i],widths[i]));
   b[i]=(struct pm132_table_binding){&store[i],tables[i]->data,tables[i]->capacity*widths[i]};
  }
- assert(pm132_tables_match(pool,b,4));
+ assert(pm132_tables_match(pool,b,5));
  struct pm132_table_binding saved=b[0];b[0].bytes++;
- assert(!pm132_tables_match(pool,b,4));b[0]=saved;
- saved=b[1];b[1]=b[0];assert(!pm132_tables_match(pool,b,4));b[1]=saved;
+ assert(!pm132_tables_match(pool,b,5));b[0]=saved;
+ saved=b[1];b[1]=b[0];assert(!pm132_tables_match(pool,b,5));b[1]=saved;
 }
 int main(void){
  /* One shared physical ledger; independently owned metadata, no fixed number
@@ -28,14 +30,28 @@ int main(void){
  const size_t pages=1800,bytes=pages*P;
  unsigned char *mem=aligned_alloc(P,bytes);struct pm132_page *ledger=calloc(pages,sizeof *ledger);
  assert(mem&&ledger);struct pm132_region region={UINT64_C(0x100000000),pages,mem,ledger,pages*sizeof *ledger};
- struct pm132 pool={0};struct pm132_table_store store[4]={0};
+ struct pm132 pool={0};struct pm132_table_store store[5]={0};
  assert(pm132_init(&pool,&region,1));
  struct pr_table p;struct ws_service w;struct usr_runtime u={0};struct nwc_service n={0};
  pr_init(&p);ws_init(&w);assert(usr_init(&u,&p,&w)==USR_OK&&nwc_start(&n,&p,&u,&w)==NWC_OK);
- struct kr132_table *tables[]={&p.dynamic_processes,&w.dynamic_windows,&u.dynamic_owners,&n.dynamic_ports};
- const size_t widths[]={sizeof(struct pr_entry),sizeof(struct ws_window),sizeof(struct usr_owner),sizeof(struct nwc_port)};
- for(unsigned i=0;i<4;i++)assert(pm132_table_start_shared(&store[i],&pool,0x500+i)&&kr132_configure(tables[i],allocator(&store[i])));
+ struct kr132_table parks={0};
+ struct kr132_table *tables[]={&p.dynamic_processes,&w.dynamic_windows,&u.dynamic_owners,&n.dynamic_ports,&parks};
+ const size_t widths[]={sizeof(struct pr_entry),sizeof(struct ws_window),sizeof(struct usr_owner),sizeof(struct nwc_port),sizeof(struct ex132_park)};
+ for(unsigned i=0;i<5;i++)assert(pm132_table_start_shared(&store[i],&pool,0x500+i)&&kr132_configure(tables[i],allocator(&store[i])));
  verify(&pool,store,tables,widths);
+ /* Same typed backing and allocator as installed parked Explorer metadata.
+  * Exercise stable indices, growth and reclamation independently of mounts. */
+ for(unsigned i=0;i<N;i++){
+  if(i==parks.capacity)assert(kr132_grow(&parks,sizeof(struct ex132_park)));
+  struct ex132_park *p=parks.data;
+  p[i]=(struct ex132_park){.owner={.pid=i+1,.session=i+1,.handle=i+2,.root=(i+2)*P},.profile=i+10,.account=i+20,.depth=1};
+  p[i].dirs[0]=p[i].profile;
+  for(unsigned j=0;j<=i;j++)assert(p[j].owner.pid==j+1&&p[j].dirs[0]==j+10);
+ }
+ verify(&pool,store,tables,widths);
+ for(unsigned i=N;i>0;--i){struct ex132_park *p=parks.data;kr132_zero(&p[i-1],sizeof *p);kr132_reclaim(&parks,sizeof *p);}
+ assert(!parks.data&&!parks.capacity);verify(&pool,store,tables,widths);
+ puts("PM132 parked Explorer metadata: 65 typed records, stable indices and full reclaim PASS (host model)");
  uint32_t sid[2],pid[N],win[N];assert(usr_create(&u,100,&sid[0])==USR_OK&&usr_create(&u,200,&sid[1])==USR_OK);
  for(unsigned i=0;i<N;i++){
   unsigned user=i>=40;assert(usr_select(&u,sid[user])==USR_OK);
@@ -44,6 +60,8 @@ int main(void){
   assert(usr_bind(&u,sid[user],pid[i],i+1)==USR_OK);
   assert(ws_open_app(&w,&p,pid[i],"App",(struct ws_bounds){0,0,320,200},&win[i])==WS_OK);
   assert(nwc_claim(&n,pid[i],i+1,(i+2)*P,win[i])==NWC_OK);
+  uint32_t tile=0x123456;
+  assert(nwc_publish_tile(&n,pid[i],i+1,(i+2)*P,win[i],&tile,1,1)==NWC_OK);
   verify(&pool,store,tables,widths);
  }
  assert(pr_snapshot(&p,0,0,true)==N&&ws_snapshot(&w,0,0)==N&&nwc_port_count(&n)==N);
@@ -54,6 +72,22 @@ int main(void){
  struct nwc_event event;assert(nwc_receive(&n,pid[64],65,66*P,win[64],&event)==NWC_OK&&event.window_id==win[64]);
  assert(nwc_receive(&n,pid[64],1,66*P,win[64],&event)==NWC_DENIED);
  assert(usr_select(&u,sid[0])==USR_OK&&usr_visible_windows(&u,0,0)==40&&nwc_task_snapshot(&n,0,0)==40);
+ struct nwc_task page[8],token={0};
+ assert(nwc_task_page(&n,32,page,8)==40&&page[0].window_id==win[32]&&page[7].window_id==win[39]);
+ assert(ndb_task_get(&n,win[39],&token)&&ndb_task_current(&n,&token));
+ assert(!ndb_task_get(&n,win[64],&token)&&token.window_id==win[39]);
+ assert(ndb_hit(&n,800,540,0,0)==win[39]);
+ assert(ndb_hit_top(&n,800,540,win[0],0,0)==win[0]);
+ struct ndb_input input={.focus=win[0]};
+ assert(ndb_cycle_focus(&n,&input,800,540)&&input.focus==win[39]);
+ assert(ndb_cycle_focus(&n,&input,800,540)&&input.focus==win[38]);
+ assert(ndb_route_key(&n,&input,800,540,0x1e,0,false));
+ assert(nwc_receive(&n,pid[38],39,40*P,win[38],&event)==NWC_OK&&event.code==0x1e);
+ assert(nwc_task_set_minimized(&n,&token,true)==NWC_OK&&!ndb_task_current(&n,&token));
+ assert(ndb_hit(&n,800,540,0,0)==win[38]);
+ assert(ndb_task_get(&n,win[39],&token)&&token.minimized);
+ assert(nwc_task_set_minimized(&n,&token,false)==NWC_OK);
+ puts("Dynamic desktop: direct hit/focus, page beyond 32, minimize and foreign-session denial PASS (host)");
  struct pa_request q={.version=PA_VERSION,.order=PI_BY_PID,.descending=1};struct pa_row rows[8];struct pa_reply reply;
  assert(pa_read_supervisor(&p,&w,&q,rows,8,&reply)==PA_TRUNCATED&&reply.total==N&&reply.returned==8&&rows[0].pid==65&&rows[7].pid==58);
  q.search[0]='6';q.search[1]='5';assert(pa_read_supervisor(&p,&w,&q,rows,8,&reply)==PA_OK&&reply.matched==1&&rows[0].pid==65);
@@ -86,7 +120,7 @@ int main(void){
   assert(!pr_find(&p,pid[i])&&!ws_find(&w,win[i]));
  }
  verify(&pool,store,tables,widths);
- for(unsigned i=0;i<4;i++)assert(!tables[i]->data&&!tables[i]->capacity);
+ for(unsigned i=0;i<5;i++)assert(!tables[i]->data&&!tables[i]->capacity);
  assert(pm132_stats(&pool,&stats)&&stats.used==0);
  for(size_t i=0;i<bytes;i++)assert(!mem[i]);
  free(mem);free(ledger);

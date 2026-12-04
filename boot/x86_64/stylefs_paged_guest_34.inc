@@ -1194,11 +1194,23 @@ static bool s132_power_ready;
 bool s132_power_available(void){return s132_power_ready;}
 /* Preflight all native owners before changing any session. Only the
  * signed system Explorer at an exact completed input wait is admitted. */
-static struct ex132_park s132_parked[PR_MAX_PROCESSES];
+/* The parked records live in an independently owned PM132 table. Reserve
+ * storage before retiring the current profile; reclaim on cancellation or
+ * after the exact process is resumed/retired. */
+static struct ex132_park *s132_park_records(struct kr132_table *t){return t->data;}
+static size_t s132_park_count(struct kr132_table *t){
+ size_t n=0;for(unsigned i=0;i<t->capacity;i++)if(s132_park_records(t)[i].owner.pid)++n;
+ return n;
+}
+static void s132_park_receipt(struct kr132_table *t){
+ if(t!=s132_pool_park_table())fail("132-park-storage");
+ arch_puts("STYLEOS PM132 PARK TABLE");field("capacity",t->capacity);field("used",s132_park_count(t));arch_putc('\n');
+}
 static bool s132_terminal_apps_ready(const struct usr_runtime *u,bool confirmed){
  const struct nwc_service *n=nwc_global();struct ex112_queue *ex=&s34_work.explorer;
  if(!u||!n||!native_accounting()||s46.op)return false;
- size_t count=0;bool active_scope=false;
+ struct kr132_table *parks=s132_pool_park_table();if(!parks)return false;
+ size_t count=0,locked_count=0;bool active_scope=false;
  for(size_t i=0;i<usr_owner_capacity(u);i++){
   const struct usr_owner *o=&usr_owner_records_const(u)[i];if(!o->pid)continue;
   if(!confirmed)return false;
@@ -1214,12 +1226,13 @@ static bool s132_terminal_apps_ready(const struct usr_runtime *u,bool confirmed)
    active_scope=true;
   }else if(s->state==USR_LOCKED){
    unsigned matches=0;
-   for(size_t j=0;j<PR_MAX_PROCESSES;j++){
-    const struct ex132_park *a=&s132_parked[j];
+   for(size_t j=0;j<parks->capacity;j++){
+    const struct ex132_park *a=&s132_park_records(parks)[j];
     if(a->owner.pid==o->pid&&a->owner.session==s->id&&a->owner.handle==o->scheduler_handle&&
        a->owner.root==p->page_root&&a->account==s->account_id)++matches;
    }
    if(matches!=1)return false;
+   ++locked_count;
   }else return false;
   unsigned ports=0;
   for(unsigned j=0;j<nwc_capacity(n);j++)if(nwc_records_const(n)[j].owner_pid==o->pid){
@@ -1230,17 +1243,20 @@ static bool s132_terminal_apps_ready(const struct usr_runtime *u,bool confirmed)
   if(ports!=1)return false;
   ++count;
  }
- return count==nwc_port_count(n)&&count==pr_snapshot(pr_global(),0,0,true)&&ex->scope.active==active_scope;
+ return locked_count==s132_park_count(parks)&&count==nwc_port_count(n)&&count==pr_snapshot(pr_global(),0,0,true)&&ex->scope.active==active_scope;
 }
 static void s132_terminal_apps_retire(struct usr_runtime *u){
  /* No input or dispatch between preflight, durable flush and retirement. */
+ struct kr132_table *parks=s132_pool_park_table();if(!parks)fail("132-park-storage");
  for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid){
   struct usr_owner o=usr_owner_records_const(u)[i];
   if(s865_native_stop(o.pid,o.scheduler_handle,true)!=PS_OK)fail("132-terminal-app-retire");
-  for(size_t j=0;j<PR_MAX_PROCESSES;j++)if(s132_parked[j].owner.pid==o.pid)s132_parked[j]=(struct ex132_park){0};
+  for(size_t j=0;j<parks->capacity;j++)if(s132_park_records(parks)[j].owner.pid==o.pid)
+   kr132_zero(&s132_park_records(parks)[j],sizeof(struct ex132_park));
   arch_puts("STYLEOS USER EXPLORER132 TERMINAL");field("pid",o.pid);field("session",o.session_id);arch_putc('\n');
  }
- if(nwc_port_count(nwc_global())||s34_work.explorer.scope.active||!native_accounting()||!native_audit(0))fail("132-terminal-app-cleanup");
+ kr132_reclaim(parks,sizeof(struct ex132_park));s132_park_receipt(parks);
+ if(parks->capacity||nwc_port_count(nwc_global())||s34_work.explorer.scope.active||!native_accounting()||!native_audit(0))fail("132-terminal-app-cleanup");
 }
 
 #endif
@@ -1685,8 +1701,9 @@ static bool s132_login(const struct desktop_surface *surface,uint32_t locked,boo
  * to its own newly authenticated profile, before native dispatch. */
 static void s132_resume_explorer(void){
  struct po64_service *fs=&s34_work.volume.objects;uint32_t sid=s132_authenticated_session();
- for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
-  struct ex132_park *p=&s132_parked[i];
+ struct kr132_table *parks=s132_pool_park_table();if(!parks)fail("132-park-storage");
+ for(unsigned i=0;i<parks->capacity;i++){
+  struct ex132_park *p=&s132_park_records(parks)[i];
   if(!p->owner.pid||p->owner.session!=sid)continue;
   const struct nf85_owner o=p->owner;
   if(fs->namespace_account!=p->account||fs->namespace_root!=p->profile||
@@ -1694,7 +1711,7 @@ static void s132_resume_explorer(void){
      s113_explorer_offer(o.pid,o.handle,o.root,p->profile)!=PO64_OK||
      (p->edit_allowed&&s120_explorer_allow_edit(o.pid,o.handle,o.root)!=PO64_OK)||
      ex132_restore(&s34_work.explorer,p)!=PO64_OK)fail("132-switch-explorer-rebind");
-  *p=(struct ex132_park){0};
+  kr132_zero(p,sizeof *p);kr132_reclaim(parks,sizeof *p);s132_park_receipt(parks);
   arch_puts("STYLEOS USER EXPLORER132 RESUME");field("pid",o.pid);field("session",sid);arch_putc('\n');
   return;
  }
@@ -1716,17 +1733,18 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
   * Legacy shared state, other apps, clipboard tickets and busy work
   * still require their own transition protocol. */
  bool can_switch=clean&&!s46.op;
- struct ex132_park saved={0};unsigned park_slot=PR_MAX_PROCESSES;
+ struct kr132_table *parks=s132_pool_park_table();if(!parks)return false;
+ struct ex132_park saved={0};unsigned park_slot=parks->capacity;
  if(ex->scope.active){
   const struct nf85_owner o=ex->scope.owner;
   if(!s865_system_explorer_owner(o.pid,sid)||!s865_input_parked(o.pid,o.handle,o.root)||
      ex132_capture(ex,&saved)!=PO64_OK)can_switch=false;
   else{
-   for(unsigned i=0;i<PR_MAX_PROCESSES;i++){
-    if(s132_parked[i].owner.pid&&s132_parked[i].owner.session==sid)fail("132-duplicate-park");
-    if(!s132_parked[i].owner.pid&&park_slot==PR_MAX_PROCESSES)park_slot=i;
+   for(unsigned i=0;i<parks->capacity;i++){
+    const struct ex132_park *a=&s132_park_records(parks)[i];
+    if(a->owner.pid&&a->owner.session==sid)fail("132-duplicate-park");
+    if(!a->owner.pid&&park_slot==parks->capacity)park_slot=i;
    }
-   if(park_slot==PR_MAX_PROCESSES)can_switch=false;
   }
  }
  for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid&&usr_owner_records_const(u)[i].session_id==sid&&
@@ -1756,12 +1774,17 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
    arch_puts("STYLEOS USER EXPLORER132 LOGOUT");field("pid",saved.owner.pid);field("session",sid);arch_putc('\n');
   }
  }
+ /* Allocate only for the park operation, before any session state changes.
+  * On OOM a lock may still lock the same user; a switch is refused. */
+ if(can_switch&&!logout&&saved.owner.pid&&park_slot==parks->capacity){
+  if(!kr132_grow(parks,sizeof(struct ex132_park))){if(switching)return false;can_switch=false;}
+ }
  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;unsigned depth=s34_work.depth;
  uint32_t locked=0;uint64_t seq=0;enum po64_status rc=os132_leave(v,u,logout,&seq,&locked);
- if(rc!=PO64_OK){if(!s132_authenticated_session())fail("132-session-retire");return false;}
+ if(rc!=PO64_OK){kr132_reclaim(parks,sizeof(struct ex132_park));if(!s132_authenticated_session())fail("132-session-retire");return false;}
  ex112_discard(ex);if(ex->scope.active)fail("132-session-explorer-retire");
  bool parked=can_switch&&!logout&&saved.owner.pid;
- if(parked){s132_parked[park_slot]=saved;
+ if(parked){s132_park_records(parks)[park_slot]=saved;s132_park_receipt(parks);
   arch_puts("STYLEOS USER EXPLORER132 PARK");field("pid",saved.owner.pid);field("session",sid);arch_putc('\n');}
  (void)nf85_reconcile(&s34_work.native_files);
  s34_work.root_view=(struct dp41_view){0};s34_work.depth=0;s46_cancel();s132_sequence=seq;
