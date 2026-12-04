@@ -7,6 +7,8 @@
  * The architecture must authenticate the live CPU/IRQ/FP and audit mappings.
  * Inputs are trusted, distinct kernel objects; no user pointer ABI. */
 enum rt865_wait_kind {RT865_WAIT_NONE,RT865_WAIT_INPUT,RT865_WAIT_FILE};
+/* INPUT token 0 selects the unique authenticated caller port; FILE must
+ * have a nonzero request ID. NONE denotes absence, not token == 0. */
 struct rt865_wait {uint64_t kind,token;};
 struct rt862_bank_slot { uint32_t pid; uint64_t handle, root; struct up_context context; struct s846_extent extent;
  struct rt865_wait wait; /* tied to this slot's exact PID/generation/root */

@@ -633,7 +633,7 @@ enum ps_status s865_executor_stop(unsigned id,uint32_t pid,uint64_t generation,
  const struct pr_entry *target=pr_find(runtime860->dispatcher.registry,pid);
  const bool parked=target&&target->state==PR_WAITING;
  const struct rt862_bank_slot *saved=rt862_slot_const(&bank862,id);
- bool input_parked=saved->handle==generation&&saved->wait.kind==RT865_WAIT_INPUT&&saved->wait.token;
+ bool input_parked=saved->handle==generation&&saved->wait.kind==RT865_WAIT_INPUT;
 #ifdef STYLEOS_LIVE_VOLUME_39
  const bool file_parked=saved->handle==generation&&saved->wait.kind==RT865_WAIT_FILE&&saved->wait.token;
  if(parked&&input_parked==file_parked)return PS_EVIDENCE;

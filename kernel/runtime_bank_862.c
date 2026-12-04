@@ -21,6 +21,14 @@ static bool context(const struct rt862_bank *b,const struct up_context *c,struct
  for(unsigned i=15;i<31;i++)if(c->gpr[i])return false;
  return true;
 }
+/* NWC window 0 resolves the caller's unique authenticated port. It is
+ * not a missing input receipt. File request 0 is invalid. NONE alone
+ * identifies an unoccupied receipt. Preserve the existing IPC ABI. */
+static bool wait_token_valid(uint64_t kind,uint64_t token){
+ return (kind==RT865_WAIT_NONE&&!token)||
+        (kind==RT865_WAIT_INPUT&&token<=UINT32_MAX)||
+        (kind==RT865_WAIT_FILE&&token);
+}
 static bool binding(const struct rt862_bank *b,const struct dpr_service *d){
  const struct ps_dispatcher *s=&d->dispatcher;
  if(!kr132_shape(&b->dynamic_slots,sizeof(struct rt862_bank_slot))||!kr132_shape(&s->dynamic_slots,sizeof(struct ps_slot))||
@@ -46,7 +54,7 @@ static bool binding(const struct rt862_bank *b,const struct dpr_service *d){
   for(unsigned j=0;j<i;j++)if(records[j].pid&&(records[j].pid==c->pid||records[j].handle==c->handle||records[j].root==c->root))return false;
   const struct pr_entry *p=pr_find(s->registry,c->pid);
   if(!extent_valid(rt862_extent(b,i))||!c->handle||!root(c->root)||c->root==b->safe||slot->pid!=c->pid||slot->handle!=c->handle||slot->user_root!=c->root||!p||p->type!=PR_NATIVE_USER||p->scheduler_handle!=c->handle||p->page_root!=c->root||((p->state==PR_RUNNING)!=(s->current==(int)i)))return false;
-  if(c->wait.kind>RT865_WAIT_FILE||(!c->wait.kind!=!c->wait.token)||
+  if(!wait_token_valid(c->wait.kind,c->wait.token)||
      (c->wait.kind&&p->state!=PR_WAITING))return false;
   if(p->state==PR_READY||p->state==PR_RUNNING
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -189,7 +197,7 @@ static enum ps_status wait_state(struct rt862_bank *b,struct dpr_service *d,
  struct rt862_bank_slot *c=&rt862_records(b)[slot];
  const struct pr_entry *p=pr_find(d->dispatcher.registry,pid);
  if(!p||c->pid!=pid||c->handle!=handle||c->root!=child||
-    kind>RT865_WAIT_FILE||(!kind!=!token))return PS_EVIDENCE;
+    !wait_token_valid(kind,token))return PS_EVIDENCE;
  if(p->state!=(waiting?PR_READY:PR_WAITING))return PS_STATE;
  if(waiting?(c->wait.kind||c->wait.token):(c->wait.kind!=(uint64_t)kind||c->wait.token!=token))return PS_EVIDENCE;
  /* Leave sufficient serial space for wake and terminal cleanup. */
@@ -203,7 +211,7 @@ enum ps_status rt865_bank_wait_state(struct rt862_bank *b,struct dpr_service *d,
 }
 enum ps_status rt865_bank_wait_event(struct rt862_bank *b,struct dpr_service *d,
  uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,enum rt865_wait_kind kind,uint64_t token,bool waiting){
- if((kind!=RT865_WAIT_INPUT&&kind!=RT865_WAIT_FILE)||!token)return PS_EVIDENCE;
+ if(kind==RT865_WAIT_NONE||!wait_token_valid(kind,token))return PS_EVIDENCE;
  return wait_state(b,d,live,slot,pid,handle,child,kind,token,waiting);
 }
 enum ps_status rt865_bank_stop_ready(struct rt862_bank *b,struct dpr_service *d,

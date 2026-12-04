@@ -103,13 +103,18 @@ int main(void)
     uint8_t wire[NWC_INPUT_BYTES];
     memset(wire,0x5a,sizeof wire);
     assert(nwc_receive_wire(&ipc,pid_a,16,65536,0,wire)==NWC_EMPTY && wire[0]==0x5a);
+    assert(nwc_wait_condition(&ipc,pid_a,16,65536,0)==NWC_WAIT_EMPTY);
+    assert(nwc_wait_condition(&ipc,pid_a,99,65536,0)==NWC_WAIT_REVOKED);
+    assert(nwc_wait_condition(&ipc,pid_a,16,65536,UINT64_C(0x100000000))==NWC_WAIT_REVOKED);
     assert(nwc_send_text(&ipc,win_a,txt,sizeof txt)==NWC_OK);
     assert(nwc_receive_wire(&ipc,pid_b,32,131072,win_a,wire)==NWC_DENIED && wire[0]==0x5a);
     assert(nwc_receive_wire(&ipc,pid_a,16,65536,UINT64_C(0x100000001),wire)==NWC_INVALID && wire[0]==0x5a);
+    assert(nwc_wait_condition(&ipc,pid_a,16,65536,0)==NWC_WAIT_EVENT);
     assert(nwc_receive_wire(&ipc,pid_a,16,65536,0,wire)==NWC_OK);
     assert(wire[0]==1 && wire[4]==5 && wire[8]==win_a && wire[12]==NWC_TEXT &&
            wire[28]==sizeof txt && !memcmp(wire+32,txt,sizeof txt) && wire[37]==0 && wire[63]==0);
     assert(nwc_receive_wire(&ipc,pid_a,16,65536,0,wire)==NWC_EMPTY && wire[4]==5);
+    assert(nwc_wait_condition(&ipc,pid_a,16,65536,0)==NWC_WAIT_EMPTY);
 
     for(unsigned i=0;i<NWC_TILE_PIXELS;++i)pixels[i]=0xff001100u+i;
     assert(nwc_publish_tile(&ipc,pid_a,16,65536,win_a,pixels,0,16)==NWC_INVALID);
@@ -192,6 +197,7 @@ int main(void)
     assert(nwc_visible_tile(&ipc,win_a,&tile)==NWC_OK && tile.generation==10);
     assert(ws_set_minimized(&windows,pid_a,win_a,true)==WS_OK);
     assert(nwc_visible_tile(&ipc,win_a,&tile)==NWC_DENIED);
+    assert(nwc_wait_condition(&ipc,pid_a,16,65536,0)==NWC_WAIT_BLOCKED);
     assert(nwc_send_key(&ipc,win_a,'X',0,true)==NWC_DENIED);
     assert(ws_set_minimized(&windows,pid_a,win_a,false)==WS_OK);
     assert(nwc_visible_tile(&ipc,win_a,&tile)==NWC_OK);
@@ -199,6 +205,7 @@ int main(void)
     assert(nwc_send_key(&ipc,win_a,'P',0,true)==NWC_OK);
     assert(usr_select(&users,sid_b)==USR_OK);
     assert(nwc_visible_tile(&ipc,win_a,&tile)==NWC_DENIED);
+    assert(nwc_wait_condition(&ipc,pid_a,16,65536,0)==NWC_WAIT_BLOCKED);
     assert(nwc_send_key(&ipc,win_a,'Q',0,true)==NWC_DENIED);
     memset(&event,0x5a,sizeof(event));
     assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_DENIED &&
