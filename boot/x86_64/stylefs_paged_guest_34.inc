@@ -70,7 +70,7 @@ struct s34_guard {
  const struct iu_scope *update_scope;
 #endif
 };
-static bool s34_deny(struct s34_guard *g){g->denied=true;return false;}
+static bool s34_deny(struct s34_guard *g){if(g)g->denied=true;return false;}
 static bool s34_live(struct s34_guard *g){
  if(!g||g->denied||g->live!=&disk863.s.live||!ata857_live_check(g->live))
   return g?s34_deny(g):false;
@@ -140,7 +140,13 @@ static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
 }
 static bool s34_status(void *ctx,uint8_t *v){
  struct s34_guard *g=ctx;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ /* s34_live already performs the full PCI/DMA/CR3 proof. */
+ if(!v||!s34_live(g))return false;
+ __asm__ volatile("inb %1,%0":"=a"(*v):"Nd"((uint16_t)0x376):"memory");return true;
+#else
  return v&&s34_live(g)&&ata857_alt(g->live,v);
+#endif
 }
 static bool s34_reg(void *ctx,unsigned r,uint8_t v){
  struct s34_guard *g=ctx;
@@ -160,6 +166,32 @@ static bool s34_wr(void *ctx,uint16_t v){
  if(!s34_live(g)||!g->issued||g->pos!=g->len||g->words>=256||g->action!=S34_WRITE||!g->tagged)return s34_deny(g);
  out16(0x170,v);++g->words;return true;
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* A complete synchronous sector is one hardware callback. The single CPU
+ * executes this burst on the already admitted safe root, IF=0, without any
+ * other kernel or user callback and with PCI bus mastering denied. Prove
+ * the exact issued command, DRQ, full PCI identity and DMA denial on entry;
+ * repeat full platform admission on exit, then normal ATA completion checks.
+ * Do not publish a partial read or retry a partial write on any failure. */
+static bool s34_sector_ready(struct s34_guard *g,enum s34_action action){
+ if(!s34_live(g)||!g->ata.busy||!g->issued||g->pos!=g->len||g->words||g->action!=action||
+    (action==S34_WRITE&&(!g->tagged||!g->writable)))return s34_deny(g);
+ uint8_t status;__asm__ volatile("inb %1,%0":"=a"(status):"Nd"((uint16_t)0x376):"memory");
+ return (status&0xe9u)==0x48u||s34_deny(g); /* DRDY+DRQ, !BSY/DF/ERR */
+}
+static bool s34_sector_read(void *ctx,uint16_t words[256]){
+ struct s34_guard *g=ctx;
+ if(!words||!s34_sector_ready(g,S34_READ))return s34_deny(g);
+ for(unsigned i=0;i<256;i++)words[i]=in16(0x170);
+ g->words=256;return s34_live(g);
+}
+static bool s34_sector_write(void *ctx,const uint16_t words[256]){
+ struct s34_guard *g=ctx;
+ if(!words||!s34_sector_ready(g,S34_WRITE))return s34_deny(g);
+ for(unsigned i=0;i<256;i++)out16(0x170,words[i]);
+ g->words=256;return s34_live(g);
+}
+#endif
 static bool s34_pause(void *ctx){
  struct s34_guard *g=ctx;if(!s34_live(g))return false;
  for(unsigned i=0;i<256;i++)__asm__ volatile("pause":::"memory");
@@ -1890,6 +1922,10 @@ static void s39_admit(void){
   arch_puts("STYLEFS INSTALL REFUSE device");field("denied",g->denied);
   field("ata-quarantined",g->ata.quarantined);field("words",g->words);arch_putc('\n');return;
  }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(!ata48_enable_sector_io(&g->ata,s34_sector_read,s34_sector_write))fail("132-sector-io-bind");
+ arch_puts("STYLEOS ATA48 SECTOR IO READY\n");
+#endif
  arch_puts("STYLEFS INSTALL GPT BEGIN");field("disk-sectors",g->ata.sectors);arch_putc('\n');
  const struct pg130_boot_context *pool=installed_pool_boot_context();
  if(pool){

@@ -52,7 +52,7 @@ static bool identify(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *
     if(!a||!ops||expected>ATA48_SECTORS||
        !ops->read_ops.status||!ops->read_ops.write_reg||!ops->read_ops.read_data||
        !ops->write_data||a->ops||a->context||a->sectors||a->busy||a->bound||
-       a->quarantined||a->pending_flush||a->slave)return false;
+       a->quarantined||a->pending_flush||a->slave||a->read_sector_words||a->write_sector_words)return false;
     a->ops=ops;a->context=ctx;a->slave=slave;a->busy=true;
     uint16_t w[256];
     if(!select(a,0xa0)||!reg(a,1,0)||!reg(a,2,0)||!reg(a,3,0)||!reg(a,4,0)||
@@ -80,6 +80,12 @@ bool ata48_discover(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *o
 }
 static bool ready(const struct ata_runtime_48 *a)
 {return a&&a->bound&&!a->busy&&!a->quarantined&&a->sectors&&a->sectors<=ATA48_SECTORS;}
+bool ata48_enable_sector_io(struct ata_runtime_48 *a,bool (*read)(void *,uint16_t [256]),
+                            bool (*write)(void *,const uint16_t [256]))
+{
+    if(!ready(a)||!read||!write||a->pending_flush||a->read_sector_words||a->write_sector_words)return false;
+    a->read_sector_words=read;a->write_sector_words=write;return true;
+}
 static bool setup(struct ata_runtime_48 *a,uint64_t lba,uint8_t command)
 {
     /* High-order task-file bytes FIRST, then low-order. Count exactly one.
@@ -96,7 +102,9 @@ bool ata48_read(struct ata_runtime_48 *a,uint64_t lba,uint8_t out[512])
     if(!ready(a)||!out||a->pending_flush||lba>=a->sectors)return false;
     a->busy=true;uint16_t temp[256];
     if(!setup(a,lba,0x24))return finish(a,false);
-    for(unsigned i=0;i<256;++i)
+    if(a->read_sector_words){
+        if(!a->read_sector_words(a->context,temp))return finish(a,false);
+    }else for(unsigned i=0;i<256;++i)
         if(!a->ops->read_ops.read_data(a->context,&temp[i]))return finish(a,false);
     if(!delay(a)||!wait_status(a,false,ATA857_POLLS))return finish(a,false);
     for(unsigned i=0;i<256;++i){out[2*i]=(uint8_t)temp[i];out[2*i+1]=(uint8_t)(temp[i]>>8);}
@@ -107,7 +115,11 @@ bool ata48_write(struct ata_runtime_48 *a,uint64_t lba,const uint8_t in[512])
     if(!ready(a)||!in||a->pending_flush||lba>=a->sectors)return false;
     a->busy=true;
     if(!setup(a,lba,0x34))return finish(a,false);
-    for(unsigned i=0;i<256;++i)
+    if(a->write_sector_words){
+        uint16_t temp[256];
+        for(unsigned i=0;i<256;++i)temp[i]=(uint16_t)(in[2*i]|((uint16_t)in[2*i+1]<<8));
+        if(!a->write_sector_words(a->context,temp))return finish(a,false);
+    }else for(unsigned i=0;i<256;++i)
         if(!a->ops->write_data(a->context,(uint16_t)(in[2*i]|((uint16_t)in[2*i+1]<<8))))
             return finish(a,false);
     if(!delay(a)||!wait_status(a,false,ATA863_COMPLETION_POLLS))return finish(a,false);

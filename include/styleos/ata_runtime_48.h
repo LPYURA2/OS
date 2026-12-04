@@ -10,6 +10,11 @@ struct ata_runtime_48 {
     void *context;
     uint64_t sectors;
     bool busy,bound,quarantined,pending_flush,slave;
+    /* Optional privileged one-sector data callbacks; installed once after
+     * discovery. Each performs complete platform admission before and after
+     * the serialized PIO burst. No DMA or multi-sector command. */
+    bool (*read_sector_words)(void *,uint16_t [256]);
+    bool (*write_sector_words)(void *,const uint16_t [256]);
 };
 bool ata48_geometry(const uint16_t words[256],uint64_t expected);
 bool ata48_bind(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,
@@ -17,6 +22,8 @@ bool ata48_bind(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,
 /* Explicit trusted two-device fixture; never a port or discovery grant. */
 bool ata48_bind_slave(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,void *,const char serial[20],uint64_t);
 bool ata48_discover(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,void *);
+bool ata48_enable_sector_io(struct ata_runtime_48 *,bool (*)(void *,uint16_t [256]),
+                            bool (*)(void *,const uint16_t [256]));
 bool ata48_read(struct ata_runtime_48 *,uint64_t lba,uint8_t out[512]);
 bool ata48_write(struct ata_runtime_48 *,uint64_t lba,const uint8_t in[512]);
 bool ata48_flush(struct ata_runtime_48 *);

@@ -26,7 +26,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
       - name: Build clean installed kernel
-        run: python3 tools/build.py --arch x86_64 --desktop-owned-shell-865 --installed-stylefs --clean-installed-stylefs --output build/users-guest-kernel
+        run: make system SYSTEM_OUT=build/users-guest-kernel
       - name: Package exact source and boot build
         if: matrix.scenario == 'passwordless'
         run: |

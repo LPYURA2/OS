@@ -171,6 +171,7 @@ def close_resumed_explorer(d, pid):
 
 
 def fresh(d, protected=False):
+    wait(d, b"STYLEOS ATA48 SECTOR IO READY", seconds=120)
     view(d, "CHOICE"); keys(d, "2")
     view(d, "CHOICE", 2); keys(d, "2")
     view(d, "FIELD"); keys(d, "d", "e", "ret")
@@ -234,6 +235,7 @@ def welcome_ordinal(d, count, ordinal):
 
 def cold(d, a, b, protected=False):
     try:
+        wait(d, b"STYLEOS ATA48 SECTOR IO READY", seconds=120)
         welcome_ordinal(d, 1, 0)
     except RuntimeError:
         # Diagnostic only: retain the original failure and deadline.
@@ -246,6 +248,16 @@ def cold(d, a, b, protected=False):
                     print(f"COLD132 {command}: {json.dumps(d.call(command))}", flush=True)
                 except (RuntimeError, OSError) as exc:
                     print(f"COLD132 {command} unavailable: {exc}", flush=True)
+            try:
+                # Only instruction/stack/root locations, no general registers
+                # or guest memory (which may contain account material).
+                for sample in range(2):
+                    registers = d.call("human-monitor-command", command_line="info registers")
+                    locations = re.findall(r"\b(?:RIP|RSP|CR3)=[0-9a-fA-F]+", registers)
+                    print(f"COLD132 CPU {sample}: {' '.join(locations)}", flush=True)
+                    time.sleep(.25)
+            except (RuntimeError, OSError, TypeError) as exc:
+                print(f"COLD132 CPU locations unavailable: {exc}", flush=True)
             try:
                 d.screen("cold-welcome-failure")
             except (RuntimeError, OSError, ValueError) as exc:
