@@ -46,7 +46,11 @@ bool s865_fx_guest_open(uint64_t safe){
 }
 bool s865_fx_guest_bind(unsigned id,const struct s846_root *child,const struct s844_lease *lease,uint64_t safe){
  if(!safe849||safe!=safe849||cr3_849()!=safe||(flags849()&0x200)||s849_live||
-    !child||!lease||id>=S846_ROOT_COUNT||!child->ready||!lease->generation||
+    !child||!lease||
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
+    id>=S846_ROOT_COUNT||
+#endif
+    !child->ready||!lease->generation||
     child->lease.generation!=lease->generation||child->lease.pa!=lease->pa||
     child->lease.pages!=lease->pages||child->lease.owner!=lease->owner||
     !mapped(child,&bank,sizeof bank)||!mapped(child,&s849_kernel_image,sizeof s849_kernel_image)||

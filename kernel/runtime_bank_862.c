@@ -282,7 +282,11 @@ enum ps_status rt132_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
  const uint8_t *elf,size_t bytes,const uint8_t hash[32],const char *name,const struct up_context *initial,uint32_t *pid){
  if(!layout(b,d,child,sizeof *child,_Alignof(struct nr132_root),initial,sizeof *initial,_Alignof(struct up_context))||
     !layout(b,d,elf,bytes,1,hash,32,1)||!layout(b,d,pid,sizeof *pid,_Alignof(uint32_t),0,0,1)||
-    !kr132_enabled(&b->dynamic_slots)||!binding(b,d)||!safe||live!=safe->built.root||live!=b->safe||
+    !kr132_enabled(&b->dynamic_slots)||!binding(b,d)||!safe||
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
+    live!=safe->built.root||
+#endif
+    live!=b->safe||
     d->dispatcher.current!=-1||!slot_admissible(b,d,slot)||rt862_slot_const(b,slot)->pid||
     !nb132_external(backing,elf,bytes,1)||!nb132_external(backing,hash,32,1)||
     !nb132_external(backing,initial,sizeof *initial,_Alignof(struct up_context))||

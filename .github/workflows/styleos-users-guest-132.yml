@@ -17,6 +17,8 @@ jobs:
             args: ""
           - scenario: protected
             args: "--protected"
+          - scenario: capacity
+            args: "--capacity-only"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,7 +28,12 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
       - name: Build clean installed kernel
-        run: make system SYSTEM_OUT=build/users-guest-kernel
+        run: |
+          if [ "${{ matrix.scenario }}" = capacity ]; then
+            python3 tools/build.py --arch x86_64 --desktop-owned-shell-865 --installed-stylefs --clean-installed-stylefs --native-capacity-acceptance --output build/users-guest-kernel
+          else
+            make system SYSTEM_OUT=build/users-guest-kernel
+          fi
       - name: Package exact source and boot build
         if: matrix.scenario == 'passwordless'
         run: |

@@ -26,6 +26,9 @@ struct nr132_bank {
 bool nr132_bank_open(struct nr132_bank *,struct nb132_bank *,uint32_t owner);
 bool nr132_bank_create(struct nr132_bank *,const struct s842_root *,const struct s842_cache *,size_t slot,struct s846_extent,const struct s846_guard *);
 bool nr132_bank_read(const struct nr132_bank *,const struct s842_root *,const struct s842_cache *,size_t slot,const struct s846_guard *,struct nr132_root *);
+/* Copy an occupied record after the caller has just audited the complete
+ * bank. No mutation may intervene. Output must be outside the pools. */
+bool nr132_bank_copy_audited(const struct nr132_bank *,size_t,struct nr132_root *);
 bool nr132_bank_audit(const struct nr132_bank *,const struct s842_root *,const struct s842_cache *,const struct s846_guard *);
 /* Caller MUST first stop execution, revoke consumers and switch to safe CR3.
  * Exact pair and root PA reject a stale retirement. Failure is fail-stop if

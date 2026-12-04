@@ -15,6 +15,8 @@ struct nb132_bank {
  struct pm132_lease *leases; /* two consecutive receipts per slot */
  size_t capacity;
  uint32_t owner;
+ /* Optional exact former S844 extent, deliberately omitted from children. */
+ struct boot_range excluded;
 };
 bool nb132_init(struct nb132_bank *,struct pm132 *backing,struct pm132 *metadata,uint32_t owner,uint32_t metadata_owner);
 /* Explicit shared-pool mode: independent exact owners, no fixed partition
@@ -22,6 +24,10 @@ bool nb132_init(struct nb132_bank *,struct pm132 *backing,struct pm132 *metadata
 bool nb132_init_shared(struct nb132_bank *,struct pm132 *,uint32_t owner,uint32_t metadata_owner);
 bool nb132_audit(const struct nb132_bank *);
 bool nb132_reserve(struct nb132_bank *,size_t slot,uint32_t image_pages,struct nb132_pair *);
+bool nb132_reserve_sized(struct nb132_bank *,size_t,uint32_t,uint32_t,struct nb132_pair *);
+/* Configure once, before any backing leases. The root planner must prove
+ * an exact non-pool supervisor identity mapping for this range. */
+bool nb132_exclude(struct nb132_bank *,struct boot_range);
 bool nb132_get(const struct nb132_bank *,size_t slot,struct nb132_pair *);
 /* External supervisor records must not alias either pool or its ledger. */
 bool nb132_external(const struct nb132_bank *,const void *,size_t,size_t alignment);

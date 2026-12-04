@@ -153,6 +153,15 @@ unsigned s848_dispatch_raw(struct s847_raw *f,uint64_t cr2,uint64_t root){
 #endif
  return 0;
 }
+/* Hardware transitions use the admitted dynamic context bank in the
+ * installed profile. Historical S844 launch entry points remain bounded. */
+static bool admitted_slot865(unsigned id){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ return id<rt862_capacity(&bank862);
+#else
+ return id<S846_ROOT_COUNT;
+#endif
+}
 struct rt865_slice run865(const struct rt862_selection *ticket,
  const struct up_context *ctx,const struct desc848 *g0,const struct desc848 *i0,
  const struct desc848 *g,const struct desc848 *d,
@@ -160,7 +169,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  if(!ticket||!ctx||!g0||!i0||!g||!d||!original||!audit)fail848("865-dispatch-argument");
  const uint64_t safe=ticket->safe_root;
  const unsigned id=ticket->slot;
- if(!active848||!runtime860||id>=S846_ROOT_COUNT||root848()!=safe||
+ if(!active848||!runtime860||!admitted_slot865(id)||root848()!=safe||
     flags848()&0x200||receipt860||frame860||cr2862||armed848||trap_ticket.dispatch||
     rd848(0x320)!=(BIT|V)||rd848(0x390)||pending848(0x100)||pending848(0x200))
   fail848("865-dispatch-boundary");
@@ -496,6 +505,45 @@ enum ps_status s865_executor_launch(unsigned id,const struct s846_root *child,
   fail848("865-launch-fp-rollback");
  return result;
 }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* The root and image came from the exact PM132 bank. The S844-shaped
+ * identity is only an immutable FP token, not an arena allocation. */
+static bool pm132_executor_bind(unsigned id,const struct nr132_root *child,bool (*audit)(void *),void *opaque){
+ if(!s865_executor_idle()||runtime860->dispatcher.current!=-1||rt862_slot_const(&bank862,id)->pid||
+    !child||!audit||!audit(opaque))return false;
+ struct rt858_live live=live848();
+ return rt861_dispatcher(&live)==runtime860&&child_writable(&child->root,lapic848,4096)&&
+  child_writable(&child->root,live.gdt,4096)&&child_writable(&child->root,(uintptr_t)idt848,sizeof idt848)&&
+  s865_fx_guest_bind(id,&child->root,&child->root.lease,bank862.safe);
+}
+enum ps_status s132_executor_admit(unsigned id,const struct s842_root *base,const struct s842_cache *cache,
+ const struct nb132_bank *backing,const struct s846_guard *guard,const struct nr132_root *child,
+ const uint8_t *elf,size_t bytes,const uint8_t hash[32],const struct nai75_layout *image,
+ const char *name,bool (*audit)(void *),void *opaque,uint32_t *pid){
+ if(!image||!pid||!nr132_audit(base,cache,backing,id,guard,child)||!pm132_executor_bind(id,child,audit,opaque))return PS_EVIDENCE;
+ const struct up_context initial={.pc=image->entry,.sp=S846_STACK+(uint64_t)image->stack_pages*4096u,.status=2,.cs=bank862.cs,.ss=bank862.ss};
+ enum ps_status status=rt132_bank_admit_image(&bank862,runtime860,bank862.safe,id,base,cache,backing,guard,child,elf,bytes,hash,name,&initial,pid);
+ if(status!=PS_OK&&!s865_fx_retire(id,child->root.built.root,child->backing.image.generation,bank862.safe))fail848("132-pm-launch-fp-rollback");
+ return status;
+}
+enum ps_status s132_executor_admit_legacy(unsigned id,const struct s842_root *base,const struct s842_cache *cache,
+ const struct nb132_bank *backing,const struct s846_guard *guard,const struct nr132_root *child,
+ const struct nte_loaded *image,const struct rt865_launch_request *request,bool (*audit)(void *),void *opaque,uint32_t *pid){
+ if(!image||!request||!pid||!child||child->extent.code!=1||child->extent.data!=1||child->extent.stack!=1||
+    !image->code_bytes||image->code_bytes>image->memory_bytes||image->memory_bytes>4096||
+    image->entry<S846_CODE||image->entry-S846_CODE>=image->code_bytes||
+    !nr132_audit(base,cache,backing,id,guard,child))return PS_EVIDENCE;
+ const uint8_t *staged=nb132_image_alias(backing,id,child->backing);
+ if(!staged)return PS_EVIDENCE;
+ for(size_t i=image->code_bytes;i<3u*4096u;i++)if(staged[i])return PS_EVIDENCE;
+ if(!pm132_executor_bind(id,child,audit,opaque))return PS_EVIDENCE;
+ struct up_context initial={.pc=image->entry,.sp=S846_STACK+4096,.status=2,.cs=bank862.cs,.ss=bank862.ss};
+ for(unsigned i=0;i<15;i++)initial.gpr[i]=request->gpr[i];
+ enum ps_status status=rt863_bank_admit_initial(&bank862,runtime860,bank862.safe,id,child->backing.image.generation,child->root.built.root,request->name,&initial,pid);
+ if(status!=PS_OK&&!s865_fx_retire(id,child->root.built.root,child->backing.image.generation,bank862.safe))fail848("132-pm-legacy-fp-rollback");
+ return status;
+}
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
 enum ps_status s875_executor_admit(unsigned id,const struct s846_root *child,
  const struct s844_arena *arena,const struct s844_lease *lease,const struct nai75_layout *image,
@@ -526,7 +574,7 @@ static void retire865_identity(const struct rt862_selection *t,bool (*audit)(voi
  if(!t||!audit||!retire||!runtime860||!active848||armed848||receipt860||
     frame860||cr2862||root848()!=t->safe_root||(flags848()&0x200)||
     runtime860->dispatcher.current!=-1||t->safe_root!=bank862.safe||
-    t->slot>=S846_ROOT_COUNT)
+    !admitted_slot865(t->slot))
   fail848("865-terminal-boundary");
  const unsigned id=t->slot;
  const struct ps_slot *s=ps_slot_const(&runtime860->dispatcher,id);
@@ -624,7 +672,7 @@ bool s865_input_parked(uint32_t pid,uint64_t handle,uint64_t root){
 enum ps_status s865_executor_stop(unsigned id,uint32_t pid,uint64_t generation,
  uint64_t child,bool authorized,bool (*audit)(void *),
  bool (*retire)(void *,unsigned,uint64_t,uint64_t),void *opaque){
- if(!authorized||!pid||!generation||id>=S846_ROOT_COUNT||!audit||!retire)
+ if(!authorized||!pid||!generation||!admitted_slot865(id)||!audit||!retire)
   return PS_EVIDENCE;
  if(!s865_executor_idle()||runtime860->dispatcher.current!=-1)return PS_STATE;
  if(!audit(opaque))return PS_EVIDENCE;
@@ -730,7 +778,7 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
  unsigned id;uint32_t pid;
  enum ps_status status=dpr_dispatch(runtime860,&id,&pid);
  if(status==PS_EMPTY)return;
- if(status!=PS_OK||id>=S846_ROOT_COUNT)fail848("native-poll-select");
+ if(status!=PS_OK||!admitted_slot865(id))fail848("native-poll-select");
  const struct ps_slot *owner=ps_slot_const(&runtime860->dispatcher,id);
  const struct rt862_selection ticket={id,runtime860->dispatcher.dispatches,pid,owner->handle,owner->user_root,bank862.safe};
  struct up_context ctx={0};

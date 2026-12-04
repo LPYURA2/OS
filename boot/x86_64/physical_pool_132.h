@@ -35,6 +35,12 @@ bool s132_pool_root_acquire(uint32_t pages,struct pm132_lease *);
 bool s132_pool_root_release(struct pm132_lease *);
 bool s132_pool_roots_match(const struct pm132_lease *,size_t);
 #endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+struct nr132_bank;
+struct nr132_bank *s132_pool_native_open(struct boot_range);
+bool s132_pool_native_matches(const struct nr132_bank *);
+bool s132_pool_native_stats(struct pm132_stats *);
+#endif
 bool s132_pool_runtime_bind(void);
 bool s132_pool_runtime_matches(void);
 struct ps_dispatcher;

@@ -22,7 +22,7 @@ struct rt862_bank { uint64_t safe; uint16_t cs,ss; struct kr132_table dynamic_sl
 #endif
 };
 /* Dynamic context backing is active in the installed profile. Physical
- * image/root admission still has the separate legacy S844 constraint. */
+ * image/root admission is selected by the architecture profile. */
 static inline unsigned rt862_capacity(const struct rt862_bank *b){return kr132_enabled(&b->dynamic_slots)?b->dynamic_slots.capacity:PS_MAX_SLOTS;}
 static inline struct rt862_bank_slot *rt862_records(struct rt862_bank *b){return kr132_enabled(&b->dynamic_slots)?b->dynamic_slots.data:b->slots;}
 static inline const struct rt862_bank_slot *rt862_records_const(const struct rt862_bank *b){return kr132_enabled(&b->dynamic_slots)?b->dynamic_slots.data:b->slots;}
@@ -79,7 +79,10 @@ enum ps_status rt863_bank_admit_initial(struct rt862_bank *,struct dpr_service *
 #include <styleos/native_app_image_75.h>
 /* Exact detached PM132 root and already staged ELF. Trusted serialized
  * caller independently proves safe CR3, IF=0, FP ownership, and package
- * authorization. No CR3 activation or physical release in this API. */
+ * authorization. Installed PM132 executor additionally audits the live
+ * composed S850 supervisor root against the detached S842 base before
+ * invoking this API; the base is a template, not the running CR3.
+ * No CR3 activation or physical release in this API. */
 enum ps_status rt132_bank_admit_image(struct rt862_bank *,struct dpr_service *,
  uint64_t,unsigned,const struct s842_root *,const struct s842_cache *,
  const struct nb132_bank *,const struct s846_guard *,const struct nr132_root *,

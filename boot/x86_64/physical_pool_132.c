@@ -33,6 +33,10 @@ static unsigned runtime_last_capacity[4];
 #endif
 #define SESSION_OWNER UINT32_C(0x13270002)
 #define ROOT_TABLE_OWNER UINT32_C(0x13270006)
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+static struct nb132_bank native_backing132;
+static struct nr132_bank native_roots132;
+#endif
 /* Round the required data+ledger capacity to one large-page boundary.
  * No fixed image allocation and no speculative writes to firmware RAM. */
 static uint64_t reserve_bytes(void){
@@ -220,6 +224,23 @@ bool s132_pool_root_release(unsigned id){
  if(!s132_pool_roots_match())arch_halt();
  return true;
 }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Actual admitted supervisor pool; independent exact owners. */
+struct nr132_bank *s132_pool_native_open(struct boot_range excluded){
+ if(!auth_context()||native_roots132.backing||!s132_pool_roots_match()||root_receipts.capacity||
+    !nb132_init_shared(&native_backing132,&session_pool,0x13271001u,0x13271002u)||
+    !nb132_exclude(&native_backing132,excluded)||!nr132_bank_open(&native_roots132,&native_backing132,0x13271003u))return 0;
+ return &native_roots132;
+}
+bool s132_pool_native_matches(const struct nr132_bank *b){
+ return auth_context()&&b==&native_roots132&&b->backing==&native_backing132&&
+    native_backing132.backing==&session_pool&&native_backing132.metadata.pool==&session_pool&&
+    native_backing132.owner==0x13271001u&&native_backing132.metadata.owner==0x13271002u&&
+    b->store.owner==0x13271003u&&b->store.pool==&session_pool&&
+    !root_receipts.capacity&&s132_pool_roots_match();
+}
+bool s132_pool_native_stats(struct pm132_stats *s){return auth_context()&&pm132_stats(&session_pool,s);}
+#endif
 bool s132_pool_scheduler_bind(struct ps_dispatcher *d,struct rt862_bank *b){
  const struct dpr_service *service=dpr_global_state();
  if(!auth_context()||!d||!b||!service||scheduler_table||cpu_table||d!=&service->dispatcher||

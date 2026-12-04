@@ -20,6 +20,15 @@ struct rt865_slice run865(const struct rt862_selection *,const struct up_context
 /* Persistent architecture service; no fixed workload or automatic launch. */
 bool s865_executor_boot(uint64_t,uint64_t,bool (*)(void *),void *);
 bool s865_executor_idle(void);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Actual PM132 child, detached root and verified staged loader output. */
+enum ps_status s132_executor_admit(unsigned,const struct s842_root *,const struct s842_cache *,
+ const struct nb132_bank *,const struct s846_guard *,const struct nr132_root *,const uint8_t *,size_t,const uint8_t[32],
+ const struct nai75_layout *,const char *,bool (*)(void *),void *,uint32_t *);
+enum ps_status s132_executor_admit_legacy(unsigned,const struct s842_root *,const struct s842_cache *,
+ const struct nb132_bank *,const struct s846_guard *,const struct nr132_root *,const struct nte_loaded *,
+ const struct rt865_launch_request *,bool (*)(void *),void *,uint32_t *);
+#endif
 /* Prepared trusted detached image; caller owns the audited lease, staged
  * bytes and metadata. No user dispatch on refusal; FP binding rolled back. */
 enum ps_status s875_executor_admit(unsigned,const struct s846_root *,const struct s844_arena *,

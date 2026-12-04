@@ -1418,6 +1418,9 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
  boot_screen132(s,DESK_BOOT_INTERFACE,target,cache);
 #endif
  if(!native_boot(p,cache,guard,allocator858))fail("native-runtime-boot");
+#ifdef STYLEOS_PM132_NATIVE_ACCEPTANCE
+ native_pm_capacity_acceptance();
+#endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  (void)s132_login(s,0,false);
 #endif

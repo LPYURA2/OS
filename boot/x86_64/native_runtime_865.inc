@@ -3,9 +3,11 @@
  * only by the owned-root architecture after all root helpers are defined. */
 #include "native_executor_865.h"
 #include <styleos/native_runtime_865.h>
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
 static struct s846_root native_roots[S846_ROOT_COUNT];
 static struct s844_lease native_leases[S846_ROOT_COUNT];
 static struct s846_extent native_extents[S846_ROOT_COUNT];
+#endif
 static struct s844_arena *native_arena;
 static const struct boot_memory_evidence *native_evidence;
 static struct s846_guard native_guard;
@@ -15,6 +17,9 @@ static bool native_ready;
 #if defined(STYLEOS_DYNAMIC_RUNTIME_132) && defined(STYLEOS_LIVE_VOLUME_39)
 static struct ntr104_registry approved104;
 #endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include "native_runtime_pm132.inc"
+#else
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* A receipt follows each root lifetime, not a permanently assigned range. */
 #ifndef STYLEOS_DYNAMIC_RUNTIME_132
@@ -362,6 +367,7 @@ enum ps_status s865_native_stop(uint32_t pid,uint64_t generation,bool authorized
  return s865_executor_stop(id,pid,generation,native_roots[id].built.root,
                            authorized,native_audit,native_release,0);
 }
+#endif /* legacy native execution */
 #ifdef STYLEOS_NATIVE_PINNED_CATALOG
 static unsigned window_launch_fault;
 #define WINDOW_LAUNCH_FAULT(step) (window_launch_fault==(step))
@@ -702,8 +708,12 @@ void s865_native_pump(void){
  s865_executor_poll(native_audit,native_release,0);
  shell_controller_reconcile();
  if(!pr_snapshot(pr_global(),0,0,true)){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  if(native_pm_pages()||native_bank132->capacity||!native_accounting())fail("132-native-empty");
+#else
   unsigned used;
   if(!s844_count(native_arena,&used)||used||!native_audit(0))fail("native-empty");
+#endif
 #ifdef STYLEOS_NATIVE_PINNED_CATALOG
   arch_puts("STYLEOS NATIVE EMPTY");field("used",used);field("dispatches",runtime860->dispatcher.dispatches);arch_putc('\n');
 #endif
@@ -889,6 +899,7 @@ static bool sample69_session_ready(void){
 /* Boot map is diagnostic: conventional candidates have NOT been granted
  * to a general allocator. Protected ranges may include MMIO and firmware.
  * Only report non-overlapping, independently attested image/arena extents. */
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
 static void sample70_memory(unsigned phase,uint32_t pid,unsigned used){
  const struct boot_memory_map *m=native_evidence->map;
  struct boot_range image=native_evidence->live.image;
@@ -915,7 +926,16 @@ static void sample70_memory(unsigned phase,uint32_t pid,unsigned used){
  field("arena-free",(uint64_t)(S844_PAGES-used)*BOOT_MEMORY_PAGE);
  field("ungranted",candidates);arch_putc('\n');
 }
+#endif
 static void sample70_resources(unsigned phase,uint32_t pid){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ const struct usr_runtime *u=usr_global();const struct nwc_service *ports=nwc_global();const struct ws_service *windows=ws_global();
+ if(!u||!ports||!windows||!native_accounting())fail("132-native-resource-audit");
+ unsigned owners=0;for(unsigned i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid)++owners;
+ uint64_t pages=native_pm_pages();struct pm132_stats st;if(!s132_pool_native_stats(&st))fail("132-native-stats");
+ arch_puts("STYLEOS TEA70 RESOURCES");field("phase",phase);field("pid",pid);field("resident",pr_snapshot(pr_global(),0,0,true));field("pages",pages);field("owners",owners);field("windows",ws_snapshot(windows,0,0));field("ports",nwc_port_count(ports));arch_putc('\n');
+ arch_puts("STYLEOS PM132 NATIVE POOL");field("total",st.total);field("used",st.used);field("free",st.free);field("image-pages",pages);arch_putc('\n');
+#else
  unsigned used=0,owners=0;
  const struct usr_runtime *u=usr_global();
  const struct nwc_service *ports=nwc_global();
@@ -931,6 +951,7 @@ static void sample70_resources(unsigned phase,uint32_t pid){
  field("resident",resident);field("pages",used);field("owners",owners);
  field("windows",ws_snapshot(windows,0,0));field("ports",nwc_port_count(ports));arch_putc('\n');
  sample70_memory(phase,pid,used);
+#endif
 }
 static bool sample69_publish_receipt(struct s865_window_launch out){
  const struct pr_entry *e=pr_find(pr_global(),out.pid);

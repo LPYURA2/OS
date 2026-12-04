@@ -305,6 +305,7 @@ static bool nb_output(const struct nb132_bank *b,const void *out,size_t bytes,si
 }
 bool nb132_audit(const struct nb132_bank *b){
  if(!b||!b->owner||!b->metadata.owner||b->owner==b->metadata.owner||
+    ((b->excluded.start||b->excluded.end)&&(!b->excluded.start||b->excluded.end<=b->excluded.start||((b->excluded.start|b->excluded.end)&(P-1))))||
     !(b->backing==b->metadata.pool?ready(b->backing):nb_separate(b->backing,b->metadata.pool))||
     !output_ok(b->backing,b,sizeof *b,_Alignof(struct nb132_bank))||
     !output_ok(b->metadata.pool,b,sizeof *b,_Alignof(struct nb132_bank))||
@@ -316,7 +317,7 @@ bool nb132_audit(const struct nb132_bank *b){
  for(size_t i=0;i<b->capacity;i++){
   const struct pm132_lease *l=b->leases+2*i;
   if(!l[0].generation!=!l[1].generation)return false;
-  if(l[0].generation&&(!nb_pages(l[0].pages)||l[1].pages!=PG_TABLE_PAGES))return false;
+  if(l[0].generation&&(!nb_pages(l[0].pages)||(!l[1].pages||l[1].pages>PG_TABLE_PAGES)))return false;
  }
  return true;
 }
@@ -336,6 +337,15 @@ bool nb132_init(struct nb132_bank *b,struct pm132 *p,struct pm132 *meta,uint32_t
 }
 bool nb132_init_shared(struct nb132_bank *b,struct pm132 *p,uint32_t owner,uint32_t metadata_owner){
  return nb_init(b,p,p,owner,metadata_owner,true);
+}
+bool nb132_exclude(struct nb132_bank *b,struct boot_range x){
+ if(!nb132_audit(b)||b->capacity||b->excluded.start||b->excluded.end||!x.start||x.end<=x.start||((x.start|x.end)&(P-1)))return false;
+ const struct pm132 *p[]={b->backing,b->metadata.pool};
+ for(unsigned k=0;k<2;k++)for(size_t i=0;i<p[k]->count;i++){
+  const struct pm132_region *r=&p[k]->regions[i];
+  if(overlap(x,(struct boot_range){r->pa,r->pa+r->pages*P}))return false;
+ }
+ b->excluded=x;return true;
 }
 static bool nb_grow(struct nb132_bank *b){
  const size_t width=2*sizeof(*b->leases),max=SIZE_MAX/width;
@@ -357,12 +367,12 @@ static bool nb_grow(struct nb132_bank *b){
   n=old+(n-old)/2;
  }
 }
-bool nb132_reserve(struct nb132_bank *b,size_t slot,uint32_t pages,struct nb132_pair *out){
- if(!nb132_audit(b)||!nb_output(b,out,sizeof *out,_Alignof(struct nb132_pair))||!nb_pages(pages)||
+bool nb132_reserve_sized(struct nb132_bank *b,size_t slot,uint32_t pages,uint32_t tables,struct nb132_pair *out){
+ if(!nb132_audit(b)||!nb_output(b,out,sizeof *out,_Alignof(struct nb132_pair))||!nb_pages(pages)||!tables||tables>PG_TABLE_PAGES||
     slot>b->capacity||(slot<b->capacity&&b->leases[2*slot].generation))return false;
  struct nb132_pair v={0};
  if(!pm132_acquire(b->backing,b->owner,pages,&v.image))return false;
- if(!pm132_acquire(b->backing,b->owner,PG_TABLE_PAGES,&v.tables)){
+ if(!pm132_acquire(b->backing,b->owner,tables,&v.tables)){
   (void)pm132_release(b->backing,b->owner,v.image);return false;
  }
  if(slot==b->capacity&&!nb_grow(b)){
@@ -370,6 +380,9 @@ bool nb132_reserve(struct nb132_bank *b,size_t slot,uint32_t pages,struct nb132_
   (void)pm132_release(b->backing,b->owner,v.image);return false;
  }
  b->leases[2*slot]=v.image;b->leases[2*slot+1]=v.tables;*out=v;return true;
+}
+bool nb132_reserve(struct nb132_bank *b,size_t slot,uint32_t pages,struct nb132_pair *out){
+ return nb132_reserve_sized(b,slot,pages,PG_TABLE_PAGES,out);
 }
 bool nb132_get(const struct nb132_bank *b,size_t slot,struct nb132_pair *out){
  if(!nb132_audit(b)||!nb_output(b,out,sizeof *out,_Alignof(struct nb132_pair))||slot>=b->capacity||!b->leases[2*slot].generation)return false;

@@ -490,6 +490,8 @@ def root_lifecycle(lines, minimum_peak):
 def verify_root_lifecycle(d, minimum_peak):
     lines = complete_serial_lines(d.uart.read_bytes())
     launches, peak = root_lifecycle(lines, minimum_peak)
+    require(b"STYLEOS PM132 NATIVE EXECUTOR READY" in lines, "PM132 executor not active")
+    require(b"STYLEOS PM132 CAPACITY BEGIN" not in lines, "test workload in ordinary system")
     require(b"STYLEOS PM132 DYNAMIC SERVICES BOUND" in lines, "dynamic runtime not bound")
     require(b"STYLEOS PM132 SCHEDULER BOUND" in lines, "dynamic scheduler not bound")
     schedule_caps = []
@@ -539,7 +541,7 @@ def verify_root_lifecycle(d, minimum_peak):
     print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
 
 
-def main(efi, out, protected=False):
+def main(efi, out, protected=False, capacity_only=False):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
@@ -552,6 +554,17 @@ def main(efi, out, protected=False):
         sign(efi, pkg, 13226, key)
     install_signed_pool(pkg, public, disk, DISK_BYTES)
     require(disk.stat().st_size == DISK_BYTES, "disk geometry")
+    if capacity_only:
+        with guest(out / "capacity", disk, protected) as d:
+            wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
+            lines = complete_serial_lines(d.uart.read_bytes())
+            executed = [re.fullmatch(rb"STYLEOS PM132 CAPACITY EXECUTED slot=0x([0-9a-f]+) pid=0x([0-9a-f]+) ticks=0x([0-9a-f]+) counter=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 CAPACITY EXECUTED")]
+            require(len(executed) == 40 and all(executed), "40 execution receipts required")
+            receipts = [tuple(int(x,16) for x in m.groups()) for m in executed]
+            require({r[0] for r in receipts} == set(range(40)) and len({r[1] for r in receipts}) == 40 and all(r[2] and r[3] for r in receipts), "real timer and private data proof")
+            require(any(re.fullmatch(rb"STYLEOS PM132 CAPACITY PASS executed=0x0*28 reclaimed=0x0*1", x) for x in lines), "complete reclaim receipt")
+        print("GUEST132 PM132 40 simultaneous real CPL3 processes PASS", flush=True)
+        return
     program = helper(out)
     with guest(out / "fresh", disk, protected) as d:
         a, b = fresh(d, protected)
@@ -573,5 +586,6 @@ if __name__ == "__main__":
     p.add_argument("--efi", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--protected", action="store_true", help="exercise a password-protected second account with TCG RDRAND")
+    p.add_argument("--capacity-only", action="store_true", help="requires separate CI-only kernel")
     args = p.parse_args()
-    main(args.efi.resolve(), args.output.resolve(), args.protected)
+    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only)

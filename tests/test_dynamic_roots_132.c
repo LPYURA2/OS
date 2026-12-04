@@ -52,10 +52,10 @@ static bool absent(struct nr132_root *r,uint64_t va){uint64_t *e=leaf(r,va);retu
 int main(void){
  struct pm132_region r[]={make(0x800000,1024),make(UINT64_C(0x100000000),2048)},m=make(0x2000000,512);
  struct pm132 p={0},meta={0};struct nb132_bank bank={0};assert(pm132_init(&p,r,2)&&pm132_init(&meta,&m,1)&&nb132_init(&bank,&p,&meta,10,11));
- struct pg_plan plan={.arch=PG_X86,.pa_bits=48,.tables=safe_tables,.tables_pa=0x200000,.capacity=PG_TABLE_PAGES,.count=5,.probe=PG_PROBE,
+ struct pg_plan plan={.arch=PG_X86,.pa_bits=48,.tables=safe_tables,.tables_pa=0x200000,.capacity=PG_TABLE_PAGES,.count=6,.probe=PG_PROBE,
   .maps={{0x200000,0x200000,0x63000,PG_WRITE},{0x400000,0x400000,P,PG_EXEC},
    {0x800000,0x800000,1024*P,PG_WRITE|PG_KERNEL_LARGE},{UINT64_C(0x100000000),UINT64_C(0x100000000),2048*P,PG_WRITE|PG_KERNEL_LARGE},
-   {0x2000000,0x2000000,512*P,PG_WRITE|PG_KERNEL_LARGE}}};
+   {0x2000000,0x2000000,512*P,PG_WRITE|PG_KERNEL_LARGE},{0x3000000,0x3000000,16*P,PG_WRITE}}};
  struct boot_memory_map memory={.ram={{0x100000,0x8000000}},.nr_ram=1};
  struct s842_cache c={.pat=0x0007040600070406,.cap=1,.def=0x806,.count=1,.bits=48,.pairs={{0x80000000,0xffff80000800}}};
  struct s846_guard g={{0x260000,0x261000,0x262000}};
@@ -158,7 +158,7 @@ int main(void){
  assert(!nr132_audit(&safe,&c,&bank,63,&g,a));
  plan.count=4;assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
  assert(!nr132_audit(&safe,&c,&bank,64,&g,a));
- plan.count=5;assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
+ plan.count=6;assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
  assert(nr132_audit(&safe,&c,&bank,64,&g,a));
  struct nr132_root vacant={0};assert(!nr132_build(&safe,&c,&bank,64,(struct s846_extent){2,1,1},&g,&vacant)&&!vacant.root.ready);
  assert(!nr132_build(&safe,&c,&bank,64,extent,&g,(struct nr132_root*)a->root.plan.tables));
@@ -221,9 +221,16 @@ int main(void){
  struct nb132_bank shared={0};struct nr132_bank same_pool={0};
  assert(!nb132_init_shared(&shared,&p,40,40));
  assert(nb132_init_shared(&shared,&p,40,41));
+ assert(!nb132_exclude(&shared,(struct boot_range){0x800000,0x810000}));
+ assert(nb132_exclude(&shared,(struct boot_range){0x3000000,0x3010000}));
  assert(!nr132_bank_open(&same_pool,&shared,40));
  assert(nr132_bank_open(&same_pool,&shared,42));
- for(unsigned i=0;i<N;i++)assert(nr132_bank_create(&same_pool,&safe,&c,i,extent,&g));
+ for(unsigned i=0;i<N;i++){
+  assert(nr132_bank_create(&same_pool,&safe,&c,i,extent,&g));
+  struct nr132_root r={0};assert(nr132_bank_read(&same_pool,&safe,&c,i,&g,&r));
+  assert(r.backing.tables.pages==r.root.built.used&&r.backing.tables.pages<PG_TABLE_PAGES);
+  assert(absent(&r,0x3000000));
+ }
  assert(nr132_bank_audit(&same_pool,&safe,&c,&g));
  struct nr132_root copy={0};assert(nr132_bank_read(&same_pool,&safe,&c,64,&g,&copy));
  assert(!nb132_get(&shared,64,(struct nb132_pair*)shared.leases));
@@ -235,7 +242,7 @@ int main(void){
   assert(nr132_bank_retire(&same_pool,&safe,&c,i-1,&g,copy.backing,copy.root.built.root));
  }
  assert(!same_pool.capacity&&!shared.capacity&&pm132_stats(&p,&st)&&!st.used);
- puts("PM132 same-pool native backing: 65 roots, independent record and image owners, orphan/alias refusal, full reclaim PASS (host model)");
+ puts("PM132 same-pool native backing: 65 exact-sized roots, retired arena excluded, independent record and image owners, orphan/alias refusal, full reclaim PASS (host model)");
  clean(r[0]);clean(r[1]);clean(m);
  printf("PM132 detached roots: %u exact roots, %u with backing above 4 GiB, cross-root and stale denial, W^X, guards, full reclaim PASS (host model)\n",N,high);
 }

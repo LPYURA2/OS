@@ -215,7 +215,7 @@ bool s875_root_build(const struct s842_root *safe,const struct s842_cache *c,
  uint64_t (*tables)[512],uint64_t pa,struct s846_root *out){
  return extents&&build_root(safe,c,a,l,id,g,tables,pa,out,true,extents,PG_TABLE_PAGES);
 }
-#ifdef STYLEOS_CLEAN_INSTALLED_130
+ #if defined(STYLEOS_CLEAN_INSTALLED_130) || defined(STYLEOS_DYNAMIC_BACKING_CANDIDATE_132)
 /* Count the union of occupied prefixes at each of the three intermediate
  * levels. No page-table scratch or physical lease is needed to size it.
  * The full build and walk still prove every mapping, permission and owner. */
@@ -244,6 +244,8 @@ static size_t table_demand(const struct pg_plan *p){
  }
  return total;
 }
+#endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
 size_t s875_root_table_pages(const struct s842_root *safe,const struct s842_cache *c,
  const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],
  const struct s846_extent extents[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g){
@@ -323,19 +325,28 @@ static bool nr132_same(struct pm132_lease a,struct pm132_lease b){
  return a.pa==b.pa&&a.generation==b.generation&&a.owner==b.owner&&a.pages==b.pages;
 }
 static bool nr132_plan(const struct s842_root *safe,const struct s842_cache *c,const struct nb132_bank *b,size_t slot,struct s846_extent e,const struct s846_guard *g,struct pg_plan *p,struct nb132_pair *v){
- if(!safe||!c||!extent_ok(e)||!nb132_get(b,slot,v)||v->image.pages!=e.code+e.data+e.stack||
-    v->tables.pages!=PG_TABLE_PAGES||!s842_audit(safe,c)||!nr132_hidden(safe,b->backing)||!nr132_hidden(safe,b->metadata.pool))return false;
- uint64_t (*tables)[512]=nr132_alias(b->backing,v->tables);
- if(!tables||!separate(tables,PG_TABLE_BYTES,safe->plan.tables,safe->plan.capacity*P)||
-    !separate(tables,PG_TABLE_BYTES,safe,sizeof *safe)||!separate(tables,PG_TABLE_BYTES,c,sizeof *c)||
-    (g&&!separate(tables,PG_TABLE_BYTES,g,sizeof *g)))return false;
- *p=(struct pg_plan){.arch=PG_X86,.pa_bits=c->bits,.tables=tables,.tables_pa=v->tables.pa,.capacity=PG_TABLE_PAGES,.probe=safe->plan.probe};
+ if(!safe||!c||!b||!extent_ok(e)||!s842_audit(safe,c)||!nr132_hidden(safe,b->backing)||!nr132_hidden(safe,b->metadata.pool))return false;
+ uint64_t (*tables)[512]=0;uint64_t pa=0;size_t pages=0;
+ if(v){
+  if(!nb132_get(b,slot,v)||v->image.pages!=e.code+e.data+e.stack||!v->tables.pages||v->tables.pages>PG_TABLE_PAGES)return false;
+  pages=v->tables.pages;pa=v->tables.pa;tables=nr132_alias(b->backing,v->tables);
+  if(!tables||!separate(tables,pages*P,safe->plan.tables,safe->plan.capacity*P)||
+     !separate(tables,pages*P,safe,sizeof *safe)||!separate(tables,pages*P,c,sizeof *c)||
+     (g&&!separate(tables,pages*P,g,sizeof *g)))return false;
+ }
+ *p=(struct pg_plan){.arch=PG_X86,.pa_bits=c->bits,.tables=tables,.tables_pa=pa,.capacity=pages,.probe=safe->plan.probe};
+ unsigned removed=0;
  for(size_t i=0;i<safe->plan.count;i++){
   struct pg_mapping m=safe->plan.maps[i];
   if(m.flags&PG_KERNEL_LARGE)continue;
+  if(b->excluded.start&&overlap(m.pa,m.bytes,b->excluded.start,b->excluded.end-b->excluded.start)){
+   if(m.pa!=b->excluded.start||m.va!=m.pa||m.bytes!=b->excluded.end-b->excluded.start||m.flags!=PG_WRITE)return false;
+   ++removed;continue;
+  }
   if(p->count>=PG_MAX_MAPS-3)return false;
   p->maps[p->count++]=m;
  }
+ if(removed!=(b->excluded.start?1u:0u))return false;
  if(g){
   if(p->count>PG_MAX_MAPS-6)return false;
   for(unsigned i=0;i<3;i++){
@@ -351,12 +362,12 @@ static bool nr132_plan(const struct s842_root *safe,const struct s842_cache *c,c
    p->maps[p->count++]=(struct pg_mapping){va,x,P,PG_WRITE};
   }
  }
- const unsigned pages[]={e.code,e.data,e.stack};uint64_t pa=v->image.pa;
+ const unsigned lengths[]={e.code,e.data,e.stack};uint64_t image_pa=v?v->image.pa:0;
  for(size_t j=0;j<p->count;j++)if(overlap(S846_STACK-P,(e.stack+2u)*P,p->maps[j].va,p->maps[j].bytes))return false;
  for(unsigned i=0;i<3;i++){
-  uint64_t bytes=pages[i]*P;
+  uint64_t bytes=lengths[i]*P;
   for(size_t j=0;j<p->count;j++)if(overlap(user_va[i],bytes,p->maps[j].va,p->maps[j].bytes))return false;
-  p->maps[p->count++]=(struct pg_mapping){user_va[i],pa,bytes,i?PG_WRITE:PG_EXEC};pa+=bytes;
+  p->maps[p->count++]=(struct pg_mapping){user_va[i],image_pa,bytes,i?PG_WRITE:PG_EXEC};image_pa+=bytes;
  }
  return true;
 }
@@ -370,7 +381,8 @@ bool nr132_audit(const struct s842_root *safe,const struct s842_cache *c,const s
  struct pg_plan p;struct nb132_pair v;
  if(!nr132_record(safe,c,b,g,r)||!r->root.ready||r->root.built.error!=PG_OK||!r->root.built.used||r->root.built.used>PG_TABLE_PAGES||
     !nr132_plan(safe,c,b,slot,r->extent,g,&p,&v)||!nr132_same(v.image,r->backing.image)||!nr132_same(v.tables,r->backing.tables)||
-    r->root.built.root!=p.tables_pa||!same_plan(&p,&r->root.plan))return false;
+    r->root.built.root!=p.tables_pa||!same_plan(&p,&r->root.plan)||r->root.built.used>p.capacity||
+    (p.capacity!=PG_TABLE_PAGES&&r->root.built.used!=p.capacity))return false;
 #if defined(STYLEOS_TEST_WIDE_ROOTS_864) || defined(STYLEOS_OWNED_SHELL_865)
  if(!match(r->root.lease,(struct s844_lease){v.image.pa,v.image.generation,v.image.owner,v.image.pages}))return false;
 #endif
@@ -473,8 +485,9 @@ bool nr132_bank_create(struct nr132_bank *b,const struct s842_root *safe,const s
  if(!nr132_bank_inputs(b,safe,c,g)||!extent_ok(e)||slot>b->capacity||slot>b->backing->capacity||
     (slot<b->capacity&&b->records[slot].root.ready))return false;
  if(slot==b->capacity&&!nr132_bank_grow(b))return false;
- struct nb132_pair pair;
- if(!nb132_reserve(b->backing,slot,e.code+e.data+e.stack,&pair)){
+ struct nb132_pair pair;struct pg_plan shape;
+ size_t tables=nr132_plan(safe,c,b->backing,slot,e,g,&shape,0)?table_demand(&shape):0;
+ if(!tables||!nb132_reserve_sized(b->backing,slot,e.code+e.data+e.stack,(uint32_t)tables,&pair)){
   (void)nr132_bank_trim(b);return false;
  }
  struct nr132_root r={0};
@@ -490,6 +503,11 @@ bool nr132_bank_read(const struct nr132_bank *b,const struct s842_root *safe,con
  struct nr132_root r=b->records[slot];
  if(!nr132_audit(safe,c,b->backing,slot,g,&r))return false;
  *out=r;return true;
+}
+bool nr132_bank_copy_audited(const struct nr132_bank *b,size_t slot,struct nr132_root *out){
+ if(!b||!b->backing||!out||slot>=b->capacity||!b->records[slot].root.ready||
+    !nb132_external(b->backing,out,sizeof *out,_Alignof(struct nr132_root))||!separate(b,sizeof *b,out,sizeof *out))return false;
+ *out=b->records[slot];return true;
 }
 bool nr132_bank_audit(const struct nr132_bank *b,const struct s842_root *safe,const struct s842_cache *c,const struct s846_guard *g){
  if(!nr132_bank_inputs(b,safe,c,g))return false;
