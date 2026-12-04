@@ -31,7 +31,8 @@ enum ntsfs_status ntsfs_use(struct po64_service *s,uint64_t principal,uint64_t t
 enum ntsfs_status nts104_use(struct po64_service *s,uint64_t principal,uint64_t token,size_t bytes,
  const struct ntr104_registry *registry,uint8_t *scratch,size_t capacity,nts104_consumer use,void *ctx){
  if(!s||!principal||!token||!registry||!scratch||!use||bytes<22||
-    bytes>NTP105_MAX_PACKAGE||bytes>capacity||bytes>UINTPTR_MAX-(uintptr_t)scratch)
+    bytes>NTP105_MAX_PACKAGE||bytes>capacity||bytes>UINTPTR_MAX-(uintptr_t)scratch||
+    !ntr104_external(registry,scratch,bytes))
   return NTSFS_ARGUMENT;
  wipe_n105(scratch,bytes);
  struct collect c={scratch,bytes,0};enum ntsfs_status status=NTSFS_READ;
@@ -56,10 +57,11 @@ static bool external106(const struct po64_service *s,const void *p,size_t n){
 }
 static bool key106(const struct ntr104_registry *r,unsigned slot,uint64_t parent,struct sd64_key *key){
  static const char hex[]="0123456789abcdef";
- if(!r||slot>=NTR104_SLOTS||!r->entries[slot].used||parent<=1)return false;
+ const struct ntr104_record *record=ntr104_at(r,slot);
+ if(!record||parent<=1)return false;
  *key=(struct sd64_key){.parent=parent,.length=68};
  for(unsigned i=0;i<32;++i){
-  unsigned v=r->entries[slot].package_sha[i];key->name[2*i]=hex[v>>4];key->name[2*i+1]=hex[v&15];
+  unsigned v=record->package_sha[i];key->name[2*i]=hex[v>>4];key->name[2*i+1]=hex[v&15];
  }
  key->name[64]='.';key->name[65]='t';key->name[66]='e';key->name[67]='a';return true;
 }
@@ -73,7 +75,7 @@ static enum po64_status verify106_row(struct po64_service *s,const struct ntr104
   return PO64_INVALID;
  uint64_t token=0;enum po64_status rc=po64_grant(s,principal,&row->entry.key,row->entry.target,row->revision,&token);
  if(rc!=PO64_OK)return rc;
- struct verify106 result={NTR104_SLOTS};
+ struct verify106 result={UINT_MAX};
  enum ntsfs_status st=nts104_use(s,principal,token,(size_t)row->bytes,r,scratch,cap,verify106_use,&result);
  if(!s->active)return PO64_CORRUPT;
  rc=po64_revoke(s,principal,token);if(rc!=PO64_OK)return rc;
@@ -95,7 +97,7 @@ static bool args106(struct po64_service *s,const struct ntr104_registry *r,uint6
  uint64_t parent,uint8_t *scratch,size_t cap,const void *out,size_t out_bytes){
  return s&&r&&principal&&parent>1&&scratch&&cap&&cap<=NTP105_MAX_PACKAGE&&
  external106(s,r,sizeof *r)&&external106(s,scratch,cap)&&external106(s,out,out_bytes)&&
- distinct106(r,sizeof *r,scratch,cap)&&distinct106(r,sizeof *r,out,out_bytes)&&
+ ntr104_external(r,scratch,cap)&&ntr104_external(r,out,out_bytes)&&
  distinct106(scratch,cap,out,out_bytes);
 }
 enum po64_status nts106_install(struct po64_service *s,const struct ntr104_registry *r,
@@ -106,10 +108,10 @@ enum po64_status nts106_install(struct po64_service *s,const struct ntr104_regis
  if(!s->writable||!s->pair.id_floor)return PO64_DENIED;
  if(!args106(s,r,principal,parent,scratch,cap,slot,sizeof *slot)||
     !external106(s,source,sizeof *source)||!distinct106(source,sizeof *source,scratch,cap)||
-    !distinct106(source,sizeof *source,slot,sizeof *slot)||!distinct106(source,sizeof *source,r,sizeof *r)||
+    !distinct106(source,sizeof *source,slot,sizeof *slot)||!ntr104_external(r,source,sizeof *source)||
     source->entry.key.parent==parent)return PO64_INVALID;
  struct po64_snapshot snap;enum po64_status rc=po64_snapshot(s,&snap);if(rc!=PO64_OK)return rc;
- unsigned matched=NTR104_SLOTS;
+ unsigned matched=UINT_MAX;
  rc=verify106_row(s,r,principal,source,scratch,cap,&matched);if(rc!=PO64_OK)return rc;
  struct sd64_key dest;
  if(!key106(r,matched,parent,&dest))return PO64_INVALID;
@@ -134,7 +136,7 @@ enum po64_status nts106_resolve(struct po64_service *s,const struct ntr104_regis
  if(rc!=PO64_OK)return rc;
  struct po64_row row;
  rc=find106(s,snap,&key,&row);if(rc!=PO64_OK)return rc;
- unsigned matched=NTR104_SLOTS;
+ unsigned matched=UINT_MAX;
  rc=verify106_row(s,r,principal,&row,scratch,cap,&matched);
  if(rc!=PO64_OK)return rc;
  if(matched!=slot)return PO64_DENIED;

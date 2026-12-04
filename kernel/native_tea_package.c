@@ -122,30 +122,81 @@ static bool apart104(const void *a,size_t n,const void *b,size_t m){
 static void copy104(void *to,const void *from,size_t n){
  uint8_t *a=to;const uint8_t *b=from;for(size_t i=0;i<n;++i)a[i]=b[i];
 }
+static bool registry104(const struct ntr104_registry *r){
+ if(!r)return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ return kr132_enabled(&r->dynamic)&&kr132_shape(&r->dynamic,sizeof(struct ntr104_record));
+#else
+ return true;
+#endif
+}
+unsigned ntr104_capacity(const struct ntr104_registry *r){
+ if(!registry104(r))return 0;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ return r->dynamic.capacity;
+#else
+ return NTR104_SLOTS;
+#endif
+}
+static struct ntr104_record *records104(struct ntr104_registry *r){
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ return r->dynamic.data;
+#else
+ return r->entries;
+#endif
+}
+const struct ntr104_record *ntr104_at(const struct ntr104_registry *r,unsigned i){
+ if(i>=ntr104_capacity(r))return 0;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ const struct ntr104_record *e=(const struct ntr104_record*)r->dynamic.data+i;
+#else
+ const struct ntr104_record *e=r->entries+i;
+#endif
+ return e->used?e:0;
+}
+bool ntr104_external(const struct ntr104_registry *r,const void *p,size_t n){
+ if(!registry104(r)||!apart104(r,sizeof *r,p,n))return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ return kr132_separate(&r->dynamic,sizeof(struct ntr104_record),p,n);
+#else
+ return true;
+#endif
+}
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+bool ntr104_configure(struct ntr104_registry *r,struct kr132_allocator a){
+ return r&&kr132_configure(&r->dynamic,a);
+}
+#endif
 enum ntr104_status ntr104_register(struct ntr104_registry *r,const struct nts_pin *pin,
  const char *title,bool wait_input,unsigned *slot){
- if(!r||!pin||!title||!slot||!apart104(r,sizeof *r,pin,sizeof *pin)||
-    !apart104(r,sizeof *r,slot,sizeof *slot)||!apart104(pin,sizeof *pin,slot,sizeof *slot)||
+ if(!pin||!title||!slot||!ntr104_external(r,pin,sizeof *pin)||
+    !ntr104_external(r,slot,sizeof *slot)||!apart104(pin,sizeof *pin,slot,sizeof *slot)||
     pin->package_bytes<22||pin->package_bytes>NTP105_MAX_PACKAGE||
     !pin->manifest_bytes||pin->manifest_bytes>NTR104_MANIFEST||
-    !apart104(r,sizeof *r,pin->package_sha,32)||!apart104(r,sizeof *r,pin->elf_sha,32)||
-    !apart104(r,sizeof *r,pin->manifest,pin->manifest_bytes)||
+    !ntr104_external(r,pin->package_sha,32)||!ntr104_external(r,pin->elf_sha,32)||
+    !ntr104_external(r,pin->manifest,pin->manifest_bytes)||
     !apart104(slot,sizeof *slot,pin->package_sha,32)||!apart104(slot,sizeof *slot,pin->elf_sha,32)||
     !apart104(slot,sizeof *slot,pin->manifest,pin->manifest_bytes))return NTR104_INVALID;
  size_t len=0;while(len<NTR104_NAME&&title[len]){
   unsigned char ch=(unsigned char)title[len];if(ch<0x20||ch==0x7f)return NTR104_INVALID;
   ++len;
  }
- if(!len||len==NTR104_NAME||!apart104(r,sizeof *r,title,len+1)||!apart104(slot,sizeof *slot,title,len+1))
+ if(!len||len==NTR104_NAME||!ntr104_external(r,title,len+1)||!apart104(slot,sizeof *slot,title,len+1))
   return NTR104_INVALID;
- unsigned free_slot=NTR104_SLOTS;
- for(unsigned i=0;i<NTR104_SLOTS;++i){
-  const struct ntr104_record *e=&r->entries[i];
+ unsigned capacity=ntr104_capacity(r),free_slot=capacity;
+ for(unsigned i=0;i<capacity;++i){
+  const struct ntr104_record *e=records104(r)+i;
   if(e->used&&eq(e->package_sha,pin->package_sha,32))return NTR104_DUPLICATE;
-  if(!e->used&&free_slot==NTR104_SLOTS)free_slot=i;
+  if(!e->used&&free_slot==capacity)free_slot=i;
  }
- if(free_slot==NTR104_SLOTS)return NTR104_FULL;
- struct ntr104_record *e=&r->entries[free_slot];
+ if(free_slot==capacity){
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+  if(!kr132_grow(&r->dynamic,sizeof(struct ntr104_record)))return NTR104_FULL;
+#else
+  return NTR104_FULL;
+#endif
+ }
+ struct ntr104_record *e=records104(r)+free_slot;
  *e=(struct ntr104_record){0};
  e->wait_input=wait_input;e->bytes=pin->package_bytes;e->manifest_bytes=pin->manifest_bytes;
  copy104(e->package_sha,pin->package_sha,32);copy104(e->elf_sha,pin->elf_sha,32);
@@ -153,18 +204,18 @@ enum ntr104_status ntr104_register(struct ntr104_registry *r,const struct nts_pi
  e->used=true;*slot=free_slot;return NTR104_OK;
 }
 bool ntr104_pin(const struct ntr104_registry *r,unsigned i,struct nts_pin *out){
- if(!r||i>=NTR104_SLOTS||!r->entries[i].used||!apart104(r,sizeof *r,out,sizeof *out))return false;
- const struct ntr104_record *e=&r->entries[i];
+ const struct ntr104_record *e=ntr104_at(r,i);
+ if(!e||!ntr104_external(r,out,sizeof *out))return false;
  *out=(struct nts_pin){e->package_sha,e->elf_sha,e->manifest,e->manifest_bytes,e->bytes};
  return true;
 }
 enum ntr104_status ntr104_match(const struct ntr104_registry *r,const uint8_t *p,size_t n,unsigned *slot){
- if(!r||n<22||n>NTP105_MAX_PACKAGE||!apart104(r,sizeof *r,p,n)||
-    !apart104(r,sizeof *r,slot,sizeof *slot)||!apart104(p,n,slot,sizeof *slot))return NTR104_INVALID;
+ if(n<22||n>NTP105_MAX_PACKAGE||!ntr104_external(r,p,n)||
+    !ntr104_external(r,slot,sizeof *slot)||!apart104(p,n,slot,sizeof *slot))return NTR104_INVALID;
  uint8_t digest[32];nte_sha256(p,n,digest);
- for(unsigned i=0;i<NTR104_SLOTS;++i){
-  const struct ntr104_record *e=&r->entries[i];
-  if(!e->used||e->bytes!=n||!eq(e->package_sha,digest,32))continue;
+ for(unsigned i=0;i<ntr104_capacity(r);++i){
+  const struct ntr104_record *e=ntr104_at(r,i);
+  if(!e||e->bytes!=n||!eq(e->package_sha,digest,32))continue;
   struct ntp_payload view={0};
   if(ntp105_open(p,n,e->package_sha,e->elf_sha,e->manifest,e->manifest_bytes,&view)!=NTP_OK)
    return NTR104_PACKAGE;

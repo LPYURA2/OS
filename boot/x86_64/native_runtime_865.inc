@@ -12,6 +12,9 @@ static struct s846_guard native_guard;
 static struct s842_cache native_cache;
 static void native_wipe(void *p,size_t n){volatile unsigned char *b=p;while(n--)*b++=0;}
 static bool native_ready;
+#if defined(STYLEOS_DYNAMIC_RUNTIME_132) && defined(STYLEOS_LIVE_VOLUME_39)
+static struct ntr104_registry approved104;
+#endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* A receipt follows each root lifetime, not a permanently assigned range. */
 static struct pm132_lease native_table_leases[S846_ROOT_COUNT];
@@ -200,6 +203,9 @@ static bool native_boot(struct pg_experiment *p,const struct s842_cache *cache,c
  native_arena=arena;native_evidence=p->evidence;native_guard=*guard;native_cache=*cache;
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
  if(!s132_pool_runtime_bind())return false;
+#ifdef STYLEOS_LIVE_VOLUME_39
+ if(!s132_pool_approval_bind(&approved104))return false;
+#endif
  arch_puts("STYLEOS PM132 DYNAMIC SERVICES BOUND\n");
 #endif
  if(!native_audit(0)||!s865_executor_boot(composed.built.root,base861->lapic,native_audit,0))return false;
@@ -706,13 +712,15 @@ static const struct sample69_entry sample69_catalog[]={
 #endif
 #ifdef STYLEOS_LIVE_VOLUME_39
 #include <styleos/native_tea_registry_104.h>
+#ifndef STYLEOS_DYNAMIC_RUNTIME_132
 static struct ntr104_registry approved104;
+#endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Keep the historical fixed external approval catalog separate from the
  * installed system Explorer lifetime records. */
 #define SYSTEM_EXPLORER_FIRST (1u+NTR104_SLOTS)
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
-#define SAMPLE104_LIVE SYSTEM_EXPLORER_FIRST
+#define SAMPLE104_LIVE 1u /* legacy sample path is disabled in this profile */
 #else
 #define SAMPLE104_LIVE (SYSTEM_EXPLORER_FIRST+PR_MAX_PROCESSES)
 #endif
@@ -746,6 +754,13 @@ bool s865_sample_wait_allowed(uint32_t pid,uint64_t gen,uint64_t root){
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_DYNAMIC_RUNTIME_132)
  unsigned capacity=0;const struct s865_window_launch *live=system_explorer_records(&capacity);
  for(unsigned i=0;i<capacity;i++)if(live[i].pid==pid)return true;
+ struct kr132_table *a=s132_pool_approval_live_table();
+ if(!a)fail("132-approval-live-storage");
+ const struct s865_window_launch *apps=a->data;
+ for(unsigned i=0;i<a->capacity;i++)if(apps[i].pid==pid){
+  const struct ntr104_record *record=ntr104_at(&approved104,i);
+  return record&&record->wait_input;
+ }
 #endif
  for(unsigned i=0;i<SAMPLE104_LIVE;++i)
   if(sample69_live[i].pid==pid){
@@ -753,7 +768,8 @@ bool s865_sample_wait_allowed(uint32_t pid,uint64_t gen,uint64_t root){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
    if(i>=SYSTEM_EXPLORER_FIRST)return true;
 #endif
-   return i==0||approved104.entries[i-1].wait_input;
+   const struct ntr104_record *record=i?ntr104_at(&approved104,i-1):0;
+   return i==0||(record&&record->wait_input);
 #else
    return true;
 #endif
@@ -887,9 +903,11 @@ static bool sample69_publish_receipt(struct s865_window_launch out){
  field("root",e->page_root);field("window",out.window);arch_putc('\n');
  sample70_resources(1,out.pid);return true;
 }
+#if !defined(STYLEOS_CLEAN_INSTALLED_130) || !defined(STYLEOS_DYNAMIC_RUNTIME_132)
 static bool sample69_publish(unsigned index,struct s865_window_launch out){
  sample69_live[index]=out;return sample69_publish_receipt(out);
 }
+#endif
  #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Exact system package, signed as part of this installed generation.
  * No filename-based admission or caller-supplied directory. */
@@ -978,15 +996,30 @@ struct sample69_file_launch {unsigned index;struct s865_window_launch out;};
 static bool sample104_consume_file(void *opaque,const uint8_t *bytes,size_t size,unsigned slot){
  struct sample69_file_launch *c=opaque;
  struct nts_pin pin;
- if(slot>=NTR104_SLOTS||sample69_live[slot+1].pid||!ntr104_pin(&approved104,slot,&pin)||
-    !sample69_session_ready())return false;
- const struct ntr104_record *a=&approved104.entries[slot];
- struct ws_bounds bounds={280+(int)slot*24,80+(int)slot*24,160,120};
-#ifdef STYLEOS_EXPLORER_APP_125
+ const struct ntr104_record *a=ntr104_at(&approved104,slot);
+ if(!a||!ntr104_pin(&approved104,slot,&pin)||!sample69_session_ready())return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ struct kr132_table *table=s132_pool_approval_live_table();
+ if(!table)fail("132-approval-live-storage");
+ while(slot>=table->capacity)if(!kr132_grow(table,sizeof(struct s865_window_launch))){
+  kr132_reclaim(table,sizeof(struct s865_window_launch));return false;
+ }
+ if(((struct s865_window_launch*)table->data)[slot].pid)return false;
+#else
+ if(sample69_live[slot+1].pid)return false;
+#endif
+ /* Offset is a bounded visual cascade, not a catalog capacity. */
+ struct ws_bounds bounds={280+(int)(slot%8)*24,80+(int)(slot%8)*24,160,120};
+#if defined(STYLEOS_EXPLORER_APP_125) && !defined(STYLEOS_CLEAN_INSTALLED_130)
  /* Registry slot 0 is pinned to exact built Explorer bytes in this profile. */
  if(slot==0)bounds=(struct ws_bounds){80,80,640,400};
 #endif
- if(s865_native_launch_tea(bytes,size,&pin,sample69_session,a->title,bounds,&c->out)!=PS_OK)return false;
+ if(s865_native_launch_tea(bytes,size,&pin,sample69_session,a->title,bounds,&c->out)!=PS_OK){
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+  kr132_reclaim(table,sizeof(struct s865_window_launch));
+#endif
+  return false;
+ }
  c->index=slot+1;return true;
 }
 enum po64_status s106_install_tea_file(const struct po64_row *,const struct ntr104_registry *,uint64_t,unsigned *);
@@ -1003,6 +1036,8 @@ bool s865_launch_native_file(const struct po64_row *row){
  if(!s104_use_tea_file(row,&approved104,sample104_consume_file,&c))return false;
  const unsigned index=c.index;
  arch_puts("STYLEOS TEA104 APPROVED");field("slot",index-1);field("pid",c.out.pid);arch_putc('\n');
+/* Historical fixture privileges are never inferred from an external catalog slot in installed systems. */
+#ifndef STYLEOS_CLEAN_INSTALLED_130
 if(index==1){
 #ifdef STYLEOS_FILE_PROBE_92
  /* Diagnostic package only: exact fixture file, granted after package
@@ -1057,9 +1092,18 @@ if(index==1){
  arch_puts("STYLEOS FILE103 OFFER");field("pid",p->pid);arch_putc('\n');
 #endif
  }
+#endif
  arch_puts("STYLEOS TEA69 STYLEFS");field("id",row->entry.target);
  field("revision",row->revision);field("bytes",row->bytes);arch_putc('\n');
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ struct kr132_table *table=s132_pool_approval_live_table();
+ if(!table||!index||index-1>=table->capacity)fail("132-approval-live-publish");
+ struct s865_window_launch *live=table->data;
+ if(live[index-1].pid||live[index-1].window)fail("132-approval-live-publish");
+ live[index-1]=c.out;return sample69_publish_receipt(c.out);
+#else
  return sample69_publish(index,c.out);
+#endif
 }
 bool s106_launch_installed(unsigned slot,uint64_t apps_parent){
  if(!native_ready||!s865_executor_idle()||!native_audit(0))return false;
@@ -1086,6 +1130,10 @@ static void sample69_reconcile(void){
  for(unsigned i=0;i<capacity;i++)sample69_reconcile_record(&live[i]);
  struct kr132_table *table=s132_pool_explorer_live_table();
  if(!table)fail("132-explorer-live-storage");
+ kr132_reclaim(table,sizeof(struct s865_window_launch));
+ table=s132_pool_approval_live_table();if(!table)fail("132-approval-live-storage");
+ live=table->data;capacity=table->capacity;
+ for(unsigned i=0;i<capacity;i++)sample69_reconcile_record(&live[i]);
  kr132_reclaim(table,sizeof(struct s865_window_launch));
 #endif
 }

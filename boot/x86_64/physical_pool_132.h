@@ -37,4 +37,7 @@ bool s132_pool_fx_matches(const struct s849_bank *);
 struct kr132_table;
 struct kr132_table *s132_pool_park_table(void);
 struct kr132_table *s132_pool_explorer_live_table(void);
+struct ntr104_registry;
+bool s132_pool_approval_bind(struct ntr104_registry *);
+struct kr132_table *s132_pool_approval_live_table(void);
 #endif

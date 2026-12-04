@@ -15,11 +15,14 @@ def main():
         with zipfile.ZipFile(package) as z:meta.write_bytes(z.read("manifest.json"))
         args.extend([package,meta,out/(name+".elf")])
     for cc in ("gcc","clang"):
-        exe=out/cc
-        subprocess.run([cc,"-std=c11","-O1","-g","-Wall","-Wextra","-Werror",
-          "-fsanitize=address,undefined","-fno-pie","-no-pie","-I",str(ROOT/"include"),
-          str(ROOT/"tests/test_native_tea_registry_104.c"),str(ROOT/"kernel/native_tea_package.c"),
-          str(ROOT/"kernel/native_tea_elf.c"),"-o",str(exe)],check=True)
-        result=subprocess.check_output([exe,*args],text=True)
-        print(cc,result,end="");(out/(cc+".log")).write_text(result)
+        for dynamic in (False,True):
+            name=cc+("-dynamic" if dynamic else "")
+            exe=out/name
+            extra=["-DSTYLEOS_DYNAMIC_RUNTIME_132",str(ROOT/"kernel/physical_memory_132.c")] if dynamic else []
+            subprocess.run([cc,"-std=c11","-O1","-g","-Wall","-Wextra","-Werror",
+              "-fsanitize=address,undefined","-fno-pie","-no-pie","-I",str(ROOT/"include"),
+              str(ROOT/"tests/test_native_tea_registry_104.c"),str(ROOT/"kernel/native_tea_package.c"),
+              str(ROOT/"kernel/native_tea_elf.c"),*extra,"-o",str(exe)],check=True)
+            result=subprocess.check_output([exe,*args],text=True)
+            print(name,result,end="");(out/(name+".log")).write_text(result)
 if __name__=="__main__":main()
