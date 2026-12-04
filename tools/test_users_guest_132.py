@@ -425,8 +425,21 @@ def root_lifecycle(lines, minimum_peak):
     live, owners, retired = {}, {}, set()
     peak = last = launches = 0
     saved_pages = 0
+    receipt_capacity = capacity_events = 0
+    pending_capacity = False
     for line in lines:
+        if pending_capacity:
+            match = re.fullmatch(rb"STYLEOS PM132 ROOT-RECEIPTS capacity=0x([0-9a-f]+)", line)
+            require(match, "missing root receipt capacity")
+            receipt_capacity = int(match[1], 16)
+            require(all(i < receipt_capacity for i in live) and bool(live) == bool(receipt_capacity),
+                    "root receipt capacity inconsistent with live slots")
+            pending_capacity = False
+            capacity_events += 1
+            continue
+        require(not line.startswith(b"STYLEOS PM132 ROOT-RECEIPTS"), "orphan root receipt capacity")
         if line.startswith(b"STYLEOS PM132 ROOT "):
+            pending_capacity = True
             match = re.fullmatch(rb"STYLEOS PM132 ROOT (ACQUIRE|RELEASE) slot=0x([0-9a-f]+) root=0x([0-9a-f]+) gen=0x([0-9a-f]+) pages=0x([0-9a-f]+)", line)
             require(match, "malformed root table receipt")
             action = match[1]
@@ -467,6 +480,8 @@ def root_lifecycle(lines, minimum_peak):
                     require(pid in retired and pid not in owners, "terminal operation did not release root table lease")
     require(launches >= minimum_peak and peak >= minimum_peak and not live and not owners,
             "guest root table leases not fully reclaimed or missing concurrent roots")
+    require(not pending_capacity and capacity_events and receipt_capacity == 0,
+            "dynamic root receipt storage not fully reclaimed")
     require(saved_pages > 0, "installed table allocation still fixed at 32 pages")
     print(f"GUEST132 exact child tables: saved {saved_pages} pages across allocations", flush=True)
     return launches, peak

@@ -17,27 +17,55 @@ static struct ntr104_registry approved104;
 #endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* A receipt follows each root lifetime, not a permanently assigned range. */
+#ifndef STYLEOS_DYNAMIC_RUNTIME_132
 static struct pm132_lease native_table_leases[S846_ROOT_COUNT];
+static struct pm132_lease native_table_lease(unsigned id){return native_table_leases[id];}
+#else
+static struct pm132_lease native_table_lease(unsigned id){return s132_pool_root_get(id);}
+#endif
 static void native_tables_receipt(const char *event,unsigned id,struct pm132_lease l){
  arch_puts("STYLEOS PM132 ROOT ");arch_puts(event);field("slot",id);field("root",l.pa);
  field("gen",l.generation);field("pages",l.pages);arch_putc('\n');
 }
 static bool native_tables_acquire(unsigned id){
  size_t pages=s875_root_table_pages(base861,&native_cache,native_arena,native_leases,native_extents,id,&native_guard);
- if(!pages||!s132_pool_root_acquire((uint32_t)pages,&native_table_leases[id]))return false;
- native_tables_receipt("ACQUIRE",id,native_table_leases[id]);return true;
+ if(!pages)return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_root_acquire(id,(uint32_t)pages))return false;
+#else
+ if(!s132_pool_root_acquire((uint32_t)pages,&native_table_leases[id]))return false;
+#endif
+ native_tables_receipt("ACQUIRE",id,native_table_lease(id));
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ arch_puts("STYLEOS PM132 ROOT-RECEIPTS");field("capacity",s132_pool_root_capacity());arch_putc('\n');
+#endif
+ return true;
 }
-static uint64_t (*native_tables(unsigned id))[512]{return (void*)(uintptr_t)native_table_leases[id].pa;}
+static uint64_t (*native_tables(unsigned id))[512]{return (void*)(uintptr_t)native_table_lease(id).pa;}
 static void native_tables_release(unsigned id){
- struct pm132_lease l=native_table_leases[id];
+ struct pm132_lease l=native_table_lease(id);
  if(!l.generation)return;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_root_release(id))fail("132-root-tables-release");
+#else
  if(!s132_pool_root_release(&native_table_leases[id]))fail("132-root-tables-release");
+#endif
  native_tables_receipt("RELEASE",id,l);
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ arch_puts("STYLEOS PM132 ROOT-RECEIPTS");field("capacity",s132_pool_root_capacity());arch_putc('\n');
+#endif
 }
 static bool native_table_binding(void){
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_roots_match())return false;
+ /* The current S844 executor cannot own a slot outside its legacy range.
+  * The receipt allocator itself has no such process-count ceiling. */
+ for(unsigned i=S846_ROOT_COUNT;i<s132_pool_root_capacity();i++)if(native_table_lease(i).generation)return false;
+#else
  if(!s132_pool_roots_match(native_table_leases,S846_ROOT_COUNT))return false;
+#endif
  for(unsigned i=0;i<S846_ROOT_COUNT;i++){
-  const struct pm132_lease l=native_table_leases[i];
+  const struct pm132_lease l=native_table_lease(i);
   const struct s846_root *r=&native_roots[i];
   if(!native_leases[i].generation){if(l.generation||r->ready)return false;continue;}
   if(!l.generation||!r->ready||r->plan.tables_pa!=l.pa||r->built.root!=l.pa||
@@ -54,7 +82,7 @@ static bool native_table_binding(void){return true;}
 static bool native_build_root(unsigned id){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  return s875_root_build_sized(base861,&native_cache,native_arena,native_leases,native_extents,id,&native_guard,
-  native_tables(id),(uintptr_t)native_tables(id),native_table_leases[id].pages,&native_roots[id]);
+  native_tables(id),(uintptr_t)native_tables(id),native_table_lease(id).pages,&native_roots[id]);
 #else
  return s875_root_build(base861,&native_cache,native_arena,native_leases,native_extents,id,&native_guard,
   native_tables(id),(uintptr_t)native_tables(id),&native_roots[id]);

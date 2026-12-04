@@ -3,8 +3,8 @@
 #include <styleos/physical_memory_132.h>
 #include <styleos/native_extent_policy.h>
 #include <styleos/paging.h>
-/* Candidate for replacing S844: admitted physical memory and a separate
- * supervisor metadata pool. Both are immutable and exclusively owned.
+/* Candidate for replacing S844: admitted physical memory and independently owned
+ * supervisor metadata, in separate pools or a shared pool.
  * No firmware claim, mapping, CR3 activation or dispatch is performed here.
  * Safe-root, single-CPU serialized caller; retire only after unmapping and
  * quiescing the corresponding application/root. Slots remain stable. */
@@ -17,6 +17,9 @@ struct nb132_bank {
  uint32_t owner;
 };
 bool nb132_init(struct nb132_bank *,struct pm132 *backing,struct pm132 *metadata,uint32_t owner,uint32_t metadata_owner);
+/* Explicit shared-pool mode: independent exact owners, no fixed partition
+ * between receipt storage and physical image/table backing. */
+bool nb132_init_shared(struct nb132_bank *,struct pm132 *,uint32_t owner,uint32_t metadata_owner);
 bool nb132_audit(const struct nb132_bank *);
 bool nb132_reserve(struct nb132_bank *,size_t slot,uint32_t image_pages,struct nb132_pair *);
 bool nb132_get(const struct nb132_bank *,size_t slot,struct nb132_pair *);

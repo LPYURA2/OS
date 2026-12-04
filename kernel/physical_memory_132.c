@@ -95,10 +95,11 @@ static bool count_owner(void *context,struct pm132_lease l){
  return true;
 }
 bool pm132_stats(const struct pm132 *p,struct pm132_stats *out){return ready(p)&&output_ok(p,out,sizeof *out,_Alignof(struct pm132_stats))&&inventory(p,out);}
-bool pm132_owner_matches(const struct pm132 *p,uint32_t owner,const struct pm132_lease *leases,size_t n){
+/* Internal helper consumes an already authenticated receipt span. The
+ * public external and owned-table paths establish distinct provenance. */
+static bool owner_matches_receipts(const struct pm132 *p,uint32_t owner,const struct pm132_lease *leases,size_t n){
  struct pm132_stats s;struct owner_inventory owned={owner,0};
- if(!owner||!ready(p)||n>SIZE_MAX/sizeof(*leases)||(!leases!=!n)||
-    (n&&!output_ok(p,leases,n*sizeof(*leases),_Alignof(struct pm132_lease)))||!inventory_visit(p,&s,count_owner,&owned))return false;
+ if(!inventory_visit(p,&s,count_owner,&owned))return false;
  uint64_t expected=0;
  for(size_t i=0;i<n;i++){
   struct pm132_lease l=leases[i];
@@ -108,6 +109,11 @@ bool pm132_owner_matches(const struct pm132 *p,uint32_t owner,const struct pm132
   expected+=l.pages;
  }
  return expected==owned.pages;
+}
+bool pm132_owner_matches(const struct pm132 *p,uint32_t owner,const struct pm132_lease *leases,size_t n){
+ if(!owner||!ready(p)||n>SIZE_MAX/sizeof(*leases)||(!leases!=!n)||
+    (n&&!output_ok(p,leases,n*sizeof(*leases),_Alignof(struct pm132_lease))))return false;
+ return owner_matches_receipts(p,owner,leases,n);
 }
 bool pm132_acquire(struct pm132 *p,uint32_t owner,uint32_t pages,struct pm132_lease *out){
  if(!ready(p)||!owner||!pages||p->next==UINT64_MAX||pages>p->total-p->used||!output_ok(p,out,sizeof *out,_Alignof(struct pm132_lease)))return false;
@@ -216,6 +222,19 @@ bool pm132_table_matches(const struct pm132_table_store *t,const void *p,size_t 
  return p?live==1&&matches==1:live==0;
 }
 
+/* A receipt table can itself reside in the same allocator. Authenticate
+ * its exact dedicated owner and sole live allocation before reading it;
+ * neither an arbitrary interior pointer nor a table owned by the target
+ * owner is accepted. The external API retains its strict alias rejection. */
+bool pm132_owner_matches_table(const struct pm132 *p,uint32_t owner,const struct pm132_table_store *store,const struct pm132_lease *leases,size_t n){
+ if(!owner||!ready(p)||!store||!output_ok(p,store,sizeof *store,_Alignof(struct pm132_table_store))||
+    store->pool!=p||!store->shared||!store->owner||store->owner==owner||
+    n>SIZE_MAX/sizeof(*leases)||(!leases!=!n)||
+    (n&&((uintptr_t)leases%_Alignof(struct pm132_lease)))||
+    !pm132_table_matches(store,leases,n*sizeof(*leases)))return false;
+ return owner_matches_receipts(p,owner,leases,n);
+}
+
 /* Exact shared owner and sole-live-receipt proof. Validate the external
  * bindings first, then inspect each live ledger head once. Free pages need
  * no per-store lookup, and unrelated owners still undergo full inventory
@@ -258,9 +277,9 @@ bool pm132_tables_match(const struct pm132 *p,const struct pm132_table_binding *
 }
 
 #ifdef STYLEOS_DYNAMIC_BACKING_CANDIDATE_132
-/* The candidate stores receipts outside the image/table backing pool. The
- * original PM132 exact inventory check can therefore consume the complete
- * flat receipt array without relaxing its anti-alias contract. */
+/* Separate pools remain supported. An explicitly shared pool uses a
+ * separately owned, exact receipt table; all external outputs still must
+ * be outside the allocator, its ledgers, and control metadata. */
 static bool nb_separate(const struct pm132 *a,const struct pm132 *b){
  if(a==b||!ready(a)||!ready(b)||!output_ok(a,b,sizeof *b,_Alignof(struct pm132))||
     !output_ok(b,a,sizeof *a,_Alignof(struct pm132))||
@@ -285,12 +304,15 @@ static bool nb_output(const struct nb132_bank *b,const void *out,size_t bytes,si
   span((uintptr_t)b,sizeof *b,&x)&&span((uintptr_t)out,bytes,&y)&&!overlap(x,y);
 }
 bool nb132_audit(const struct nb132_bank *b){
- if(!b||!b->owner||!nb_separate(b->backing,b->metadata.pool)||
+ if(!b||!b->owner||!b->metadata.owner||b->owner==b->metadata.owner||
+    !(b->backing==b->metadata.pool?ready(b->backing):nb_separate(b->backing,b->metadata.pool))||
     !output_ok(b->backing,b,sizeof *b,_Alignof(struct nb132_bank))||
     !output_ok(b->metadata.pool,b,sizeof *b,_Alignof(struct nb132_bank))||
     b->capacity>SIZE_MAX/(2*sizeof(*b->leases))||(!b->capacity!=!b->leases)||
     !b->metadata.shared||!pm132_table_matches(&b->metadata,b->leases,b->capacity*2*sizeof(*b->leases))||
-    !pm132_owner_matches(b->backing,b->owner,b->leases,b->capacity*2))return false;
+    !(b->backing==b->metadata.pool?
+      pm132_owner_matches_table(b->backing,b->owner,&b->metadata,b->leases,b->capacity*2):
+      pm132_owner_matches(b->backing,b->owner,b->leases,b->capacity*2)))return false;
  for(size_t i=0;i<b->capacity;i++){
   const struct pm132_lease *l=b->leases+2*i;
   if(!l[0].generation!=!l[1].generation)return false;
@@ -301,12 +323,19 @@ bool nb132_audit(const struct nb132_bank *b){
 bool nb132_external(const struct nb132_bank *b,const void *p,size_t n,size_t alignment){
  return alignment&&!(alignment&(alignment-1))&&nb132_audit(b)&&nb_output(b,p,n,alignment);
 }
-bool nb132_init(struct nb132_bank *b,struct pm132 *p,struct pm132 *meta,uint32_t owner,uint32_t metadata_owner){
- if(!b||!owner||!metadata_owner||!nb_separate(p,meta)||
+static bool nb_init(struct nb132_bank *b,struct pm132 *p,struct pm132 *meta,uint32_t owner,uint32_t metadata_owner,bool shared){
+ if(!b||!owner||!metadata_owner||owner==metadata_owner||
+    !(shared?(p==meta&&ready(p)):nb_separate(p,meta))||
     !output_ok(p,b,sizeof *b,_Alignof(struct nb132_bank))||!output_ok(meta,b,sizeof *b,_Alignof(struct nb132_bank))||
     b->backing||b->owner||b->leases||b->capacity||!pm132_owner_matches(p,owner,0,0)||
     !pm132_table_start_shared(&b->metadata,meta,metadata_owner))return false;
  b->backing=p;b->owner=owner;return nb132_audit(b);
+}
+bool nb132_init(struct nb132_bank *b,struct pm132 *p,struct pm132 *meta,uint32_t owner,uint32_t metadata_owner){
+ return nb_init(b,p,meta,owner,metadata_owner,false);
+}
+bool nb132_init_shared(struct nb132_bank *b,struct pm132 *p,uint32_t owner,uint32_t metadata_owner){
+ return nb_init(b,p,p,owner,metadata_owner,true);
 }
 static bool nb_grow(struct nb132_bank *b){
  const size_t width=2*sizeof(*b->leases),max=SIZE_MAX/width;

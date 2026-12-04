@@ -216,6 +216,26 @@ int main(void){
  assert(!records.capacity&&!records.records&&nr132_bank_audit(&records,&safe,&c,&g)&&pm132_table_matches(&records.store,0,0));
  puts("PM132 root record store: 65 dynamic records, exact pairs, alias/stale refusal, stable slots and full reclaim PASS (host model)");
  struct pm132_stats st;assert(nb132_audit(&bank)&&!bank.capacity&&pm132_stats(&p,&st)&&!st.used&&pm132_stats(&meta,&st)&&!st.used);
+ /* The same real allocator can own both records and image/table pages.
+  * No artificial partition between metadata and backing is required. */
+ struct nb132_bank shared={0};struct nr132_bank same_pool={0};
+ assert(!nb132_init_shared(&shared,&p,40,40));
+ assert(nb132_init_shared(&shared,&p,40,41));
+ assert(!nr132_bank_open(&same_pool,&shared,40));
+ assert(nr132_bank_open(&same_pool,&shared,42));
+ for(unsigned i=0;i<N;i++)assert(nr132_bank_create(&same_pool,&safe,&c,i,extent,&g));
+ assert(nr132_bank_audit(&same_pool,&safe,&c,&g));
+ struct nr132_root copy={0};assert(nr132_bank_read(&same_pool,&safe,&c,64,&g,&copy));
+ assert(!nb132_get(&shared,64,(struct nb132_pair*)shared.leases));
+ struct pm132_lease orphan;assert(pm132_acquire(&p,40,1,&orphan));
+ assert(!nb132_audit(&shared)&&!nr132_bank_audit(&same_pool,&safe,&c,&g));
+ assert(pm132_release(&p,40,orphan));
+ for(unsigned i=N;i>0;i--){
+  assert(nr132_bank_read(&same_pool,&safe,&c,i-1,&g,&copy));
+  assert(nr132_bank_retire(&same_pool,&safe,&c,i-1,&g,copy.backing,copy.root.built.root));
+ }
+ assert(!same_pool.capacity&&!shared.capacity&&pm132_stats(&p,&st)&&!st.used);
+ puts("PM132 same-pool native backing: 65 roots, independent record and image owners, orphan/alias refusal, full reclaim PASS (host model)");
  clean(r[0]);clean(r[1]);clean(m);
  printf("PM132 detached roots: %u exact roots, %u with backing above 4 GiB, cross-root and stale denial, W^X, guards, full reclaim PASS (host model)\n",N,high);
 }

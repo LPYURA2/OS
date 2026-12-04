@@ -156,4 +156,29 @@ static void group_tests(void){
  for(unsigned i=0;i<2;i++){assert(!munmap(r[i].mapping,bytes));free(r[i].ledger);}
  puts("PM132: 16 GiB sparse host model, eight shared owners, exact receipts, late corruption/atomic first-fit and reclaim PASS");
 }
-int main(void){small_tests();large_tests();resize_tests();owner_tests();group_tests();return 0;}
+static void receipt_tests(void){
+ enum {N=65,PAGES=128};size_t bytes=PAGES*4096u;
+ unsigned char *v=aligned_alloc(4096,bytes);struct pm132_page *m=calloc(PAGES,sizeof *m);assert(v&&m);
+ struct pm132_region r={UINT64_C(0x100000000),PAGES,v,m,PAGES*sizeof *m};
+ struct pm132 a={0};struct pm132_table_store store={0},foreign={0};
+ assert(pm132_init(&a,&r,1)&&pm132_table_start_shared(&store,&a,11)&&pm132_table_start_shared(&foreign,&a,12));
+ struct pm132_lease *ls=pm132_table_allocate(&store,N*sizeof *ls);assert(ls);
+ for(unsigned i=0;i<N;i++){struct pm132_lease l;assert(pm132_acquire(&a,13,1,&l));ls[i]=l;}
+ assert(!pm132_owner_matches(&a,13,ls,N)); /* external rule unchanged */
+ assert(pm132_owner_matches_table(&a,13,&store,ls,N));
+ assert(!pm132_owner_matches_table(&a,11,&store,ls,N));
+ assert(!pm132_owner_matches_table(&a,13,&foreign,ls,N));
+ assert(!pm132_owner_matches_table(&a,13,&store,ls+1,N-1));
+ assert(!pm132_owner_matches_table(&a,13,&store,ls,N-1));
+ struct pm132_lease prior=ls[1];ls[1]=ls[0];assert(!pm132_owner_matches_table(&a,13,&store,ls,N));ls[1]=prior;
+ ++ls[64].generation;assert(!pm132_owner_matches_table(&a,13,&store,ls,N));--ls[64].generation;
+ struct pm132_lease orphan;assert(pm132_acquire(&a,13,1,&orphan));
+ assert(!pm132_owner_matches_table(&a,13,&store,ls,N));assert(pm132_release(&a,13,orphan));
+ /* A second valid lease for the receipt owner makes its storage ambiguous. */
+ assert(pm132_acquire(&a,11,1,&orphan));assert(!pm132_owner_matches_table(&a,13,&store,ls,N));assert(pm132_release(&a,11,orphan));
+ for(unsigned i=0;i<N;i++){assert(pm132_release(&a,13,ls[i]));ls[i]=(struct pm132_lease){0};}
+ assert(pm132_owner_matches_table(&a,13,&store,ls,N));assert(pm132_table_release(&store,ls,N*sizeof *ls));
+ struct pm132_stats st;assert(pm132_owner_matches_table(&a,13,&store,0,0)&&pm132_stats(&a,&st)&&!st.used);
+ free(v);free(m);puts("PM132 owned receipt table: 65 same-pool leases, exact owner/size, alias/stale/duplicate/orphan denial and full reclaim PASS");
+}
+int main(void){small_tests();large_tests();resize_tests();owner_tests();group_tests();receipt_tests();return 0;}

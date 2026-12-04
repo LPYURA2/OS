@@ -23,9 +23,18 @@ bool s132_pool_table_release(unsigned,void *,size_t);
 bool s132_pool_table_resize(unsigned,void *,size_t,size_t);
 /* Allocated child page tables share the admitted metadata pool; exact
  * lease set must match the ledger before walking any child tree. */
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+bool s132_pool_root_acquire(unsigned id,uint32_t pages);
+bool s132_pool_root_release(unsigned id);
+bool s132_pool_roots_match(void);
+/* Only after a successful full ledger proof or mutation, safe-root caller. */
+struct pm132_lease s132_pool_root_get(unsigned id);
+unsigned s132_pool_root_capacity(void);
+#else
 bool s132_pool_root_acquire(uint32_t pages,struct pm132_lease *);
 bool s132_pool_root_release(struct pm132_lease *);
 bool s132_pool_roots_match(const struct pm132_lease *,size_t);
+#endif
 bool s132_pool_runtime_bind(void);
 bool s132_pool_runtime_matches(void);
 struct ps_dispatcher;

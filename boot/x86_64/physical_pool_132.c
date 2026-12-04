@@ -22,7 +22,8 @@ static struct pm132 session_pool;
 static struct pm132_region session_region;
 static struct pm132_table_store session_store,device_store,grant_store,volume_store;
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
-static struct pm132_table_store runtime_store[11];
+static struct pm132_table_store runtime_store[12];
+static struct kr132_table root_receipts;
 static const struct ntr104_registry *approval_registry;
 static struct kr132_table approval_live_table;
 static const struct kr132_table *fx_table,*scheduler_table,*cpu_table;
@@ -104,7 +105,7 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
     !pm132_table_start_shared(&grant_store,&session_pool,0x13270004u)||
     !pm132_table_start_shared(&volume_store,&session_pool,0x13270005u))return false;
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
- for(unsigned i=0;i<11;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
+ for(unsigned i=0;i<12;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
 #endif
  struct pm132_stats stats;
  if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages||
@@ -146,8 +147,9 @@ void *s132_pool_table_allocate(unsigned kind,size_t n){return auth_context()?pm1
 bool s132_pool_table_release(unsigned kind,void *p,size_t n){return auth_context()&&pm132_table_release(storage(kind),p,n);}
 bool s132_pool_table_resize(unsigned kind,void *p,size_t old,size_t n){return auth_context()&&pm132_table_resize(storage(kind),p,old,n);}
 
-/* Exact per-root table leases, never exposed to CPL3. The active root
- * was fully audited before the allocator was started. */
+/* Historical non-dynamic adapter. Installed profile uses the owned
+ * relocatable receipt ledger below. */
+#ifndef STYLEOS_DYNAMIC_RUNTIME_132
 bool s132_pool_root_acquire(uint32_t pages,struct pm132_lease *out){
  return auth_context()&&pages&&pages<=PG_TABLE_PAGES&&out&&!out->pa&&!out->generation&&!out->owner&&!out->pages&&
   pm132_acquire(&session_pool,ROOT_TABLE_OWNER,pages,out);
@@ -162,9 +164,10 @@ bool s132_pool_roots_match(const struct pm132_lease *ls,size_t n){
  for(size_t i=0;i<n;i++)if(ls[i].generation&&(!ls[i].pages||ls[i].pages>PG_TABLE_PAGES))return false;
  return true;
 }
+#endif
 
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
-/* One allocator policy for six independently owned tables. No per-table
+/* One allocator policy for independently owned tables. No per-table
  * quotas. Growth/reclaim happens exclusively on the audited safe root. */
 static void *runtime_allocate(void *ctx,size_t n){return auth_context()?pm132_table_allocate(ctx,n):0;}
 static bool runtime_resize(void *ctx,void *p,size_t old,size_t n){return auth_context()&&pm132_table_resize(ctx,p,old,n);}
@@ -173,6 +176,49 @@ static void runtime_release(void *ctx,void *p,size_t n){
 }
 static struct kr132_allocator runtime_allocator(unsigned i){
  return (struct kr132_allocator){&runtime_store[i],runtime_allocate,runtime_release,runtime_resize};
+}
+/* Receipt records and allocated page tables share the same real PM132
+ * pool, but have distinct owners. Only copied receipts leave this module.
+ * Allocation writes a temporary receipt outside the pool before publish. */
+static bool root_receipts_shape(void){
+ const struct kr132_table *t=&root_receipts;
+ return auth_context()&&kr132_enabled(t)&&kr132_shape(t,sizeof(struct pm132_lease))&&
+    t->allocator.context==&runtime_store[11]&&t->allocator.allocate==runtime_allocate&&
+    t->allocator.release==runtime_release&&t->allocator.resize==runtime_resize;
+}
+bool s132_pool_roots_match(void){
+ if(!root_receipts_shape()||!pm132_owner_matches_table(&session_pool,ROOT_TABLE_OWNER,&runtime_store[11],
+    root_receipts.data,(size_t)root_receipts.capacity))return false;
+ const struct pm132_lease *ls=root_receipts.data;
+ for(unsigned i=0;i<root_receipts.capacity;i++)if(ls[i].generation&&(!ls[i].pages||ls[i].pages>PG_TABLE_PAGES))return false;
+ return true;
+}
+/* Caller has just proved s132_pool_roots_match, or succeeded in a mutation.
+ * Serialized supervisor, no mutation or borrowed reference. */
+struct pm132_lease s132_pool_root_get(unsigned id){
+ if(!root_receipts_shape()||id>=root_receipts.capacity)return (struct pm132_lease){0};
+ return ((const struct pm132_lease*)root_receipts.data)[id];
+}
+unsigned s132_pool_root_capacity(void){return root_receipts_shape()?root_receipts.capacity:0;}
+bool s132_pool_root_acquire(unsigned id,uint32_t pages){
+ if(!pages||pages>PG_TABLE_PAGES||!s132_pool_roots_match()||id>root_receipts.capacity||s132_pool_root_get(id).generation)return false;
+ if(id==root_receipts.capacity&&!kr132_grow(&root_receipts,sizeof(struct pm132_lease)))return false;
+ struct pm132_lease l={0};
+ if(!pm132_acquire(&session_pool,ROOT_TABLE_OWNER,pages,&l)){
+  kr132_reclaim(&root_receipts,sizeof l);return false;
+ }
+ ((struct pm132_lease*)root_receipts.data)[id]=l;
+ if(!s132_pool_roots_match())arch_halt();
+ return true;
+}
+bool s132_pool_root_release(unsigned id){
+ if(!s132_pool_roots_match())return false;
+ struct pm132_lease l=s132_pool_root_get(id);
+ if(!l.generation||!pm132_release(&session_pool,ROOT_TABLE_OWNER,l))return false;
+ kr132_zero((struct pm132_lease*)root_receipts.data+id,sizeof l);
+ kr132_reclaim(&root_receipts,sizeof l);
+ if(!s132_pool_roots_match())arch_halt();
+ return true;
 }
 bool s132_pool_scheduler_bind(struct ps_dispatcher *d,struct rt862_bank *b){
  const struct dpr_service *service=dpr_global_state();
@@ -203,7 +249,8 @@ bool s132_pool_runtime_bind(void){
   kr132_configure(&n->dynamic_ports,runtime_allocator(3))&&
   kr132_configure(&park_table,runtime_allocator(4))&&
   kr132_configure(&explorer_live_table,runtime_allocator(8))&&
-  kr132_configure(&approval_live_table,runtime_allocator(10));
+  kr132_configure(&approval_live_table,runtime_allocator(10))&&
+  kr132_configure(&root_receipts,runtime_allocator(11));
 }
 /* Parked Explorer records are supervisor metadata only; no old mount or
  * capability survives. Validate exact allocator/lease before returning it. */
@@ -243,7 +290,7 @@ bool s132_pool_runtime_matches(void){
  if(!auth_context()||!u||!n)return false;
  const struct kr132_table *tables[]={&pr_global()->dynamic_processes,&ws_global()->dynamic_windows,&u->dynamic_owners,&n->dynamic_ports,&park_table};
  const size_t widths[]={sizeof(struct pr_entry),sizeof(struct ws_window),sizeof(struct usr_owner),sizeof(struct nwc_port),sizeof(struct ex132_park)};
- struct pm132_table_binding bindings[11];
+ struct pm132_table_binding bindings[12];
  for(unsigned i=0;i<5;i++){
   const struct kr132_table *t=tables[i];
   if(!kr132_shape(t,widths[i])||t->allocator.context!=&runtime_store[i]||
@@ -280,7 +327,9 @@ bool s132_pool_runtime_matches(void){
     al->allocator.context!=&runtime_store[10]||al->allocator.allocate!=runtime_allocate||
     al->allocator.release!=runtime_release||al->allocator.resize!=runtime_resize)return false;
  bindings[10]=(struct pm132_table_binding){&runtime_store[10],al->data,(size_t)al->capacity*sizeof(struct s865_window_launch)};
- if(!pm132_tables_match(&session_pool,bindings,11))return false;
+ if(!root_receipts_shape())return false;
+ bindings[11]=(struct pm132_table_binding){&runtime_store[11],root_receipts.data,(size_t)root_receipts.capacity*sizeof(struct pm132_lease)};
+ if(!pm132_tables_match(&session_pool,bindings,12))return false;
  if(scheduler_table&&(scheduler_last[0]!=scheduler_table->capacity||scheduler_last[1]!=cpu_table->capacity)){
   arch_puts("STYLEOS PM132 SCHEDULER CAP");
   for(unsigned i=0;i<2;i++){

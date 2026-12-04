@@ -403,6 +403,7 @@ bool nr132_build(const struct s842_root *safe,const struct s842_cache *c,const s
 static bool nr132_bank_shape(const struct nr132_bank *b){
  if(!b||!b->backing||!nb132_external(b->backing,b,sizeof *b,_Alignof(struct nr132_bank))||
     !b->store.owner||b->store.owner==b->backing->metadata.owner||
+    (b->store.pool==b->backing->backing&&b->store.owner==b->backing->owner)||
     b->store.pool!=b->backing->metadata.pool||!b->store.shared||
     b->capacity>SIZE_MAX/sizeof(*b->records)||(!b->capacity!=!b->records)||
     !pm132_table_matches(&b->store,b->records,b->capacity*sizeof(*b->records)))return false;
@@ -423,6 +424,7 @@ static bool nr132_bank_shape(const struct nr132_bank *b){
 bool nr132_bank_open(struct nr132_bank *b,struct nb132_bank *backing,uint32_t owner){
  if(!b||!backing||!owner||!nb132_external(backing,b,sizeof *b,_Alignof(struct nr132_bank))||
     b->backing||b->records||b->capacity||backing->capacity||owner==backing->metadata.owner||
+    (backing->metadata.pool==backing->backing&&owner==backing->owner)||
     !pm132_table_start_shared(&b->store,backing->metadata.pool,owner))return false;
  b->backing=backing;return nr132_bank_shape(b);
 }

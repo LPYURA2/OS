@@ -49,6 +49,10 @@ void *pm132_table_allocate(struct pm132_table_store *,size_t);
 bool pm132_table_release(struct pm132_table_store *,void *,size_t);
 bool pm132_table_resize(struct pm132_table_store *,void *,size_t,size_t);
 bool pm132_table_matches(const struct pm132_table_store *,const void *,size_t);
+/* Same-pool receipt table: exact separately owned storage is proved before
+ * reading any entries. The table must be the sole live receipt of its owner.
+ * No borrowed pointer survives a serialized resize or release. */
+bool pm132_owner_matches_table(const struct pm132 *,uint32_t owner,const struct pm132_table_store *,const struct pm132_lease *,size_t);
 /* Verify a group of shared stores with one physical ledger inventory. */
 struct pm132_table_binding {const struct pm132_table_store *store;const void *data;size_t bytes;};
 bool pm132_tables_match(const struct pm132 *,const struct pm132_table_binding *,size_t);
