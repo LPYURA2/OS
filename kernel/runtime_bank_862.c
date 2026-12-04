@@ -40,12 +40,14 @@ static bool binding(const struct rt862_bank *b,const struct dpr_service *d){
 #ifdef STYLEOS_OWNED_SHELL_865
    if(!kr132_enabled(&b->dynamic_slots)&&!zero(&b->extents[i],sizeof b->extents[i]))return false;
 #endif
-   if(c->handle||c->root||!zero(&c->extent,sizeof c->extent)||!zero(&c->context,sizeof c->context)||slot->pid||slot->handle||slot->user_root||s->current==(int)i)return false;
+   if(c->handle||c->root||!zero(&c->extent,sizeof c->extent)||!zero(&c->context,sizeof c->context)||!zero(&c->wait,sizeof c->wait)||c->input_empty||c->input_delivered||c->input_other||slot->pid||slot->handle||slot->user_root||s->current==(int)i)return false;
    continue;
   }
   for(unsigned j=0;j<i;j++)if(records[j].pid&&(records[j].pid==c->pid||records[j].handle==c->handle||records[j].root==c->root))return false;
   const struct pr_entry *p=pr_find(s->registry,c->pid);
   if(!extent_valid(rt862_extent(b,i))||!c->handle||!root(c->root)||c->root==b->safe||slot->pid!=c->pid||slot->handle!=c->handle||slot->user_root!=c->root||!p||p->type!=PR_NATIVE_USER||p->scheduler_handle!=c->handle||p->page_root!=c->root||((p->state==PR_RUNNING)!=(s->current==(int)i)))return false;
+  if(c->wait.kind>RT865_WAIT_FILE||(!c->wait.kind!=!c->wait.token)||
+     (c->wait.kind&&p->state!=PR_WAITING))return false;
   if(p->state==PR_READY||p->state==PR_RUNNING
 #ifdef STYLEOS_OWNED_SHELL_865
      ||p->state==PR_WAITING
@@ -178,18 +180,31 @@ enum ps_status rt862_bank_admit(struct rt862_bank *b,struct dpr_service *d,uint6
 /* Only a trusted, serialized supervisor may change the state of a saved
  * context. Caller independently proves the wait condition or wake event.
  * This API does not acquire an event, consume a queue or accept a user pointer. */
-enum ps_status rt865_bank_wait_state(struct rt862_bank *b,struct dpr_service *d,
- uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,bool waiting){
+static enum ps_status wait_state(struct rt862_bank *b,struct dpr_service *d,
+ uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,
+ enum rt865_wait_kind kind,uint64_t token,bool waiting){
  if(!layout(b,d,0,0,1,0,0,1)||!binding(b,d)||live!=b->safe||
     slot>=rt862_capacity(b)||!pid||!handle)return PS_EVIDENCE;
  if(d->dispatcher.current!=-1)return PS_STATE;
- const struct rt862_bank_slot *c=&rt862_records_const(b)[slot];
+ struct rt862_bank_slot *c=&rt862_records(b)[slot];
  const struct pr_entry *p=pr_find(d->dispatcher.registry,pid);
- if(!p||c->pid!=pid||c->handle!=handle||c->root!=child)return PS_EVIDENCE;
+ if(!p||c->pid!=pid||c->handle!=handle||c->root!=child||
+    kind>RT865_WAIT_FILE||(!kind!=!token))return PS_EVIDENCE;
  if(p->state!=(waiting?PR_READY:PR_WAITING))return PS_STATE;
+ if(waiting?(c->wait.kind||c->wait.token):(c->wait.kind!=(uint64_t)kind||c->wait.token!=token))return PS_EVIDENCE;
  /* Leave sufficient serial space for wake and terminal cleanup. */
  if(d->dispatcher.registry->change_serial>UINT64_MAX-3u)return PS_EXHAUSTED;
- return pr_transition(d->dispatcher.registry,pid,handle,waiting?PR_WAITING:PR_READY)==PR_OK?PS_OK:PS_REGISTRY_ERROR;
+ if(pr_transition(d->dispatcher.registry,pid,handle,waiting?PR_WAITING:PR_READY)!=PR_OK)return PS_REGISTRY_ERROR;
+ c->wait=waiting?(struct rt865_wait){kind,token}:(struct rt865_wait){0};return PS_OK;
+}
+enum ps_status rt865_bank_wait_state(struct rt862_bank *b,struct dpr_service *d,
+ uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,bool waiting){
+ return wait_state(b,d,live,slot,pid,handle,child,RT865_WAIT_NONE,0,waiting);
+}
+enum ps_status rt865_bank_wait_event(struct rt862_bank *b,struct dpr_service *d,
+ uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,enum rt865_wait_kind kind,uint64_t token,bool waiting){
+ if((kind!=RT865_WAIT_INPUT&&kind!=RT865_WAIT_FILE)||!token)return PS_EVIDENCE;
+ return wait_state(b,d,live,slot,pid,handle,child,kind,token,waiting);
 }
 enum ps_status rt865_bank_stop_ready(struct rt862_bank *b,struct dpr_service *d,
  uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,bool authorized){
@@ -203,6 +218,7 @@ enum ps_status rt865_bank_stop_ready(struct rt862_bank *b,struct dpr_service *d,
  if(d->dispatcher.registry->change_serial>UINT64_MAX-2u)return PS_EXHAUSTED;
  if(pr_transition(d->dispatcher.registry,pid,handle,PR_EXITED)!=PR_OK)
   return PS_REGISTRY_ERROR;
+ c->wait=(struct rt865_wait){0};
  volatile unsigned char *bytes=(void *)&c->context;
  for(size_t i=0;i<sizeof c->context;i++)bytes[i]=0;
  ws_reap_dead_owners(d->windows,d->dispatcher.registry);

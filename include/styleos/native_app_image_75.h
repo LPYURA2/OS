@@ -27,4 +27,11 @@ enum nte_status nai75_inspect(const uint8_t *,size_t,const uint8_t[32],
  * Physical order: code, data, stack. This does not map or execute pages. */
 enum nte_status nai75_stage(const struct s844_arena *,struct s844_lease,
  const uint8_t *,size_t,const uint8_t[32],unsigned,struct nai75_layout *);
+#ifdef STYLEOS_DYNAMIC_BACKING_CANDIDATE_132
+#include <styleos/native_backing_132.h>
+/* Exact detached pair, no live CR3 or dispatch. Inputs and output must be
+ * external to both physical and metadata pools. Same ELF policy as S844. */
+enum nte_status nai75_stage_pm132(const struct nb132_bank *,size_t slot,struct nb132_pair,
+ const uint8_t *,size_t,const uint8_t[32],unsigned,struct nai75_layout *);
+#endif
 #endif

@@ -6,7 +6,6 @@
 #endif
 #if defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
 bool s865_sample_wait_allowed(uint32_t,uint64_t,uint64_t);
-static struct {uint64_t generation,window;} input_wait70[PS_MAX_SLOTS];
 #endif
 #include <styleos/fx_guest_849.h>
 #include <styleos/arch.h>
@@ -21,7 +20,6 @@ static struct {uint64_t generation,window;} input_wait70[PS_MAX_SLOTS];
 /* Safe-root, interrupts-off serialized syscall staging. */
 static uint8_t native_text_stage124[NWC_TEXT_WIRE_MAX];
 #ifdef STYLEOS_LIVE_VOLUME_39
-static struct {uint64_t generation,request;} file_wait95[PS_MAX_SLOTS];
 bool s131_explorer_poll_input(uint32_t,uint64_t,uint64_t);
 #endif
 #endif
@@ -278,10 +276,8 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
   status=s91_native_file_call(id,ticket->pid,ticket->handle,ticket->child_root,
      mapped,pending860.gpr[1],pending860.gpr[2],pending860.gpr[3],&value);
   if(wait&&status==PO64_OK){
-   if(!value||file_wait95[id].generation||input_wait70[id].generation||
-      rt865_bank_wait_state(&bank862,runtime860,safe,id,ticket->pid,ticket->handle,ticket->child_root,true)!=PS_OK)
+   if(rt865_bank_wait_event(&bank862,runtime860,safe,id,ticket->pid,ticket->handle,ticket->child_root,RT865_WAIT_FILE,value,true)!=PS_OK)
     fail848("95-file-park");
-   file_wait95[id].generation=ticket->handle;file_wait95[id].request=value;
    state=PR_WAITING;
    arch_puts("STYLEOS FILE95 PARK");fld848("pid",ticket->pid);fld848("gen",ticket->handle);
    fld848("request",value);arch_putc('\n');
@@ -399,18 +395,13 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
    arch_putc('\n');
 #endif
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
-   /* Bounded per-slot statistics; a new generation cannot inherit counts.
-    * Count real authenticated input requests; emit only on delivery, not
-    * during busy empty polling. Neither status nor scheduling is altered. */
-   static struct {uint64_t generation,empty,delivered,other;} poll[PS_MAX_SLOTS];
-   if(poll[id].generation!=ticket->handle){
-    poll[id].generation=ticket->handle;poll[id].empty=0;poll[id].delivered=0;poll[id].other=0;
-   }
+   /* Counters follow the authenticated process record, not a second slot
+    * array. Admission/reaping zero the record including these counters. */
    const bool visibility_wait=dst&&pixel==NWC_DENIED&&
     nwc_wait_condition((struct nwc_service *)nwc_global(),ticket->pid,ticket->handle,
                        ticket->child_root,pending860.gpr[1])==NWC_WAIT_BLOCKED;
    if(pixel==NWC_EMPTY||visibility_wait){
-    if(pixel==NWC_EMPTY)++poll[id].empty;else ++poll[id].other;
+    if(pixel==NWC_EMPTY)++slot->input_empty;else ++slot->input_other;
     /* Preserve the original EMPTY or DENIED result for the approved retry
      * loop clients. Hidden but authentic ports are not revocations.
      * Single CPU + IF=0 serialize receive, park, enqueue and wake scan. */
@@ -424,22 +415,21 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
     if(pixel==NWC_EMPTY)transfer_poll=s131_explorer_poll_input(ticket->pid,ticket->handle,ticket->child_root);
 #endif
     if(!transfer_poll&&s865_sample_wait_allowed(ticket->pid,ticket->handle,ticket->child_root)){
-     if(rt865_bank_wait_state(&bank862,runtime860,safe,id,ticket->pid,ticket->handle,ticket->child_root,true)!=PS_OK)
+     if(rt865_bank_wait_event(&bank862,runtime860,safe,id,ticket->pid,ticket->handle,ticket->child_root,RT865_WAIT_INPUT,pending860.gpr[1],true)!=PS_OK)
       fail848("70-input-park");
-     input_wait70[id].generation=ticket->handle;input_wait70[id].window=pending860.gpr[1];
      state=PR_WAITING;
      arch_puts("STYLEOS TEA70 PARK");fld848("pid",ticket->pid);fld848("gen",ticket->handle);
      arch_putc('\n');
     }
    }
    else if(pixel==NWC_OK){
-    ++poll[id].delivered;
+    ++slot->input_delivered;
     arch_puts("STYLEOS TEA70 INPUT-COUNTS");fld848("pid",ticket->pid);
-    fld848("gen",ticket->handle);fld848("empty",poll[id].empty);
-    fld848("delivered",poll[id].delivered);fld848("other",poll[id].other);
+    fld848("gen",ticket->handle);fld848("empty",slot->input_empty);
+    fld848("delivered",slot->input_delivered);fld848("other",slot->input_other);
     fld848("kind",(uint32_t)wire[12]|((uint32_t)wire[13]<<8)|((uint32_t)wire[14]<<16)|((uint32_t)wire[15]<<24));
     fld848("code",(uint32_t)wire[16]|((uint32_t)wire[17]<<8)|((uint32_t)wire[18]<<16)|((uint32_t)wire[19]<<24));arch_putc('\n');
-   }else ++poll[id].other;
+   }else ++slot->input_other;
 #endif
    volatile uint8_t *wipe_wire=wire;
    for(size_t j=0;j<NWC_INPUT_BYTES;++j)wipe_wire[j]=0;
@@ -622,10 +612,10 @@ bool s865_input_parked(uint32_t pid,uint64_t handle,uint64_t root){
  if(!s865_executor_idle()||!pid||!handle||!root)return false;
  const struct pr_entry *p=pr_find(pr_global(),pid);
  if(!p||p->state!=PR_WAITING||p->scheduler_handle!=handle||p->page_root!=root)return false;
- for(unsigned i=0;i<PS_MAX_SLOTS;i++){
+ for(unsigned i=0;i<rt862_capacity(&bank862);i++){
   const struct rt862_bank_slot *s=rt862_slot_const(&bank862,i);
-  if(s->pid!=pid||s->handle!=handle||s->root!=root||input_wait70[i].generation!=handle)continue;
-  enum nwc_wait_condition c=nwc_wait_condition((struct nwc_service *)nwc_global(),pid,handle,root,input_wait70[i].window);
+  if(s->pid!=pid||s->handle!=handle||s->root!=root||s->wait.kind!=RT865_WAIT_INPUT)continue;
+  enum nwc_wait_condition c=nwc_wait_condition((struct nwc_service *)nwc_global(),pid,handle,root,s->wait.token);
   return c==NWC_WAIT_EMPTY||c==NWC_WAIT_BLOCKED;
  }
  return false;
@@ -642,9 +632,10 @@ enum ps_status s865_executor_stop(unsigned id,uint32_t pid,uint64_t generation,
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
  const struct pr_entry *target=pr_find(runtime860->dispatcher.registry,pid);
  const bool parked=target&&target->state==PR_WAITING;
- bool input_parked=input_wait70[id].generation==generation;
+ const struct rt862_bank_slot *saved=rt862_slot_const(&bank862,id);
+ bool input_parked=saved->handle==generation&&saved->wait.kind==RT865_WAIT_INPUT&&saved->wait.token;
 #ifdef STYLEOS_LIVE_VOLUME_39
- const bool file_parked=file_wait95[id].generation==generation&&file_wait95[id].request!=0;
+ const bool file_parked=saved->handle==generation&&saved->wait.kind==RT865_WAIT_FILE&&saved->wait.token;
  if(parked&&input_parked==file_parked)return PS_EVIDENCE;
 #else
  if(parked&&!input_parked)return PS_EVIDENCE;
@@ -665,20 +656,18 @@ enum ps_status s865_executor_stop(unsigned id,uint32_t pid,uint64_t generation,
  const struct rt862_selection identity={id,0,pid,generation,child,safe};
  retire865_identity(&identity,audit,retire,opaque);
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
- /* Retire broker state synchronously, even when there are no surviving
-  * processes and the next supervisor poll would take its empty fast path. */
- input_wait70[id].generation=0;input_wait70[id].window=0;
+ /* The bank retired the wait receipt before reaping; never retain a
+  * pointer into a context table that may have just been reclaimed. */
 #ifdef STYLEOS_LIVE_VOLUME_39
- file_wait95[id].generation=0;file_wait95[id].request=0;
  if(file_parked){
   arch_puts("STYLEOS FILE95 WAIT-RETIRED");fld848("pid",pid);
-  fld848("gen",generation);fld848("request",file_wait95[id].request);arch_putc('\n');
+  fld848("gen",generation);fld848("request",0);arch_putc('\n');
  }
 #endif
  if(parked&&input_parked){
   arch_puts("STYLEOS TEA70 WAIT-RETIRED");fld848("pid",pid);
-  fld848("gen",generation);fld848("wait-gen",input_wait70[id].generation);
-  fld848("wait-window",input_wait70[id].window);arch_putc('\n');
+  fld848("gen",generation);fld848("wait-gen",0);
+  fld848("wait-window",0);arch_putc('\n');
  }
 #endif
  if(!s865_executor_idle())fail848("865-stop-return");
@@ -698,17 +687,15 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
 #ifdef STYLEOS_LIVE_VOLUME_39
  /* The volume pump ran at the safe supervisor boundary before this scan.
   * Waiters never retain user addresses or execute while parked. */
- for(unsigned j=0;j<PS_MAX_SLOTS;++j){
+ for(unsigned j=0;j<rt862_capacity(&bank862);++j){
   const struct rt862_bank_slot *s=rt862_slot_const(&bank862,j);
-  if(!file_wait95[j].generation)continue;
-  if(!s->pid||s->handle!=file_wait95[j].generation)fail848("95-wait-generation");
+  if(s->wait.kind!=RT865_WAIT_FILE)continue;
   const struct pr_entry *p=pr_find(runtime860->dispatcher.registry,s->pid);
-  if(!p||p->state!=PR_WAITING||input_wait70[j].generation)fail848("95-wait-identity");
-  const uint64_t request=file_wait95[j].request;
+  if(!p||p->state!=PR_WAITING||p->scheduler_handle!=s->handle||p->page_root!=s->root)fail848("95-wait-identity");
+  const uint64_t request=s->wait.token;
   if(s95_native_file_wait(s->pid,s->handle,s->root,request)==PO64_BUSY)continue;
-  if(rt865_bank_wait_state(&bank862,runtime860,bank862.safe,j,s->pid,s->handle,s->root,false)!=PS_OK)
+  if(rt865_bank_wait_event(&bank862,runtime860,bank862.safe,j,s->pid,s->handle,s->root,RT865_WAIT_FILE,request,false)!=PS_OK)
    fail848("95-file-wake");
-  file_wait95[j].generation=0;file_wait95[j].request=0;
   arch_puts("STYLEOS FILE95 WAKE");fld848("pid",s->pid);fld848("gen",s->handle);
   fld848("request",request);arch_putc('\n');
  }
@@ -717,16 +704,14 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
  /* Queue readiness is checked after the trusted producer. An exact live
   * port with a hidden window/locked session stays parked; restore plus
   * deliverable input wakes it. Revocation still wakes to observe refusal. */
- for(unsigned j=0;j<PS_MAX_SLOTS;++j){
+ for(unsigned j=0;j<rt862_capacity(&bank862);++j){
   const struct rt862_bank_slot *s=rt862_slot_const(&bank862,j);
-  if(!input_wait70[j].generation)continue;
-  if(!s->pid||s->handle!=input_wait70[j].generation){
-   input_wait70[j].generation=0;input_wait70[j].window=0;continue;
-  }
+  if(s->wait.kind!=RT865_WAIT_INPUT)continue;
   const struct pr_entry *p=pr_find(runtime860->dispatcher.registry,s->pid);
-  if(!p||p->state!=PR_WAITING)fail848("70-wait-identity");
+  if(!p||p->state!=PR_WAITING||p->scheduler_handle!=s->handle||p->page_root!=s->root)fail848("70-wait-identity");
+  const uint64_t window=s->wait.token;
   const enum nwc_wait_condition condition=nwc_wait_condition((struct nwc_service *)nwc_global(),
-                                         s->pid,s->handle,s->root,input_wait70[j].window);
+                                         s->pid,s->handle,s->root,window);
   if(condition==NWC_WAIT_BLOCKED)continue;
   if(condition==NWC_WAIT_EMPTY){
 #ifdef STYLEOS_LIVE_VOLUME_39
@@ -737,9 +722,8 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
    continue;
 #endif
   }
-  if(rt865_bank_wait_state(&bank862,runtime860,bank862.safe,j,s->pid,s->handle,s->root,false)!=PS_OK)
+  if(rt865_bank_wait_event(&bank862,runtime860,bank862.safe,j,s->pid,s->handle,s->root,RT865_WAIT_INPUT,window,false)!=PS_OK)
    fail848("70-input-wake");
-  input_wait70[j].generation=0;input_wait70[j].window=0;
   arch_puts("STYLEOS TEA70 WAKE");fld848("pid",s->pid);fld848("gen",s->handle);arch_putc('\n');
  }
 #endif

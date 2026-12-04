@@ -70,10 +70,25 @@ int main(void){
   assert(!rt862_bank_enter(&bank,&d,&t,SAFE,&out)&&pr_find(&p,pid[i])->cpu_ticks==round+1);
  }
  /* Park and wake a record beyond the former capacity, then retire it. */
- assert(rt865_bank_wait_state(&bank,&d,SAFE,64,pid[64],65,66*P,true)==PS_OK);
- assert(rt865_bank_wait_state(&bank,&d,SAFE,64,pid[64],65,66*P,false)==PS_OK);
+ for(unsigned i=0;i<N;i++){
+  enum rt865_wait_kind kind=i&1?RT865_WAIT_FILE:RT865_WAIT_INPUT;
+  assert(rt865_bank_wait_event(&bank,&d,SAFE,i,pid[i],i+1,(i+2)*P,kind,i+100,true)==PS_OK);
+  assert(rt862_slot_const(&bank,i)->wait.kind==kind&&rt862_slot_const(&bank,i)->wait.token==i+100);
+ }
+ unsigned none=999;uint32_t no_pid=999;assert(dpr_dispatch(&d,&none,&no_pid)==PS_EMPTY);
+ for(unsigned i=0;i<N-1;i++){
+  enum rt865_wait_kind kind=i&1?RT865_WAIT_FILE:RT865_WAIT_INPUT;
+  assert(rt865_bank_wait_state(&bank,&d,SAFE,i,pid[i],i+1,(i+2)*P,false)==PS_EVIDENCE);
+  assert(rt865_bank_wait_event(&bank,&d,SAFE,i,pid[i],i+2,(i+2)*P,kind,i+100,false)==PS_EVIDENCE);
+  assert(rt865_bank_wait_event(&bank,&d,SAFE,i,pid[i],i+1,(i+2)*P,kind,i+101,false)==PS_EVIDENCE);
+  assert(rt865_bank_wait_event(&bank,&d,SAFE,i,pid[i],i+1,(i+2)*P,kind==RT865_WAIT_FILE?RT865_WAIT_INPUT:RT865_WAIT_FILE,i+100,false)==PS_EVIDENCE);
+  assert(rt865_bank_wait_event(&bank,&d,SAFE,i,pid[i],i+1,(i+2)*P,kind,i+100,false)==PS_OK);
+  assert(!rt862_slot_const(&bank,i)->wait.kind&&!rt862_slot_const(&bank,i)->wait.token);
+ }
+ puts("PM132 typed wait receipts: 65 parked, 64 exact wakes, stale/wrong token and type denied; last retired parked PASS (host model)");
  for(unsigned i=N;i>0;i--){unsigned j=i-1;
   assert(rt865_bank_stop_ready(&bank,&d,SAFE,j,pid[j],j+1,(j+2)*P,true)==PS_OK);
+  assert(!rt862_slot_const(&bank,j)->wait.kind&&!rt862_slot_const(&bank,j)->wait.token);
   assert(rt862_bank_release(&bank,&d,SAFE,j,pid[j],j+2,(j+2)*P)==PS_EVIDENCE);
   assert(rt862_bank_release(&bank,&d,SAFE,j,pid[j],j+1,(j+2)*P)==PS_OK);audit(&pool,a);
  }

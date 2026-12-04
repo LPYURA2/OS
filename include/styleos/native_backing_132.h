@@ -22,5 +22,8 @@ bool nb132_reserve(struct nb132_bank *,size_t slot,uint32_t image_pages,struct n
 bool nb132_get(const struct nb132_bank *,size_t slot,struct nb132_pair *);
 /* External supervisor records must not alias either pool or its ledger. */
 bool nb132_external(const struct nb132_bank *,const void *,size_t,size_t alignment);
+/* Supervisor-only alias of a detached image, never of its table lease.
+ * Caller must prove quiescence and not keep the alias after retirement. */
+void *nb132_image_alias(const struct nb132_bank *,size_t slot,struct nb132_pair);
 bool nb132_retire(struct nb132_bank *,size_t slot,struct nb132_pair);
 #endif

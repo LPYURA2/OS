@@ -6,7 +6,12 @@
  * slot or scheduling cursor: the existing registry/dispatcher own these.
  * The architecture must authenticate the live CPU/IRQ/FP and audit mappings.
  * Inputs are trusted, distinct kernel objects; no user pointer ABI. */
-struct rt862_bank_slot { uint32_t pid; uint64_t handle, root; struct up_context context; struct s846_extent extent; };
+enum rt865_wait_kind {RT865_WAIT_NONE,RT865_WAIT_INPUT,RT865_WAIT_FILE};
+struct rt865_wait {uint64_t kind,token;};
+struct rt862_bank_slot { uint32_t pid; uint64_t handle, root; struct up_context context; struct s846_extent extent;
+ struct rt865_wait wait; /* tied to this slot's exact PID/generation/root */
+ uint64_t input_empty,input_delivered,input_other;
+};
 struct rt862_bank { uint64_t safe; uint16_t cs,ss; struct kr132_table dynamic_slots; struct rt862_bank_slot slots[PS_MAX_SLOTS];
 #ifdef STYLEOS_OWNED_SHELL_865
  /* Zero triple means historical three-page context; expanded entries are
@@ -14,8 +19,8 @@ struct rt862_bank { uint64_t safe; uint16_t cs,ss; struct kr132_table dynamic_sl
  struct s846_extent extents[PS_MAX_SLOTS];
 #endif
 };
-/* Opt-in context backing for the scheduler model. The real image/root
- * admission path remains fixed until the architecture migrates as a unit. */
+/* Dynamic context backing is active in the installed profile. Physical
+ * image/root admission still has the separate legacy S844 constraint. */
 static inline unsigned rt862_capacity(const struct rt862_bank *b){return kr132_enabled(&b->dynamic_slots)?b->dynamic_slots.capacity:PS_MAX_SLOTS;}
 static inline struct rt862_bank_slot *rt862_records(struct rt862_bank *b){return kr132_enabled(&b->dynamic_slots)?b->dynamic_slots.data:b->slots;}
 static inline const struct rt862_bank_slot *rt862_records_const(const struct rt862_bank *b){return kr132_enabled(&b->dynamic_slots)?b->dynamic_slots.data:b->slots;}
@@ -53,6 +58,10 @@ enum ps_status rt865_bank_stop_ready(struct rt862_bank *,struct dpr_service *,
  * Does not prove or consume a wake event. No user ABI. */
 enum ps_status rt865_bank_wait_state(struct rt862_bank *,struct dpr_service *,
  uint64_t,unsigned,uint32_t,uint64_t,uint64_t,bool);
+/* Atomically publish/consume a wait receipt with the registry transition.
+ * Broker independently proves readiness; never accept an untrusted token. */
+enum ps_status rt865_bank_wait_event(struct rt862_bank *,struct dpr_service *,
+ uint64_t,unsigned,uint32_t,uint64_t,uint64_t,enum rt865_wait_kind,uint64_t,bool);
 #endif
 /* Architecture must first revoke/scrub mappings, lease and FP state. */
 enum ps_status rt862_bank_release(struct rt862_bank *,struct dpr_service *,uint64_t,unsigned,uint32_t,uint64_t,uint64_t);

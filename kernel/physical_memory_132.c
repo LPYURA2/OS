@@ -325,6 +325,11 @@ bool nb132_get(const struct nb132_bank *b,size_t slot,struct nb132_pair *out){
  if(!nb132_audit(b)||!nb_output(b,out,sizeof *out,_Alignof(struct nb132_pair))||slot>=b->capacity||!b->leases[2*slot].generation)return false;
  *out=(struct nb132_pair){b->leases[2*slot],b->leases[2*slot+1]};return true;
 }
+void *nb132_image_alias(const struct nb132_bank *b,size_t slot,struct nb132_pair v){
+ struct nb132_pair live;
+ if(!nb132_get(b,slot,&live)||!nb_same(live.image,v.image)||!nb_same(live.tables,v.tables))return 0;
+ return table_pointer(b->backing,live.image);
+}
 bool nb132_retire(struct nb132_bank *b,size_t slot,struct nb132_pair v){
  if(!nb132_audit(b)||slot>=b->capacity||!v.image.generation||
     !nb_same(v.image,b->leases[2*slot])||!nb_same(v.tables,b->leases[2*slot+1]))return false;

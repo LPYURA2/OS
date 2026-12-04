@@ -5,6 +5,7 @@
 #include <styleos/native_root_132.h>
 #include <styleos/runtime_bank_862.h>
 #include <styleos/fx_context_849.h>
+#include <styleos/native_app_image_75.h>
 #define N 65u
 #define P UINT64_C(4096)
 #define NX (UINT64_C(1)<<63)
@@ -34,6 +35,19 @@ static uint64_t *leaf(struct nr132_root *r,uint64_t va){
  }
  return &r->root.plan.tables[t][(va>>12)&511u];
 }
+static uint8_t elf[3*NTE_PAGE],digest[32];
+static void wr(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(i*8));}
+static void ph(unsigned i,unsigned flags,uint64_t off,uint64_t va){
+ uint8_t *p=elf+64+i*56;wr(p,1,4);wr(p+4,flags,4);wr(p+8,off,8);wr(p+16,va,8);
+ wr(p+32,16,8);wr(p+40,64,8);wr(p+48,NTE_PAGE,8);
+}
+static void fixture(void){
+ memset(elf,0,sizeof elf);memcpy(elf,"\177ELF\2\1\1",7);
+ wr(elf+16,2,2);wr(elf+18,62,2);wr(elf+20,1,4);wr(elf+24,S846_CODE,8);wr(elf+32,64,8);
+ wr(elf+52,64,2);wr(elf+54,56,2);wr(elf+56,2,2);
+ ph(0,5,NTE_PAGE,S846_CODE);ph(1,6,2*NTE_PAGE,S846_DATA);
+ memset(elf+NTE_PAGE,0x90,16);memset(elf+2*NTE_PAGE,0x5a,16);nte_sha256(elf,sizeof elf,digest);
+}
 static bool absent(struct nr132_root *r,uint64_t va){uint64_t *e=leaf(r,va);return !e||!*e;}
 int main(void){
  struct pm132_region r[]={make(0x800000,1024),make(UINT64_C(0x100000000),2048)},m=make(0x2000000,512);
@@ -47,13 +61,31 @@ int main(void){
  struct s846_guard g={{0x260000,0x261000,0x262000}};
  struct s846_extent extent={1,1,1};struct nb132_pair v[N];unsigned high=0;
  assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
+ fixture();struct nai75_layout loaded={0};
  for(unsigned i=0;i<N;i++){
   assert(nb132_reserve(&bank,i,3,&v[i]));
+  assert(nai75_stage_pm132(&bank,i,v[i],elf,sizeof elf,digest,1,&loaded)==NTE_OK);
+  assert(loaded.entry==S846_CODE&&loaded.total_pages==3);
+  uint8_t *image=nb132_image_alias(&bank,i,v[i]);assert(image);
+  assert(!memcmp(image,elf+P,16)&&!memcmp(image+P,elf+2*P,16));
+  for(size_t k=16;k<P;k++)assert(!image[k]);
+  for(size_t k=P+16;k<3*P;k++)assert(!image[k]);
   if(v[i].image.pa>=UINT64_C(0x100000000)||v[i].tables.pa>=UINT64_C(0x100000000))++high;
   assert(nr132_build(&safe,&c,&bank,i,extent,&g,&roots[i]));
   assert(!nr132_build(&safe,&c,&bank,i,extent,&g,&roots[i]));
  }
  assert(high&&bank.capacity>=N);
+ uint8_t *last=nb132_image_alias(&bank,64,v[64]);assert(last);
+ uint8_t before[3*NTE_PAGE];memcpy(before,last,sizeof before);
+ struct nai75_layout sentinel={.entry=999};loaded=sentinel;
+ digest[0]^=1;
+ assert(nai75_stage_pm132(&bank,64,v[64],elf,sizeof elf,digest,1,&loaded)==NTE_HASH);
+ digest[0]^=1;
+ assert(nai75_stage_pm132(&bank,64,v[64],elf,sizeof elf,digest,2,&loaded)==NTE_BOUNDS);
+ assert(nai75_stage_pm132(&bank,64,v[63],elf,sizeof elf,digest,1,&loaded)==NTE_ARGUMENT);
+ assert(nai75_stage_pm132(&bank,64,v[64],elf,sizeof elf,digest,1,(struct nai75_layout*)last)==NTE_ARGUMENT);
+ assert(!memcmp(before,last,sizeof before)&&!memcmp(&loaded,&sentinel,sizeof loaded));
+ puts("PM132 detached ELF staging: 65 verified images, peer/stale/alias and bad hash/size denial PASS (host model)");
  /* Use the actual constructed roots (not arbitrary root numbers) in the
   * already prepared dynamic context/scheduler/FP models. This does not
   * load a .tea, switch CR3 or execute a user instruction. */
@@ -121,7 +153,10 @@ int main(void){
  struct nr132_root vacant={0};assert(!nr132_build(&safe,&c,&bank,64,(struct s846_extent){2,1,1},&g,&vacant)&&!vacant.root.ready);
  assert(!nr132_build(&safe,&c,&bank,64,extent,&g,(struct nr132_root*)a->root.plan.tables));
  assert(nb132_retire(&bank,64,v[64])&& !nr132_audit(&safe,&c,&bank,64,&g,a));
+ struct nb132_pair stale=v[64];
  assert(nb132_reserve(&bank,64,3,&v[64]));assert(!nr132_audit(&safe,&c,&bank,64,&g,a));
+ assert(nai75_stage_pm132(&bank,64,stale,elf,sizeof elf,digest,1,&loaded)==NTE_ARGUMENT);
+ assert(nai75_stage_pm132(&bank,64,v[64],elf,sizeof elf,digest,1,&loaded)==NTE_OK);
  memset(a,0,sizeof *a);assert(nr132_build(&safe,&c,&bank,64,extent,&g,a));
  for(unsigned i=N;i>0;i--)assert(nb132_retire(&bank,i-1,v[i-1]));
  struct pm132_stats st;assert(nb132_audit(&bank)&&!bank.capacity&&pm132_stats(&p,&st)&&!st.used&&pm132_stats(&meta,&st)&&!st.used);
