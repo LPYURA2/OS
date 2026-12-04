@@ -148,18 +148,18 @@ bool s132_pool_table_resize(unsigned kind,void *p,size_t old,size_t n){return au
 
 /* Exact per-root table leases, never exposed to CPL3. The active root
  * was fully audited before the allocator was started. */
-bool s132_pool_root_acquire(struct pm132_lease *out){
- return auth_context()&&out&&!out->pa&&!out->generation&&!out->owner&&!out->pages&&
-  pm132_acquire(&session_pool,ROOT_TABLE_OWNER,PG_TABLE_PAGES,out);
+bool s132_pool_root_acquire(uint32_t pages,struct pm132_lease *out){
+ return auth_context()&&pages&&pages<=PG_TABLE_PAGES&&out&&!out->pa&&!out->generation&&!out->owner&&!out->pages&&
+  pm132_acquire(&session_pool,ROOT_TABLE_OWNER,pages,out);
 }
 bool s132_pool_root_release(struct pm132_lease *l){
- if(!auth_context()||!l||l->owner!=ROOT_TABLE_OWNER||l->pages!=PG_TABLE_PAGES||
+ if(!auth_context()||!l||l->owner!=ROOT_TABLE_OWNER||!l->pages||l->pages>PG_TABLE_PAGES||
     !pm132_release(&session_pool,ROOT_TABLE_OWNER,*l))return false;
  *l=(struct pm132_lease){0};return true;
 }
 bool s132_pool_roots_match(const struct pm132_lease *ls,size_t n){
  if(!auth_context()||!pm132_owner_matches(&session_pool,ROOT_TABLE_OWNER,ls,n))return false;
- for(size_t i=0;i<n;i++)if(ls[i].generation&&ls[i].pages!=PG_TABLE_PAGES)return false;
+ for(size_t i=0;i<n;i++)if(ls[i].generation&&(!ls[i].pages||ls[i].pages>PG_TABLE_PAGES))return false;
  return true;
 }
 

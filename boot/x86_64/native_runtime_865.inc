@@ -23,7 +23,8 @@ static void native_tables_receipt(const char *event,unsigned id,struct pm132_lea
  field("gen",l.generation);field("pages",l.pages);arch_putc('\n');
 }
 static bool native_tables_acquire(unsigned id){
- if(!s132_pool_root_acquire(&native_table_leases[id]))return false;
+ size_t pages=s875_root_table_pages(base861,&native_cache,native_arena,native_leases,native_extents,id,&native_guard);
+ if(!pages||!s132_pool_root_acquire((uint32_t)pages,&native_table_leases[id]))return false;
  native_tables_receipt("ACQUIRE",id,native_table_leases[id]);return true;
 }
 static uint64_t (*native_tables(unsigned id))[512]{return (void*)(uintptr_t)native_table_leases[id].pa;}
@@ -40,7 +41,7 @@ static bool native_table_binding(void){
   const struct s846_root *r=&native_roots[i];
   if(!native_leases[i].generation){if(l.generation||r->ready)return false;continue;}
   if(!l.generation||!r->ready||r->plan.tables_pa!=l.pa||r->built.root!=l.pa||
-     r->plan.tables!=native_tables(i)||r->plan.capacity!=PG_TABLE_PAGES)return false;
+     r->plan.tables!=native_tables(i)||r->plan.capacity!=l.pages||r->built.used!=l.pages)return false;
  }
  return true;
 }
@@ -50,6 +51,15 @@ static uint64_t (*native_tables(unsigned id))[512]{return child_tables861[id];}
 static void native_tables_release(unsigned id){native_wipe(child_tables861[id],sizeof child_tables861[id]);}
 static bool native_table_binding(void){return true;}
 #endif
+static bool native_build_root(unsigned id){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ return s875_root_build_sized(base861,&native_cache,native_arena,native_leases,native_extents,id,&native_guard,
+  native_tables(id),(uintptr_t)native_tables(id),native_table_leases[id].pages,&native_roots[id]);
+#else
+ return s875_root_build(base861,&native_cache,native_arena,native_leases,native_extents,id,&native_guard,
+  native_tables(id),(uintptr_t)native_tables(id),&native_roots[id]);
+#endif
+}
 static uint8_t native_scratch[8192];
 
 static bool native_extent_binding(void){
@@ -230,8 +240,7 @@ enum ps_status s865_native_launch(const struct rt865_launch_request *request,uin
   if(!native_audit(0))fail("132-root-memory-audit");
   return PS_FULL;
  }
- if(!s875_root_build(base861,&native_cache,native_arena,native_leases,native_extents,id,&native_guard,native_tables(id),
-    (uintptr_t)native_tables(id),&native_roots[id])){
+ if(!native_build_root(id)){
   native_wipe(&native_roots[id],sizeof native_roots[id]);
   native_tables_release(id);
   if(!s844_release(native_arena,native_leases[id].owner,native_leases[id]))fail("native-build-rollback");
@@ -297,8 +306,7 @@ enum ps_status s875_native_launch_image(const uint8_t *elf,size_t bytes,const ui
     staged.entry!=plan.entry||staged.code_pages!=plan.code_pages||
     staged.data_pages!=plan.data_pages||staged.stack_pages!=plan.stack_pages||
     staged.total_pages!=plan.total_pages||
-    !s875_root_build(base861,&native_cache,native_arena,native_leases,native_extents,id,
-       &native_guard,native_tables(id),(uintptr_t)native_tables(id),&native_roots[id])||
+    !native_build_root(id)||
     !native_audit(0)){
     native_discard_image(id);return PS_EVIDENCE;
  }

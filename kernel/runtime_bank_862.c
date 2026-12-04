@@ -316,6 +316,13 @@ enum ps_status rt132_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
 #if !(defined(STYLEOS_TEST_WIDE_ROOTS_864) || defined(STYLEOS_OWNED_SHELL_865))
 #error verified image admission requires lease-bound root metadata
 #endif
+static bool root_table_capacity(const struct s846_root *child){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ return child->plan.capacity&&child->plan.capacity<=PG_TABLE_PAGES&&child->built.used==child->plan.capacity;
+#else
+ return child->plan.capacity==PG_TABLE_PAGES;
+#endif
+}
 enum ps_status rt865_bank_admit_image(struct rt862_bank *b,struct dpr_service *d,
  uint64_t live,unsigned slot,const struct s846_root *child,const struct s844_lease *lease,
  const struct nte_loaded *image,const char *name,const struct up_context *initial,uint32_t *pid)
@@ -329,7 +336,7 @@ enum ps_status rt865_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
     !apart(pid,sizeof *pid,image,sizeof *image)||!apart(pid,sizeof *pid,initial,sizeof *initial)||
     !slot_admissible(b,d,slot)||slot>=S846_ROOT_COUNT||slot>=PS_MAX_SLOTS||!child->ready||child->built.error!=PG_OK||
     !root(child->built.root)||child->built.root==live||child->built.root!=child->plan.tables_pa||
-    !child->built.used||child->built.used>child->plan.capacity||child->plan.capacity!=PG_TABLE_PAGES||
+    !child->built.used||child->built.used>child->plan.capacity||!root_table_capacity(child)||
     child->plan.arch!=PG_X86||child->plan.count<3||child->plan.count>PG_MAX_MAPS||
     !root(lease->pa)||lease->pa>(UINT64_C(1)<<47)-3*PAGE||lease->pages!=3||
     lease->owner!=S846_OWNER_A+slot||!lease->generation||
@@ -361,7 +368,7 @@ enum ps_status rt875_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
     !binding(b,d)||live!=b->safe||d->dispatcher.current!=-1||
     !slot_admissible(b,d,slot)||slot>=S846_ROOT_COUNT||slot>=PS_MAX_SLOTS||!child->ready||child->built.error!=PG_OK||
     !root(child->built.root)||child->built.root==live||child->built.root!=child->plan.tables_pa||
-    !child->built.used||child->built.used>child->plan.capacity||child->plan.capacity!=PG_TABLE_PAGES||
+    !child->built.used||child->built.used>child->plan.capacity||!root_table_capacity(child)||
     child->plan.arch!=PG_X86||child->plan.count<3||child->plan.count>PG_MAX_MAPS||
     !root(lease->pa)||lease->owner!=S846_OWNER_A+slot||!lease->generation||
     child->lease.pa!=lease->pa||child->lease.owner!=lease->owner||
@@ -411,9 +418,9 @@ enum ps_status rt865_launch_prepared(struct rt862_bank *b,struct dpr_service *d,
     !binding(b,d)||live!=b->safe||d->dispatcher.current!=-1||
     !child->ready||child->built.error!=PG_OK||!root(child->built.root)||
     child->built.root==live||child->built.root!=child->plan.tables_pa||
-    child->plan.capacity!=PG_TABLE_PAGES||
+    !root_table_capacity(child)||
     (uintptr_t)child->plan.tables!=child->plan.tables_pa||
-    !region(child->plan.tables,PG_TABLE_BYTES,PG_PAGE)||
+    !region(child->plan.tables,child->plan.capacity*PAGE,PG_PAGE)||
     lease->owner!=S846_OWNER_A+slot||lease->pages!=3||
     child->lease.pa!=lease->pa||child->lease.generation!=lease->generation||
     child->lease.owner!=lease->owner||child->lease.pages!=lease->pages||
@@ -426,7 +433,7 @@ enum ps_status rt865_launch_prepared(struct rt862_bank *b,struct dpr_service *d,
   request,scratch,image,pid,(const void *)(uintptr_t)arena->base,child->plan.tables};
  const size_t bytes[]={sizeof *b,sizeof *d,sizeof *d->dispatcher.registry,sizeof *d->windows,
   sizeof *child,sizeof *arena,sizeof *lease,sizeof *request,capacity,sizeof *image,
-  sizeof *pid,S844_BYTES,PG_TABLE_BYTES};
+  sizeof *pid,S844_BYTES,child->plan.capacity*PAGE};
  for(unsigned i=0;i<sizeof ptr/sizeof ptr[0];i++){
   if(!region(ptr[i],bytes[i],1)||!kr132_separate(&b->dynamic_slots,sizeof(struct rt862_bank_slot),ptr[i],bytes[i])||!kr132_separate(&d->dispatcher.dynamic_slots,sizeof(struct ps_slot),ptr[i],bytes[i])||!kr132_separate(&d->dispatcher.registry->dynamic_processes,sizeof(struct pr_entry),ptr[i],bytes[i])||!kr132_separate(&d->windows->dynamic_windows,sizeof(struct ws_window),ptr[i],bytes[i]))return PS_ARGUMENT;
   for(unsigned j=0;j<i;j++)if(!apart(ptr[i],bytes[i],ptr[j],bytes[j]))return PS_ARGUMENT;

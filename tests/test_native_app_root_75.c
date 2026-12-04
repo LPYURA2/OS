@@ -150,6 +150,19 @@ int main(void){
  for(uint64_t off=0;off<pool_size;off+=P){CHECK(absent(&a,pool+off));CHECK(absent(&b,pool+off));}
  verify(&a,0);verify(&b,1);
  puts("PM132 native child tables: supervisor-only physical backing and no child identity mapping PASS (host)");
+ size_t measured=s875_root_table_pages(&safe,&c,&arena,leases,sizes,0,&guard);
+ CHECK(measured==a.built.used&&measured>0&&measured<PG_TABLE_PAGES);
+ CHECK(s875_root_table_pages(&safe,&c,&arena,leases,sizes,1,&guard)==b.built.used);
+ CHECK(!s875_root_table_pages(&safe,&c,&arena,leases,sizes,S846_ROOT_COUNT,&guard));
+ memset(&a,0,sizeof a);memset(ta,0xa5,sizeof ta);
+ CHECK(!s875_root_build_sized(&safe,&c,&arena,leases,sizes,0,&guard,ta,pool,measured-1,&a));
+ CHECK(!s875_root_build_sized(&safe,&c,&arena,leases,sizes,0,&guard,ta,pool,measured+1,&a));
+ CHECK(!a.ready&&ta[0][0]==UINT64_C(0xa5a5a5a5a5a5a5a5));
+ CHECK(s875_root_build_sized(&safe,&c,&arena,leases,sizes,0,&guard,ta,pool,measured,&a));
+ CHECK(a.plan.capacity==measured&&a.built.used==measured&&s875_root_audit(&safe,&c,&arena,leases,sizes,0,&guard,&a));
+ for(size_t i=measured;i<PG_TABLE_PAGES;i++)for(size_t j=0;j<512;j++)CHECK(ta[i][j]==UINT64_C(0xa5a5a5a5a5a5a5a5));
+ verify(&a,0);
+ printf("PM132 exact child tables: required=%zu previous=%u, no excess writes, wrong-size denial PASS (host)\n",measured,PG_TABLE_PAGES);
 #endif
  /* Retirement: old root cannot pass even if its tables remain intact. */
  CHECK(s844_release(&arena,leases[0].owner,leases[0]));

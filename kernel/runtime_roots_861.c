@@ -55,7 +55,7 @@ static bool sparse(const struct s842_root *base,const struct s842_cache *cache,
   if(!(extents?s875_root_audit(base,cache,arena,leases,extents,i,guard,&roots[i]):
                  s865_root_audit(base,cache,arena,leases,i,guard,&roots[i]))||
      !apart((uintptr_t)roots,S846_ROOT_COUNT*sizeof *roots,
-            (uintptr_t)roots[i].plan.tables,PG_TABLE_BYTES))return false;
+            (uintptr_t)roots[i].plan.tables,roots[i].plan.capacity*P))return false;
   for(unsigned j=0;j<n;j++)if(!tables_apart(&roots[i].plan,&set[j]->plan))return false;
   total+=leases[i].pages;
   set[n++]=&roots[i];

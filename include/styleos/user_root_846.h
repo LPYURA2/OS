@@ -55,6 +55,15 @@ bool s875_root_build(const struct s842_root *,const struct s842_cache *,const st
 bool s875_root_audit(const struct s842_root *,const struct s842_cache *,const struct s844_arena *,
  const struct s844_lease [S846_ROOT_COUNT],const struct s846_extent [S846_ROOT_COUNT],
  unsigned,const struct s846_guard *,const struct s846_root *);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Exact detached table demand and exact-size build. Zero on invalid plan;
+ * no table memory touched by demand. Caller proves allocated lease size. */
+size_t s875_root_table_pages(const struct s842_root *,const struct s842_cache *,const struct s844_arena *,
+ const struct s844_lease [S846_ROOT_COUNT],const struct s846_extent [S846_ROOT_COUNT],unsigned,const struct s846_guard *);
+bool s875_root_build_sized(const struct s842_root *,const struct s842_cache *,const struct s844_arena *,
+ const struct s844_lease [S846_ROOT_COUNT],const struct s846_extent [S846_ROOT_COUNT],unsigned,const struct s846_guard *,
+ uint64_t (*)[512],uint64_t,size_t,struct s846_root *);
+#endif
 /* Internal safe-root alias calculation. Caller must separately prove live
  * process identity, serialized safe CR3, and full page-table audit.
  * The output is not a user pointer or an authority to copy. */

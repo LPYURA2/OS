@@ -49,11 +49,16 @@ static bool owner_ok(const struct s844_arena *a,const struct s844_lease l[S846_R
 }
 /* Reconstruct an exact expected plan: omit the ENTIRE arena identity extent,
  * retain all supervisor leaves, and map only the current lease at user VAs. */
-static bool plan(const struct s842_root *safe,const struct s842_cache *c,const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,uint64_t (*tables)[512],uint64_t pa,struct pg_plan *p,bool sparse,const struct s846_extent *extents){
- if(id>=S846_ROOT_COUNT||!safe||!c||!owner_ok(a,l,id,sparse,extents)||!s842_audit(safe,c)||!tables||((uintptr_t)tables%P)||pa%P||!range(pa,PG_TABLE_BYTES)||!separate(tables,PG_TABLE_BYTES,safe->plan.tables,safe->plan.capacity*P)||overlap(pa,PG_TABLE_BYTES,safe->plan.tables_pa,safe->plan.capacity*P)||overlap(pa,PG_TABLE_BYTES,a->base,S844_BYTES))return false;
- if(!separate(tables,PG_TABLE_BYTES,safe,sizeof *safe)||!separate(tables,PG_TABLE_BYTES,c,sizeof *c)||!separate(tables,PG_TABLE_BYTES,a,sizeof *a)||!separate(tables,PG_TABLE_BYTES,l,S846_ROOT_COUNT*sizeof *l)||!separate(tables,PG_TABLE_BYTES,(void *)(uintptr_t)a->base,S844_BYTES))return false;
- if(extents&&!separate(extents,S846_ROOT_COUNT*sizeof *extents,tables,PG_TABLE_BYTES))return false;
- *p=(struct pg_plan){.arch=PG_X86,.pa_bits=c->bits,.tables=tables,.tables_pa=pa,.capacity=PG_TABLE_PAGES,.probe=safe->plan.probe};
+static bool plan(const struct s842_root *safe,const struct s842_cache *c,const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,uint64_t (*tables)[512],uint64_t pa,struct pg_plan *p,bool sparse,const struct s846_extent *extents,size_t table_pages){
+ const bool measure=!table_pages&&!tables&&!pa&&sparse&&extents;
+ const size_t table_bytes=table_pages*P;
+ if(id>=S846_ROOT_COUNT||!safe||!c||!owner_ok(a,l,id,sparse,extents)||!s842_audit(safe,c)||table_pages>PG_TABLE_PAGES)return false;
+ if(!measure){
+  if(!table_pages||!tables||((uintptr_t)tables%P)||pa%P||!range(pa,table_bytes)||!separate(tables,table_bytes,safe->plan.tables,safe->plan.capacity*P)||overlap(pa,table_bytes,safe->plan.tables_pa,safe->plan.capacity*P)||overlap(pa,table_bytes,a->base,S844_BYTES))return false;
+  if(!separate(tables,table_bytes,safe,sizeof *safe)||!separate(tables,table_bytes,c,sizeof *c)||!separate(tables,table_bytes,a,sizeof *a)||!separate(tables,table_bytes,l,S846_ROOT_COUNT*sizeof *l)||!separate(tables,table_bytes,(void *)(uintptr_t)a->base,S844_BYTES))return false;
+  if(extents&&!separate(extents,S846_ROOT_COUNT*sizeof *extents,tables,table_bytes))return false;
+ }
+ *p=(struct pg_plan){.arch=PG_X86,.pa_bits=c->bits,.tables=tables,.tables_pa=pa,.capacity=table_pages,.probe=safe->plan.probe};
  unsigned removed=0;bool covered=false;
  for(size_t i=0;i<safe->plan.count;i++){
   struct pg_mapping m=safe->plan.maps[i];
@@ -64,13 +69,13 @@ static bool plan(const struct s842_root *safe,const struct s842_cache *c,const s
   /* Supervisor-only large ranges contain allocator metadata and private
    * kernel workspace. Do not copy their identity map into child roots. */
   if(m.flags&PG_KERNEL_LARGE){
-   if(overlap(m.pa,m.bytes,pa,PG_TABLE_BYTES)){
+   if(!measure&&overlap(m.pa,m.bytes,pa,table_bytes)){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     /* The installed supervisor owns an exact PM132 table lease, checked
      * by native_table_binding before every runtime tree audit. Hardware
      * walks physical tables; no identity alias is needed in a child CR3. */
     if(!sparse||!extents||m.flags!=(PG_WRITE|PG_KERNEL_LARGE)||m.va!=m.pa||
-       m.pa>pa||pa+PG_TABLE_BYTES>m.pa+m.bytes)return false;
+       m.pa>pa||pa+table_bytes>m.pa+m.bytes)return false;
     covered=true;
 #else
     return false;
@@ -79,15 +84,15 @@ static bool plan(const struct s842_root *safe,const struct s842_cache *c,const s
    continue;
   }
   if(p->count>=PG_MAX_MAPS-3)return false;
-  if(m.flags==PG_WRITE&&m.pa<=pa&&pa+PG_TABLE_BYTES<=m.pa+m.bytes&&m.pa!=safe->lapic&&m.pa!=safe->ioapic)covered=true;
+  if(!measure&&m.flags==PG_WRITE&&m.pa<=pa&&pa+table_bytes<=m.pa+m.bytes&&m.pa!=safe->lapic&&m.pa!=safe->ioapic)covered=true;
   p->maps[p->count++]=m;
  }
- if(removed!=1||!covered)return false;
+ if(removed!=1||(!measure&&!covered))return false;
  if(g){
-  if(p->count>PG_MAX_MAPS-6||!separate(g,sizeof *g,tables,PG_TABLE_BYTES))return false;
+  if(p->count>PG_MAX_MAPS-6||(!measure&&!separate(g,sizeof *g,tables,table_bytes)))return false;
   for(unsigned i=0;i<3;i++){
    uint64_t x=g->pa[i],va=S846_IST+i*3*P;bool rw=false;
-   if(!range(x,P)||x%P||overlap(x,P,pa,PG_TABLE_BYTES)||overlap(x,P,safe->plan.tables_pa,safe->plan.capacity*P)||overlap(x,P,a->base,S844_BYTES))return false;
+   if(!range(x,P)||x%P||(!measure&&overlap(x,P,pa,table_bytes))||overlap(x,P,safe->plan.tables_pa,safe->plan.capacity*P)||overlap(x,P,a->base,S844_BYTES))return false;
    for(unsigned j=0;j<i;j++)if(x==g->pa[j])return false;
    for(size_t j=0;j<p->count;j++){
     struct pg_mapping m=p->maps[j];
@@ -155,19 +160,22 @@ static bool same_plan(const struct pg_plan *a,const struct pg_plan *b){
 }
 static bool audit_root(const struct s842_root *safe,const struct s842_cache *c,const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,const struct s846_root *r,bool sparse,const struct s846_extent *extents){
  struct pg_plan p;
- if(!r||!r->ready||r->built.error!=PG_OK||!r->built.used||r->built.used>PG_TABLE_PAGES||r->built.root!=r->plan.tables_pa||!plan(safe,c,a,l,id,g,r->plan.tables,r->plan.tables_pa,&p,sparse,extents)||!same_plan(&p,&r->plan))return false;
+ if(!r||!r->ready||r->built.error!=PG_OK||!r->built.used||r->built.used>r->plan.capacity||r->plan.capacity>PG_TABLE_PAGES||
+    (r->plan.capacity!=PG_TABLE_PAGES&&(!sparse||!extents||r->built.used!=r->plan.capacity))||
+    r->built.root!=r->plan.tables_pa||!plan(safe,c,a,l,id,g,r->plan.tables,r->plan.tables_pa,&p,sparse,extents,r->plan.capacity)||!same_plan(&p,&r->plan))return false;
 #if (defined(STYLEOS_TEST_WIDE_ROOTS_864) || defined(STYLEOS_OWNED_SHELL_865))
  if(!match(r->lease,l[id]))return false;
 #endif
  uint32_t seen=0;uint64_t leaves=0,n=0;for(size_t i=0;i<p.count;i++)n+=p.maps[i].bytes/P;
  return walk(&p,safe,r->built.used,0,4,0,&seen,&leaves)&&seen==(r->built.used==32?UINT32_MAX:(UINT32_C(1)<<r->built.used)-1)&&leaves==n;
 }
-static bool build_root(const struct s842_root *safe,const struct s842_cache *c,const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,uint64_t (*tables)[512],uint64_t pa,struct s846_root *out,bool sparse,const struct s846_extent *extents){
- if(!out||!safe||!c||!a||!l||!separate(out,sizeof *out,safe,sizeof *safe)||!separate(out,sizeof *out,c,sizeof *c)||!separate(out,sizeof *out,a,sizeof *a)||!separate(out,sizeof *out,l,S846_ROOT_COUNT*sizeof *l)||!separate(out,sizeof *out,tables,PG_TABLE_BYTES)||!separate(out,sizeof *out,safe->plan.tables,safe->plan.capacity*P)||!separate(out,sizeof *out,(void *)(uintptr_t)a->base,S844_BYTES)||(g&&!separate(out,sizeof *out,g,sizeof *g))||out->ready)return false;
+static bool build_root(const struct s842_root *safe,const struct s842_cache *c,const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,uint64_t (*tables)[512],uint64_t pa,struct s846_root *out,bool sparse,const struct s846_extent *extents,size_t table_pages){
+ if(!table_pages||table_pages>PG_TABLE_PAGES)return false;
+ if(!out||!safe||!c||!a||!l||!separate(out,sizeof *out,safe,sizeof *safe)||!separate(out,sizeof *out,c,sizeof *c)||!separate(out,sizeof *out,a,sizeof *a)||!separate(out,sizeof *out,l,S846_ROOT_COUNT*sizeof *l)||!separate(out,sizeof *out,tables,table_pages*P)||!separate(out,sizeof *out,safe->plan.tables,safe->plan.capacity*P)||!separate(out,sizeof *out,(void *)(uintptr_t)a->base,S844_BYTES)||(g&&!separate(out,sizeof *out,g,sizeof *g))||out->ready)return false;
  if(extents&&!separate(out,sizeof *out,extents,S846_ROOT_COUNT*sizeof *extents))return false;
  struct s846_root r={0};
- if(!plan(safe,c,a,l,id,g,tables,pa,&r.plan,sparse,extents))return false;
- r.built=pg_build(&r.plan);if(r.built.error!=PG_OK)return false;
+ if(!plan(safe,c,a,l,id,g,tables,pa,&r.plan,sparse,extents,table_pages))return false;
+ r.built=pg_build(&r.plan);if(r.built.error!=PG_OK||(table_pages!=PG_TABLE_PAGES&&r.built.used!=table_pages))return false;
  for(size_t i=r.plan.count-3;i<r.plan.count;++i)
   for(uint64_t off=0;off<r.plan.maps[i].bytes;off+=P){
    uint64_t *e=leaf(&r.plan,r.built.used,r.plan.maps[i].va+off,true);
@@ -187,14 +195,14 @@ bool s846_audit(const struct s842_root *safe,const struct s842_cache *c,const st
  return audit_root(safe,c,a,l,id,g,r,false,0);
 }
 bool s846_build(const struct s842_root *safe,const struct s842_cache *c,const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,uint64_t (*tables)[512],uint64_t pa,struct s846_root *out){
- return build_root(safe,c,a,l,id,g,tables,pa,out,false,0);
+ return build_root(safe,c,a,l,id,g,tables,pa,out,false,0,PG_TABLE_PAGES);
 }
 #if (defined(STYLEOS_TEST_WIDE_ROOTS_864) || defined(STYLEOS_OWNED_SHELL_865))
 bool s865_root_audit(const struct s842_root *safe,const struct s842_cache *c,const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,const struct s846_root *r){
  return audit_root(safe,c,a,l,id,g,r,true,0);
 }
 bool s865_root_build(const struct s842_root *safe,const struct s842_cache *c,const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,uint64_t (*tables)[512],uint64_t pa,struct s846_root *out){
- return build_root(safe,c,a,l,id,g,tables,pa,out,true,0);
+ return build_root(safe,c,a,l,id,g,tables,pa,out,true,0,PG_TABLE_PAGES);
 }
 bool s875_root_audit(const struct s842_root *safe,const struct s842_cache *c,
  const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],
@@ -205,8 +213,52 @@ bool s875_root_build(const struct s842_root *safe,const struct s842_cache *c,
  const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],
  const struct s846_extent extents[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,
  uint64_t (*tables)[512],uint64_t pa,struct s846_root *out){
- return extents&&build_root(safe,c,a,l,id,g,tables,pa,out,true,extents);
+ return extents&&build_root(safe,c,a,l,id,g,tables,pa,out,true,extents,PG_TABLE_PAGES);
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Count the union of occupied prefixes at each of the three intermediate
+ * levels. No page-table scratch or physical lease is needed to size it.
+ * The full build and walk still prove every mapping, permission and owner. */
+static size_t table_demand(const struct pg_plan *p){
+ size_t total=1;
+ for(unsigned shift=39;shift>=21;shift-=9){
+  struct {uint64_t first,last;} spans[PG_MAX_MAPS];
+  size_t count=0;
+  for(size_t i=0;i<p->count;i++){
+   const struct pg_mapping *m=&p->maps[i];
+   if(!range(m->va,m->bytes)||(m->flags&PG_KERNEL_LARGE))return 0;
+   uint64_t lo=m->va>>shift,hi=(m->va+m->bytes-1)>>shift;
+   size_t j=count++;
+   while(j&&spans[j-1].first>lo){spans[j]=spans[j-1];--j;}
+   spans[j].first=lo;spans[j].last=hi;
+  }
+  uint64_t last=0;bool have=false;
+  for(size_t i=0;i<count;i++){
+   uint64_t lo=spans[i].first,hi=spans[i].last;
+   if(have&&hi<=last)continue;
+   if(have&&lo<=last)lo=last+1;
+   uint64_t added=hi-lo+1;
+   if(added>PG_TABLE_PAGES-total)return 0;
+   total+=(size_t)added;last=hi;have=true;
+  }
+ }
+ return total;
+}
+size_t s875_root_table_pages(const struct s842_root *safe,const struct s842_cache *c,
+ const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],
+ const struct s846_extent extents[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g){
+ struct pg_plan p;
+ if(!extents||!plan(safe,c,a,l,id,g,0,0,&p,true,extents,0))return 0;
+ return table_demand(&p);
+}
+bool s875_root_build_sized(const struct s842_root *safe,const struct s842_cache *c,
+ const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],
+ const struct s846_extent extents[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,
+ uint64_t (*tables)[512],uint64_t pa,size_t pages,struct s846_root *out){
+ return pages&&pages==s875_root_table_pages(safe,c,a,l,extents,id,g)&&
+  build_root(safe,c,a,l,id,g,tables,pa,out,true,extents,pages);
+}
+#endif
 uint64_t s875_data_pa(const struct s844_arena *a,struct s844_lease lease,
  struct s846_extent e,uint64_t va,size_t bytes){
  if(!extent_ok(e)||lease.pages!=e.code+e.data+e.stack||

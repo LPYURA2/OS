@@ -23,7 +23,7 @@ bool s132_pool_table_release(unsigned,void *,size_t);
 bool s132_pool_table_resize(unsigned,void *,size_t,size_t);
 /* Allocated child page tables share the admitted metadata pool; exact
  * lease set must match the ledger before walking any child tree. */
-bool s132_pool_root_acquire(struct pm132_lease *);
+bool s132_pool_root_acquire(uint32_t pages,struct pm132_lease *);
 bool s132_pool_root_release(struct pm132_lease *);
 bool s132_pool_roots_match(const struct pm132_lease *,size_t);
 bool s132_pool_runtime_bind(void);

@@ -424,18 +424,20 @@ def root_lifecycle(lines, minimum_peak):
     No allocator capacity inference from this small guest scenario."""
     live, owners, retired = {}, {}, set()
     peak = last = launches = 0
+    saved_pages = 0
     for line in lines:
         if line.startswith(b"STYLEOS PM132 ROOT "):
             match = re.fullmatch(rb"STYLEOS PM132 ROOT (ACQUIRE|RELEASE) slot=0x([0-9a-f]+) root=0x([0-9a-f]+) gen=0x([0-9a-f]+) pages=0x([0-9a-f]+)", line)
             require(match, "malformed root table receipt")
             action = match[1]
             slot, root, generation, pages = (int(match[i], 16) for i in range(2, 6))
-            require(root and not root % 4096 and generation and pages == 32, "invalid root table receipt")
+            require(root and not root % 4096 and generation and 0 < pages <= 32, "invalid root table receipt")
             if action == b"ACQUIRE":
-                require(slot not in live and all(v[0] != root for v in live.values()) and generation > last,
+                require(slot not in live and all(root + pages*4096 <= v[0] or v[0]+v[2]*4096 <= root for v in live.values()) and generation > last,
                         "overlapping or stale root table lease")
                 live[slot] = (root, generation, pages)
                 last = generation
+                saved_pages += 32 - pages
                 peak = max(peak, len(live))
             else:
                 require(live.get(slot) == (root, generation, pages), "wrong root table released")
@@ -465,6 +467,8 @@ def root_lifecycle(lines, minimum_peak):
                     require(pid in retired and pid not in owners, "terminal operation did not release root table lease")
     require(launches >= minimum_peak and peak >= minimum_peak and not live and not owners,
             "guest root table leases not fully reclaimed or missing concurrent roots")
+    require(saved_pages > 0, "installed table allocation still fixed at 32 pages")
+    print(f"GUEST132 exact child tables: saved {saved_pages} pages across allocations", flush=True)
     return launches, peak
 
 
