@@ -112,4 +112,48 @@ static void owner_tests(void){
  assert(pm132_release(&a,other.owner,other)&&pm132_stats(&a,&s)&&!s.used);
  free(m);free(v);puts("PM132 owner inventory: 65 table-sized leases, sparse, foreign/stale/duplicate/orphan/OOM refusal, scrub and reclaim PASS (host)");
 }
-int main(void){small_tests();large_tests();resize_tests();owner_tests();return 0;}
+static void group_tests(void){
+ /* 16 GiB sparse host model; only the 64 MiB ledger and allocated pages
+  * are touched. No firmware ownership or hardware mapping is implied. */
+ enum {N=8};const size_t bytes=(size_t)8<<30,pages=bytes/4096;
+ struct pm132_region r[2];struct pm132 p={0};
+ for(unsigned i=0;i<2;i++){
+  void *v=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0);assert(v!=MAP_FAILED);
+  struct pm132_page *m=calloc(pages,sizeof *m);assert(m);
+  r[i]=(struct pm132_region){i?UINT64_C(0x400000000):UINT64_C(0x100000),pages,v,m,pages*sizeof *m};
+ }
+ assert(pm132_init(&p,r,2));struct pm132_stats st;
+ assert(pm132_stats(&p,&st)&&st.total==UINT64_C(4194304));
+ struct pm132_table_store stores[N]={0};struct pm132_table_binding b[N];
+ for(unsigned i=0;i<N;i++){
+  assert(pm132_table_start_shared(&stores[i],&p,100+i));
+  b[i]=(struct pm132_table_binding){&stores[i],0,0};
+  if(i%2==0){b[i].bytes=4097+i;b[i].data=pm132_table_allocate(&stores[i],b[i].bytes);assert(b[i].data);}
+ }
+ struct pm132_lease unrelated,extra,out={.pa=123};
+ assert(pm132_acquire(&p,200,2,&unrelated)&&pm132_tables_match(&p,b,N));
+ /* An unrelated owner's corrupt continuation must still reject the group. */
+ size_t pos=(unrelated.pa-r[0].pa)/4096;
+ ++r[0].ledger[pos+1].generation;assert(!pm132_tables_match(&p,b,N));--r[0].ledger[pos+1].generation;
+ /* Orphan for an empty or occupied represented store, including valid
+  * additional pages whose receipt is not in the group. */
+ for(unsigned i=0;i<2;i++){
+  assert(pm132_acquire(&p,100+i,1,&extra)&&!pm132_tables_match(&p,b,N));
+  assert(pm132_release(&p,100+i,extra)&&pm132_tables_match(&p,b,N));
+ }
+ struct pm132_table_binding old=b[1];b[1]=b[0];assert(!pm132_tables_match(&p,b,N));b[1]=old;
+ assert(!pm132_tables_match(&p,(struct pm132_table_binding *)b[0].data,N));
+ /* A free-run candidate found early must not hide a malformed free page
+  * in the last region, and refusal must not change any output/data. */
+ uint64_t before=p.next,used=p.used;unsigned char *last=(unsigned char*)r[0].mapping+(pos+2)*4096;*last=0x5a;
+ r[1].ledger[pages-1].owner=999;
+ assert(!pm132_tables_match(&p,b,N)&&!pm132_acquire(&p,201,1,&out)&&out.pa==123&&p.next==before&&p.used==used&&*last==0x5a);
+ r[1].ledger[pages-1].owner=0;
+ assert(pm132_acquire(&p,201,1,&out)&&out.pa==unrelated.pa+2*4096&&!*last);
+ assert(pm132_release(&p,201,out)&&pm132_release(&p,200,unrelated));
+ for(unsigned i=0;i<N;i++)if(b[i].data){assert(pm132_table_release(&stores[i],(void*)b[i].data,b[i].bytes));b[i].data=0;b[i].bytes=0;}
+ assert(pm132_tables_match(&p,b,N)&&pm132_stats(&p,&st)&&!st.used);
+ for(unsigned i=0;i<2;i++){assert(!munmap(r[i].mapping,bytes));free(r[i].ledger);}
+ puts("PM132: 16 GiB sparse host model, eight shared owners, exact receipts, late corruption/atomic first-fit and reclaim PASS");
+}
+int main(void){small_tests();large_tests();resize_tests();owner_tests();group_tests();return 0;}

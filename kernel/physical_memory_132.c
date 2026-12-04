@@ -60,7 +60,9 @@ static bool locate(const struct pm132 *p,struct pm132_lease l,const struct pm132
 bool pm132_live(const struct pm132 *p,struct pm132_lease l){const struct pm132_region *r;uint64_t at;return locate(p,l,&r,&at);}
 /* Full inventory audit also rejects partial, malformed or orphan leases.
  * Cost is proportional to admitted pages, not an arbitrary slot count. */
-static bool inventory(const struct pm132 *p,struct pm132_stats *out){
+typedef bool (*pm132_visit)(void *,struct pm132_lease);
+struct allocation_search {uint32_t need;const struct pm132_region *region;uint64_t at;};
+static bool inventory_scan(const struct pm132 *p,struct pm132_stats *out,pm132_visit visit,void *context,struct allocation_search *search){
  if(!ready(p))return false;
  struct pm132_stats s={0};
  for(size_t i=0;i<p->count;i++){
@@ -69,21 +71,35 @@ static bool inventory(const struct pm132 *p,struct pm132_stats *out){
   s.total+=r->pages;
   for(uint64_t j=0;j<r->pages;){
    const struct pm132_page *m=r->ledger+j;
-   if(!m->generation){if(m->owner||m->pages)return false;++run;++s.free;++j;if(run>s.largest_run)s.largest_run=run;continue;}
+   if(!m->generation){
+    if(m->owner||m->pages)return false;
+    ++run;++s.free;++j;if(run>s.largest_run)s.largest_run=run;
+    if(search&&!search->region&&run==search->need){search->region=r;search->at=j-run;}
+    continue;
+   }
    run=0;if(!m->owner||!m->pages||m->pages>r->pages-j||m->generation>=p->next)return false;
    for(uint32_t k=1;k<m->pages;k++){const struct pm132_page *c=m+k;if(c->generation!=m->generation||c->owner!=m->owner||c->pages)return false;}
+   if(visit&&!visit(context,(struct pm132_lease){r->pa+j*P,m->generation,m->owner,m->pages}))return false;
    s.used+=m->pages;j+=m->pages;
   }
  }
  if(s.total!=p->total||s.used!=p->used||s.free!=s.total-s.used)return false;
  *out=s;return true;
 }
+static bool inventory_visit(const struct pm132 *p,struct pm132_stats *out,pm132_visit visit,void *context){return inventory_scan(p,out,visit,context,0);}
+static bool inventory(const struct pm132 *p,struct pm132_stats *out){return inventory_scan(p,out,0,0,0);}
+struct owner_inventory {uint32_t owner;uint64_t pages;};
+static bool count_owner(void *context,struct pm132_lease l){
+ struct owner_inventory *o=context;
+ if(l.owner==o->owner){if(l.pages>UINT64_MAX-o->pages)return false;o->pages+=l.pages;}
+ return true;
+}
 bool pm132_stats(const struct pm132 *p,struct pm132_stats *out){return ready(p)&&output_ok(p,out,sizeof *out,_Alignof(struct pm132_stats))&&inventory(p,out);}
 bool pm132_owner_matches(const struct pm132 *p,uint32_t owner,const struct pm132_lease *leases,size_t n){
- struct pm132_stats s;
+ struct pm132_stats s;struct owner_inventory owned={owner,0};
  if(!owner||!ready(p)||n>SIZE_MAX/sizeof(*leases)||(!leases!=!n)||
-    (n&&!output_ok(p,leases,n*sizeof(*leases),_Alignof(struct pm132_lease)))||!inventory(p,&s))return false;
- uint64_t expected=0,actual=0;
+    (n&&!output_ok(p,leases,n*sizeof(*leases),_Alignof(struct pm132_lease)))||!inventory_visit(p,&s,count_owner,&owned))return false;
+ uint64_t expected=0;
  for(size_t i=0;i<n;i++){
   struct pm132_lease l=leases[i];
   if(!l.generation){if(l.pa||l.owner||l.pages)return false;continue;}
@@ -91,25 +107,20 @@ bool pm132_owner_matches(const struct pm132 *p,uint32_t owner,const struct pm132
   for(size_t j=0;j<i;j++)if(leases[j].generation==l.generation||leases[j].pa==l.pa)return false;
   expected+=l.pages;
  }
- for(size_t i=0;i<p->count;i++)for(uint64_t j=0;j<p->regions[i].pages;j++)
-  if(p->regions[i].ledger[j].owner==owner)++actual;
- return expected==actual;
+ return expected==owned.pages;
 }
 bool pm132_acquire(struct pm132 *p,uint32_t owner,uint32_t pages,struct pm132_lease *out){
  if(!ready(p)||!owner||!pages||p->next==UINT64_MAX||pages>p->total-p->used||!output_ok(p,out,sizeof *out,_Alignof(struct pm132_lease)))return false;
- struct pm132_stats s;if(!inventory(p,&s)||pages>s.largest_run)return false;
- for(size_t i=0;i<p->count;i++){
-  const struct pm132_region *r=p->regions+i;uint64_t run=0;
-  for(uint64_t j=0;j<r->pages;j++){
-   if(r->ledger[j].generation){run=0;continue;}
-   if(++run!=pages)continue;
-   uint64_t at=j+1-pages;struct pm132_lease l={r->pa+at*P,p->next,owner,pages};
-   wipe((unsigned char*)r->mapping+(size_t)(at*P),(size_t)pages*P);
-   for(uint32_t k=0;k<pages;k++)r->ledger[at+k]=(struct pm132_page){l.generation,owner,k?0:pages};
-   ++p->next;p->used+=pages;*out=l;return true;
-  }
- }
- return false;
+ /* Select first fit during the full read-only validation pass. Even if
+  * a fit is found early, refuse corruption in any later region before
+  * scrubbing bytes or publishing a lease. No second free-page scan. */
+ struct pm132_stats s;struct allocation_search search={.need=pages};
+ if(!inventory_scan(p,&s,0,0,&search)||!search.region)return false;
+ const struct pm132_region *r=search.region;uint64_t at=search.at;
+ struct pm132_lease l={r->pa+at*P,p->next,owner,pages};
+ wipe((unsigned char*)r->mapping+(size_t)(at*P),(size_t)pages*P);
+ for(uint32_t k=0;k<pages;k++)r->ledger[at+k]=(struct pm132_page){l.generation,owner,k?0:pages};
+ ++p->next;p->used+=pages;*out=l;return true;
 }
 bool pm132_release(struct pm132 *p,uint32_t owner,struct pm132_lease l){
  const struct pm132_region *r;uint64_t at;struct pm132_stats s;
@@ -146,10 +157,10 @@ static void *table_pointer(const struct pm132 *p,struct pm132_lease l){
  return locate(p,l,&r,&at)?(unsigned char*)r->mapping+(size_t)(at*P):0;
 }
 static bool table_audit(const struct pm132_table_store *t){
- struct pm132_stats s;
+ struct pm132_stats s;struct owner_inventory owned={t?t->owner:0,0};
  if(!t||!t->owner||!ready(t->pool)||
     !output_ok(t->pool,(void*)t,sizeof *t,_Alignof(struct pm132_table_store))||
-    !inventory(t->pool,&s))return false;
+    !inventory_visit(t->pool,&s,count_owner,&owned))return false;
  uint64_t used=0;
  for(unsigned i=0;i<2;i++){
   struct pm132_lease l=t->leases[i];
@@ -159,20 +170,13 @@ static bool table_audit(const struct pm132_table_store *t){
   used+=l.pages;
  }
  if(!t->shared)return used==s.used;
- uint64_t owned=0;
- for(size_t i=0;i<t->pool->count;i++){
-  const struct pm132_region *r=&t->pool->regions[i];
-  for(uint64_t j=0;j<r->pages;j++)if(r->ledger[j].owner==t->owner)++owned;
- }
- return used==owned;
+ return used==owned.pages;
 }
 static bool table_start(struct pm132_table_store *t,struct pm132 *p,uint32_t owner,bool shared){
- struct pm132_stats s;
+ struct pm132_stats s;struct owner_inventory owned={owner,0};
  if(!owner||!ready(p)||!output_ok(p,t,sizeof *t,_Alignof(struct pm132_table_store))||
-    t->pool||t->owner||t->shared||!inventory(p,&s)||(!shared&&s.used))return false;
+    t->pool||t->owner||t->shared||!inventory_visit(p,&s,count_owner,&owned)||(!shared&&s.used)||(shared&&owned.pages))return false;
  for(unsigned i=0;i<2;i++)if(t->leases[i].generation||t->leases[i].pa||t->leases[i].owner||t->leases[i].pages||t->bytes[i])return false;
- if(shared)for(size_t i=0;i<p->count;i++)for(uint64_t j=0;j<p->regions[i].pages;j++)
-  if(p->regions[i].ledger[j].owner==owner)return false;
  t->pool=p;t->owner=owner;t->shared=shared;return true;
 }
 bool pm132_table_start(struct pm132_table_store *t,struct pm132 *p,uint32_t owner){return table_start(t,p,owner,false);}
@@ -212,28 +216,45 @@ bool pm132_table_matches(const struct pm132_table_store *t,const void *p,size_t 
  return p?live==1&&matches==1:live==0;
 }
 
-/* Exact shared owner and sole-live-receipt proof. One validated ledger pass;
- * no extra per-table quota or stack allocation sized by process count. */
+/* Exact shared owner and sole-live-receipt proof. Validate the external
+ * bindings first, then inspect each live ledger head once. Free pages need
+ * no per-store lookup, and unrelated owners still undergo full inventory
+ * validation. No per-page allocation or store-count-sized stack scratch. */
+struct binding_inventory {const struct pm132_table_binding *b;size_t count;uint64_t pages;};
+static bool match_binding_head(void *context,struct pm132_lease l){
+ struct binding_inventory *v=context;
+ for(size_t i=0;i<v->count;i++){
+  const struct pm132_table_store *t=v->b[i].store;
+  if(t->owner!=l.owner)continue;
+  for(unsigned j=0;j<2;j++){
+   const struct pm132_lease e=t->leases[j];
+   if(e.pa==l.pa&&e.generation==l.generation&&e.pages==l.pages&&e.owner==l.owner){
+    if(l.pages>UINT64_MAX-v->pages)return false;
+    v->pages+=l.pages;return true;
+   }
+  }
+  return false; /* an extra lease for a represented owner */
+ }
+ return true; /* other legitimate clients may share the pool */
+}
 bool pm132_tables_match(const struct pm132 *p,const struct pm132_table_binding *b,size_t n){
- struct pm132_stats stats;
- if(!ready(p)||!b||!n||n>SIZE_MAX/sizeof(*b)||!output_ok(p,b,n*sizeof(*b),_Alignof(struct pm132_table_binding))||!inventory(p,&stats))return false;
+ struct pm132_stats stats;uint64_t expected=0;
+ if(!ready(p)||!b||!n||n>SIZE_MAX/sizeof(*b)||!output_ok(p,b,n*sizeof(*b),_Alignof(struct pm132_table_binding)))return false;
  for(size_t i=0;i<n;i++){
   const struct pm132_table_store *t=b[i].store;
   if(!t||!output_ok(p,t,sizeof *t,_Alignof(struct pm132_table_store))||t->pool!=p||!t->shared||!t->owner||(!b[i].data!=!b[i].bytes))return false;
   for(size_t j=0;j<i;j++)if(b[j].store->owner==t->owner)return false;
-  unsigned live=0;uint64_t pages=0;
+  unsigned live=0;
   for(unsigned j=0;j<2;j++){
    struct pm132_lease l=t->leases[j];
    if(!l.generation){if(l.pa||l.owner||l.pages||t->bytes[j])return false;continue;}
-   if(++live!=1||l.owner!=t->owner||l.pages!=table_pages(t->bytes[j])||t->bytes[j]!=b[i].bytes||table_pointer(p,l)!=b[i].data)return false;
-   pages=l.pages;
+   if(++live!=1||l.owner!=t->owner||l.pages!=table_pages(t->bytes[j])||t->bytes[j]!=b[i].bytes||table_pointer(p,l)!=b[i].data||l.pages>UINT64_MAX-expected)return false;
+   expected+=l.pages;
   }
   if(live!=(b[i].data?1u:0u))return false;
-  uint64_t owned=0;
-  for(size_t r=0;r<p->count;r++)for(uint64_t j=0;j<p->regions[r].pages;j++)if(p->regions[r].ledger[j].owner==t->owner)++owned;
-  if(owned!=pages)return false;
  }
- return true;
+ struct binding_inventory v={b,n,0};
+ return inventory_visit(p,&stats,match_binding_head,&v)&&v.pages==expected;
 }
 
 #ifdef STYLEOS_DYNAMIC_BACKING_CANDIDATE_132
