@@ -74,6 +74,17 @@ enum ps_status rt862_bank_release(struct rt862_bank *,struct dpr_service *,uint6
  * Failure preserves registry, bank and output. */
 enum ps_status rt863_bank_admit_initial(struct rt862_bank *,struct dpr_service *,
  uint64_t,unsigned,uint64_t,uint64_t,const char *,const struct up_context *,uint32_t *);
+#if defined(STYLEOS_DYNAMIC_BACKING_CANDIDATE_132) && defined(STYLEOS_OWNED_SHELL_865)
+#include <styleos/native_root_132.h>
+#include <styleos/native_app_image_75.h>
+/* Exact detached PM132 root and already staged ELF. Trusted serialized
+ * caller independently proves safe CR3, IF=0, FP ownership, and package
+ * authorization. No CR3 activation or physical release in this API. */
+enum ps_status rt132_bank_admit_image(struct rt862_bank *,struct dpr_service *,
+ uint64_t,unsigned,const struct s842_root *,const struct s842_cache *,
+ const struct nb132_bank *,const struct s846_guard *,const struct nr132_root *,
+ const uint8_t *,size_t,const uint8_t[32],const char *,const struct up_context *,uint32_t *);
+#endif
 #if defined(STYLEOS_INTEGRATED_RUNTIME_864) || defined(STYLEOS_TEST_RUNTIME_IMAGE_ADMISSION_865)
 #include <styleos/native_image_slot_865.h>
 /* Trusted loader admission for the existing bounded three-page layout.

@@ -106,7 +106,17 @@ int main(void){
   assert(nr132_audit(&safe,&c,&bank,i,&g,&roots[i]));
   assert(s865_fx_bind(&fp,i,root,gen));
   struct up_context initial={.pc=S846_CODE,.sp=S846_STACK+P,.status=2,.cs=0x5b,.ss=0x63};initial.gpr[0]=100+i;
-  assert(rt863_bank_admit_initial(&contexts,&dispatcher,sr,i,gen,root,"App",&initial,&ids[i])==PS_OK);
+  uint32_t rejected=999;
+  if(i==32){
+   assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i-1],elf,sizeof elf,digest,"App",&initial,&rejected)==PS_EVIDENCE&&rejected==999);
+   uint8_t *staged=nb132_image_alias(&bank,i,v[i]);assert(staged);staged[16]=1;
+   assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i],elf,sizeof elf,digest,"App",&initial,&rejected)==PS_EVIDENCE&&rejected==999);
+   staged[16]=0;
+   digest[0]^=1;
+   assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i],elf,sizeof elf,digest,"App",&initial,&rejected)==PS_EVIDENCE&&rejected==999);
+   digest[0]^=1;
+  }
+  assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i],elf,sizeof elf,digest,"App",&initial,&ids[i])==PS_OK);
  }
  for(unsigned round=0;round<2;round++)for(unsigned i=0;i<N;i++){
   unsigned slot;uint32_t pid;assert(dpr_dispatch(&dispatcher,&slot,&pid)==PS_OK&&slot==i&&pid==ids[i]);
@@ -130,7 +140,7 @@ int main(void){
  }
  assert(!rt862_capacity(&contexts)&&!ps_capacity(&dispatcher.dispatcher)&&!pr_capacity(&registry)&&!s849_capacity(&fp));
  for(unsigned i=0;i<4;i++)assert(pm132_table_matches(&stores[i],0,0));
- puts("PM132 joined host model: exact constructed roots + integer/FP/scheduler identity, 130 modeled ticks and complete context reclaim PASS");
+ puts("PM132 joined host model: verified staged ELF + exact constructed roots + integer/FP/scheduler identity, 130 modeled ticks and complete context reclaim PASS");
  for(unsigned i=0;i<N;i++){
   struct nr132_root *a=&roots[i];assert(nr132_audit(&safe,&c,&bank,i,&g,a));
   assert(*leaf(a,S846_CODE)==(v[i].image.pa|5));
@@ -159,6 +169,24 @@ int main(void){
  assert(nai75_stage_pm132(&bank,64,v[64],elf,sizeof elf,digest,1,&loaded)==NTE_OK);
  memset(a,0,sizeof *a);assert(nr132_build(&safe,&c,&bank,64,extent,&g,a));
  for(unsigned i=N;i>0;i--)assert(nb132_retire(&bank,i-1,v[i-1]));
+ /* Expanded image: two code/data/stack pages, not the historical triple.
+  * The admitted entry uses exact ELF sizes and the actual stack extent. */
+ fixture();wr(elf+64+40,P+1,8);wr(elf+64+56+40,P+1,8);nte_sha256(elf,sizeof elf,digest);
+ struct nb132_pair wide;struct nr132_root wide_root={0};
+ assert(nb132_reserve(&bank,0,6,&wide));
+ assert(nai75_stage_pm132(&bank,0,wide,elf,sizeof elf,digest,2,&loaded)==NTE_OK&&loaded.total_pages==6);
+ assert(nr132_build(&safe,&c,&bank,0,(struct s846_extent){2,2,2},&g,&wide_root));
+ uint64_t wide_pa=wide_root.root.built.root,wide_gen=wide.image.generation;
+ assert(s865_fx_bind(&fp,0,wide_pa,wide_gen));
+ struct up_context initial={.pc=S846_CODE,.sp=S846_STACK+P,.status=2,.cs=0x5b,.ss=0x63};uint32_t wide_pid=999;
+ assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,0,&safe,&c,&bank,&g,&wide_root,elf,sizeof elf,digest,"Wide",&initial,&wide_pid)==PS_EVIDENCE&&wide_pid==999);
+ initial.sp=S846_STACK+2*P;
+ assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,0,&safe,&c,&bank,&g,&wide_root,elf,sizeof elf,digest,"Wide",&initial,&wide_pid)==PS_OK);
+ struct s846_extent actual=rt862_extent(&contexts,0);assert(actual.code==2&&actual.data==2&&actual.stack==2);
+ assert(rt865_bank_stop_ready(&contexts,&dispatcher,sr,0,wide_pid,wide_gen,wide_pa,true)==PS_OK);
+ assert(s849_retire(&fp,0,wide_pa,wide_gen)&&rt862_bank_release(&contexts,&dispatcher,sr,0,wide_pid,wide_gen,wide_pa)==PS_OK);
+ assert(nb132_retire(&bank,0,wide));
+ puts("PM132 expanded ELF: exact six-page admission, wrong initial stack denied, full reclaim PASS");
  struct pm132_stats st;assert(nb132_audit(&bank)&&!bank.capacity&&pm132_stats(&p,&st)&&!st.used&&pm132_stats(&meta,&st)&&!st.used);
  clean(r[0]);clean(r[1]);clean(m);
  printf("PM132 detached roots: %u exact roots, %u with backing above 4 GiB, cross-root and stale denial, W^X, guards, full reclaim PASS (host model)\n",N,high);

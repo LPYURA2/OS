@@ -272,6 +272,46 @@ enum ps_status rt863_bank_admit_initial(struct rt862_bank *b,struct dpr_service 
  return PS_OK;
 }
 
+#if defined(STYLEOS_DYNAMIC_BACKING_CANDIDATE_132) && defined(STYLEOS_OWNED_SHELL_865)
+/* Do not trust a layout record detached from its bytes. Re-inspect the ELF
+ * and compare the entire staged image, including BSS, padding and stack.
+ * No write to the detached backing on rejection. */
+enum ps_status rt132_bank_admit_image(struct rt862_bank *b,struct dpr_service *d,
+ uint64_t live,unsigned slot,const struct s842_root *safe,const struct s842_cache *cache,
+ const struct nb132_bank *backing,const struct s846_guard *guard,const struct nr132_root *child,
+ const uint8_t *elf,size_t bytes,const uint8_t hash[32],const char *name,const struct up_context *initial,uint32_t *pid){
+ if(!layout(b,d,child,sizeof *child,_Alignof(struct nr132_root),initial,sizeof *initial,_Alignof(struct up_context))||
+    !layout(b,d,elf,bytes,1,hash,32,1)||!layout(b,d,pid,sizeof *pid,_Alignof(uint32_t),0,0,1)||
+    !kr132_enabled(&b->dynamic_slots)||!binding(b,d)||!safe||live!=safe->built.root||live!=b->safe||
+    d->dispatcher.current!=-1||!slot_admissible(b,d,slot)||rt862_slot_const(b,slot)->pid||
+    !nb132_external(backing,elf,bytes,1)||!nb132_external(backing,hash,32,1)||
+    !nb132_external(backing,initial,sizeof *initial,_Alignof(struct up_context))||
+    !nb132_external(backing,pid,sizeof *pid,_Alignof(uint32_t))||
+    !nr132_audit(safe,cache,backing,slot,guard,child))return PS_EVIDENCE;
+ /* Output cannot alias input objects, even if they are supervisor memory. */
+ const void *ptr[]={child,initial,elf,hash,safe,cache,guard,backing};
+ const size_t len[]={sizeof *child,sizeof *initial,bytes,32,sizeof *safe,sizeof *cache,guard?sizeof *guard:0,sizeof *backing};
+ for(unsigned i=0;i<sizeof ptr/sizeof ptr[0];i++)if(len[i]&&(!region(ptr[i],len[i],1)||!apart(pid,sizeof *pid,ptr[i],len[i])))return PS_ARGUMENT;
+ if(!apart(pid,sizeof *pid,safe->plan.tables,safe->plan.capacity*PAGE))return PS_ARGUMENT;
+ const struct s846_extent e=child->extent;
+ struct nai75_layout image;
+ if(nai75_inspect(elf,bytes,hash,e.stack,&image)!=NTE_OK||image.code_pages!=e.code||image.data_pages!=e.data||
+    image.stack_pages!=e.stack||image.total_pages!=child->backing.image.pages||
+    initial->pc!=image.entry||initial->sp!=S846_STACK+e.stack*PAGE||initial->status!=2||!context(b,initial,e))return PS_EVIDENCE;
+ const uint8_t *staged=nb132_image_alias(backing,slot,child->backing);if(!staged)return PS_EVIDENCE;
+ size_t data_start=(size_t)e.code*PAGE;
+ for(size_t i=0;i<(size_t)image.total_pages*PAGE;i++){
+  uint8_t expected=i<image.code_file?elf[image.code_offset+i]:
+   i>=data_start&&i-data_start<image.data_file?elf[image.data_offset+i-data_start]:0;
+  if(staged[i]!=expected)return PS_EVIDENCE;
+ }
+ const struct up_context proposed=*initial;uint32_t assigned=0;
+ enum ps_status status=rt862_bank_admit(b,d,live,slot,child->backing.image.generation,child->root.built.root,name,&assigned);
+ if(status!=PS_OK)return status;
+ rt862_records(b)[slot].extent=e;rt862_records(b)[slot].context=proposed;*pid=assigned;return PS_OK;
+}
+#endif
+
 #if defined(STYLEOS_INTEGRATED_RUNTIME_864) || defined(STYLEOS_TEST_RUNTIME_IMAGE_ADMISSION_865)
 #if !(defined(STYLEOS_TEST_WIDE_ROOTS_864) || defined(STYLEOS_OWNED_SHELL_865))
 #error verified image admission requires lease-bound root metadata
