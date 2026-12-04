@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <styleos/physical_memory_132.h>
+#include <styleos/native_runtime_865.h>
 #include <styleos/native_window_channel.h>
 #include <styleos/process_api.h>
 #include <styleos/native_desktop_bridge.h>
@@ -52,6 +53,21 @@ int main(void){
  for(unsigned i=N;i>0;--i){struct ex132_park *p=parks.data;kr132_zero(&p[i-1],sizeof *p);kr132_reclaim(&parks,sizeof *p);}
  assert(!parks.data&&!parks.capacity);verify(&pool,store,tables,widths);
  puts("PM132 parked Explorer metadata: 65 typed records, stable indices and full reclaim PASS (host model)");
+ struct pm132_table_store live_store={0};struct kr132_table live={0};
+ assert(pm132_table_start_shared(&live_store,&pool,0x510)&&kr132_configure(&live,allocator(&live_store)));
+ for(unsigned i=0;i<N;i++){
+  if(i==live.capacity)assert(kr132_grow(&live,sizeof(struct s865_window_launch)));
+  struct s865_window_launch *a=live.data;
+  a[i]=(struct s865_window_launch){i+1,100+i};
+  for(unsigned j=0;j<=i;j++)assert(a[j].pid==j+1&&a[j].window==100+j);
+ }
+ assert(pm132_table_matches(&live_store,live.data,(size_t)live.capacity*sizeof(struct s865_window_launch)));
+ for(unsigned i=N;i>0;i--){
+  struct s865_window_launch *a=live.data;kr132_zero(&a[i-1],sizeof *a);
+  kr132_reclaim(&live,sizeof *a);
+ }
+ assert(!live.data&&!live.capacity&&pm132_table_matches(&live_store,0,0));
+ puts("PM132 installed Explorer lifetime storage: 65 typed records, growth and full reclaim PASS (host model)");
  uint32_t sid[2],pid[N],win[N];assert(usr_create(&u,100,&sid[0])==USR_OK&&usr_create(&u,200,&sid[1])==USR_OK);
  for(unsigned i=0;i<N;i++){
   unsigned user=i>=40;assert(usr_select(&u,sid[user])==USR_OK);
