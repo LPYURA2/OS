@@ -56,14 +56,21 @@ def check_serial_framing():
 
 def wait(d, marker, seconds=50, occurrence=1):
     end = time.monotonic() + seconds
-    while time.monotonic() < end and d.proc.poll() is None:
+    while time.monotonic() < end:
+        # Sample process state before reading: a clean reset can terminate
+        # QEMU between polls, with the final complete receipt already on disk.
+        returncode = d.proc.poll()
         lines = complete_serial_lines(d.uart.read_bytes()) if d.uart.exists() else []
         for line in reversed(lines):
             if b" FAIL " in line:
                 raise RuntimeError(line.decode(errors="replace"))
+        if returncode is not None and returncode != 0:
+            break
         found = [line for line in lines if line.startswith(marker)]
         if len(found) >= occurrence:
             return found[occurrence-1]
+        if returncode is not None:
+            break
         time.sleep(.05)
     if d.uart.exists():
         # Keep the precise failure boundary in the Actions job log, even
