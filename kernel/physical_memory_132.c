@@ -15,9 +15,9 @@ static bool region(const struct pm132_region *r,struct boot_range *pa,struct boo
  return span((uintptr_t)r->mapping,(size_t)(r->pages*P),va)&&span((uintptr_t)r->ledger,r->ledger_bytes,meta)&&!overlap(*va,*meta);
 }
 static void wipe(void *ptr,size_t bytes){volatile unsigned char *p=ptr;while(bytes--)*p++=0;}
-bool pm132_init(struct pm132 *p,const struct pm132_region *r,size_t n){
+static bool init_pool(struct pm132 *p,const struct pm132_region *r,size_t n,bool lazy){
  struct boot_range control,descs;
- if(!p||!r||!n||n>SIZE_MAX/sizeof(*r)||(uintptr_t)p%_Alignof(struct pm132)||(uintptr_t)r%_Alignof(struct pm132_region)||p->ready||
+ if(!p||!r||!n||(lazy&&n!=1)||n>SIZE_MAX/sizeof(*r)||(uintptr_t)p%_Alignof(struct pm132)||(uintptr_t)r%_Alignof(struct pm132_region)||p->ready||
     !span((uintptr_t)p,sizeof *p,&control)||!span((uintptr_t)r,n*sizeof(*r),&descs)||overlap(control,descs))return false;
  uint64_t total=0;
  for(size_t i=0;i<n;i++){
@@ -30,10 +30,14 @@ bool pm132_init(struct pm132 *p,const struct pm132_region *r,size_t n){
  }
  /* All validation precedes the first mutation. Free data pages are scrubbed
   * on admission of an allocation, not by walking all installed RAM at boot. */
- for(size_t i=0;i<n;i++)wipe(r[i].ledger,(size_t)r[i].pages*sizeof(*r[i].ledger));
- *p=(struct pm132){r,n,1,total,0,true};return true;
+ if(!lazy)for(size_t i=0;i<n;i++)wipe(r[i].ledger,(size_t)r[i].pages*sizeof(*r[i].ledger));
+ *p=(struct pm132){.regions=r,.count=n,.next=1,.total=total,.ready=true,.initialized=lazy?0:total,.lazy=lazy};return true;
 }
-static bool ready(const struct pm132 *p){return p&&!((uintptr_t)p%_Alignof(struct pm132))&&p->ready&&p->regions&&p->count&&p->count<=SIZE_MAX/sizeof(*p->regions)&&p->next&&p->used<=p->total;}
+bool pm132_init(struct pm132 *p,const struct pm132_region *r,size_t n){return init_pool(p,r,n,false);}
+bool pm132_init_lazy(struct pm132 *p,const struct pm132_region *r){return init_pool(p,r,1,true);}
+static bool ready(const struct pm132 *p){return p&&!((uintptr_t)p%_Alignof(struct pm132))&&p->ready&&p->regions&&p->count&&p->count<=SIZE_MAX/sizeof(*p->regions)&&p->next&&p->used<=p->initialized&&p->initialized<=p->total&&
+ (p->lazy?(p->count==1&&p->total==p->regions[0].pages):p->initialized==p->total);}
+static uint64_t initialized_pages(const struct pm132 *p,const struct pm132_region *r){return p->lazy?p->initialized:r->pages;}
 static bool output_ok(const struct pm132 *p,const void *out,size_t bytes,size_t alignment){
  struct boot_range o,a,b;
  if((uintptr_t)out%alignment||!span((uintptr_t)out,bytes,&o)||!span((uintptr_t)p,sizeof *p,&a)||!span((uintptr_t)p->regions,p->count*sizeof(*p->regions),&b)||overlap(o,a)||overlap(o,b))return false;
@@ -48,7 +52,8 @@ static bool locate(const struct pm132 *p,struct pm132_lease l,const struct pm132
   const struct pm132_region *v=p->regions+i;
   if(l.pa<v->pa||(l.pa-v->pa)/P>=v->pages)continue;
   uint64_t j=(l.pa-v->pa)/P;
-  if(l.pages>v->pages-j)return false;
+  uint64_t initialized=initialized_pages(p,v);
+  if(j>=initialized||l.pages>initialized-j)return false;
   for(uint32_t k=0;k<l.pages;k++){
    const struct pm132_page *m=v->ledger+j+k;
    if(m->owner!=l.owner||m->generation!=l.generation||m->pages!=(k?0:l.pages))return false;
@@ -69,7 +74,8 @@ static bool inventory_scan(const struct pm132 *p,struct pm132_stats *out,pm132_v
   const struct pm132_region *r=p->regions+i;uint64_t run=0;
   if(r->pages>UINT64_MAX-s.total)return false;
   s.total+=r->pages;
-  for(uint64_t j=0;j<r->pages;){
+  const uint64_t initialized=initialized_pages(p,r);
+  for(uint64_t j=0;j<initialized;){
    const struct pm132_page *m=r->ledger+j;
    if(!m->generation){
     if(m->owner||m->pages)return false;
@@ -77,10 +83,17 @@ static bool inventory_scan(const struct pm132 *p,struct pm132_stats *out,pm132_v
     if(search&&!search->region&&run==search->need){search->region=r;search->at=j-run;}
     continue;
    }
-   run=0;if(!m->owner||!m->pages||m->pages>r->pages-j||m->generation>=p->next)return false;
+   run=0;if(!m->owner||!m->pages||m->pages>initialized-j||m->generation>=p->next)return false;
    for(uint32_t k=1;k<m->pages;k++){const struct pm132_page *c=m+k;if(c->generation!=m->generation||c->owner!=m->owner||c->pages)return false;}
    if(visit&&!visit(context,(struct pm132_lease){r->pa+j*P,m->generation,m->owner,m->pages}))return false;
    s.used+=m->pages;j+=m->pages;
+  }
+  /* The untouched tail has never contained an admitted lease. Combine
+   * it with the audited free suffix without reading firmware residue. */
+  uint64_t tail=r->pages-initialized;
+  if(tail){
+   if(search&&!search->region&&run+tail>=search->need){search->region=r;search->at=initialized-run;}
+   run+=tail;s.free+=tail;if(run>s.largest_run)s.largest_run=run;
   }
  }
  if(s.total!=p->total||s.used!=p->used||s.free!=s.total-s.used)return false;
@@ -126,6 +139,7 @@ bool pm132_acquire(struct pm132 *p,uint32_t owner,uint32_t pages,struct pm132_le
  struct pm132_lease l={r->pa+at*P,p->next,owner,pages};
  wipe((unsigned char*)r->mapping+(size_t)(at*P),(size_t)pages*P);
  for(uint32_t k=0;k<pages;k++)r->ledger[at+k]=(struct pm132_page){l.generation,owner,k?0:pages};
+ if(p->lazy&&at+pages>p->initialized)p->initialized=at+pages;
  ++p->next;p->used+=pages;*out=l;return true;
 }
 bool pm132_release(struct pm132 *p,uint32_t owner,struct pm132_lease l){
@@ -144,13 +158,15 @@ bool pm132_resize(struct pm132 *p,uint32_t owner,struct pm132_lease *l,uint32_t 
  if(pages==old)return true;
  if(p->next==UINT64_MAX||pages>r->pages-at)return false;
  if(pages>old){
-  for(uint32_t k=old;k<pages;k++)if(r->ledger[at+k].generation)return false;
+  const uint64_t initialized=initialized_pages(p,r);
+  for(uint32_t k=old;k<pages&&at+k<initialized;k++)if(r->ledger[at+k].generation)return false;
   wipe((unsigned char*)r->mapping+(size_t)((at+old)*P),(size_t)(pages-old)*P);
  }else{
   wipe((unsigned char*)r->mapping+(size_t)((at+pages)*P),(size_t)(old-pages)*P);
   for(uint32_t k=pages;k<old;k++)r->ledger[at+k]=(struct pm132_page){0};
  }
  for(uint32_t k=0;k<pages;k++)r->ledger[at+k]=(struct pm132_page){p->next,owner,k?0:pages};
+ if(p->lazy&&at+pages>p->initialized)p->initialized=at+pages;
  p->used=p->used-old+pages;l->pages=pages;l->generation=p->next++;return true;
 }
 

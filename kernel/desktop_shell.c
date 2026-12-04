@@ -1157,7 +1157,11 @@ static void pick_file(int item)
     else open_document((unsigned)item);
 }
 
-static const struct desk_box desktop_shortcuts[] = {{28,38,80,84}, {28,142,80,84}, {28,246,80,84}};
+static const struct desk_box desktop_shortcuts[] = {{28,38,80,84}, {28,142,80,84}
+#ifndef STYLEOS_CLEAN_INSTALLED_130
+    ,{28,246,80,84}
+#endif
+};
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Application rows, terminal actions, then profile actions by identity.
  * Their visual order is apps -> profile actions -> power. */
@@ -1486,11 +1490,13 @@ static void click(int x, int y)
         if(s865_shell_submit_command(0x305))return;
 #endif
         open_window(NOTES);
+#ifndef STYLEOS_CLEAN_INSTALLED_130
     } else if (contains(shortcut_box(2), x, y)) {
 #ifdef STYLEOS_OWNED_SHELL_865
         if(s865_shell_submit_command(0x308))return;
 #endif
         show_folder(DESK_PROJECTS);
+#endif
     }
 }
 
@@ -1734,7 +1740,7 @@ static void draw_window(int id, int top)
 static void draw(void)
 {
     desk_wallpaper();
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i < sizeof(desktop_shortcuts)/sizeof(*desktop_shortcuts); ++i) {
         struct desk_box b = shortcut_box(i);
         if (!desk_clip_visible(b)) continue;
         if (contains(b, mx, my)) desk_round(b, 0x2b374b);
@@ -2227,7 +2233,9 @@ static void desktop_shell_step(void *opaque)
         else if(shell_action==12)shell_reboot_request();
         else if(shell_action==13)open_window(NOTES);
         else if(shell_action==14)toggle_language();
+#ifndef STYLEOS_CLEAN_INSTALLED_130
         else if(shell_action==16)show_folder(DESK_PROJECTS);
+#endif
         else if(shell_action==17){
             if(!ndb_cycle_focus(nwc_global(),&native_input,width,work_area().h)){
                 int current=active();

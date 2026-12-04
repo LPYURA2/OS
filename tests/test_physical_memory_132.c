@@ -181,4 +181,39 @@ static void receipt_tests(void){
  struct pm132_stats st;assert(pm132_owner_matches_table(&a,13,&store,0,0)&&pm132_stats(&a,&st)&&!st.used);
  free(v);free(m);puts("PM132 owned receipt table: 65 same-pool leases, exact owner/size, alias/stale/duplicate/orphan denial and full reclaim PASS");
 }
-int main(void){small_tests();large_tests();resize_tests();owner_tests();group_tests();receipt_tests();return 0;}
+static void lazy_tests(void){
+ const size_t bytes=(size_t)16<<30,pages=bytes/4096,mb=pages*sizeof(struct pm132_page);
+ void *v=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0);
+ /* PROT_NONE for unused ledger pages: accidental reads of uninitialized
+  * metadata will fail the test, not just change a performance counter. */
+ struct pm132_page *m=mmap(NULL,mb,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+ assert(v!=MAP_FAILED&&m!=MAP_FAILED);
+ struct pm132_region r={UINT64_C(0x100000000),pages,v,m,mb};
+ struct pm132 a={0};struct pm132_stats st;
+ assert(pm132_init_lazy(&a,&r)&&a.initialized==0);
+ assert(pm132_stats(&a,&st)&&st.total==pages&&st.free==pages&&st.largest_run==pages);
+ assert(!pm132_acquire(&a,1,1,(void*)((unsigned char*)v+bytes-4096)));
+ assert(!pm132_acquire(&a,1,1,(void*)((unsigned char*)m+mb-4096)));
+ assert(!pm132_live(&a,(struct pm132_lease){r.pa,1,1,1}));
+ assert(!mprotect(m,4096,PROT_READ|PROT_WRITE));memset(m,0xa5,4096);
+ struct pm132_lease l,b,old,invalid={.pa=123};
+ assert(pm132_acquire(&a,1,3,&l)&&a.initialized==3);
+ assert(m[3].owner==UINT32_C(0xa5a5a5a5));
+ assert(pm132_acquire(&a,2,2,&b)&&a.initialized==5&&b.pa==r.pa+3*4096);
+ assert(!pm132_resize(&a,1,&l,4)&&a.initialized==5);
+ assert(pm132_release(&a,2,b));old=l;
+ assert(pm132_resize(&a,1,&l,8)&&a.initialized==8&&!pm132_live(&a,old));
+ assert(pm132_stats(&a,&st)&&st.used==8&&st.largest_run==pages-8);
+ assert(pm132_owner_matches(&a,1,&l,1));
+ /* Initialized free corruption remains fail-closed, including after a
+  * release and before an allocation that would extend the prefix. */
+ assert(pm132_resize(&a,1,&l,2)&&a.initialized==8);m[7].owner=9;
+ assert(!pm132_stats(&a,&st)&&!pm132_acquire(&a,2,9,&invalid)&&invalid.pa==123&&a.initialized==8);
+ m[7].owner=0;assert(pm132_release(&a,1,l));
+ assert(pm132_acquire(&a,2,65,&b)&&a.initialized==65&&b.pa==r.pa);
+ assert(pm132_release(&a,2,b)&&pm132_stats(&a,&st)&&!st.used&&st.free==pages&&st.largest_run==pages&&a.initialized==65);
+ assert(m[65].owner==UINT32_C(0xa5a5a5a5));
+ assert(!munmap(m,mb)&&!munmap(v,bytes));
+ puts("PM132 lazy 16 GiB: untouched metadata inaccessible, exact first-fit/resize, external alias refusal, initialized corruption denial, 65-page high water PASS");
+}
+int main(void){small_tests();large_tests();resize_tests();owner_tests();group_tests();receipt_tests();lazy_tests();return 0;}

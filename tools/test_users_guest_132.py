@@ -489,6 +489,7 @@ def root_lifecycle(lines, minimum_peak):
 
 def verify_no_legacy_arena(lines):
     require(b"STYLEOS PM132 LEGACY ARENA ABSENT" in lines, "native boot still depends on legacy arena")
+    require(b"STYLEOS PM132 LAZY LEDGER READY" in lines, "installed allocator did not enable lazy ledger")
     require(not any(x.startswith((b"STYLEOS S844 RESERVE", b"STYLEOS S844 ADMIT", b"STYLEOS S858 ARENA")) for x in lines),
             "legacy firmware reservation or runtime arena present")
 

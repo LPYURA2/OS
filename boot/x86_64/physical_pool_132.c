@@ -103,7 +103,12 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  region=(struct pm132_region){base,auth_pages,(void*)(uintptr_t)base,ledger,(size_t)auth_pages*sizeof *ledger};
  const uint64_t tail=base+auth_pages*P,tail_pages=pages-meta-auth_pages;
  session_region=(struct pm132_region){tail,tail_pages,(void*)(uintptr_t)tail,ledger+auth_pages,(size_t)tail_pages*sizeof *ledger};
- if(!pm132_init(&allocator,&region,1)||!pm132_init(&session_pool,&session_region,1)||
+ if(!pm132_init(&allocator,&region,1)||
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    !pm132_init_lazy(&session_pool,&session_region)||
+#else
+    !pm132_init(&session_pool,&session_region,1)||
+#endif
     !pm132_table_start_shared(&session_store,&session_pool,SESSION_OWNER)||
     !pm132_table_start_shared(&device_store,&session_pool,0x13270003u)||
     !pm132_table_start_shared(&grant_store,&session_pool,0x13270004u)||
@@ -114,7 +119,11 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  struct pm132_stats stats;
  if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages||
     !pm132_stats(&session_pool,&stats)||stats.used||stats.free!=session_region.pages)return false;
- active_root=root;started=true;arch_puts("STYLEOS PM132 SUPERVISOR POOL READY\n");return true;
+ active_root=root;started=true;arch_puts("STYLEOS PM132 SUPERVISOR POOL READY\n");
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ arch_puts("STYLEOS PM132 LAZY LEDGER READY\n");
+#endif
+ return true;
 }
 
 static bool auth_context(void){

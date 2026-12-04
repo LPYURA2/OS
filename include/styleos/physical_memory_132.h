@@ -13,12 +13,21 @@ struct pm132_region {
  struct pm132_page *ledger;
  size_t ledger_bytes;
 };
-struct pm132 { const struct pm132_region *regions; size_t count; uint64_t next, total, used; bool ready; };
+struct pm132 { const struct pm132_region *regions; size_t count; uint64_t next, total, used; bool ready;
+ /* Monotonic initialized ledger prefix. For eager pools this equals total.
+  * Lazy single-region pools never interpret the untouched tail as receipts. */
+ uint64_t initialized; bool lazy;
+};
 struct pm132_lease { uint64_t pa, generation; uint32_t owner, pages; };
 struct pm132_stats { uint64_t total, used, free, largest_run; };
 /* Region descriptors immutable while allocator active. Metadata storage must
  * cover one ledger entry per page. No compile-time region or total page cap. */
 bool pm132_init(struct pm132 *,const struct pm132_region *,size_t);
+/* Same exclusive ownership / mapping contract, one contiguous region.
+ * Entire ledger and data span remain excluded from external outputs.
+ * Uninitialized metadata is never read, and is overwritten before a lease
+ * is published. Only the initialized prefix participates in inventory. */
+bool pm132_init_lazy(struct pm132 *,const struct pm132_region *);
 bool pm132_acquire(struct pm132 *,uint32_t owner,uint32_t pages,struct pm132_lease *);
 bool pm132_live(const struct pm132 *,struct pm132_lease);
 bool pm132_release(struct pm132 *,uint32_t owner,struct pm132_lease);
