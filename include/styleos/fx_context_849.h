@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <styleos/runtime_table_132.h>
 #define S849_BYTES 512u
 #define S849_MXCSR_FALLBACK UINT32_C(0xffbf)
 /* Bounded legacy x87/MMX/SSE context, not XSAVE or AVX. Only trusted kernel
@@ -20,7 +21,21 @@ struct s849_slot { struct s849_image image; uint64_t root,generation; bool live;
 #else
 #define S849_SLOT_COUNT 2u
 #endif
-struct s849_bank { struct s849_slot slot[S849_SLOT_COUNT]; uint32_t mxcsr_mask; int active; bool admitted; uint64_t last_generation; };
+/* Saved contexts are supervisor-owned; installed runtime binds a shared
+ * allocator. The fixed arrays remain only for legacy diagnostic profiles. */
+struct s849_bank {
+ struct kr132_table dynamic;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ struct s849_slot slot[1];
+#else
+ struct s849_slot slot[S849_SLOT_COUNT];
+#endif
+ uint32_t mxcsr_mask; int active; bool admitted; uint64_t last_generation;
+};
+static inline unsigned s849_capacity(const struct s849_bank *b){return kr132_enabled(&b->dynamic)?b->dynamic.capacity:(unsigned)(sizeof b->slot/sizeof b->slot[0]);}
+static inline struct s849_slot *s849_slots(struct s849_bank *b){return kr132_enabled(&b->dynamic)?b->dynamic.data:b->slot;}
+static inline const struct s849_slot *s849_slots_const(const struct s849_bank *b){return kr132_enabled(&b->dynamic)?b->dynamic.data:b->slot;}
+bool s849_configure(struct s849_bank *,struct kr132_allocator);
 _Static_assert(sizeof(struct s849_image)==512,"FXSAVE extent");
 _Static_assert(_Alignof(struct s849_image)==16,"FXSAVE alignment");
 bool s849_admit(const struct s849_caps *,uint32_t *);

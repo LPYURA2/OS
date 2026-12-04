@@ -28,6 +28,9 @@ bool s132_pool_root_release(struct pm132_lease *);
 bool s132_pool_roots_match(const struct pm132_lease *,size_t);
 bool s132_pool_runtime_bind(void);
 bool s132_pool_runtime_matches(void);
+struct s849_bank;
+bool s132_pool_fx_configure(struct s849_bank *);
+bool s132_pool_fx_matches(const struct s849_bank *);
 struct kr132_table;
 struct kr132_table *s132_pool_park_table(void);
 #endif

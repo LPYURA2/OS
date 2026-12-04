@@ -31,6 +31,15 @@ struct rt862_bank bank862;
 struct s847_raw pending860;
 uint64_t cr2862,frame860,lapic848;
 bool receipt860,active848,armed848;
+/* One image-resident receipt for the active CPU, not one for every process.
+ * Only this bounded bridge crosses CR3; authoritative tables stay supervisor-only.
+ * The executor is single CPU, serialized with IF=0 at each safe-root boundary. */
+static struct rt862_selection trap_ticket;
+static struct s846_extent trap_extent;
+static uint16_t trap_cs,trap_ss;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+extern volatile uint64_t s849_live;
+#endif
 static struct rt858_live live848(void){return rt864_arch_capture();}
 static uint64_t root848(void){uint64_t v;__asm__ volatile("mov %%cr3,%0":"=r"(v));return v;}
 static uint64_t flags848(void){uint64_t v;__asm__ volatile("pushfq;popq %0":"=r"(v));return v;}
@@ -75,13 +84,15 @@ static bool drain865(uint64_t safe,uint16_t cs,unsigned id){
 
 bool s848_active(void){return active848;}
 unsigned s848_dispatch_raw(struct s847_raw *f,uint64_t cr2,uint64_t root){
- int id=runtime860?runtime860->dispatcher.current:-1;
- if(!active848||id<0||(unsigned)id>=S846_ROOT_COUNT||root!=root848()||root!=bank862.slots[id].root||receipt860||(flags848()&0x200))fail848("862-origin");
+ unsigned id=trap_ticket.slot;
+ if(!active848||!trap_ticket.dispatch||!trap_ticket.pid||!trap_ticket.handle||
+    root!=root848()||root!=trap_ticket.child_root||root==trap_ticket.safe_root||
+    receipt860||(flags848()&0x200))fail848("862-origin");
  /* Validate actual non-IRQ frame before retiring our timer. The
   * classifier's armed argument describes the post-retirement contract.
   * Never discard a pending or in-service IRQ to manufacture a syscall. */
  enum rt865_frame_kind kind=s875_classify_native_frame(f,(uintptr_t)f,f->vector==14?cr2:0,
-    root,bank862.safe,bank862.cs,bank862.ss,f->vector==V&&armed848,rt862_extent(&bank862,(unsigned)id));
+    root,trap_ticket.safe_root,trap_cs,trap_ss,f->vector==V&&armed848,trap_extent);
  if(kind==RT865_INVALID)fail848("865-frame-contract");
  if(f->vector!=V){
   if(!armed848||rd848(0x320)!=V||rd848(0x380)!=COUNT||
@@ -106,18 +117,13 @@ unsigned s848_dispatch_raw(struct s847_raw *f,uint64_t cr2,uint64_t root){
   fld848("vector",f->vector);fld848("remaining",remaining);fld848("initial",initial);
   fld848("current",after);fld848("lvt",lvt);fld848("isr",isr);fld848("irr",irr);arch_putc('\n');
  }
- if(!s849_guest_suspend((unsigned)id,root,kind==RT865_TERMINAL||kind==RT865_USER_FAULT))fail848("fx-suspend");
- /* Authenticate the current owner against the actual scheduler and bank.
-  * The event is classified by the CPU frame, never by user program bytes. */
- const struct ps_slot *owner=&runtime860->dispatcher.slots[id];
- const struct rt862_bank_slot *context=&bank862.slots[id];
- /* The trap still runs on the child CR3. Only the image-resident
-  * dispatch slot and bank are mapped here; PM132 metadata is deliberately
-  * absent. Reauthenticate the full registry after returning to safe CR3,
-  * before the event may change scheduler state or execute a syscall. */
- if(!owner->pid||!owner->handle||owner->pid!=context->pid||
-    owner->handle!=context->handle||owner->user_root!=root||context->root!=root||
-    runtime860->dispatcher.safe_root!=bank862.safe)fail848("865-current-owner");
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ /* Assembly owns the actual FXSAVE/FXRSTOR before calling this handler.
+  * The saved per-process context is committed only on safe CR3. */
+ if(s849_live!=2)fail848("fx-capture");
+#else
+ if(!s849_guest_suspend(id,root,kind==RT865_TERMINAL||kind==RT865_USER_FAULT))fail848("fx-suspend");
+#endif
  uint32_t isr=0;
  if(f->vector==V){
   isr=rd848(0x120);
@@ -154,7 +160,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  const uint64_t safe=ticket->safe_root;
  const unsigned id=ticket->slot;
  if(!active848||!runtime860||id>=S846_ROOT_COUNT||root848()!=safe||
-    flags848()&0x200||receipt860||frame860||cr2862||armed848||
+    flags848()&0x200||receipt860||frame860||cr2862||armed848||trap_ticket.dispatch||
     rd848(0x320)!=(BIT|V)||rd848(0x390)||pending848(0x100)||pending848(0x200))
   fail848("865-dispatch-boundary");
  /* Re-derive the context from the authenticated bank, never trust a
@@ -175,6 +181,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
     d->base!=(uintptr_t)idt848||d->limit!=sizeof idt848-1)fail848("865-dispatch-descriptors");
  const uint64_t before=running->cpu_ticks;
  const uint64_t resident=running->resident_bytes;
+ trap_ticket=*ticket;trap_extent=rt862_extent(&bank862,id);trap_cs=bank862.cs;trap_ss=bank862.ss;
  __asm__ volatile("lgdt %0;lidt %1"::"m"(*g),"m"(*d):"memory");
  if(!s849_guest_dispatch(id,ticket->child_root))fail848("fx-dispatch");
  armed848=true;wr848(0x320,V);wr848(0x380,COUNT);
@@ -190,7 +197,9 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  const struct ps_slot *returned_owner=&runtime860->dispatcher.slots[id];
  const struct rt862_bank_slot *returned_context=&bank862.slots[id];
  const struct pr_entry *returned_process=pr_find(runtime860->dispatcher.registry,ticket->pid);
- if(runtime860->dispatcher.current!=(int)id||
+ if(trap_ticket.slot!=id||trap_ticket.dispatch!=ticket->dispatch||trap_ticket.pid!=ticket->pid||
+    trap_ticket.handle!=ticket->handle||trap_ticket.child_root!=ticket->child_root||trap_ticket.safe_root!=safe||
+    runtime860->dispatcher.current!=(int)id||
     runtime860->dispatcher.safe_root!=safe||bank862.safe!=safe||
     returned_owner->pid!=ticket->pid||returned_owner->handle!=ticket->handle||
     returned_owner->user_root!=ticket->child_root||
@@ -208,6 +217,11 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  enum rt865_frame_kind kind=s875_classify_native_frame(&pending860,frame860,cr2862,
      ticket->child_root,safe,bank862.cs,bank862.ss,pending860.vector==V,rt862_extent(&bank862,id));
  if(kind==RT865_INVALID)fail848("865-receipt-kind");
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s849_guest_suspend(id,ticket->child_root,kind==RT865_TERMINAL||kind==RT865_USER_FAULT))fail848("fx-safe-suspend");
+ if(ticket->dispatch==1)arch_puts("STYLEOS PM132 FX SAFE COMMIT VERIFIED\n");
+#endif
+ trap_ticket=(struct rt862_selection){0};trap_extent=(struct s846_extent){0};trap_cs=trap_ss=0;
  enum pr_state state=kind==RT865_USER_FAULT?PR_FAULTED:kind==RT865_TERMINAL?(pending860.vector==128?PR_EXITED:PR_FAULTED):PR_READY;
  __asm__ volatile("lidt %0;lgdt %1"::"m"(*i0),"m"(*g0):"memory");
  struct rt858_live returned=live848();
@@ -590,7 +604,7 @@ bool s865_executor_boot(uint64_t safe,uint64_t lapic,bool (*audit)(void *),void 
 }
 bool s865_executor_idle(void){
  if(!active848||!runtime860||root848()!=bank862.safe||(flags848()&0x200)||
-    receipt860||frame860||cr2862||armed848||rd848(0x320)!=(BIT|V)||
+    receipt860||frame860||cr2862||armed848||trap_ticket.dispatch||rd848(0x320)!=(BIT|V)||
     rd848(0x380)||rd848(0x390)||pending848(0x100)||pending848(0x200))return false;
  struct rt858_live live=live848();
  return rt861_dispatcher(&live)==runtime860;

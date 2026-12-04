@@ -1,12 +1,17 @@
 /* Isolated diagnostic: no control-register changes, no compiler-generated FP. */
 #include <styleos/fx_guest_849.h>
 #include <styleos/arch.h>
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+#include "physical_pool_132.h"
+#endif
 struct s849_image s849_kernel_image,s849_user_capture,s849_user_restore;
 static struct s849_image kernel_check;
 volatile uint64_t s849_live;
 static struct s849_bank bank;
 static uint64_t safe849;
+#if !defined(STYLEOS_DYNAMIC_RUNTIME_132)
 static unsigned seen[S846_ROOT_COUNT];
+#endif
 #ifdef STYLEOS_TEST_RUNTIME_LOOP_862
 extern const unsigned s862_loop_budget[S846_ROOT_COUNT];
 #endif
@@ -34,6 +39,9 @@ bool s865_fx_guest_open(uint64_t safe){
  if(!s849_admit(&c,&mask)||!s849_image_valid(&s849_kernel_image,mask)||(mask&0x3f80)!=0x3f80||!s865_fx_open(&bank,&c)){
   scrub(&s849_kernel_image,sizeof s849_kernel_image);return false;
  }
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_fx_configure(&bank)||!s132_pool_fx_matches(&bank))return false;
+#endif
  safe849=safe;arch_puts("STYLEOS S849 READY");field("mask",bank.mxcsr_mask);field("safe",safe);arch_putc('\n');return true;
 }
 bool s865_fx_guest_bind(unsigned id,const struct s846_root *child,const struct s844_lease *lease,uint64_t safe){
@@ -44,8 +52,17 @@ bool s865_fx_guest_bind(unsigned id,const struct s846_root *child,const struct s
     !mapped(child,&bank,sizeof bank)||!mapped(child,&s849_kernel_image,sizeof s849_kernel_image)||
     !mapped(child,&s849_user_capture,sizeof s849_user_capture)||!mapped(child,&s849_user_restore,sizeof s849_user_restore)||
     !mapped(child,&kernel_check,sizeof kernel_check)||!mapped(child,(const void *)&s849_live,sizeof s849_live))return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_fx_matches(&bank))return false;
+#endif
  if(!s865_fx_bind(&bank,id,child->built.root,lease->generation))return false;
- seen[id]=0;return true;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_fx_matches(&bank))return false;
+ arch_puts("STYLEOS PM132 FX BIND");field("slot",id);field("gen",lease->generation);field("capacity",s849_capacity(&bank));arch_putc('\n');
+#else
+ seen[id]=0;
+#endif
+ return true;
 }
 #ifdef STYLEOS_NATIVE_EXECUTOR_OBSERVERS
 bool s865_fx_guest_test_stale(unsigned id,uint64_t root,uint64_t old){
@@ -129,20 +146,31 @@ bool s849_guest_bind_leases(const struct s844_lease leases[2],bool reused){
  }
  arch_puts("STYLEOS S862R FX");field("safe",safe849);field("gen-a",leases[0].generation);field("gen-b",leases[1].generation);field("refused",reused?2:0);arch_putc('\n');return true;
 }
-#define FX_GEN(i) bank.slot[i].generation
+#define FX_GEN(i) s849_slots_const(&bank)[i].generation
 #else
 #if (defined(STYLEOS_TEST_FOUR_GUEST_864) || defined(STYLEOS_OWNED_SHELL_865))
-#define FX_GEN(i) bank.slot[i].generation
+#define FX_GEN(i) s849_slots_const(&bank)[i].generation
 #else
 #define FX_GEN(i) 1
 #endif
 #endif
 bool s849_guest_dispatch(unsigned id,uint64_t root){
- if(!safe849||cr3_849()!=safe849||(flags849()&0x200)||s849_live||id>=S846_ROOT_COUNT||!s849_dispatch(&bank,id,root,FX_GEN(id),&s849_user_restore))return false;
+ if(!safe849||cr3_849()!=safe849||(flags849()&0x200)||s849_live||id>=s849_capacity(&bank))return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_fx_matches(&bank))return false;
+#endif
+ if(!s849_dispatch(&bank,id,root,FX_GEN(id),&s849_user_restore))return false;
  scrub(&s849_user_capture,sizeof s849_user_capture);s849_live=1;return true;
 }
 bool s849_guest_suspend(unsigned id,uint64_t root,bool terminal){
- if(!safe849||id>=S846_ROOT_COUNT||cr3_849()!=root||(flags849()&0x200)||s849_live!=2||!s849_suspend(&bank,id,root,FX_GEN(id),&s849_user_capture))return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ /* Assembly already saved user FP and restored kernel FP on child CR3.
+  * Commit the image only after safe-root return and owner reauthentication. */
+ if(!safe849||cr3_849()!=safe849||root==safe849||(flags849()&0x200)||s849_live!=2||!s132_pool_fx_matches(&bank))return false;
+#else
+ if(!safe849||cr3_849()!=root||(flags849()&0x200)||s849_live!=2)return false;
+#endif
+ if(id>=s849_capacity(&bank)||!s849_suspend(&bank,id,root,FX_GEN(id),&s849_user_capture))return false;
  /* The kernel FP restore is an architectural check independent of the
   * user program. Validate the actual captured state through the bank above. */
  __asm__ volatile("fxsave64 %0":"=m"(kernel_check)::"memory");
@@ -176,7 +204,16 @@ bool s849_guest_suspend(unsigned id,uint64_t root,bool terminal){
 #ifdef STYLEOS_INTEGRATED_RUNTIME_864
 bool s865_fx_retire(unsigned id,uint64_t root,uint64_t generation,uint64_t safe){
  if(!safe849||safe!=safe849||cr3_849()!=safe||(flags849()&0x200)||s849_live||
-    id>=S846_ROOT_COUNT||!s849_retire(&bank,id,root,generation)||!allzero(&bank.slot[id],sizeof bank.slot[id]))return false;
+    id>=s849_capacity(&bank))return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_fx_matches(&bank))return false;
+#endif
+ if(!s849_retire(&bank,id,root,generation)||
+    (id<s849_capacity(&bank)&&!allzero(&s849_slots_const(&bank)[id],sizeof(struct s849_slot))))return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s132_pool_fx_matches(&bank))return false;
+ arch_puts("STYLEOS PM132 FX RELEASE");field("slot",id);field("gen",generation);field("capacity",s849_capacity(&bank));arch_putc('\n');
+#endif
 #if !defined(STYLEOS_OWNED_SHELL_865) || defined(STYLEOS_NATIVE_PINNED_CATALOG)
  arch_puts("STYLEOS S865 FX-RETIRE");field("id",id);field("root",root);field("gen",generation);arch_putc('\n');
 #endif

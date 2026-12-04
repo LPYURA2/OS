@@ -461,6 +461,22 @@ def verify_root_lifecycle(d, minimum_peak):
     launches, peak = root_lifecycle(lines, minimum_peak)
     require(b"STYLEOS PM132 DYNAMIC SERVICES BOUND" in lines, "dynamic runtime not bound")
     require(b"STYLEOS PM132 SAFE RETURN OWNER VERIFIED" in lines, "safe-root registry reauthentication missing")
+    require(b"STYLEOS PM132 FX SAFE COMMIT VERIFIED" in lines, "safe-root FP commit missing")
+    fp_live, fp_peak, fp_generation, fp_capacity = {}, 0, 0, 0
+    for line in lines:
+        if line.startswith(b"STYLEOS PM132 FX ") and not line.startswith(b"STYLEOS PM132 FX SAFE "):
+            match = re.fullmatch(rb"STYLEOS PM132 FX (BIND|RELEASE) slot=0x([0-9a-f]+) gen=0x([0-9a-f]+) capacity=0x([0-9a-f]+)", line)
+            require(match, "malformed FP table receipt")
+            slot, gen, fp_capacity = (int(match[i], 16) for i in range(2, 5))
+            if match[1] == b"BIND":
+                require(slot not in fp_live and gen > fp_generation, "duplicate or stale FP bind")
+                fp_live[slot], fp_generation = gen, gen
+                fp_peak = max(fp_peak, len(fp_live))
+            else:
+                require(fp_live.get(slot) == gen, "wrong FP context released")
+                del fp_live[slot]
+            require(all(i < fp_capacity for i in fp_live), "FP table capacity lost live slot")
+    require(fp_peak >= minimum_peak and not fp_live and fp_capacity == 0, "FP table not fully reclaimed")
     caps = []
     for line in lines:
         if line.startswith(b"STYLEOS PM132 DYNAMIC CAP "):
