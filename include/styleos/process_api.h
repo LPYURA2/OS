@@ -53,4 +53,9 @@ enum pa_status pa_read(const struct pr_table *processes,
 enum pa_status pa_read_supervisor(const struct pr_table *,const struct ws_service *,
                                   const struct pa_request *,struct pa_row *,size_t,
                                   struct pa_reply *);
+/* Supervisor-only paged snapshot. Offset counts sorted matching rows;
+ * capacity is transfer size, not a population quota. Sum covers all live
+ * processes. Caller serializes the whole read; no user-pointer entry. */
+enum pa_status pa_read_supervisor_page(const struct pr_table *,const struct ws_service *,
+ const struct pa_request *,size_t offset,struct pa_row *,size_t,struct pa_reply *,uint64_t *resident_bytes);
 #endif

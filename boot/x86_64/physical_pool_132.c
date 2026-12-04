@@ -226,15 +226,16 @@ bool s132_pool_root_release(unsigned id){
 }
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 /* Actual admitted supervisor pool; independent exact owners. */
-struct nr132_bank *s132_pool_native_open(struct boot_range excluded){
+struct nr132_bank *s132_pool_native_open(void){
  if(!auth_context()||native_roots132.backing||!s132_pool_roots_match()||root_receipts.capacity||
     !nb132_init_shared(&native_backing132,&session_pool,0x13271001u,0x13271002u)||
-    !nb132_exclude(&native_backing132,excluded)||!nr132_bank_open(&native_roots132,&native_backing132,0x13271003u))return 0;
+    !nr132_bank_open(&native_roots132,&native_backing132,0x13271003u))return 0;
  return &native_roots132;
 }
 bool s132_pool_native_matches(const struct nr132_bank *b){
  return auth_context()&&b==&native_roots132&&b->backing==&native_backing132&&
     native_backing132.backing==&session_pool&&native_backing132.metadata.pool==&session_pool&&
+    !native_backing132.excluded.start&&!native_backing132.excluded.end&&
     native_backing132.owner==0x13271001u&&native_backing132.metadata.owner==0x13271002u&&
     b->store.owner==0x13271003u&&b->store.pool==&session_pool&&
     !root_receipts.capacity&&s132_pool_roots_match();

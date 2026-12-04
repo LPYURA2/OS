@@ -991,13 +991,20 @@ bool s863_disk_flush(void){
 }
 #endif
 static void shell_boundary863(void){
- s863_shell_guard();unsigned used;
+ s863_shell_guard();
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
+ unsigned used;
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
  if(native_ready){
   if(!native_accounting())fail("native-shell-boundary");
   return;
  }
 #endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!boundary861(shell_d863,&shell_cache863)||shell_d863->dispatcher.dispatches||pr_global()->next_pid!=1||
+    ws_global()->next_id!=1||pr_snapshot(pr_global(),0,0,true)||ws_snapshot(ws_global(),0,0)||nwc_port_count(nwc_global()))fail("132-shell-boundary");
+#else
 #if (defined(STYLEOS_TEST_DESKTOP_COLD_863) || defined(STYLEOS_OWNED_SHELL_865))
  unsigned dispatches=0,next=1,generation=1;
 #if defined(STYLEOS_TEST_DESKTOP_COLD_TASKS_863) && !defined(STYLEOS_OWNED_SHELL_865)
@@ -1045,6 +1052,7 @@ static void shell_boundary863(void){
  if(!live_phase863){dispatches=0;next=1;generation=S863_INITIAL_ARENA_NEXT;}
 #endif
  if(!boundary861(shell_d863,&shell_cache863)||shell_d863->dispatcher.dispatches!=dispatches||pr_global()->next_pid!=next||ws_global()->next_id!=next||nwc_port_count(nwc_global())||!s844_count(s845_arena(),&used)||used||s845_arena()->next!=generation)fail("863-shell-boundary");
+#endif
 }
 #if defined(STYLEOS_TEST_DESKTOP_LIVE_863) && !defined(STYLEOS_OWNED_SHELL_865)
 /* Called only from the completed input/render boundary of the running shell.
@@ -1315,7 +1323,7 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
  boot_screen132(s,DESK_BOOT_KERNEL,target,cache);
  if(!s132_pool_start(&composed.plan,target))fail("132-pool-start");
 #endif
-#if (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
+#if !defined(STYLEOS_PM132_NATIVE_EXECUTOR) && (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
  /* Reuse the existing EFI reservation and full S842/S850 tree audits.
   * This checks the live owned root before touching any external pages. */
  struct boot_range arena858;
@@ -1363,12 +1371,14 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
  if(!rt858_ready(read_cr3())||(flags()&0x200)||!same_cache(cache))fail("858-runtime-frame");
  arch_puts("STYLEOS S858 POLICY runtime-services=yes empty-registry=yes frame=yes irq=no app-admission=no storage=no production-cr3=deny\n");
 #if (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
  struct s844_arena *allocator858=s845_arena();unsigned used858;
  if(!allocator858||allocator858->base!=arena858.start||allocator858->next!=S863_INITIAL_ARENA_NEXT||!s844_count(allocator858,&used858)||used858||read_cr3()!=target||(flags()&0x200)||!same_cache(cache))fail("858-arena-after");
  for(uint64_t a=arena858.start;a<arena858.end;a+=4096)if(!identity(a,PG_WRITE))fail("858-arena-after-map");
  for(uint64_t a=arena858.start;a<arena858.end;a++)if(*(volatile const unsigned char *)(uintptr_t)a)fail("858-arena-after-zero");
  arch_puts("STYLEOS S858 ARENA");field("root",target);field("base",arena858.start);field("pages",S844_PAGES);field("used",used858);field("next",allocator858->next);field("zero",1);arch_putc('\n');
  arch_puts("STYLEOS S858 ARENA-POLICY bounded-efi=yes runtime-services=yes frame=yes reclaim=no irq=no dma-grant=no production-cr3=deny\n");
+#endif
 #if (defined(STYLEOS_TEST_RUNTIME_ROOTS_861) || defined(STYLEOS_OWNED_SHELL_865))
 #if !defined(STYLEOS_TEST_DESKTOP_LIVE_863) && !(defined(STYLEOS_TEST_DESKTOP_COLD_863) || defined(STYLEOS_OWNED_SHELL_865))
  guest861(p,cache,guard,allocator858,s,hash);
@@ -1398,7 +1408,10 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
  rtc_admit863();
 #endif
 #if (defined(STYLEOS_TEST_DESKTOP_COLD_863) || defined(STYLEOS_OWNED_SHELL_865))
- arch_puts("STYLEOS S863B COLD");field("root",target);field("dispatches",shell_d863->dispatcher.dispatches);field("arena-next",allocator858->next);
+ arch_puts("STYLEOS S863B COLD");field("root",target);field("dispatches",shell_d863->dispatcher.dispatches);
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
+ field("arena-next",allocator858->next);
+#endif
  field("processes",pr_snapshot(pr_global(),0,0,true));field("windows",ws_snapshot(ws_global(),0,0));arch_putc('\n');
 #endif
  arch_puts("STYLEOS S863 ADMIT");field("root",target);field("lpc",0x29188086);field("dispatches",shell_d863->dispatcher.dispatches);arch_putc('\n');
@@ -1417,7 +1430,11 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  boot_screen132(s,DESK_BOOT_INTERFACE,target,cache);
 #endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!native_boot(p,cache,guard))fail("native-runtime-boot");
+#else
  if(!native_boot(p,cache,guard,allocator858))fail("native-runtime-boot");
+#endif
 #ifdef STYLEOS_PM132_NATIVE_ACCEPTANCE
  native_pm_capacity_acceptance();
 #endif

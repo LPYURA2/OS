@@ -51,15 +51,15 @@ static int compare(const struct pi_row *a,const struct pi_row *b,
     if(q->descending)n=-n;
     return n?n:cmp64(a->pid,b->pid);
 }
-enum pi_status pi_view(const struct pr_table *p,const struct ws_service *w,
-                       const struct pi_query *q,struct pi_row *out,
-                       size_t cap,struct pi_view_info *info)
+enum pi_status pi_view_after(const struct pr_table *p,const struct ws_service *w,
+                       const struct pi_query *q,const struct pi_row *after,struct pi_row *out,
+                       size_t cap,struct pi_view_info *info,uint64_t *resident_bytes)
 {
     if(!p||!w||!q||!info||(cap&&!out)||
        q->by<PI_BY_PID||q->by>PI_BY_STATE||!valid_search(q->search))
         return PI_ARGUMENT;
     struct pi_snapshot_info snapshot={.process_serial=p->change_serial,.window_generation=w->compositor_generation};
-    size_t total=0,written=0;
+    size_t total=0,written=0,remaining=0;uint64_t bytes=0;
     for(unsigned i=0;i<pr_capacity(p);i++){
         const struct pr_entry *entry=&pr_records_const(p)[i];
         if(entry->state!=PR_READY&&entry->state!=PR_RUNNING&&entry->state!=PR_WAITING)continue;
@@ -71,12 +71,18 @@ enum pi_status pi_view(const struct pr_table *p,const struct ws_service *w,
         }
         row.group=entry->type==PR_KERNEL_TASK?PI_SYSTEM:row.open_windows?PI_APPLICATIONS:PI_BACKGROUND;
         ++snapshot.total;
+        if(resident_bytes){
+            if(row.resident_bytes>UINT64_MAX-bytes)return PI_ARGUMENT;
+            bytes+=row.resident_bytes;
+        }
         if(row.group==PI_SYSTEM)++snapshot.system;
         else if(row.group==PI_APPLICATIONS)++snapshot.applications;
         else ++snapshot.background;
         for(unsigned j=0;j<PR_LABEL_BYTES;j++)row.name[j]=entry->label[j];
         if(!matches(&row,q->search))continue;
         ++total;
+        if(after&&compare(&row,after,q)<=0)continue;
+        ++remaining;
         if(!cap)continue;
         size_t pos=written;
         if(pos==cap){if(compare(&row,&out[pos-1],q)>=0)continue;--pos;}
@@ -86,5 +92,11 @@ enum pi_status pi_view(const struct pr_table *p,const struct ws_service *w,
     }
     info->source=snapshot;
     info->matched=total;
-    return total>cap?PI_TRUNCATED:PI_OK;
+    if(resident_bytes)*resident_bytes=bytes;
+    return remaining>cap?PI_TRUNCATED:PI_OK;
+}
+enum pi_status pi_view(const struct pr_table *p,const struct ws_service *w,
+                       const struct pi_query *q,struct pi_row *out,
+                       size_t cap,struct pi_view_info *info){
+    return pi_view_after(p,w,q,0,out,cap,info,0);
 }

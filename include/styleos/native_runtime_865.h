@@ -153,6 +153,7 @@ volatile uint8_t *s865_native_data_span(unsigned,uint32_t,uint64_t,uint64_t,uint
  * resident_bytes counts exact leased user pages, not total system memory. */
 enum pa_status s865_native_snapshot(const struct pa_request *,struct pa_row *,size_t,
                                    struct pa_reply *);
+enum pa_status s865_native_snapshot_page(const struct pa_request *,size_t,struct pa_row *,size_t,struct pa_reply *,uint64_t *);
 /* Trusted supervisor authenticates request, not a user syscall. */
 enum ps_status s865_native_stop(uint32_t pid,uint64_t generation,bool authorized);
 /* Trusted local supervisor only; resolve the never-reused PID to current

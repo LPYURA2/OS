@@ -285,7 +285,8 @@ static struct pa_row process_rows[PA_MAX_ROWS], process_next[PA_MAX_ROWS];
 static struct pa_reply process_reply;
 static bool process_valid, process_refresh, process_was_visible;
 enum { PROCESS_LIST, PROCESS_PERFORMANCE, PROCESS_DETAILS, PROCESS_TAB_COUNT };
-static unsigned process_tab,process_offset;
+static unsigned process_tab,process_offset,process_snapshot_offset,process_snapshot_limit;
+static uint64_t process_snapshot_bytes;
 static bool process_tab_report;
 static unsigned process_poll;
 static uint32_t process_selected,process_pending;
@@ -293,7 +294,7 @@ static bool process_confirm_drawn,process_dirty;
 static const char *process_notice;
 static bool process_has_pid(uint32_t pid)
 {
-    if(!process_valid||!pid)return false;
+    if(!process_valid||!pid||process_offset!=process_snapshot_offset)return false;
     for(unsigned i=0;i<process_reply.returned;++i)
         if(process_rows[i].pid==pid&&process_rows[i].type==PR_NATIVE_USER&&
            (process_rows[i].state==PR_READY||process_rows[i].state==PR_WAITING))return true;
@@ -318,11 +319,7 @@ static void process_switch_tab(unsigned tab)
 }
 static uint64_t process_live_bytes(void)
 {
-    uint64_t bytes=0;
-    if(process_valid)
-        for(unsigned i=0;i<process_reply.returned;++i)
-            bytes+=process_rows[i].resident_bytes; /* verified 3 pages per row, at most 32 */
-    return bytes;
+    return process_valid?process_snapshot_bytes:0;
 }
 static void process_decimal(char out[24], uint64_t value)
 {
@@ -338,7 +335,11 @@ static void process_field(const char *key,uint64_t value)
 static unsigned process_page_size(void)
 {
     int n=(win[TASKS].box.h-180)/24;
-    return (unsigned)(n>0?n:1);
+    return (unsigned)(n>PA_MAX_ROWS?PA_MAX_ROWS:n>0?n:1);
+}
+static void process_scroll(unsigned offset){
+    if(offset==process_offset)return;
+    process_cancel();process_selected=0;process_offset=offset;process_refresh=true;
 }
 /* UI actions are consumed in the trusted single-CPU shell, outside CPL3.
  * Confirmation binds to a PID, not a recycled row index, and must have been
@@ -366,23 +367,29 @@ static bool process_sample(bool report)
 {
     const struct pa_request q={.version=PA_VERSION,.order=PI_BY_PID};
     struct pa_reply next={0};
-    enum pa_status st=s865_native_snapshot(&q,process_next,PA_MAX_ROWS,&next);
-    bool valid=st==PA_OK&&next.returned<=PA_MAX_ROWS&&next.total==next.returned&&
+    unsigned step=process_page_size();uint64_t bytes=0;
+    enum pa_status st=s865_native_snapshot_page(&q,process_offset,process_next,step,&next,&bytes);
+    if((st==PA_OK||st==PA_TRUNCATED)&&process_offset>=next.total&&process_offset){
+        process_offset=next.total?(next.total-1)/step*step:0;
+        st=s865_native_snapshot_page(&q,process_offset,process_next,step,&next,&bytes);
+    }
+    bool valid=(st==PA_OK||st==PA_TRUNCATED)&&next.returned<=step&&next.total==next.matched&&
+        process_offset<=next.total&&next.returned<=next.total-process_offset&&
         next.measurement_flags==(PA_MEASURE_CPU_TICKS|PA_MEASURE_MEMORY_BYTES);
     bool changed=valid!=process_valid;
     if(valid){
         if(next.process_serial!=process_reply.process_serial||
            next.window_generation!=process_reply.window_generation||
-           next.returned!=process_reply.returned)changed=true;
+           next.returned!=process_reply.returned||next.total!=process_reply.total||
+           process_snapshot_offset!=process_offset||process_snapshot_limit!=step||process_snapshot_bytes!=bytes)changed=true;
         for(unsigned i=0;i<next.returned;++i){
             if(process_next[i].open_windows!=process_rows[i].open_windows||
                process_next[i].group!=process_rows[i].group)changed=true;
             process_rows[i]=process_next[i];
         }
-        process_reply=next;
-        if(process_offset>=next.returned)process_offset=0;
+        process_reply=next;process_snapshot_offset=process_offset;process_snapshot_limit=step;process_snapshot_bytes=bytes;
     }else{
-        process_reply=(struct pa_reply){0};process_offset=0;
+        process_reply=(struct pa_reply){0};process_offset=process_snapshot_offset=process_snapshot_limit=0;process_snapshot_bytes=0;
     }
     process_valid=valid;
     if(process_selected&&!process_has_pid(process_selected)){
@@ -391,14 +398,18 @@ static bool process_sample(bool report)
     if(process_tab_report){
         arch_puts("STYLEOS PROCESSES TAB");
         process_field(" tab=",process_tab);process_field(" valid=",process_valid);
-        process_field(" total=",process_reply.returned);
+        process_field(" total=",process_reply.total);
         process_field(" bytes=",process_live_bytes());
         process_field(" flags=",process_reply.measurement_flags);arch_puts("\n");
         process_tab_report=false;
     }
     if(report){
+        if(process_snapshot_offset||process_reply.total>process_reply.returned){
+            arch_puts("STYLEOS PROCESSES PAGE");process_field(" offset=",process_snapshot_offset);
+            process_field(" rows=",process_reply.returned);arch_puts("\n");
+        }
         arch_puts("STYLEOS PROCESSES SNAPSHOT");
-        process_field(" valid=",valid);process_field(" total=",process_reply.returned);
+        process_field(" valid=",valid);process_field(" total=",process_reply.total);
         process_field(" flags=",process_reply.measurement_flags);arch_puts("\n");
         if(valid)for(unsigned i=0;i<process_reply.returned;++i){
             const struct pa_row *p=&process_rows[i];
@@ -1006,16 +1017,15 @@ static bool keyboard(unsigned key, unsigned mods)
         if(key==0x153){process_arm();return true;}
         if(key==0x1c&&process_pending){process_confirm();return true;}
         if(key==0x148||key==0x150){
-            unsigned idx=process_offset;
+            if(!process_valid||process_offset!=process_snapshot_offset)return true;
+            unsigned idx=0;
             for(unsigned i=0;i<process_reply.returned;++i)
                 if(process_rows[i].pid==process_selected){
+                    if(key==0x148&&!i&&process_offset){process_scroll(process_offset-1);return true;}
                     idx=key==0x148?(i?i-1:0):i+1;break;
                 }
-            if(idx<process_reply.returned){
-                process_select(process_rows[idx].pid);
-                if(idx<process_offset||idx>=process_offset+process_page_size())
-                    process_offset=idx;
-            }
+            if(idx<process_reply.returned)process_select(process_rows[idx].pid);
+            else if(process_offset+process_reply.returned<process_reply.total)process_scroll(process_offset+1);
             return true;
         }
     }
@@ -1073,8 +1083,8 @@ static bool keyboard(unsigned key, unsigned mods)
 #ifdef STYLEOS_OWNED_SHELL_865
     if(active()==TASKS&&!menu&&!mods&&(key==0x149||key==0x151)){
         unsigned step=process_page_size();
-        if(key==0x149)process_offset=process_offset>=step?process_offset-step:0;
-        else if(process_offset+step<process_reply.returned)process_offset+=step;
+        if(key==0x149)process_scroll(process_offset>=step?process_offset-step:0);
+        else if(process_offset<process_reply.total&&step<process_reply.total-process_offset)process_scroll(process_offset+step);
         process_refresh=true;
         return true;
     }
@@ -1358,9 +1368,9 @@ static void click(int x, int y)
             return;
         }
         if(process_tab==PROCESS_LIST&&y>=b.y+137&&y<b.y+b.h-48){
-            unsigned i=process_offset+(unsigned)(y-b.y-137)/24;
+            unsigned i=(unsigned)(y-b.y-137)/24;
             front(TASKS);
-            process_select(i<process_reply.returned&&i<process_offset+process_page_size()?process_rows[i].pid:0);
+            process_select(process_offset==process_snapshot_offset&&i<process_reply.returned&&i<process_page_size()?process_rows[i].pid:0);
             return;
         }
     }
@@ -1618,7 +1628,7 @@ static void draw_window(int id, int top)
         }else if(process_tab==PROCESS_PERFORMANCE){
             char buf[24];
             desk_text(b.x+12,b.y+88,r-12,"Пользовательские процессы",GOLD);
-            process_decimal(buf,process_reply.returned);
+            process_decimal(buf,process_reply.total);
             desk_text(b.x+12,b.y+114,b.x+b.w*70/100,"Зарегистрировано",LIGHT);
             desk_text(b.x+b.w*70/100,b.y+114,r-12,buf,LIGHT);
             process_decimal(buf,process_live_bytes()/1024u);
@@ -1644,11 +1654,11 @@ static void draw_window(int id, int top)
                 desk_text(c,b.y+111,d-3,process_tab==PROCESS_LIST?"Группа":"PPID",MUTED);
                 desk_text(d,b.y+111,e-3,process_tab==PROCESS_LIST?"Статус":"Окна",MUTED);
                 desk_text(e,b.y+111,r-8,process_tab==PROCESS_LIST?"КиБ":"Тики",MUTED);
-                unsigned end=process_offset+process_page_size();
+                unsigned end=process_page_size();
                 if(end>process_reply.returned)end=process_reply.returned;
-                for(unsigned i=process_offset;i<end;++i){
+                for(unsigned i=0;i<end;++i){
                     const struct pa_row *p=&process_rows[i];
-                    int y=b.y+137+(int)(i-process_offset)*24;
+                    int y=b.y+137+(int)i*24;
                     char buf[24];
                     if(process_tab==PROCESS_LIST&&p->pid==process_selected)
                         desk_fill(b.x+9,y-2,b.w-18,23,0x344154);
@@ -2140,7 +2150,7 @@ void desk132_end_profile(void){
         for(size_t i=0;i<sizeof incoming;i++)incoming[i]=0;
         for(size_t i=0;i<sizeof paged_editor_name;i++)paged_editor_name[i]=0;
         for(size_t i=0;i<sizeof paged_note_name;i++)paged_note_name[i]=0;
-        current_folder=0;process_offset=process_tab=0;process_reply=(struct pa_reply){0};
+        current_folder=0;process_offset=process_snapshot_offset=process_snapshot_limit=process_tab=0;process_snapshot_bytes=0;process_valid=false;process_reply=(struct pa_reply){0};
         for(size_t i=0;i<PA_MAX_ROWS;i++)process_rows[i]=process_next[i]=(struct pa_row){0};
 }
 static void session_transition132(void){
@@ -2319,7 +2329,7 @@ static void desktop_shell_step(void *opaque)
     bool periodic=false;
     if(++process_poll==128u){process_poll=0;periodic=true;}
     if(!process_shown||active()!=TASKS||menu)process_cancel();
-    if(process_shown&&(process_refresh||process_dirty||!process_was_visible||
+    if(process_shown&&(process_refresh||process_dirty||!process_was_visible||process_snapshot_limit!=process_page_size()||
         (periodic&&(!process_valid||pr_global()->change_serial!=process_reply.process_serial)))){
         process_changed=process_sample(process_refresh)||process_refresh||process_dirty||!process_was_visible;
         if(process_changed)desk_damage_add(&damage,win[TASKS].box);

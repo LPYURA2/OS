@@ -101,7 +101,7 @@ bool s842_build_pe_efi(const struct s790_low_request *pe,
  }
  if(covered!=pe->image.end-pe->image.start||source_covered!=e->live.source.end-e->live.source.start)return false;
  struct boot_range extra={0},large={0};
-#if defined(STYLEOS_TEST_PHYSICAL_ARENA_844) || (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
+#if !defined(STYLEOS_PM132_NATIVE_EXECUTOR) && (defined(STYLEOS_TEST_PHYSICAL_ARENA_844) || defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
  if(!s844_admit_efi(e,b,&extra))return false;
 #endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130

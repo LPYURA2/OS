@@ -106,7 +106,18 @@ int main(void){
  puts("Dynamic desktop: direct hit/focus, page beyond 32, minimize and foreign-session denial PASS (host)");
  struct pa_request q={.version=PA_VERSION,.order=PI_BY_PID,.descending=1};struct pa_row rows[8];struct pa_reply reply;
  assert(pa_read_supervisor(&p,&w,&q,rows,8,&reply)==PA_TRUNCATED&&reply.total==N&&reply.returned==8&&rows[0].pid==65&&rows[7].pid==58);
+ uint64_t sum=0;unsigned seen=0;
+ for(unsigned offset=0;offset<N;offset+=8){
+  enum pa_status s=pa_read_supervisor_page(&p,&w,&q,offset,rows,8,&reply,&sum);
+  unsigned wanted=N-offset<8?N-offset:8;
+  assert(s==(offset+wanted<N?PA_TRUNCATED:PA_OK)&&reply.total==N&&reply.returned==wanted&&sum==N*3u*P);
+  for(unsigned j=0;j<wanted;j++){assert(rows[j].pid==N-offset-j);++seen;}
+ }
+ assert(seen==N&&pa_read_supervisor_page(&p,&w,&q,999,rows,8,&reply,&sum)==PA_OK&&reply.returned==0&&sum==N*3u*P);
  q.search[0]='6';q.search[1]='5';assert(pa_read_supervisor(&p,&w,&q,rows,8,&reply)==PA_OK&&reply.matched==1&&rows[0].pid==65);
+ assert(pa_read_supervisor_page(&p,&w,&q,0,rows,8,&reply,&sum)==PA_OK&&reply.returned==1&&rows[0].pid==65&&sum==N*3u*P);
+ assert(pa_read_supervisor_page(&p,&w,&q,1,rows,8,&reply,&sum)==PA_OK&&reply.returned==0);
+ puts("PM132 process panel paging: 65 real registry rows, all pages, exact aggregate RAM and filtered empty suffix PASS (host model)");
  /* The backing of all four stores remains disjoint from broker outputs. */
  for(unsigned i=0;i<3;i++)assert(!usr_storage_separate(&u,tables[i]->data,1));
  /* No duplicate process handles or stale owner identities. */

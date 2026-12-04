@@ -7,8 +7,8 @@
 static struct s846_root native_roots[S846_ROOT_COUNT];
 static struct s844_lease native_leases[S846_ROOT_COUNT];
 static struct s846_extent native_extents[S846_ROOT_COUNT];
-#endif
 static struct s844_arena *native_arena;
+#endif
 static const struct boot_memory_evidence *native_evidence;
 static struct s846_guard native_guard;
 static struct s842_cache native_cache;
@@ -514,6 +514,13 @@ enum pa_status s865_native_snapshot(const struct pa_request *q,struct pa_row *ro
   * before publishing measurements. Never fabricate CPU percentages. */
  if(!native_accounting()||!native_audit(0))return PA_DENIED;
  enum pa_status r=dpr_supervisor_snapshot(runtime860,q,rows,capacity,reply);
+ if(r==PA_OK||r==PA_TRUNCATED)reply->measurement_flags=PA_MEASURE_CPU_TICKS|PA_MEASURE_MEMORY_BYTES;
+ return r;
+}
+enum pa_status s865_native_snapshot_page(const struct pa_request *q,size_t offset,struct pa_row *rows,
+ size_t capacity,struct pa_reply *reply,uint64_t *bytes){
+ if(!native_accounting()||!native_audit(0))return PA_DENIED;
+ enum pa_status r=pa_read_supervisor_page(runtime860->dispatcher.registry,runtime860->windows,q,offset,rows,capacity,reply,bytes);
  if(r==PA_OK||r==PA_TRUNCATED)reply->measurement_flags=PA_MEASURE_CPU_TICKS|PA_MEASURE_MEMORY_BYTES;
  return r;
 }

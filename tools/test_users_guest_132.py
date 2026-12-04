@@ -487,8 +487,15 @@ def root_lifecycle(lines, minimum_peak):
     return launches, peak
 
 
+def verify_no_legacy_arena(lines):
+    require(b"STYLEOS PM132 LEGACY ARENA ABSENT" in lines, "native boot still depends on legacy arena")
+    require(not any(x.startswith((b"STYLEOS S844 RESERVE", b"STYLEOS S844 ADMIT", b"STYLEOS S858 ARENA")) for x in lines),
+            "legacy firmware reservation or runtime arena present")
+
+
 def verify_root_lifecycle(d, minimum_peak):
     lines = complete_serial_lines(d.uart.read_bytes())
+    verify_no_legacy_arena(lines)
     launches, peak = root_lifecycle(lines, minimum_peak)
     require(b"STYLEOS PM132 NATIVE EXECUTOR READY" in lines, "PM132 executor not active")
     require(b"STYLEOS PM132 CAPACITY BEGIN" not in lines, "test workload in ordinary system")
@@ -558,6 +565,8 @@ def main(efi, out, protected=False, capacity_only=False):
         with guest(out / "capacity", disk, protected) as d:
             wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
             lines = complete_serial_lines(d.uart.read_bytes())
+            verify_no_legacy_arena(lines)
+            require(b"STYLEOS PM132 PROCESS PANEL 40 ROWS PASS" in lines, "process panel paging not proved")
             executed = [re.fullmatch(rb"STYLEOS PM132 CAPACITY EXECUTED slot=0x([0-9a-f]+) pid=0x([0-9a-f]+) ticks=0x([0-9a-f]+) counter=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 CAPACITY EXECUTED")]
             require(len(executed) == 40 and all(executed), "40 execution receipts required")
             receipts = [tuple(int(x,16) for x in m.groups()) for m in executed]

@@ -37,7 +37,7 @@ bool s132_pool_roots_match(const struct pm132_lease *,size_t);
 #endif
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 struct nr132_bank;
-struct nr132_bank *s132_pool_native_open(struct boot_range);
+struct nr132_bank *s132_pool_native_open(void);
 bool s132_pool_native_matches(const struct nr132_bank *);
 bool s132_pool_native_stats(struct pm132_stats *);
 #endif

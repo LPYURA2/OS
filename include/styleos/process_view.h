@@ -19,4 +19,9 @@ enum pi_status pi_view(const struct pr_table *processes,
                         const struct pi_query *query,
                         struct pi_row *rows, size_t capacity,
                         struct pi_view_info *info);
+/* Cursor is a copied previously returned sort key, not an array index.
+ * Counts and resident bytes always describe the entire snapshot. */
+enum pi_status pi_view_after(const struct pr_table *,const struct ws_service *,
+ const struct pi_query *,const struct pi_row *after,struct pi_row *,size_t,
+ struct pi_view_info *,uint64_t *resident_bytes);
 #endif

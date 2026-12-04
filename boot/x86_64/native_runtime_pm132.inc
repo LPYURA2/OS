@@ -1,6 +1,5 @@
 /* Installed runtime: single safe-root owner of PM132 images and roots.
- * No fixed process slot array; historical S844 remains reserved at boot,
- * unmapped in children and unused for native allocations. */
+ * No fixed process slot array or historical S844 firmware reservation. */
 static struct nr132_bank *native_bank132;
 static uint8_t native_scratch[8192];
 static bool native_pm_present(size_t id){return id<native_bank132->capacity&&native_bank132->records[id].root.ready;}
@@ -20,15 +19,14 @@ static bool native_pm_cross(const struct nr132_root *r){
  return true;
 }
 static bool native_session_storage(void){
- const struct usr_runtime *u=usr_global();unsigned used=0;
- if(!u||!u->sessions||u->session_capacity>SIZE_MAX/sizeof(*u->sessions)||
-    !s844_count(native_arena,&used)||used||!s844_session_matches(native_arena,0,0))return false;
+ const struct usr_runtime *u=usr_global();
+ if(!u||!u->sessions||u->session_capacity>SIZE_MAX/sizeof(*u->sessions))return false;
  return u->sessions==u->inline_sessions?s132_pool_session_matches(0,0):
   s132_pool_session_matches(u->sessions,u->session_capacity*sizeof(*u->sessions));
 }
 static bool native_audit(void *unused){
  (void)unused;
- if(!native_arena||!native_evidence||!native_bank132||read_cr3()!=composed.built.root||(flags()&0x200)||
+ if(!native_evidence||!native_bank132||read_cr3()!=composed.built.root||(flags()&0x200)||
     !same_cache(&native_cache)||!native_session_storage()||!s132_pool_runtime_matches()||
     !s132_pool_native_matches(native_bank132)||
     !s850_desktop_audit_frozen_861(base861,&native_cache,&frozen861,native_evidence,&native_guard,&composed)||
@@ -92,26 +90,27 @@ static bool native_release(void *unused,unsigned id,uint64_t root,uint64_t gener
     r.backing.image.generation!=generation||!nr132_bank_retire(native_bank132,base861,&native_cache,id,&native_guard,r.backing,root))return false;
  native_pm_receipt("RELEASE",id,r.backing.tables);return native_audit(0);
 }
-static bool session_alloc_context(void *ctx){return ctx==native_arena&&native_ready&&runtime860&&runtime860->dispatcher.current==-1&&read_cr3()==composed.built.root&&!(flags()&0x200);}
+static bool session_alloc_context(void *ctx){return ctx==native_bank132&&native_ready&&runtime860&&runtime860->dispatcher.current==-1&&read_cr3()==composed.built.root&&!(flags()&0x200);}
 static void *session_allocate(void *ctx,size_t n){return session_alloc_context(ctx)?s132_pool_session_allocate(n):0;}
 static bool session_resize(void *ctx,void *p,size_t old,size_t n){return session_alloc_context(ctx)&&s132_pool_session_resize(p,old,n);}
 static void session_release(void *ctx,void *p,size_t n){if(!session_alloc_context(ctx)||!s132_pool_session_release(p,n))fail("132-session-release");}
-static bool native_boot(struct pg_experiment *p,const struct s842_cache *cache,const struct s846_guard *guard,struct s844_arena *arena){
- if(native_ready||!p||!p->evidence||!cache||!guard||!arena||!base861)return false;
- native_arena=arena;native_evidence=p->evidence;native_guard=*guard;native_cache=*cache;
+static bool native_boot(struct pg_experiment *p,const struct s842_cache *cache,const struct s846_guard *guard){
+ if(native_ready||!p||!p->evidence||!cache||!guard||!base861)return false;
+ native_evidence=p->evidence;native_guard=*guard;native_cache=*cache;
  if(!s132_pool_runtime_bind())return false;
 #ifdef STYLEOS_LIVE_VOLUME_39
  if(!s132_pool_approval_bind(&approved104))return false;
 #endif
- native_bank132=s132_pool_native_open((struct boot_range){arena->base,arena->base+S844_BYTES});
+ native_bank132=s132_pool_native_open();
  if(!native_bank132)return false;
  arch_puts("STYLEOS PM132 DYNAMIC SERVICES BOUND\n");
  if(!native_audit(0)||!s865_executor_boot(composed.built.root,base861->lapic,native_audit,0))return false;
  native_ready=true;
- if(usr_set_allocator((struct usr_runtime*)usr_global(),(struct usr_allocator){arena,session_allocate,session_release,session_resize})!=USR_OK||!native_audit(0))return false;
+ if(usr_set_allocator((struct usr_runtime*)usr_global(),(struct usr_allocator){native_bank132,session_allocate,session_release,session_resize})!=USR_OK||!native_audit(0))return false;
  struct pm132_stats st;if(!s132_pool_native_stats(&st))return false;
  arch_puts("STYLEOS NATIVE RUNTIME READY");field("slots",0);field("pages",st.total);field("root",read_cr3());arch_putc('\n');
- arch_puts("STYLEOS PM132 NATIVE EXECUTOR READY\n");return true;
+ arch_puts("STYLEOS PM132 NATIVE EXECUTOR READY\n");
+ arch_puts("STYLEOS PM132 LEGACY ARENA ABSENT\n");return true;
 }
 static bool native_pm_new(struct s846_extent e,unsigned *id,struct nr132_root *r){
  unsigned i=0;while(i<native_pm_capacity()&&(native_pm_present(i)||rt862_slot_const(&bank862,i)->pid))++i;
@@ -183,6 +182,7 @@ static uint64_t native_pm_pages(void){
 #ifdef STYLEOS_PM132_NATIVE_ACCEPTANCE
 /* Explicit disposable CI-only workload. No test launch in ordinary ISO. */
 static uint8_t capacity_elf[3*4096];
+static struct pa_row capacity_page[PA_MAX_ROWS];
 static void capacity_wr(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(i*8));}
 static void capacity_ph(unsigned i,unsigned flags,uint64_t off,uint64_t va){
  uint8_t *p=capacity_elf+64+i*56;capacity_wr(p,1,4);capacity_wr(p+4,flags,4);capacity_wr(p+8,off,8);capacity_wr(p+16,va,8);
@@ -208,6 +208,15 @@ static void native_pm_capacity_acceptance(void){
   const struct pr_entry *p=pr_find(pr_global(),pids[i]);if(!p)fail("132-capacity-pid");generations[i]=p->scheduler_handle;
  }
  if(pr_snapshot(pr_global(),0,0,true)!=N||!native_accounting())fail("132-capacity-count");
+ const struct pa_request q={.version=PA_VERSION,.order=PI_BY_PID};
+ struct pa_reply reply;uint64_t bytes;
+ for(unsigned off=0;off<N;off+=PA_MAX_ROWS){
+  unsigned count=N-off<PA_MAX_ROWS?N-off:PA_MAX_ROWS;
+  enum pa_status rc=pa_read_supervisor_page(pr_global(),ws_global(),&q,off,capacity_page,PA_MAX_ROWS,&reply,&bytes);
+  if(rc!=(off+count<N?PA_TRUNCATED:PA_OK)||reply.total!=N||reply.returned!=count||bytes!=N*3u*4096u)fail("132-capacity-panel");
+  for(unsigned i=0;i<count;i++)if(capacity_page[i].pid!=pids[off+i])fail("132-capacity-panel-pid");
+ }
+ arch_puts("STYLEOS PM132 PROCESS PANEL 40 ROWS PASS\n");
  for(unsigned i=0;i<N;i++)s865_executor_poll(native_audit,native_release,0);
  for(unsigned i=0;i<N;i++){
   const struct pr_entry *p=pr_find(pr_global(),pids[i]);uint64_t value=0;
