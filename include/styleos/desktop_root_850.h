@@ -16,6 +16,9 @@ bool s850_desktop_audit(const struct s842_root *,const struct s850_gop_request *
 /* Same S846 IST virtual layout, independent trusted backing input. Guarded
  * audit must use the same independently attested frame identities. */
 bool s850_desktop_build_guarded(const struct s842_root *,const struct s850_gop_request *,const struct s846_guard *,uint64_t (*)[512],uint64_t,struct s850_desktop_root *);
+/* Caller attests the entire destination extent; the historical entry point
+ * still supplies its original fixed backing. */
+bool s850_desktop_build_guarded_sized(const struct s842_root *,const struct s850_gop_request *,const struct s846_guard *,uint64_t (*)[512],uint64_t,size_t,struct s850_desktop_root *);
 bool s850_desktop_audit_guarded(const struct s842_root *,const struct s850_gop_request *,const struct s846_guard *,const struct s850_desktop_root *);
 #if (defined(STYLEOS_TEST_RUNTIME_ROOTS_861) || defined(STYLEOS_OWNED_SHELL_865))
 /* Only with the exact pre-transition GOP proof, owned memory evidence and

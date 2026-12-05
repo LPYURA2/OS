@@ -2,6 +2,7 @@
 #define STYLEOS_PAGING_H
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include "styleos/boot_memory.h"
 
 #define PG_PAGE 4096u
@@ -38,6 +39,12 @@ struct pg_lookup { uint64_t pa; unsigned flags; };
  * independent of backing capacity. pg_build still validates physical rights. */
 size_t pg_x64_table_demand(const struct pg_plan *);
 struct pg_result pg_build(const struct pg_plan *);
+/* Explicit caller-attested x86 storage sized by geometry, not the legacy
+ * image table budget. No allocation or hardware activation here. */
+struct pg_result pg_build_sized(const struct pg_plan *);
+/* Verify exact builder-order table identities, without a 32-bit bitmap.
+ * Leaf permissions/cache and absence of extra entries require full audit. */
+bool pg_x64_table_order(const struct pg_plan *,size_t used);
 enum pg_error pg_lookup(const struct pg_plan *, uint64_t va, struct pg_lookup *);
 const char *pg_error_name(enum pg_error);
 struct pg_storage { struct boot_range tables, control, data; };

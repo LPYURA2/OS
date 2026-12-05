@@ -243,6 +243,30 @@ int main(void){
  }
  assert(!same_pool.capacity&&!shared.capacity&&pm132_stats(&p,&st)&&!st.used);
  puts("PM132 same-pool native backing: 65 exact-sized roots, retired arena excluded, independent record and image owners, orphan/alias refusal, full reclaim PASS (host model)");
+ /* Larger supervisor 4 KiB mapping creates a genuine >32-page child.
+  * PM132 must allocate its exact geometry and reclaim it without an image cap. */
+ plan.maps[plan.count++]=(struct pg_mapping){UINT64_C(0x200000000),UINT64_C(0x200000000),UINT64_C(64)<<20,PG_WRITE};
+ struct pg_plan shape=plan;
+ shape.maps[shape.count++]=(struct pg_mapping){0xfee00000,0xfee00000,P,PG_WRITE};
+ shape.maps[shape.count++]=(struct pg_mapping){0xfec00000,0xfec00000,P,PG_WRITE};
+ plan.capacity=pg_x64_table_demand(&shape);assert(plan.capacity>PG_TABLE_PAGES);
+ plan.tables=aligned_alloc(P,plan.capacity*P);assert(plan.tables);
+ assert(s842_build_sized(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
+ assert(nr132_bank_create(&same_pool,&safe,&c,0,extent,&g));
+ assert(nr132_bank_read(&same_pool,&safe,&c,0,&g,&copy));
+ size_t table_count=copy.root.built.used;
+ assert(table_count>PG_TABLE_PAGES&&table_count==copy.backing.tables.pages);
+ assert(absent(&copy,r[0].pa)&&absent(&copy,r[1].pa));
+ uint64_t *link=0,(*tt)[512]=copy.root.plan.tables;
+ uint64_t base=copy.root.plan.tables_pa;
+ for(size_t t=0;t<table_count;t++)for(size_t j=0;j<512;j++)if(tt[t][j]==(base+33*P+3))link=&tt[t][j];
+ assert(link);uint64_t saved=*link;*link=base+32*P+3;
+ assert(!nr132_bank_audit(&same_pool,&safe,&c,&g));*link=saved;
+ assert(nr132_bank_audit(&same_pool,&safe,&c,&g));
+ assert(nr132_bank_retire(&same_pool,&safe,&c,0,&g,copy.backing,copy.root.built.root));
+ assert(!same_pool.capacity&&!shared.capacity&&pm132_stats(&p,&st)&&!st.used);
+ printf("PM132 exact child above legacy table capacity: %zu pages, alias denial and full reclaim PASS (host model)\n",table_count);
+ free(plan.tables);
  clean(r[0]);clean(r[1]);clean(m);
  printf("PM132 detached roots: %u exact roots, %u with backing above 4 GiB, cross-root and stale denial, W^X, guards, full reclaim PASS (host model)\n",N,high);
 }

@@ -139,9 +139,9 @@ static bool expected(const struct pg_plan *p,const struct s842_root *safe,uint64
  }
  return false;
 }
-static bool walk(const struct pg_plan *p,const struct s842_root *safe,size_t used,size_t t,unsigned level,uint64_t prefix,uint32_t *seen,uint64_t *leaves){
- if(t>=used||(*seen&(UINT32_C(1)<<t)))return false;
- *seen|=UINT32_C(1)<<t;
+static bool walk(const struct pg_plan *p,const struct s842_root *safe,size_t used,size_t t,unsigned level,uint64_t prefix,size_t *seen,uint64_t *leaves){
+ if(t>=used||*seen>=used)return false;
+ ++*seen;
  uint64_t m=mask(p);unsigned shift=12+9*(level-1);
  for(unsigned i=0;i<512;i++){
   uint64_t e=p->tables[t][i],va=prefix|((uint64_t)i<<shift);
@@ -166,8 +166,8 @@ static bool audit_root(const struct s842_root *safe,const struct s842_cache *c,c
 #if (defined(STYLEOS_TEST_WIDE_ROOTS_864) || defined(STYLEOS_OWNED_SHELL_865))
  if(!match(r->lease,l[id]))return false;
 #endif
- uint32_t seen=0;uint64_t leaves=0,n=0;for(size_t i=0;i<p.count;i++)n+=p.maps[i].bytes/P;
- return walk(&p,safe,r->built.used,0,4,0,&seen,&leaves)&&seen==(r->built.used==32?UINT32_MAX:(UINT32_C(1)<<r->built.used)-1)&&leaves==n;
+ size_t seen=0;uint64_t leaves=0,n=0;for(size_t i=0;i<p.count;i++)n+=p.maps[i].bytes/P;
+ return pg_x64_table_order(&p,r->built.used)&&walk(&p,safe,r->built.used,0,4,0,&seen,&leaves)&&seen==r->built.used&&leaves==n;
 }
 static bool build_root(const struct s842_root *safe,const struct s842_cache *c,const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,uint64_t (*tables)[512],uint64_t pa,struct s846_root *out,bool sparse,const struct s846_extent *extents,size_t table_pages){
  if(!table_pages||table_pages>PG_TABLE_PAGES)return false;
@@ -215,7 +215,7 @@ bool s875_root_build(const struct s842_root *safe,const struct s842_cache *c,
  uint64_t (*tables)[512],uint64_t pa,struct s846_root *out){
  return extents&&build_root(safe,c,a,l,id,g,tables,pa,out,true,extents,PG_TABLE_PAGES);
 }
- #if defined(STYLEOS_CLEAN_INSTALLED_130) || defined(STYLEOS_DYNAMIC_BACKING_CANDIDATE_132)
+ #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Count the union of occupied prefixes at each of the three intermediate
  * levels. No page-table scratch or physical lease is needed to size it.
  * The full build and walk still prove every mapping, permission and owner. */
@@ -306,7 +306,7 @@ static bool nr132_plan(const struct s842_root *safe,const struct s842_cache *c,c
  if(!safe||!c||!b||!extent_ok(e)||!s842_audit(safe,c)||!nr132_hidden(safe,b->backing)||!nr132_hidden(safe,b->metadata.pool))return false;
  uint64_t (*tables)[512]=0;uint64_t pa=0;size_t pages=0;
  if(v){
-  if(!nb132_get(b,slot,v)||v->image.pages!=e.code+e.data+e.stack||!v->tables.pages||v->tables.pages>PG_TABLE_PAGES)return false;
+  if(!nb132_get(b,slot,v)||v->image.pages!=e.code+e.data+e.stack||!v->tables.pages)return false;
   pages=v->tables.pages;pa=v->tables.pa;tables=nr132_alias(b->backing,v->tables);
   if(!tables||!separate(tables,pages*P,safe->plan.tables,safe->plan.capacity*P)||
      !separate(tables,pages*P,safe,sizeof *safe)||!separate(tables,pages*P,c,sizeof *c)||
@@ -350,28 +350,28 @@ static bool nr132_plan(const struct s842_root *safe,const struct s842_cache *c,c
  return true;
 }
 static bool nr132_record(const struct s842_root *safe,const struct s842_cache *c,const struct nb132_bank *b,const struct s846_guard *g,const struct nr132_root *r){
- return safe&&c&&safe->plan.capacity&&safe->plan.capacity<=PG_TABLE_PAGES&&
+ return safe&&c&&safe->plan.capacity&&safe->plan.capacity<=SIZE_MAX/P&&
   nb132_external(b,r,sizeof *r,_Alignof(struct nr132_root))&&
   separate(r,sizeof *r,safe,sizeof *safe)&&separate(r,sizeof *r,c,sizeof *c)&&
   separate(r,sizeof *r,safe->plan.tables,safe->plan.capacity*P)&&(!g||separate(r,sizeof *r,g,sizeof *g));
 }
 bool nr132_audit(const struct s842_root *safe,const struct s842_cache *c,const struct nb132_bank *b,size_t slot,const struct s846_guard *g,const struct nr132_root *r){
  struct pg_plan p;struct nb132_pair v;
- if(!nr132_record(safe,c,b,g,r)||!r->root.ready||r->root.built.error!=PG_OK||!r->root.built.used||r->root.built.used>PG_TABLE_PAGES||
+ if(!nr132_record(safe,c,b,g,r)||!r->root.ready||r->root.built.error!=PG_OK||!r->root.built.used||
     !nr132_plan(safe,c,b,slot,r->extent,g,&p,&v)||!nr132_same(v.image,r->backing.image)||!nr132_same(v.tables,r->backing.tables)||
     r->root.built.root!=p.tables_pa||!same_plan(&p,&r->root.plan)||r->root.built.used>p.capacity||
     (p.capacity!=PG_TABLE_PAGES&&r->root.built.used!=p.capacity))return false;
 #if defined(STYLEOS_TEST_WIDE_ROOTS_864) || defined(STYLEOS_OWNED_SHELL_865)
  if(!match(r->root.lease,(struct s844_lease){v.image.pa,v.image.generation,v.image.owner,v.image.pages}))return false;
 #endif
- uint32_t seen=0;uint64_t leaves=0,n=0;for(size_t i=0;i<p.count;i++)n+=p.maps[i].bytes/P;
+ size_t seen=0;uint64_t leaves=0,n=0;for(size_t i=0;i<p.count;i++)n+=p.maps[i].bytes/P;
  size_t used=r->root.built.used;
- return walk(&p,safe,used,0,4,0,&seen,&leaves)&&seen==(used==32?UINT32_MAX:(UINT32_C(1)<<used)-1)&&leaves==n;
+ return pg_x64_table_order(&p,used)&&walk(&p,safe,used,0,4,0,&seen,&leaves)&&seen==used&&leaves==n;
 }
 bool nr132_build(const struct s842_root *safe,const struct s842_cache *c,const struct nb132_bank *b,size_t slot,struct s846_extent e,const struct s846_guard *g,struct nr132_root *out){
  struct nr132_root r={.extent=e};
  if(!nr132_record(safe,c,b,g,out)||out->root.ready||!nr132_plan(safe,c,b,slot,e,g,&r.root.plan,&r.backing))return false;
- r.root.built=pg_build(&r.root.plan);if(r.root.built.error!=PG_OK)return false;
+ r.root.built=pg_build_sized(&r.root.plan);if(r.root.built.error!=PG_OK)return false;
  for(size_t i=r.root.plan.count-3;i<r.root.plan.count;i++)
   for(uint64_t off=0;off<r.root.plan.maps[i].bytes;off+=P){
    uint64_t *entry=leaf(&r.root.plan,r.root.built.used,r.root.plan.maps[i].va+off,true);
@@ -419,7 +419,7 @@ bool nr132_bank_open(struct nr132_bank *b,struct nb132_bank *backing,uint32_t ow
  b->backing=backing;return nr132_bank_shape(b);
 }
 static bool nr132_bank_inputs(const struct nr132_bank *b,const struct s842_root *safe,const struct s842_cache *c,const struct s846_guard *g){
- return nr132_bank_shape(b)&&safe&&c&&safe->plan.capacity&&safe->plan.capacity<=PG_TABLE_PAGES&&
+ return nr132_bank_shape(b)&&safe&&c&&safe->plan.capacity&&safe->plan.capacity<=SIZE_MAX/P&&
   nb132_external(b->backing,safe,sizeof *safe,_Alignof(struct s842_root))&&
   nb132_external(b->backing,c,sizeof *c,_Alignof(struct s842_cache))&&
   nb132_external(b->backing,safe->plan.tables,safe->plan.capacity*P,P)&&
@@ -464,8 +464,8 @@ bool nr132_bank_create(struct nr132_bank *b,const struct s842_root *safe,const s
     (slot<b->capacity&&b->records[slot].root.ready))return false;
  if(slot==b->capacity&&!nr132_bank_grow(b))return false;
  struct nb132_pair pair;struct pg_plan shape;
- size_t tables=nr132_plan(safe,c,b->backing,slot,e,g,&shape,0)?table_demand(&shape):0;
- if(!tables||!nb132_reserve_sized(b->backing,slot,e.code+e.data+e.stack,(uint32_t)tables,&pair)){
+ size_t tables=nr132_plan(safe,c,b->backing,slot,e,g,&shape,0)?pg_x64_table_demand(&shape):0;
+ if(!tables||tables>UINT32_MAX||!nb132_reserve_sized(b->backing,slot,e.code+e.data+e.stack,(uint32_t)tables,&pair)){
   (void)nr132_bank_trim(b);return false;
  }
  struct nr132_root r={0};

@@ -20,7 +20,7 @@ static int overlap(uint64_t a, uint64_t bytes, uint64_t b, uint64_t other)
     return a < b + other && b < a + bytes;
 }
 
-static enum pg_error validate(const struct pg_plan *p)
+static enum pg_error validate(const struct pg_plan *p,bool sized)
 {
     if (!p || (uintptr_t)p % _Alignof(struct pg_plan)) return PG_ARGUMENT;
     if (sizeof *p > UINTPTR_MAX - (uintptr_t)p) return PG_OVERFLOW;
@@ -28,7 +28,8 @@ static enum pg_error validate(const struct pg_plan *p)
     if (p->pa_bits < 32 || p->pa_bits > (p->arch == PG_X86 ? 52u : 48u))
         return PG_WIDTH;
     if (!p->tables || !p->tables_pa) return PG_ARGUMENT;
-    if (!p->capacity || p->capacity > PG_TABLE_PAGES) return PG_CAPACITY;
+    if (!p->capacity || p->capacity > SIZE_MAX / PG_PAGE ||
+        ((!sized || p->arch != PG_X86) && p->capacity > PG_TABLE_PAGES)) return PG_CAPACITY;
     if (((uintptr_t)p->tables | p->tables_pa) & (PG_PAGE - 1u))
         return PG_ALIGNMENT;
     const uint64_t table_bytes = p->capacity * (uint64_t)PG_PAGE;
@@ -128,9 +129,46 @@ size_t pg_x64_table_demand(const struct pg_plan *p){
     return total;
 }
 
-struct pg_result pg_build(const struct pg_plan *p)
+/* For each occupied prefix, its first touch in mapping order must link to
+ * the next builder index. Earlier maps (including partial prefixes) share
+ * only that prefix. Iterate by the lowest ancestor span (2 MiB or 1 GiB).
+ * The complete leaf walk separately rejects extra links. */
+bool pg_x64_table_order(const struct pg_plan *p,size_t used){
+    if(validate(p,true)!=PG_OK||p->arch!=PG_X86||!used||used>p->capacity||
+       pg_x64_table_demand(p)!=used)return false;
+    const uint64_t mask=address_mask(p);
+    size_t next=1;
+    for(size_t i=0;i<p->count;i++){
+        const struct pg_mapping *m=&p->maps[i];
+        const unsigned levels=(m->flags&PG_KERNEL_LARGE)?2u:3u;
+        const uint64_t end=m->va+m->bytes,span=UINT64_C(1)<<(levels==2?30:21);
+        uint64_t prev=m->va;
+        for(uint64_t va=m->va;va<end;){
+            size_t t=0;
+            for(unsigned l=0;l<levels;l++){
+                unsigned shift=39u-9u*l;
+                uint64_t prefix=va>>shift;
+                bool fresh=va==m->va||(prev>>shift)!=prefix;
+                for(size_t j=0;fresh&&j<i;j++){
+                    const struct pg_mapping *old=&p->maps[j];
+                    if(shift==21&&(old->flags&PG_KERNEL_LARGE))continue;
+                    if((old->va>>shift)<=prefix&&prefix<=((old->va+old->bytes-1)>>shift))fresh=false;
+                }
+                uint64_t e=p->tables[t][prefix&511u],pa=e&mask;
+                if((e&~(mask|UINT64_C(36)))!=3u||pa<p->tables_pa||pa-p->tables_pa>=used*UINT64_C(4096))return false;
+                t=(size_t)((pa-p->tables_pa)/PG_PAGE);
+                if(fresh){if(t!=next)return false;next++;}
+                else if(!t||t>=next)return false;
+            }
+            prev=va;va=(va&~(span-1))+span;
+        }
+    }
+    return next==used;
+}
+
+static struct pg_result build(const struct pg_plan *p,bool sized)
 {
-    enum pg_error error = validate(p);
+    enum pg_error error = validate(p,sized);
     if (error != PG_OK) return refused(error);
     for (size_t i = 0; i < p->capacity; ++i)
         for (size_t n = 0; n < 512; ++n) p->tables[i][n] = 0;
@@ -170,11 +208,14 @@ struct pg_result pg_build(const struct pg_plan *p)
     return (struct pg_result){p->tables_pa, used, PG_OK};
 }
 
+struct pg_result pg_build(const struct pg_plan *p){return build(p,false);}
+struct pg_result pg_build_sized(const struct pg_plan *p){return build(p,true);}
+
 enum pg_error pg_lookup(const struct pg_plan *p, uint64_t va,
                          struct pg_lookup *out)
 {
     if (!out) return PG_ARGUMENT;
-    enum pg_error error = validate(p);
+    enum pg_error error = validate(p,false);
     if (error != PG_OK) return error;
     if (va >= PG_VA_LIMIT) return PG_RANGE;
     const uint64_t mask = address_mask(p);

@@ -20,5 +20,8 @@ struct s842_root {
 bool s842_build(const struct pg_plan *ram, const struct boot_memory_map *memory,
                 const struct s842_cache *cache,uint64_t lapic,uint64_t ioapic,
                 struct s842_root *out);
+bool s842_build_sized(const struct pg_plan *ram,const struct boot_memory_map *memory,
+                      const struct s842_cache *cache,uint64_t lapic,uint64_t ioapic,
+                      struct s842_root *out);
 bool s842_audit(const struct s842_root *root,const struct s842_cache *cache);
 #endif

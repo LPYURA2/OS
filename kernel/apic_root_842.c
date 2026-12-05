@@ -53,9 +53,9 @@ static bool expected(const struct s842_root *r,uint64_t va,uint64_t *value,bool 
 }
 /* Walk the entire bounded detached tree; reject extra leaves, repeated table
  * links, inherited table pages and permission/cache changes. A/D may mutate. */
-static bool audit_table(const struct s842_root *r,size_t table,unsigned level,uint64_t prefix,uint32_t *seen,uint64_t *leaves){
-    if(table>=r->built.used||(*seen&(UINT32_C(1)<<table)))return false;
-    *seen|=UINT32_C(1)<<table;
+static bool audit_table(const struct s842_root *r,size_t table,unsigned level,uint64_t prefix,size_t *seen,uint64_t *leaves){
+    if(table>=r->built.used||*seen>=r->built.used)return false;
+    ++*seen;
     uint64_t mask=((UINT64_C(1)<<r->plan.pa_bits)-1)&~(PAGE-1);
     for(unsigned i=0;i<512;i++){
         uint64_t e=r->plan.tables[table][i],va=prefix|((uint64_t)i<<(12+9*(level-1)));
@@ -67,7 +67,7 @@ static bool audit_table(const struct s842_root *r,size_t table,unsigned level,ui
     return true;
 }
 static bool shape(const struct s842_root *r,const struct s842_cache *c){
-    if(!r||!valid_cache(c)||r->plan.arch!=PG_X86||r->plan.pa_bits!=c->bits||!r->plan.tables||!r->plan.tables_pa||!r->plan.capacity||r->plan.capacity>PG_TABLE_PAGES||r->plan.count<3||r->plan.count>PG_MAX_MAPS||r->uc_index>7||((c->pat>>(8*r->uc_index))&255u)!=0)return false;
+    if(!r||!valid_cache(c)||r->plan.arch!=PG_X86||r->plan.pa_bits!=c->bits||!r->plan.tables||!r->plan.tables_pa||!r->plan.capacity||r->plan.capacity>SIZE_MAX/PAGE||r->plan.count<3||r->plan.count>PG_MAX_MAPS||r->uc_index>7||((c->pat>>(8*r->uc_index))&255u)!=0)return false;
     if(!r->lapic||!r->ioapic||r->lapic==r->ioapic||(r->lapic|r->ioapic)&(PAGE-1)||r->lapic>=UINT64_C(1)<<32||r->ioapic>=UINT64_C(1)<<32||!physical_type(c,r->lapic,0)||!physical_type(c,r->ioapic,0))return false;
     const uint64_t limit=UINT64_C(1)<<c->bits,table_bytes=r->plan.capacity*PAGE;
     if(((uintptr_t)r->plan.tables|r->plan.tables_pa)&(PAGE-1)||r->plan.tables_pa>=limit||table_bytes>limit-r->plan.tables_pa||table_bytes>UINTPTR_MAX-(uintptr_t)r->plan.tables)return false;
@@ -78,7 +78,7 @@ static bool shape(const struct s842_root *r,const struct s842_cache *c){
         if(!m->bytes||(m->va|m->pa|m->bytes)&(PAGE-1)||m->va!=m->pa||m->pa>=limit||m->bytes>limit-m->pa||m->va>=(UINT64_C(1)<<47)||m->bytes>(UINT64_C(1)<<47)-m->va||(m->flags!=0&&m->flags!=PG_WRITE&&m->flags!=PG_EXEC&&m->flags!=(PG_WRITE|PG_KERNEL_LARGE)))return false;
         bool large=(m->flags&PG_KERNEL_LARGE)!=0;
         if(large&&(m->pa<PG_LARGE_PAGE||((m->pa|m->bytes)&(PG_LARGE_PAGE-1))))return false;
-        if(!large){if(m->bytes/PAGE>PG_TABLE_PAGES*512u-pages)return false;pages+=m->bytes/PAGE;}
+        if(!large){if(m->bytes/PAGE>r->plan.capacity*UINT64_C(512)-pages)return false;pages+=m->bytes/PAGE;}
         if(i<r->plan.count-2){
             if(overlap(m->pa,m->pa+m->bytes,r->lapic,r->lapic+PAGE)||overlap(m->pa,m->pa+m->bytes,r->ioapic,r->ioapic+PAGE))return false;
             if(large){if(!large_wb(c,m->pa,m->bytes))return false;}
@@ -92,10 +92,9 @@ static bool shape(const struct s842_root *r,const struct s842_cache *c){
 }
 bool s842_audit(const struct s842_root *r,const struct s842_cache *c){
     if(!shape(r,c)||!r->ready||r->built.error!=PG_OK||r->built.root!=r->plan.tables_pa||!r->built.used||r->built.used>r->plan.capacity)return false;
-    uint32_t seen=0;uint64_t leaves=0,want=0;
+    size_t seen=0;uint64_t leaves=0,want=0;
     for(size_t i=0;i<r->plan.count;i++)want+=r->plan.maps[i].bytes/PAGE;
-    uint32_t all=r->built.used==32?UINT32_MAX:(UINT32_C(1)<<r->built.used)-1;
-    return audit_table(r,0,4,0,&seen,&leaves)&&seen==all&&leaves==want;
+    return pg_x64_table_order(&r->plan,r->built.used)&&audit_table(r,0,4,0,&seen,&leaves)&&seen==r->built.used&&leaves==want;
 }
 static bool safe_device(const struct boot_memory_map *m,uint64_t pa){
     if(!m||m->nr_ram>BOOT_MEMORY_INPUT_MAX||m->nr_candidates>BOOT_MEMORY_RANGE_MAX)return false;
@@ -111,10 +110,10 @@ static bool patch(struct s842_root *r,uint64_t va){
     uint64_t *entry=&r->plan.tables[table][(va>>12)&511u];if(*entry!=(va|NX|3u))return false;
     *entry|=cache_flags(r->uc_index);return true;
 }
-bool s842_build(const struct pg_plan *ram,const struct boot_memory_map *memory,const struct s842_cache *cache,uint64_t lapic,uint64_t ioapic,struct s842_root *out){
+static bool build(const struct pg_plan *ram,const struct boot_memory_map *memory,const struct s842_cache *cache,uint64_t lapic,uint64_t ioapic,struct s842_root *out,bool sized){
     if(!out)return false;
     *out=(struct s842_root){0};
-    if(!ram||!valid_cache(cache)||!ram->count||ram->count>PG_MAX_MAPS-2)return false;
+    if(!ram||(!sized&&ram->capacity>PG_TABLE_PAGES)||!valid_cache(cache)||!ram->count||ram->count>PG_MAX_MAPS-2)return false;
     struct s842_root r={.plan=*ram,.lapic=lapic,.ioapic=ioapic,.uc_index=8};
     for(unsigned i=0;i<8;i++)if(((cache->pat>>(8*i))&255u)==0){r.uc_index=(uint8_t)i;break;}
     r.plan.maps[r.plan.count++]=(struct pg_mapping){lapic,lapic,PAGE,PG_WRITE};
@@ -122,7 +121,14 @@ bool s842_build(const struct pg_plan *ram,const struct boot_memory_map *memory,c
     if(!shape(&r,cache)||!safe_device(memory,lapic)||!safe_device(memory,ioapic))return false;
     /* Storage is detached and not published: patch exact UC leaves only after
      * the common builder succeeds. No access through temporary WB entries. */
-    r.built=pg_build(&r.plan);
+    r.built=sized?pg_build_sized(&r.plan):pg_build(&r.plan);
     if(r.built.error!=PG_OK||!patch(&r,lapic)||!patch(&r,ioapic))return false;
     r.ready=true;if(!s842_audit(&r,cache))return false;*out=r;return true;
+}
+
+bool s842_build(const struct pg_plan *ram,const struct boot_memory_map *memory,const struct s842_cache *cache,uint64_t lapic,uint64_t ioapic,struct s842_root *out){
+    return build(ram,memory,cache,lapic,ioapic,out,false);
+}
+bool s842_build_sized(const struct pg_plan *ram,const struct boot_memory_map *memory,const struct s842_cache *cache,uint64_t lapic,uint64_t ioapic,struct s842_root *out){
+    return build(ram,memory,cache,lapic,ioapic,out,true);
 }

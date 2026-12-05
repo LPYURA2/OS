@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #define BASE UINT64_C(0x80000000)
 static uint64_t t[4][512];
 static unsigned char raw[80];
@@ -135,6 +136,43 @@ static void guarded_tests(void){
  #undef GREFUSE
 }
 
+/* Geometry, not a larger fixed image array, supplies the backing. 40 GiB
+ * of synthetic supervisor RAM crosses more than 32 table pages. */
+static void sized_roots(void){
+ struct s850_gop_request r=reset();
+ struct pg_plan p={.arch=PG_X86,.pa_bits=48,.tables_pa=0x200000,.count=3,.probe=PG_PROBE,
+  .maps={{0x200000,0x200000,0x200000,PG_WRITE},{0x400000,0x400000,4096,PG_EXEC},
+   {UINT64_C(0x100000000),UINT64_C(0x100000000),UINT64_C(40)<<30,PG_WRITE|PG_KERNEL_LARGE}}};
+ struct pg_plan shape=p;
+ shape.maps[shape.count++]=(struct pg_mapping){LAPIC,LAPIC,4096,PG_WRITE};
+ shape.maps[shape.count++]=(struct pg_mapping){IOAPIC,IOAPIC,4096,PG_WRITE};
+ size_t n=pg_x64_table_demand(&shape);CHECK(n>PG_TABLE_PAGES);
+ p.capacity=n;p.tables=aligned_alloc(PG_PAGE,n*PG_PAGE);assert(p.tables);
+ CHECK(!s842_build(&p,&m,&c,LAPIC,IOAPIC,&source));
+ CHECK(s842_build_sized(&p,&m,&c,LAPIC,IOAPIC,&source)&&source.built.used==n&&s842_audit(&source,&c));
+ struct s850_gop_plan gp;CHECK(s850_gop_prepare(&r,&gp));
+ shape=source.plan;shape.maps[shape.count++]=gp.mapping;
+ struct s846_guard g={{0x2d0000,0x2d1000,0x2d2000}};
+ for(unsigned i=0;i<3;i++)shape.maps[shape.count++]=(struct pg_mapping){S846_IST+3*i*4096,g.pa[i],4096,PG_WRITE};
+ size_t d=pg_x64_table_demand(&shape);CHECK(d>n);
+ uint64_t (*storage)[512]=aligned_alloc(PG_PAGE,d*PG_PAGE);assert(storage);
+ const uint64_t pa=0x250000;
+ CHECK(!s850_desktop_build_guarded_sized(&source,&r,&g,storage,pa,d-1,&child)&&!child.ready);
+ CHECK(!s850_desktop_build_guarded_sized(&source,&r,&g,storage,0x200000,d,&child)&&!child.ready);
+ CHECK(s850_desktop_build_guarded_sized(&source,&r,&g,storage,pa,d,&child)&&child.built.used==d&&s850_desktop_audit_guarded(&source,&r,&g,&child));
+ /* Tamper with a non-leaf link beyond the old bitmap width. */
+ uint64_t *link=0;
+ for(size_t t=0;t<d;t++)for(size_t j=0;j<512;j++)if(storage[t][j]==(pa+33*PG_PAGE+3))link=&storage[t][j];
+ CHECK(link!=0);uint64_t saved=*link;*link=pa+32*PG_PAGE+3;
+ CHECK(!s850_desktop_audit_guarded(&source,&r,&g,&child));*link=saved;
+ CHECK(s850_desktop_audit_guarded(&source,&r,&g,&child));
+ *link=pa+3;CHECK(!s850_desktop_audit_guarded(&source,&r,&g,&child));*link=saved;
+ storage[0][511]=storage[0][0];CHECK(!s850_desktop_audit_guarded(&source,&r,&g,&child));storage[0][511]=0;
+ CHECK(s850_desktop_audit_guarded(&source,&r,&g,&child));
+ printf("S842/S850 exact sized roots: %zu / %zu pages PASS (40 GiB model, alias/cycle/extra rejection)\n",n,d);
+ free(storage);free(p.tables);
+}
+
 int main(void){struct s850_gop_request r=reset();struct s850_gop_plan o;
  CHECK(s850_gop_prepare(&r,&o)&&o.ready&&o.pages==1000&&o.mapping.va==BASE&&o.mapping.pa==BASE&&o.mapping.bytes==4096000&&o.mapping.flags==PG_WRITE&&o.cache_bits==24&&o.pat_index==3&&o.bar_bytes==16777216);
  r=reset();b.memory_map_size=40;e.live.source.end=e.live.source.start+40;CHECK(s850_gop_prepare(&r,&o));
@@ -149,4 +187,4 @@ int main(void){struct s850_gop_request r=reset();struct s850_gop_plan o;
  REFUSE(c.def=6);REFUSE(c.count=0);REFUSE(c.pairs[0].base|=6);REFUSE(c.pat=0x0606060606060606);REFUSE(c.pat=0x0207040600070406);REFUSE(c.bits=35);REFUSE(c.pairs[0].mask^=0x200000000);REFUSE(c.pairs[0].base|=0x1000000);REFUSE(c.pairs[0].mask|=1);
  REFUSE(t[2][1]=0);REFUSE(t[2][1]=(BASE+0x400000)|0x83);REFUSE(t[2][1]|=8);REFUSE(t[0][0]=0x9003);REFUSE(r.inherited_cr3=0);REFUSE(r.read_entry=NULL);
  CHECK(!s850_gop_prepare(NULL,&o)&&!o.ready);CHECK(!s850_gop_prepare(&r,NULL));
- printf("S850 GOP detached mapping proposal: %u PASS (host only)\n",count);root_tests();guarded_tests();printf("S850 combined: %u PASS\n",count);return 0;}
+ printf("S850 GOP detached mapping proposal: %u PASS (host only)\n",count);root_tests();guarded_tests();sized_roots();printf("S850 combined: %u PASS\n",count);return 0;}
