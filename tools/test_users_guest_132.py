@@ -272,7 +272,7 @@ def initial_welcome(d):
                 # Only instruction/stack/root locations, no general registers
                 # or guest memory (which may contain account material).
                 for sample in range(2):
-                    registers = d.call("human-monitor-command", command_line="info registers")
+                    registers = d.call("human-monitor-command", **{"command-line": "info registers"})
                     locations = re.findall(r"\b(?:RIP|RSP|CR3)=[0-9a-fA-F]+", registers)
                     print(f"COLD132 CPU {sample}: {' '.join(locations)}", flush=True)
                     time.sleep(.25)

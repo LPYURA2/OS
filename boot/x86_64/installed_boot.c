@@ -4,6 +4,7 @@
 #include <styleos/trial_watchdog.h>
 #ifdef STYLEOS_SINGLE_POOL_BOOT_130
 #include <styleos/pool_generation_130.h>
+#include "pool_read_window_132.h"
 #endif
 #include "installed_boot_key.h"
 
@@ -32,6 +33,8 @@ static struct efi_guid block_guid={0x964e5b21,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0x
 #ifdef STYLEOS_SINGLE_POOL_BOOT_130
 static struct pg130_workspace pool_work;
 static struct pc130_control pool_control;
+static struct prw132_window pool_read_window;
+static bool pool_read_enabled;
 #else
 static struct ig_workspace work;
 static struct ig_transfer import_transfer;
@@ -65,8 +68,21 @@ static bool current(struct device *d){
            m->last!=UINT64_MAX&&m->last+1==d->sectors&&
            m->align<=4096&&(!m->align||!(m->align&(m->align-1)));
 }
+#ifdef STYLEOS_SINGLE_POOL_BOOT_130
+static bool read_window(void *ctx,uint64_t at,size_t count,uint8_t *out){
+    struct device *d=ctx;
+    return current(d)&&count&&at<d->sectors&&count<=d->sectors-at&&
+        d->bio->read(d->bio,d->id,at,count*512,out)==EFI_SUCCESS&&current(d);
+}
+#endif
 static bool read_disk(void *ctx,uint64_t at,uint8_t out[512]){
     struct device *d=ctx;
+#ifdef STYLEOS_SINGLE_POOL_BOOT_130
+    if(pool_read_enabled){
+        if(!current(d)){prw132_invalidate(&pool_read_window);return false;}
+        return prw132_get(&pool_read_window,d->bio,d->id,d->sectors,at,read_window,d,out);
+    }
+#endif
     if(!current(d)||at>=d->sectors||d->bio->read(d->bio,d->id,at,512,transfer)!=EFI_SUCCESS)return false;
     for(unsigned i=0;i<512;i++)out[i]=transfer[i];
 #ifndef STYLEOS_SINGLE_POOL_BOOT_130
@@ -76,6 +92,9 @@ static bool read_disk(void *ctx,uint64_t at,uint8_t out[512]){
 }
 static bool write_disk(void *ctx,uint64_t at,const uint8_t in[512]){
     struct device *d=ctx;
+#ifdef STYLEOS_SINGLE_POOL_BOOT_130
+    prw132_invalidate(&pool_read_window);
+#endif
     if(!current(d)||d->bio->media->readonly||at>=d->sectors||!d->bio->write)return false;
     for(unsigned i=0;i<512;i++)transfer[i]=in[i];
     bool ok=d->bio->write(d->bio,d->id,at,512,transfer)==EFI_SUCCESS;
@@ -179,22 +198,34 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     /* Always recover through the same controller. FREE is read-only.
      * A non-FREE journal is resolved before any executable is loaded. */
     unsigned phase=pool_control.hold.state.phase;
+    /* FREE recovery is read-only. Never cache journal repair or disk discovery. */
+    pool_read_enabled=phase==UR130_FREE;
+    prw132_invalidate(&pool_read_window);
+    arch_puts("STYLEOS POOL RECOVERY BEGIN\n");
     struct pg130_report recovery;
-    if(!pg130_recover(&pool_work,&pool_control,installed_boot_key,&recovery)||
+    bool recovered=pg130_recover(&pool_work,&pool_control,installed_boot_key,&recovery);
+    pool_read_enabled=false;prw132_invalidate(&pool_read_window);
+    if(!recovered||
        !pc130_open(&pool_control,&io,d.sectors,false)||!pool_control.hold.writable||
        pool_control.hold.state.phase!=UR130_FREE){
         free_image(bs,scratch);pool_work.scratch=(struct pg130_scratch){0};
         arch_puts("STYLEOS POOL REFUSE RECOVERY\n");return EFI_DEVICE_ERROR;
     }
+    arch_puts("STYLEOS POOL RECOVERY END\n");
     if(phase!=UR130_FREE)build_note("STYLEOS POOL RECOVERED ",recovery.new_build);
     uint8_t *buffer=0;size_t length=0;struct im_manifest m;struct pg130_selection selected;
     /* Explicit candidate envelope budget for full-buffer UEFI LoadImage.
      * Not a StyleFS file-size limit or production resource policy. */
-    if(!pg130_load(&pool_work,&pool_control,installed_boot_key,64u*1024u*1024u,
-                   allocate_image,free_image,bs,&buffer,&length,&m,&selected)){
+    arch_puts("STYLEOS POOL GENERATION BEGIN\n");
+    pool_read_enabled=true;prw132_invalidate(&pool_read_window);
+    bool loaded=pg130_load(&pool_work,&pool_control,installed_boot_key,64u*1024u*1024u,
+                   allocate_image,free_image,bs,&buffer,&length,&m,&selected);
+    pool_read_enabled=false;prw132_invalidate(&pool_read_window);
+    if(!loaded){
         free_image(bs,scratch);pool_work.scratch=(struct pg130_scratch){0};
         arch_puts("STYLEOS POOL REFUSE GENERATION\n");return EFI_DEVICE_ERROR;
     }
+    arch_puts("STYLEOS POOL GENERATION END\n");
     free_image(bs,scratch);pool_work.scratch=(struct pg130_scratch){0};
     if(length<IM_HEADER||m.bytes!=length-IM_HEADER||m.build!=recovery.new_build){
         free_image(bs,buffer);return EFI_DEVICE_ERROR;

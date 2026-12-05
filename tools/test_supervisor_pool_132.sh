@@ -5,6 +5,8 @@ out=${1:-build/supervisor-pool-132}
 mkdir -p "$out"
 for cc in gcc clang; do
  flags=(-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude)
+ "$cc" "${flags[@]}" tests/test_pool_read_window_132.c -o "$out/$cc-pool-read-window"
+ "$out/$cc-pool-read-window" | tee "$out/$cc-pool-read-window.log"
  "$cc" "${flags[@]}" tests/test_ata_runtime_48.c kernel/{ata_runtime_48,ata_diag_857}.c -o "$out/$cc-ata48"
  "$out/$cc-ata48" | tee "$out/$cc-ata48.log"
  "$cc" "${flags[@]}" tests/test_paging.c kernel/paging.c -o "$out/$cc-paging"
