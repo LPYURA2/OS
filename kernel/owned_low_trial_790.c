@@ -335,7 +335,11 @@ __attribute__((noreturn)) void s790_terminal_trial(struct pg_experiment *p) {
 #else
     if(!acpi806_copy_capture(&topo842)||!snap842(&cache842)||
 #endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+       !s842_build_pe_efi_runtime(&low_request,e,boot842,&cache842,&topo842,msr842(0x1b),p,&apic842)||
+#else
        !s842_build_pe_efi(&low_request,e,boot842,&cache842,&topo842,msr842(0x1b),&apic842)||
+#endif
        !s842_audit(&apic842,&cache842)||!cache_unchanged842(&cache842))fail("s842-apic-root-admission");
 #endif
 #ifdef STYLEOS_TEST_USER_ROOTS_846

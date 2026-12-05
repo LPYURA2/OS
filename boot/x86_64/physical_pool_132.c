@@ -9,6 +9,7 @@
 #include <styleos/native_runtime_865.h>
 #endif
 #include <styleos/arch.h>
+#include <styleos/boot_root_storage_132.h>
 #define P BOOT_MEMORY_PAGE
 static struct pm132_claim receipt;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
@@ -20,6 +21,8 @@ static size_t extra_count;
 static bool more_admitted;
 static struct pm132_region session_regions[PG_MAX_MAPS];
 static uint64_t session_marks[PG_MAX_MAPS];
+static struct pm132_boot_layout boot_layout;
+static bool boot_layout_committed;
 #endif
 static bool admitted,started;
 static uint64_t active_root;
@@ -121,10 +124,26 @@ bool s132_pool_admit_more(const struct boot_memory_evidence *e,const struct boot
  }
  more_admitted=true;*ranges=extra_ranges;*count=extra_count;return true;
 }
+bool s132_pool_boot_layout(struct pg_experiment *p,size_t apic,size_t desktop,bool commit,struct pm132_boot_layout *out){
+ struct pm132_boot_layout v;
+ /* At least the exclusive KDF and its ledger, plus room for a session page.
+  * The exact table slices consume RAM from the existing firmware receipt. */
+ uint64_t auth=AC132_WORK_BYTES/P,per=P/sizeof(struct pm132_page);
+ uint64_t minimum=auth+1+(auth+1+per-1)/per;
+ if(!out||!p||!admitted||!more_admitted||started||boot_layout_committed||
+    !pm132_boot_layout(receipt.range,apic,desktop,minimum,&v)||
+    arch_paging_attest_reserved_writable(p,(struct boot_range){v.apic.start,v.desktop.end})!=PG_OK)return false;
+ if(commit){boot_layout=v;boot_layout_committed=true;}
+ *out=v;return true;
+}
+bool s132_pool_boot_layout_get(struct pm132_boot_layout *out){
+ if(!out||!boot_layout_committed||started)return false;
+ *out=boot_layout;return true;
+}
 static bool mapped_claim(const struct pg_plan *plan,struct boot_range r){
  for(uint64_t a=r.start;a<r.end;a+=PG_LARGE_PAGE){
   struct pg_lookup p,q;
-  if(pg_lookup(plan,a,&p)!=PG_OK||pg_lookup(plan,a+PG_LARGE_PAGE-1,&q)!=PG_OK||
+  if(pg_lookup_sized(plan,a,&p)!=PG_OK||pg_lookup_sized(plan,a+PG_LARGE_PAGE-1,&q)!=PG_OK||
      p.pa!=a||q.pa!=a+PG_LARGE_PAGE-1||p.flags!=(PG_WRITE|PG_KERNEL_LARGE)||q.flags!=p.flags)return false;
  }
  return true;
@@ -140,7 +159,11 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  if(!admitted)return false;
  unsigned found=0;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(!more_admitted)return false;
+ if(!more_admitted||!boot_layout_committed||boot_layout.usable.start!=receipt.range.start||
+    boot_layout.usable.end!=boot_layout.apic.start||boot_layout.apic.end!=boot_layout.desktop.start||
+    boot_layout.desktop.end!=receipt.range.end||root!=boot_layout.desktop.start||
+    (boot_layout.desktop.end-boot_layout.desktop.start)/P!=plan->capacity||
+    plan->tables!=(uint64_t(*)[512])(uintptr_t)root)return false;
  size_t nregions=1;bool selected[PG_MAX_MAPS-1]={0};
  for(size_t i=0;i<plan->count;i++){
   const struct pg_mapping *m=&plan->maps[i];
@@ -165,7 +188,13 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
      p.pa!=a||q.pa!=a+PG_LARGE_PAGE-1||p.flags!=(PG_WRITE|PG_KERNEL_LARGE)||q.flags!=p.flags)return false;
  }
 #endif
- const uint64_t pages=reserved_bytes()/P,per=P/sizeof(struct pm132_page);
+ const uint64_t pages=
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  (boot_layout.usable.end-boot_layout.usable.start)/P,
+#else
+  reserved_bytes()/P,
+#endif
+  per=P/sizeof(struct pm132_page);
  const uint64_t meta=pages/(per+1)+(pages%(per+1)!=0);
  uint64_t base=receipt.range.start+meta*P;
  const uint64_t auth_pages=AC132_WORK_BYTES/P;
@@ -175,6 +204,7 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  const uint64_t tail=base+auth_pages*P,tail_pages=pages-meta-auth_pages;
  session_region=(struct pm132_region){tail,tail_pages,(void*)(uintptr_t)tail,ledger+auth_pages,(size_t)tail_pages*sizeof *ledger};
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(tail+tail_pages*P!=boot_layout.usable.end)return false;
  session_regions[0]=session_region;size_t next=1;uint64_t total=tail_pages,unmapped=0;
  for(size_t i=0;i<extra_count;i++){
   struct boot_range r=extra_ranges[i];uint64_t count=(r.end-r.start)/P;
@@ -214,6 +244,11 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
     )return false;
  active_root=root;started=true;arch_puts("STYLEOS PM132 SUPERVISOR POOL READY\n");
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ arch_puts("STYLEOS PM132 BOOT TABLES apic=");paging_hex(boot_layout.apic.start);
+ arch_puts(" apic-pages=");paging_hex((boot_layout.apic.end-boot_layout.apic.start)/P);
+ arch_puts(" desktop=");paging_hex(boot_layout.desktop.start);
+ arch_puts(" desktop-pages=");paging_hex((boot_layout.desktop.end-boot_layout.desktop.start)/P);
+ arch_puts(" pool-end=");paging_hex(boot_layout.usable.end);arch_putc('\n');
  arch_puts("STYLEOS PM132 LAZY LEDGER READY\n");
  arch_puts("STYLEOS PM132 REGIONS count=");paging_hex(nregions);arch_puts(" unmapped-pages=");paging_hex(unmapped);arch_putc('\n');
  for(size_t i=0;i<nregions;i++){

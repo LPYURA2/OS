@@ -9,18 +9,29 @@ bool s844_admit_efi(const struct boot_memory_evidence *,const struct boot_info *
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 #include <styleos/desktop_display.h>
 #include <styleos/user_root_846.h>
+#include <styleos/boot_root_storage_132.h>
 bool s132_pool_admit_more(const struct boot_memory_evidence *,const struct boot_info *,const struct boot_range **,size_t *);
-static bool fits_desktop(const struct pg_plan *base,uint64_t lapic,uint64_t io){
+static bool root_demand(const struct pg_plan *base,uint64_t lapic,uint64_t io,size_t *apic,size_t *desktop){
  const struct desktop_surface *s=desktop_platform_surface();
  if(!desktop_surface_valid(s)||s->base&(P-1)||base->count>PG_MAX_MAPS-6)return false;
  struct pg_plan plan=*base;
  uint64_t bytes=(UINT64_C(4)*s->stride*s->height+P-1)&~(P-1);
  plan.maps[plan.count++]=(struct pg_mapping){lapic,lapic,P,PG_WRITE};
  plan.maps[plan.count++]=(struct pg_mapping){io,io,P,PG_WRITE};
+ *apic=pg_x64_table_demand(&plan);
  plan.maps[plan.count++]=(struct pg_mapping){s->base,s->base,bytes,PG_WRITE};
  for(unsigned i=0;i<3;i++)plan.maps[plan.count++]=(struct pg_mapping){S846_IST+3*i*P,0,P,PG_WRITE};
- size_t needed=pg_x64_table_demand(&plan);
- return needed&&needed<=plan.capacity;
+ *desktop=pg_x64_table_demand(&plan);
+ return *apic&&*desktop;
+}
+static bool runtime_root(const struct pg_plan *plan,const struct boot_memory_map *map,const struct s842_cache *cache,
+ uint64_t lapic,uint64_t io,struct pg_experiment *p,struct s842_root *out,bool commit){
+ size_t apic=0,desktop=0;struct pm132_boot_layout layout;
+ if(!root_demand(plan,lapic,io,&apic,&desktop)||!s132_pool_boot_layout(p,apic,desktop,false,&layout))return false;
+ struct pg_plan v=*plan;
+ v.tables=(void *)(uintptr_t)layout.apic.start;v.tables_pa=layout.apic.start;v.capacity=apic;
+ if(!s842_build_sized(&v,map,cache,lapic,io,out)||!out->pool_tables||out->built.used!=apic)return false;
+ return !commit||s132_pool_boot_layout(p,apic,desktop,true,&layout);
 }
 #endif
 static bool inside(struct boot_range a,struct boot_range b){return a.start<a.end&&b.start<=a.start&&a.end<=b.end;}
@@ -35,7 +46,7 @@ static bool reserved_ram(const struct boot_memory_map *m,struct boot_range r,boo
 }
 static bool build_pe(const struct s790_low_request *pe,
  const struct boot_memory_map *map,const struct s842_cache *cache,
- const struct acpi806_topology *t,uint64_t msr,struct s842_root *out,bool loader_proved,struct boot_range extra,struct boot_range large,const struct boot_range *more,size_t count){
+ const struct acpi806_topology *t,uint64_t msr,struct s842_root *out,bool loader_proved,struct boot_range extra,struct boot_range large,const struct boot_range *more,size_t count,struct pg_experiment *experiment){
  if(!out)return false;
  *out=(struct s842_root){0};
  if(!pe||!cache||!t||cache->bits<36||cache->bits>52||t->enabled_lapics!=1||t->ioapic_count!=1||t->iso_count>ACPI806_MAX_ISO)return false;
@@ -60,27 +71,31 @@ static bool build_pe(const struct s790_low_request *pe,
   low.plan.maps[low.plan.count++]=(struct pg_mapping){large.start,large.start,large.end-large.start,PG_WRITE|PG_KERNEL_LARGE};
  }
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- /* Select only claims representable by the actual S842/S850 closure. A
-  * rejected optional range never grants memory. The primary root must pass
-  * independently; the final build overwrites any failed scratch trial. */
- if(count&&!s842_build(&low.plan,map,cache,lapic,io,out))return false;
- for(size_t i=0;i<count;i++){
-  if(low.plan.count>=PG_MAX_MAPS-2)break;
-  struct boot_range r=more[i];
-  if(!r.start||r.start>=r.end)return false;
-  low.plan.maps[low.plan.count++]=(struct pg_mapping){r.start,r.start,r.end-r.start,PG_WRITE|PG_KERNEL_LARGE};
-  if(!fits_desktop(&low.plan,lapic,io)||!s842_build(&low.plan,map,cache,lapic,io,out))--low.plan.count;
+ /* Every preview is detached, inside an exclusive reservation and checked
+  * before the first write. Optional rejected ranges never become allocatable.
+  * The final build re-establishes the exact geometry and commits its slices. */
+ if(experiment){
+  if(!runtime_root(&low.plan,map,cache,lapic,io,experiment,out,false))return false;
+  for(size_t i=0;i<count;i++){
+   if(low.plan.count>=PG_MAX_MAPS-6)break;
+   struct boot_range r=more[i];
+   if(!r.start||r.start>=r.end)return false;
+   low.plan.maps[low.plan.count++]=(struct pg_mapping){r.start,r.start,r.end-r.start,PG_WRITE|PG_KERNEL_LARGE};
+   if(!runtime_root(&low.plan,map,cache,lapic,io,experiment,out,false))--low.plan.count;
+  }
+  return runtime_root(&low.plan,map,cache,lapic,io,experiment,out,true);
  }
 #else
- if(more||count)return false;
+ (void)experiment;
 #endif
+ if(more||count)return false;
  return s842_build(&low.plan,map,cache,lapic,io,out);
 }
 
 bool s842_build_pe(const struct s790_low_request *pe,
  const struct boot_memory_map *map,const struct s842_cache *cache,
  const struct acpi806_topology *t,uint64_t msr,struct s842_root *out){
- return build_pe(pe,map,cache,t,msr,out,false,(struct boot_range){0},(struct boot_range){0},0,0);
+ return build_pe(pe,map,cache,t,msr,out,false,(struct boot_range){0},(struct boot_range){0},0,0,0);
 }
 static uint64_t le(const unsigned char *p,unsigned count){
  uint64_t v=0;for(unsigned i=0;i<count;i++)v|=(uint64_t)p[i]<<(8u*i);return v;
@@ -90,10 +105,10 @@ static bool descriptor(const unsigned char *p,struct boot_range *r){
  if((base&(P-1))||!pages||pages>(UINT64_MAX-base)/P)return false;
  *r=(struct boot_range){base,base+pages*P};return true;
 }
-bool s842_build_pe_efi(const struct s790_low_request *pe,
+static bool build_pe_efi(const struct s790_low_request *pe,
  const struct boot_memory_evidence *e,const struct boot_info *b,
  const struct s842_cache *cache,const struct acpi806_topology *t,
- uint64_t msr,struct s842_root *out){
+ uint64_t msr,struct s842_root *out,struct pg_experiment *experiment){
  if(!out)return false;
  *out=(struct s842_root){0};
  if(!pe||!e||!b||!t||!e->map||b->magic!=STYLEOS_BOOT_MAGIC||b->version!=1||
@@ -143,5 +158,16 @@ bool s842_build_pe_efi(const struct s790_low_request *pe,
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  if(!s132_pool_admit_more(e,b,&more,&count))return false;
 #endif
- return build_pe(pe,e->map,cache,t,msr,out,true,extra,large,more,count);
+ return build_pe(pe,e->map,cache,t,msr,out,true,extra,large,more,count,experiment);
 }
+bool s842_build_pe_efi(const struct s790_low_request *pe,const struct boot_memory_evidence *e,const struct boot_info *b,
+ const struct s842_cache *c,const struct acpi806_topology *t,uint64_t msr,struct s842_root *out){
+ return build_pe_efi(pe,e,b,c,t,msr,out,0);
+}
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+bool s842_build_pe_efi_runtime(const struct s790_low_request *pe,const struct boot_memory_evidence *e,const struct boot_info *b,
+ const struct s842_cache *c,const struct acpi806_topology *t,uint64_t msr,struct pg_experiment *p,struct s842_root *out){
+ if(!p||p->evidence!=e)return false;
+ return build_pe_efi(pe,e,b,c,t,msr,out,p);
+}
+#endif

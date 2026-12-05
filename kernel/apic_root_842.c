@@ -72,7 +72,7 @@ static bool shape(const struct s842_root *r,const struct s842_cache *c){
     const uint64_t limit=UINT64_C(1)<<c->bits,table_bytes=r->plan.capacity*PAGE;
     if(((uintptr_t)r->plan.tables|r->plan.tables_pa)&(PAGE-1)||r->plan.tables_pa>=limit||table_bytes>limit-r->plan.tables_pa||table_bytes>UINTPTR_MAX-(uintptr_t)r->plan.tables)return false;
     if(overlap(r->plan.tables_pa,r->plan.tables_pa+table_bytes,r->lapic,r->lapic+PAGE)||overlap(r->plan.tables_pa,r->plan.tables_pa+table_bytes,r->ioapic,r->ioapic+PAGE))return false;
-    uint64_t pages=0;bool tables_covered=false;
+    uint64_t pages=0;bool tables_covered=false,covered_large=false;
     for(size_t i=0;i<r->plan.count;i++){
         const struct pg_mapping *m=&r->plan.maps[i];
         if(!m->bytes||(m->va|m->pa|m->bytes)&(PAGE-1)||m->va!=m->pa||m->pa>=limit||m->bytes>limit-m->pa||m->va>=(UINT64_C(1)<<47)||m->bytes>(UINT64_C(1)<<47)-m->va||(m->flags!=0&&m->flags!=PG_WRITE&&m->flags!=PG_EXEC&&m->flags!=(PG_WRITE|PG_KERNEL_LARGE)))return false;
@@ -83,12 +83,14 @@ static bool shape(const struct s842_root *r,const struct s842_cache *c){
             if(overlap(m->pa,m->pa+m->bytes,r->lapic,r->lapic+PAGE)||overlap(m->pa,m->pa+m->bytes,r->ioapic,r->ioapic+PAGE))return false;
             if(large){if(!large_wb(c,m->pa,m->bytes))return false;}
             else for(uint64_t off=0;off<m->bytes;off+=PAGE)if(!physical_type(c,m->pa+off,6))return false;
-            if(m->flags==PG_WRITE&&m->pa<=r->plan.tables_pa&&r->plan.tables_pa+table_bytes<=m->pa+m->bytes)tables_covered=true;
+            if((m->flags==PG_WRITE||m->flags==(PG_WRITE|PG_KERNEL_LARGE))&&m->pa<=r->plan.tables_pa&&r->plan.tables_pa+table_bytes<=m->pa+m->bytes){
+                tables_covered=true;covered_large=large;
+            }
         }
         else if(m->pa!=(i==r->plan.count-2?r->lapic:r->ioapic)||m->bytes!=PAGE||m->flags!=PG_WRITE)return false;
         for(size_t j=0;j<i;j++){const struct pg_mapping *n=&r->plan.maps[j];if(overlap(m->pa,m->pa+m->bytes,n->pa,n->pa+n->bytes))return false;}
     }
-    return tables_covered;
+    return tables_covered&&covered_large==r->pool_tables;
 }
 bool s842_audit(const struct s842_root *r,const struct s842_cache *c){
     if(!shape(r,c)||!r->ready||r->built.error!=PG_OK||r->built.root!=r->plan.tables_pa||!r->built.used||r->built.used>r->plan.capacity)return false;
@@ -115,6 +117,13 @@ static bool build(const struct pg_plan *ram,const struct boot_memory_map *memory
     *out=(struct s842_root){0};
     if(!ram||(!sized&&ram->capacity>PG_TABLE_PAGES)||!valid_cache(cache)||!ram->count||ram->count>PG_MAX_MAPS-2)return false;
     struct s842_root r={.plan=*ram,.lapic=lapic,.ioapic=ioapic,.uc_index=8};
+    if(sized&&ram->capacity&&ram->capacity<=SIZE_MAX/PAGE){
+        uint64_t bytes=ram->capacity*PAGE;
+        for(size_t i=0;i<ram->count;i++){
+            const struct pg_mapping *m=&ram->maps[i];
+            if(m->flags==(PG_WRITE|PG_KERNEL_LARGE)&&ram->tables_pa>=m->pa&&ram->tables_pa-m->pa<m->bytes&&bytes<=m->bytes-(ram->tables_pa-m->pa))r.pool_tables=true;
+        }
+    }
     for(unsigned i=0;i<8;i++)if(((cache->pat>>(8*i))&255u)==0){r.uc_index=(uint8_t)i;break;}
     r.plan.maps[r.plan.count++]=(struct pg_mapping){lapic,lapic,PAGE,PG_WRITE};
     r.plan.maps[r.plan.count++]=(struct pg_mapping){ioapic,ioapic,PAGE,PG_WRITE};

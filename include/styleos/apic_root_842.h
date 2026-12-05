@@ -15,7 +15,7 @@ struct s842_root {
     struct pg_result built;
     uint64_t lapic,ioapic;
     uint8_t uc_index;
-    bool ready;
+    bool ready,pool_tables; /* sized backing covered by supervisor-only large RAM */
 };
 bool s842_build(const struct pg_plan *ram, const struct boot_memory_map *memory,
                 const struct s842_cache *cache,uint64_t lapic,uint64_t ioapic,

@@ -211,11 +211,11 @@ static struct pg_result build(const struct pg_plan *p,bool sized)
 struct pg_result pg_build(const struct pg_plan *p){return build(p,false);}
 struct pg_result pg_build_sized(const struct pg_plan *p){return build(p,true);}
 
-enum pg_error pg_lookup(const struct pg_plan *p, uint64_t va,
-                         struct pg_lookup *out)
+static enum pg_error lookup(const struct pg_plan *p, uint64_t va,
+                            struct pg_lookup *out,bool sized)
 {
     if (!out) return PG_ARGUMENT;
-    enum pg_error error = validate(p,false);
+    enum pg_error error = validate(p,sized);
     if (error != PG_OK) return error;
     if (va >= PG_VA_LIMIT) return PG_RANGE;
     const uint64_t mask = address_mask(p);
@@ -270,6 +270,9 @@ enum pg_error pg_lookup(const struct pg_plan *p, uint64_t va,
     }
     return PG_CONTEXT;
 }
+
+enum pg_error pg_lookup(const struct pg_plan *p,uint64_t va,struct pg_lookup *out){return lookup(p,va,out,false);}
+enum pg_error pg_lookup_sized(const struct pg_plan *p,uint64_t va,struct pg_lookup *out){return lookup(p,va,out,true);}
 
 const char *pg_error_name(enum pg_error error)
 {

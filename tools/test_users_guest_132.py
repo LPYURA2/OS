@@ -540,6 +540,18 @@ def verify_regions(lines, require_multiple=False):
     require(all(pa+pages*4096<=next_pa for (pa,pages),(next_pa,_) in zip(spans,spans[1:])), "overlapping regions")
     runtime = [re.fullmatch(rb"STYLEOS NATIVE RUNTIME READY slots=0x[0-9a-f]+ pages=0x([0-9a-f]+) root=0x[0-9a-f]+", x) for x in lines if x.startswith(b"STYLEOS NATIVE RUNTIME READY")]
     require(len(runtime)==1 and runtime[0] and int(runtime[0].group(1),16)==sum(pages for _,pages in spans), "allocator total mismatch")
+    boot = [re.fullmatch(rb"STYLEOS PM132 BOOT TABLES apic=0x([0-9a-f]+) apic-pages=0x([0-9a-f]+) desktop=0x([0-9a-f]+) desktop-pages=0x([0-9a-f]+) pool-end=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 BOOT TABLES ")]
+    require(len(boot)==1 and boot[0], "missing exact boot table storage receipt")
+    apic, apic_pages, desktop, desktop_pages, pool_end = (int(x,16) for x in boot[0].groups())
+    require(apic and desktop and apic_pages and desktop_pages and apic%4096==desktop%4096==0 and pool_end==apic and apic+apic_pages*4096==desktop, "overlapping or invalid boot tables")
+    end=desktop+desktop_pages*4096
+    require(sum(pa+pages*4096==pool_end for pa,pages in spans)==1 and all(pa+pages*4096<=apic or pa>=end for pa,pages in spans), "boot tables leaked into allocatable pool")
+    s842=[re.search(rb" low-table=0x([0-9a-f]+) low-used=0x([0-9a-f]+) ",x) for x in lines if x.startswith(b"STYLEOS S842 READY ")]
+    s850=[re.search(rb" detached=0x([0-9a-f]+) source=0x([0-9a-f]+) used=0x([0-9a-f]+) ",x) for x in lines if x.startswith(b"STYLEOS S850 ROOT ")]
+    require(len(s842)==len(s850)==1 and s842[0] and s850[0] and tuple(int(x,16) for x in s842[0].groups())==(apic,apic_pages) and tuple(int(x,16) for x in s850[0].groups())==(desktop,apic,desktop_pages), "boot storage differs from actual exact root sizes")
+    active=[re.search(rb" root=0x([0-9a-f]+)$",x) for x in lines if x.startswith(b"STYLEOS NATIVE RUNTIME READY ")]
+    require(len(active)==1 and active[0] and int(active[0].group(1),16)==desktop, "dynamic desktop root not active")
+    print(f"GUEST132 PM132 boot tables {apic_pages}+{desktop_pages} pages, active root and pool exclusion PASS",flush=True)
     print(f"GUEST132 PM132 regions={count} total={sum(pages for _,pages in spans)*4096//1048576} MiB unmapped={excluded} pages PASS", flush=True)
 
 

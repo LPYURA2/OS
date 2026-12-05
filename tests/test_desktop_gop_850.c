@@ -1,5 +1,6 @@
 #include <styleos/desktop_gop_850.h>
 #include <styleos/desktop_root_850.h>
+#include <styleos/boot_root_storage_132.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -170,6 +171,30 @@ static void sized_roots(void){
  storage[0][511]=storage[0][0];CHECK(!s850_desktop_audit_guarded(&source,&r,&g,&child));storage[0][511]=0;
  CHECK(s850_desktop_audit_guarded(&source,&r,&g,&child));
  printf("S842/S850 exact sized roots: %zu / %zu pages PASS (40 GiB model, alias/cycle/extra rejection)\n",n,d);
+ /* Actual installed backing policy: take exact nonoverlapping slices from
+  * the supervisor-only reservation, excluding those pages from PM132. */
+ struct pm132_boot_layout layout={0};
+ struct boot_range claim={p.maps[2].pa,p.maps[2].pa+p.maps[2].bytes};
+ CHECK(!pm132_boot_layout(claim,n,d,(claim.end-claim.start)/PG_PAGE,&layout));
+ CHECK(!pm132_boot_layout(claim,SIZE_MAX,d,1,&layout));
+ CHECK(!pm132_boot_layout(claim,0,d,1,&layout));
+ CHECK(!pm132_boot_layout((struct boot_range){claim.start+1,claim.end},n,d,1,&layout));
+ CHECK(pm132_boot_layout(claim,n,d,1,&layout)&&layout.usable.start==claim.start&&layout.usable.end==layout.apic.start&&
+    layout.apic.end==layout.desktop.start&&layout.desktop.end==claim.end&&
+    layout.apic.end-layout.apic.start==n*PG_PAGE&&layout.desktop.end-layout.desktop.start==d*PG_PAGE);
+ p.tables_pa=layout.apic.start;
+ CHECK(s842_build_sized(&p,&m,&c,LAPIC,IOAPIC,&source)&&source.pool_tables&&source.built.used==n);
+ source.pool_tables=false;CHECK(!s842_audit(&source,&c));source.pool_tables=true;
+ CHECK(!s850_desktop_build_guarded_sized(&source,&r,&g,storage,layout.apic.start,d,&child));
+ CHECK(!s850_desktop_build_guarded_sized(&source,&r,&g,storage,layout.desktop.start+PG_PAGE,d,&child));
+ CHECK(s850_desktop_build_guarded_sized(&source,&r,&g,storage,layout.desktop.start,d,&child)&&child.built.used==d&&s850_desktop_audit_guarded(&source,&r,&g,&child));
+ struct pg_lookup at={0};
+ CHECK(pg_lookup(&child.plan,layout.desktop.start,&at)==PG_CAPACITY);
+ CHECK(pg_lookup_sized(&child.plan,layout.apic.start,&at)==PG_OK&&at.pa==layout.apic.start&&at.flags==(PG_WRITE|PG_KERNEL_LARGE));
+ CHECK(pg_lookup_sized(&child.plan,layout.desktop.end-1,&at)==PG_OK&&at.pa==layout.desktop.end-1&&at.flags==(PG_WRITE|PG_KERNEL_LARGE));
+ CHECK(pg_lookup_sized(&child.plan,S846_IST,&at)==PG_OK&&at.pa==g.pa[0]&&at.flags==PG_WRITE);
+ CHECK(pg_lookup_sized(&child.plan,S846_IST-PG_PAGE,&at)==PG_RANGE);
+ printf("PM132 supervisor-only exact boot table slices: %zu + %zu pages PASS; large mapping, sized lookup, IST guards\n",n,d);
  free(storage);free(p.tables);
 }
 

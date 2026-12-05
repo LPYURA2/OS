@@ -1,6 +1,7 @@
 /* Exercise the exact installed multi-region reservation and post-EBS proof.
  * Host firmware stub only; no synthetic physical address is dereferenced. */
 #include "../boot/x86_64/physical_pool_132.h"
+#include <styleos/boot_root_storage_132.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,14 @@
 static struct efi_memory_descriptor fw[24];
 static size_t nr;
 static unsigned allocations,alloc_buffers,free_buffers;
+static bool inherited_allowed;
+static unsigned inherited_checks;
+/* This test only exercises ownership/commit logic; no host CR3 or physical
+ * address access. Actual inherited translations are checked in QEMU. */
+enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *p,struct boot_range range){
+ assert(p&&p->evidence&&range.start>=fw[0].physical_start&&range.end==fw[0].physical_start+fw[0].number_of_pages*P);
+ ++inherited_checks;return inherited_allowed?PG_OK:PG_PLATFORM;
+}
 static EFI_STATUS EFIAPI getmap(UINTN *n,struct efi_memory_descriptor *out,UINTN *key,UINTN *stride,uint32_t *version){
  *stride=sizeof fw[0];*version=1;*key=1;
  if(!out||*n<nr*sizeof fw[0]){*n=nr*sizeof fw[0];return EFI_BUFFER_TOO_SMALL;}
@@ -53,6 +62,16 @@ int main(void){
  assert(s132_pool_admit_more(&e,&boot,&more,&n)&&n==2&&more[0].start==fw[1].physical_start&&more[1].start==fw[2].physical_start);
  assert(more[0].end-more[0].start==128*MIB&&more[1].end-more[1].start==16*MIB);
  assert(!s132_pool_admit_more(&e,&boot,&more,&n));
+ struct pg_experiment experiment={.evidence=&e};struct pm132_boot_layout layout={0},saved={0};
+ assert(!s132_pool_boot_layout_get(&layout));
+ assert(!s132_pool_boot_layout(&experiment,48,54,false,&layout)&&inherited_checks==1);
+ inherited_allowed=true;
+ assert(!s132_pool_boot_layout(&experiment,192*MIB/P,54,false,&layout)&&inherited_checks==1);
+ assert(s132_pool_boot_layout(&experiment,48,54,false,&layout)&&!s132_pool_boot_layout_get(&saved));
+ assert(layout.apic.end-layout.apic.start==48*P&&layout.desktop.end-layout.desktop.start==54*P&&layout.desktop.end==main.end&&layout.usable.start==main.start);
+ assert(s132_pool_boot_layout(&experiment,48,54,true,&layout)&&s132_pool_boot_layout_get(&saved)&&!memcmp(&layout,&saved,sizeof layout));
+ assert(!s132_pool_boot_layout(&experiment,49,55,true,&layout)&&inherited_checks==3);
+ puts("PM132 exact boot layout: refused inherited proof and exhausted reservation, preview/commit once, 48+54 disjoint pages PASS (host model)");
  puts("PM132 installed firmware: 192+128+16 MiB distinct WB claims; runtime/UC exclusion, changed descriptor/candidate refusal, exact final-map proof PASS");
  return 0;
 }

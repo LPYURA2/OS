@@ -12,4 +12,8 @@ bool s842_build_pe_efi(const struct s790_low_request *pe,
  const struct boot_memory_evidence *e,const struct boot_info *b,
  const struct s842_cache *cache,const struct acpi806_topology *topology,
  uint64_t apic_msr,struct s842_root *out);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+bool s842_build_pe_efi_runtime(const struct s790_low_request *,const struct boot_memory_evidence *,const struct boot_info *,
+ const struct s842_cache *,const struct acpi806_topology *,uint64_t,struct pg_experiment *,struct s842_root *);
+#endif
 #endif

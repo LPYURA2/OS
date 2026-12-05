@@ -4,6 +4,7 @@
 #include <styleos/arch.h>
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include "physical_pool_132.h"
+#include <styleos/boot_root_storage_132.h>
 #include <styleos/acpi_madt_806.h>
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -57,7 +58,9 @@ static struct pit_x86_855 pit855;
 #if defined(STYLEOS_TEST_STORAGE_BUSMASTER_857) || (defined(STYLEOS_TEST_DESKTOP_STORAGE_SERVICE_863) || defined(STYLEOS_OWNED_SHELL_865))
 #include <styleos/busmaster_857.h>
 #endif
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
 static _Alignas(4096) uint64_t tables[PG_TABLE_PAGES][512];
+#endif
 static struct s850_desktop_root composed;
 static uint64_t read_cr3(void){uint64_t v;__asm__ volatile("mov %%cr3,%0":"=r"(v));return v;}
 static uint64_t flags(void){uint64_t v;__asm__ volatile("pushfq;popq %0":"=r"(v));return v;}
@@ -288,8 +291,8 @@ static struct s851_gate make_gate(uint64_t fn,uint16_t cs,uint8_t ist){return (s
 static uint64_t reg4(void){uint64_t v;__asm__ volatile("mov %%cr4,%0":"=r"(v));return v;}
 static uint64_t read_msr(uint32_t n){uint32_t lo,hi;__asm__ volatile("rdmsr":"=a"(lo),"=d"(hi):"c"(n));return ((uint64_t)hi<<32)|lo;}
 static bool same_cache(const struct s842_cache *c){if(read_msr(0x277)!=c->pat||read_msr(0xfe)!=c->cap||read_msr(0x2ff)!=c->def)return false;for(unsigned i=0;i<c->count;i++)if(read_msr(0x200+2*i)!=c->pairs[i].base||read_msr(0x201+2*i)!=c->pairs[i].mask)return false;return true;}
-static bool identity(uint64_t va,unsigned rights){struct pg_lookup x;return pg_lookup(&composed.plan,va,&x)==PG_OK&&x.pa==va&&x.flags==rights;}
-static bool absent(uint64_t va){struct pg_lookup x;return pg_lookup(&composed.plan,va,&x)==PG_RANGE;}
+static bool identity(uint64_t va,unsigned rights){struct pg_lookup x;return pg_lookup_sized(&composed.plan,va,&x)==PG_OK&&x.pa==va&&x.flags==rights;}
+static bool absent(uint64_t va){struct pg_lookup x;return pg_lookup_sized(&composed.plan,va,&x)==PG_RANGE;}
 static uint64_t bytes64(const unsigned char *p){uint64_t v=0;for(unsigned i=0;i<8;i++)v|=(uint64_t)p[i]<<(8*i);return v;}
 #if (defined(STYLEOS_TEST_RUNTIME_ROOTS_861) || defined(STYLEOS_OWNED_SHELL_865))
 #include "runtime_roots_861.inc"
@@ -1289,7 +1292,7 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
 #endif
  const unsigned char *ts=(const void *)(uintptr_t)tss,*gd=(const void *)(uintptr_t)gdt;uint64_t lo=bytes64(gd+selector),hi=bytes64(gd+selector+8);
  if(((lo>>40)&255)!=0x89||((lo&0xffff)|(((lo>>48)&15)<<16))!=103||((lo>>16&0xffffff)|(lo>>56<<24)|(hi<<32))!=tss||hi>>16||bytes64(ts+4)!=rsp0+4096-16)fail("851-descriptor");
- for(unsigned i=0;i<3;i++){uint64_t va=S846_IST+3*i*4096;struct pg_lookup x;if(bytes64(ts+36+8*i)!=va+4096-16||pg_lookup(&composed.plan,va,&x)!=PG_OK||x.pa!=guard->pa[i]||x.flags!=PG_WRITE||!absent(va-4096)||!absent(va+4096))fail("851-ist");}
+ for(unsigned i=0;i<3;i++){uint64_t va=S846_IST+3*i*4096;struct pg_lookup x;if(bytes64(ts+36+8*i)!=va+4096-16||pg_lookup_sized(&composed.plan,va,&x)!=PG_OK||x.pa!=guard->pa[i]||x.flags!=PG_WRITE||!absent(va-4096)||!absent(va+4096))fail("851-ist");}
  for(unsigned i=0;i<256;i++)bridge[i]=make_gate((uintptr_t)irq807_unexpected,cs,0);
 #ifndef STYLEOS_OWNED_SHELL_865
  ((struct s851_gate *)(uintptr_t)idt)[3]=make_gate((uintptr_t)s851_bp,cs,1);
@@ -1699,7 +1702,10 @@ _Noreturn void s850_preflight(const struct s842_root *base,const struct s842_cac
 #if (defined(STYLEOS_TEST_DESKTOP_INTERACTIVE_863) || defined(STYLEOS_OWNED_SHELL_865))
  if(flags()&0x200)fail("863-platform-context");
 #endif
- if(!p||!p->evidence||!guard||read_cr3()!=p->old_root||(flags()&0x200)||arch_paging_attest_image_writable(p,(uintptr_t)tables,sizeof tables)!=PG_OK)fail("context-storage");
+ if(!p||!p->evidence||!guard||read_cr3()!=p->old_root||(flags()&0x200))fail("context-storage");
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(arch_paging_attest_image_writable(p,(uintptr_t)tables,sizeof tables)!=PG_OK)fail("context-storage");
+#endif
 #if (defined(STYLEOS_TEST_DESKTOP_INTERACTIVE_863) || defined(STYLEOS_OWNED_SHELL_865))
  if(!shell_fixture863())fail("863-platform");
 #ifdef STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW
@@ -1713,14 +1719,24 @@ _Noreturn void s850_preflight(const struct s842_root *base,const struct s842_cac
  struct pci794_bar bar;uint32_t mask;unsigned dev,fn;uint16_t command;
  if(!capture(surface,&bar,&mask,&dev,&fn,&command))fail("vga-bar");
  struct s850_gop_request req={boot,p->evidence,surface,&bar,mask,0,cache,p->old_root,s850_read_inherited_entry,p};
- if(!s850_desktop_build_guarded(base,&req,guard,tables,(uintptr_t)tables,&composed)||!s850_desktop_audit_guarded(base,&req,guard,&composed))fail("tree");
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ struct pm132_boot_layout layout;
+ if(!s132_pool_boot_layout_get(&layout)||!base->pool_tables||base->plan.tables_pa!=layout.apic.start||
+    base->plan.capacity!=(layout.apic.end-layout.apic.start)/PG_PAGE||
+    arch_paging_attest_reserved_writable(p,layout.desktop)!=PG_OK||
+    !s850_desktop_build_guarded_sized(base,&req,guard,(void *)(uintptr_t)layout.desktop.start,layout.desktop.start,
+       (layout.desktop.end-layout.desktop.start)/PG_PAGE,&composed)||composed.built.used!=composed.plan.capacity)fail("132-sized-desktop-root");
+#else
+ if(!s850_desktop_build_guarded(base,&req,guard,tables,(uintptr_t)tables,&composed))fail("tree");
+#endif
+ if(!s850_desktop_audit_guarded(base,&req,guard,&composed))fail("tree");
 #if (defined(STYLEOS_TEST_RUNTIME_ROOTS_861) || defined(STYLEOS_OWNED_SHELL_865))
  if(!preflight861(p,base,&req))fail("861-preflight");
 #endif
  const uint64_t desc[]={gdt,idt,tss,rsp0};
  for(unsigned i=0;i<4;i++){
   struct pg_lookup x;
-  if(arch_paging_attest_image_writable(p,desc[i],4096)!=PG_OK||pg_lookup(&composed.plan,desc[i],&x)!=PG_OK||x.pa!=desc[i]||x.flags!=PG_WRITE)fail("descriptor-closure");
+  if(arch_paging_attest_image_writable(p,desc[i],4096)!=PG_OK||pg_lookup_sized(&composed.plan,desc[i],&x)!=PG_OK||x.pa!=desc[i]||x.flags!=PG_WRITE)fail("descriptor-closure");
  }
 #if (defined(STYLEOS_TEST_DESKTOP_STORAGE_SERVICE_863) || defined(STYLEOS_OWNED_SHELL_865))
  if(disk_preflight863||arch_paging_attest_image_writable(p,(uintptr_t)&disk863,sizeof disk863)!=PG_OK||

@@ -46,6 +46,13 @@ struct pg_result pg_build_sized(const struct pg_plan *);
  * Leaf permissions/cache and absence of extra entries require full audit. */
 bool pg_x64_table_order(const struct pg_plan *,size_t used);
 enum pg_error pg_lookup(const struct pg_plan *, uint64_t va, struct pg_lookup *);
+/* Explicit sized counterpart: storage capacity must already be attested. */
+enum pg_error pg_lookup_sized(const struct pg_plan *, uint64_t va, struct pg_lookup *);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Pre-transition identity proof of a slice of the actual LoaderData claim. */
+struct pg_experiment;
+enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *,struct boot_range);
+#endif
 const char *pg_error_name(enum pg_error);
 struct pg_storage { struct boot_range tables, control, data; };
 enum pg_error pg_admit_layout(const struct boot_memory_evidence *,

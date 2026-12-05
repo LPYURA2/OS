@@ -1,6 +1,9 @@
 #include <stdbool.h>
 #include "styleos/arch.h"
 #include "styleos/paging.h"
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/physical_memory_132.h>
+#endif
 #ifdef STYLEOS_TEST_FRAME_GRANTS
 #include "styleos/kernel_mapping_inventory.h"
 #include "styleos/kernel_dependency_inventory.h"
@@ -654,6 +657,24 @@ enum pg_error arch_paging_attest_image_writable(struct pg_experiment *x,
     if(x->result.error!=PG_OK||!x->result.root||x->result.root==s->cr3)return PG_PLATFORM;
     return PG_OK;
 }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Unlike the image-only attestation, this path is only for a caller-owned
+ * LoaderData reservation. Independently re-check the final descriptor,
+ * inherited translation and exclusion of every table used by the walker. */
+enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *x,struct boot_range range){
+    struct x86_state *s=&saved;struct boot_range descriptor;uint64_t attr;
+    if(!x||!x->evidence||s->prepared||x->old_root!=s->cr3||read_cr3()!=s->cr3||
+       read_cr0()!=(s->cr0|BIT(16))||read_cr4()!=s->cr4||read_msr(0xc0000080u)!=s->efer||
+       read_msr(0x277u)!=s->pat||(read_flags()&BIT(9))||range.start>=range.end||
+       !pm132_efi_reserved_proof(x->evidence,(const struct boot_info *)(uintptr_t)x->evidence->live.handoff.start,range,&descriptor,&attr)||
+       (attr&~UINT64_C(0x401f))||!writable_identity(s,range.start,range.end-range.start,range)||!identity_tables(s))return PG_PLATFORM;
+#ifdef STYLEOS_PROVISIONED_STORAGE_864
+    if(x!=s->direct_owner||x->result.error||x->result.root||x->result.used||x->after_mode!=(s->cr0|BIT(16)))return PG_PLATFORM;
+#endif
+    for(size_t i=0;i<s->nr_visited;i++)if(s->visited[i]>=range.start&&s->visited[i]<range.end)return PG_PLATFORM;
+    return PG_OK;
+}
+#endif
 #if (defined(STYLEOS_TEST_DESKTOP_PREFLIGHT_850) || defined(STYLEOS_OWNED_SHELL_865))
 /* Same-boot inherited walker, restricted to the already validated old root.
  * Firmware table placement is governed by actual address width, reserved

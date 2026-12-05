@@ -21,7 +21,9 @@ static bool shape(const struct s842_root *base,const struct s850_gop_plan *g,con
   const struct pg_mapping *m=&p->maps[i];
   if(!same_map(m,&base->plan.maps[i])||overlaps(m->pa,m->bytes,fb->pa,fb->bytes))return false;
   if(!(m->flags&PG_KERNEL_LARGE)){if(m->bytes/P>p->capacity*UINT64_C(512)-pages)return false;pages+=m->bytes/P;}
-  if(i<base->plan.count-2&&m->flags==PG_WRITE&&a>=m->pa&&a-m->pa<=m->bytes&&bytes<=m->bytes-(a-m->pa))covered=true;
+  bool owned=m->flags==PG_WRITE||(base->pool_tables&&m->flags==(PG_WRITE|PG_KERNEL_LARGE)&&
+      base->plan.tables_pa>=m->pa&&base->plan.tables_pa-m->pa<m->bytes&&oldbytes<=m->bytes-(base->plan.tables_pa-m->pa));
+  if(i<base->plan.count-2&&owned&&a>=m->pa&&a-m->pa<=m->bytes&&bytes<=m->bytes-(a-m->pa))covered=true;
  }
  if(!covered)return false;
  if(!guard)return true;
