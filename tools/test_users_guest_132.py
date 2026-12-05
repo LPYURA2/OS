@@ -4,6 +4,9 @@ Only creates its own disposable regular disk. No preseeded account or test kerne
 """
 import argparse
 import contextlib
+import errno
+import hashlib
+import os
 import json
 from pathlib import Path
 import re
@@ -22,6 +25,7 @@ from test_installed_stylefs_guest import complete_serial_lines, require, wait
 VIEW = b"STYLEOS USER VIEW132 "
 SESSION = b"STYLEOS USER SESSION132"
 DISK_BYTES = 20_000_000_000
+TB_BYTES = 1_000_000_000_000
 
 
 def session(line):
@@ -42,7 +46,7 @@ def keys(d, *names):
 
 
 @contextlib.contextmanager
-def guest(out, disk, protected=False, memory_mib=4096):
+def guest(out, disk, protected=False, memory_mib=4096, peer=None):
     out.mkdir()
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")
@@ -58,6 +62,11 @@ def guest(out, disk, protected=False, memory_mib=4096):
                "-blockdev", json.dumps({"driver": "file", "filename": str(disk), "node-name": "install-file"}),
                "-blockdev", json.dumps({"driver": "raw", "file": "install-file", "node-name": "install-raw"}),
                "-device", "ide-hd,id=installed,bus=styleos-ide.1,unit=0,drive=install-raw,bootindex=1"]
+    if peer is not None:
+        require(peer != disk and not peer.samefile(disk), "peer must be an independent disk")
+        command += ["-blockdev", json.dumps({"driver": "file", "filename": str(peer), "node-name": "peer-file"}),
+                    "-blockdev", json.dumps({"driver": "raw", "file": "peer-file", "node-name": "peer-raw"}),
+                    "-device", "ide-hd,id=independent-peer,bus=styleos-ide.1,unit=1,drive=peer-raw,bootindex=2"]
     if protected:
         # TCG must expose RDRAND for the real guest entropy provider.
         command[1:1] = ["-cpu", "qemu64,+rdrand"]
@@ -105,6 +114,43 @@ def guest(out, disk, protected=False, memory_mib=4096):
 def verify(program, disk, public, pkg):
     with disk.open("rb") as f:
         run_image(program, "verify-pool-signed", f, public, pkg)
+
+
+def sparse_digest(path):
+    """Digest every allocated extent and its position, without reading TB of holes.
+    A changed sparse layout is conservatively considered a change too.
+    Requires a host filesystem with SEEK_DATA/SEEK_HOLE support; no fake PASS.
+    """
+    h = hashlib.sha256()
+    with path.open("rb", buffering=0) as f:
+        size = os.fstat(f.fileno()).st_size
+        h.update(size.to_bytes(8, "little"))
+        at = 0
+        while at < size:
+            try:
+                start = os.lseek(f.fileno(), at, os.SEEK_DATA)
+            except OSError as exc:
+                if exc.errno == errno.ENXIO:
+                    break
+                raise
+            end = min(size, os.lseek(f.fileno(), start, os.SEEK_HOLE))
+            require(at <= start < end, "invalid sparse extent")
+            h.update(start.to_bytes(8, "little") + end.to_bytes(8, "little"))
+            f.seek(start)
+            left = end - start
+            while left:
+                data = f.read(min(left, 1024 * 1024))
+                require(data, "truncated sparse extent")
+                h.update(data)
+                left -= len(data)
+            at = end
+    return h.hexdigest()
+
+
+def verify_peer(program, peer, public, pkg, digest):
+    verify(program, peer, public, pkg)
+    require(sparse_digest(peer) == digest, "independent disk modified")
+    print("GUEST132 independent 1 TB peer unchanged and signed pool verified PASS", flush=True)
 
 
 def private_file(d, profile, exists, label):
@@ -575,6 +621,18 @@ def verify_no_legacy_arena(lines):
 def verify_root_lifecycle(d, minimum_peak):
     lines = complete_serial_lines(d.uart.read_bytes())
     verify_no_legacy_arena(lines)
+    scratch = [re.fullmatch(rb"STYLEOS PM132 STYLEFS SCRATCH nodes=0x([0-9a-f]+) runs=0x([0-9a-f]+) bytes=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 STYLEFS SCRATCH ")]
+    split = [re.fullmatch(rb"STYLEOS PM132 STYLEFS SPLIT nodes=0x([0-9a-f]+) runs=0x([0-9a-f]+) previous=0x([0-9a-f]+) node-bytes=0x([0-9a-f]+) run-bytes=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 STYLEFS SPLIT ")]
+    require(len(scratch)==len(split)==1 and scratch[0] and split[0], "missing split scratch receipt")
+    n, r, total = (int(x, 16) for x in scratch[0].groups())
+    nodes, runs, previous, nb, rb = (int(x, 16) for x in split[0].groups())
+    require(n and r and nb and rb and nb+2*rb==total, "invalid scratch geometry")
+    extents = sorted((p,p+((b+4095)//4096)*4096) for p,b in ((nodes,nb),(runs,rb),(previous,rb)))
+    require(all(p and p%4096==0 for p,_ in extents) and all(e<=p for (_,e),(p,_) in zip(extents,extents[1:])), "overlapping scratch leases")
+    regions = [re.fullmatch(rb"STYLEOS PM132 REGION pa=0x([0-9a-f]+) pages=0x([0-9a-f]+)",x) for x in lines if x.startswith(b"STYLEOS PM132 REGION ")]
+    physical = [(int(m[1],16),int(m[1],16)+int(m[2],16)*4096) for m in regions]
+    require(all(sum(a<=p and e<=b for a,b in physical)==1 for p,e in extents), "scratch outside admitted regions")
+    print(f"GUEST132 StyleFS split scratch {nb}+{rb}+{rb} bytes, disjoint owned leases PASS",flush=True)
     launches, peak = root_lifecycle(lines, minimum_peak)
     require(b"STYLEOS PM132 NATIVE EXECUTOR READY" in lines, "PM132 executor not active")
     require(b"STYLEOS PM132 CAPACITY BEGIN" not in lines, "test workload in ordinary system")
@@ -627,7 +685,7 @@ def verify_root_lifecycle(d, minimum_peak):
     print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
 
 
-def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES):
+def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
@@ -640,6 +698,13 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         sign(efi, pkg, 13226, key)
     install_signed_pool(pkg, public, disk, disk_bytes)
     require(disk.stat().st_size == disk_bytes, "disk geometry")
+    peer = None
+    if dual_1tb:
+        require(disk_bytes == TB_BYTES and not capacity_only, "dual disk scenario requires two 1 TB disks")
+        peer = out / "independent.raw"
+        install_signed_pool(pkg, public, peer, TB_BYTES)
+        require(peer.stat().st_size == TB_BYTES and not peer.samefile(disk), "independent peer geometry")
+        peer_digest = sparse_digest(peer)
     if capacity_only:
         with guest(out / "capacity", disk, protected, memory_mib) as d:
             wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
@@ -658,7 +723,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         print("GUEST132 PM132 40 simultaneous real CPL3 processes PASS", flush=True)
         return
     program = helper(out)
-    with guest(out / "fresh", disk, protected) as d:
+    with guest(out / "fresh", disk, protected, peer=peer) as d:
         a, b = fresh(d, protected)
         lines = complete_serial_lines(d.uart.read_bytes())
         receipts = [re.fullmatch(rb"STYLEOS PM132 STYLEFS SCRATCH nodes=0x([0-9a-f]+) runs=0x([0-9a-f]+) bytes=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 STYLEFS SCRATCH")]
@@ -668,14 +733,25 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         print(f"GUEST132 StyleFS geometry: disk={disk_bytes} nodes={nodes} runs={runs} scratch={scratch} PASS", flush=True)
         verify_root_lifecycle(d, 1)
     verify(program, disk, public, pkg)
-    with guest(out / "cold", disk, protected) as d:
+    with guest(out / "cold", disk, protected, peer=peer) as d:
         cold(d, a, b, protected)
         verify_root_lifecycle(d, 2)
     verify(program, disk, public, pkg)
-    with guest(out / "poweroff", disk, protected) as d:
+    with guest(out / "poweroff", disk, protected, peer=peer) as d:
         poweroff(d, a)
         verify_root_lifecycle(d, 1)
     verify(program, disk, public, pkg)
+    if peer is not None:
+        verify_peer(program, peer, public, pkg, peer_digest)
+        # Both signed disks can independently serve as the system disk; this
+        # does NOT establish simultaneous mount or cross-volume copying.
+        original = sparse_digest(disk)
+        with guest(out / "peer-fresh", peer, protected, peer=disk) as d:
+            fresh(d, protected)
+            verify_root_lifecycle(d, 1)
+        verify_peer(program, disk, public, pkg, original)
+        verify(program, peer, public, pkg)
+        print("GUEST132 two independent 1 TB disks: boot/use each as primary, peer preservation PASS (not concurrent mount)", flush=True)
     print("GUEST132 PASS: fresh setup, lock/unlock, logout, distinct second user, guest reset, cold account identity, guest poweroff and signed generation", flush=True)
 
 
@@ -686,7 +762,8 @@ if __name__ == "__main__":
     p.add_argument("--protected", action="store_true", help="exercise a password-protected second account with TCG RDRAND")
     p.add_argument("--capacity-only", action="store_true", help="requires separate CI-only kernel")
     p.add_argument("--memory-mib", type=int, default=4096, choices=(4096,16384))
-    p.add_argument("--disk-bytes",type=int,default=DISK_BYTES,choices=(DISK_BYTES,500_000_000_000))
+    p.add_argument("--disk-bytes",type=int,default=DISK_BYTES,choices=(DISK_BYTES,500_000_000_000,TB_BYTES))
+    p.add_argument("--dual-1tb",action="store_true",help="two independently signed 1 TB disks, verify unmounted peer preservation")
     args = p.parse_args()
     if args.memory_mib != 4096 and not args.capacity_only: p.error("alternate RAM requires isolated capacity scenario")
-    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes)
+    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb)

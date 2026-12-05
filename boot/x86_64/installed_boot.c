@@ -167,11 +167,17 @@ static void build_note(const char *prefix,uint64_t n){
  * the exact signed generation. Post-EBS mount remains a separate gate. */
 static bool allocate_image(void *ctx,size_t n,uint8_t **p){
     struct efi_boot_services *bs=ctx;
-    return bs->allocate_pool(EFI_LOADER_DATA,n,(void **)p)==EFI_SUCCESS&&*p;
+    void *result=0;
+    if(bs->allocate_pool(EFI_LOADER_DATA,n,&result)!=EFI_SUCCESS||!result)return false;
+    *p=result;return true;
 }
 static void free_image(void *ctx,uint8_t *p){
     struct efi_boot_services *bs=ctx;
     if(bs->free_pool(p)!=EFI_SUCCESS)arch_halt();
+}
+static void free_scratch(struct efi_boot_services *bs,uint8_t *parts[3]){
+    for(unsigned i=0;i<3;i++)if(parts[i]){free_image(bs,parts[i]);parts[i]=0;}
+    pool_work.scratch=(struct pg130_scratch){0};
 }
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     arch_console_init();arch_puts("STYLEOS POOL LOADER\n");
@@ -188,12 +194,16 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     if(!pc130_open(&pool_control,&io,d.sectors,false)||!pool_control.hold.writable){
         arch_puts("STYLEOS POOL REFUSE JOURNAL\n");return EFI_DEVICE_ERROR;
     }
-    size_t nodes,runs,scratch_bytes;uint8_t *scratch=0;
-    if(!pg130_scratch_size(&pool_control.geometry,&nodes,&runs,&scratch_bytes)||
-       !allocate_image(bs,scratch_bytes,&scratch))return EFI_OUT_OF_RESOURCES;
-    if(!pg130_scratch_bind(&pool_work.scratch,&pool_control.geometry,scratch,scratch_bytes)){
-        free_image(bs,scratch);return EFI_DEVICE_ERROR;
+    size_t nodes,runs,scratch_bytes;uint8_t *scratch[3]={0};
+    if(!pg130_scratch_size(&pool_control.geometry,&nodes,&runs,&scratch_bytes))return EFI_OUT_OF_RESOURCES;
+    size_t nb=nodes*sizeof(struct dc64_node),rb=runs*sizeof(struct sfs64_run);
+    if(!allocate_image(bs,nb,&scratch[0])||!allocate_image(bs,rb,&scratch[1])||!allocate_image(bs,rb,&scratch[2])){
+        free_scratch(bs,scratch);return EFI_OUT_OF_RESOURCES;
     }
+    if(!pg130_scratch_bind_split(&pool_work.scratch,&pool_control.geometry,scratch[0],nb,scratch[1],rb,scratch[2],rb)){
+        free_scratch(bs,scratch);return EFI_DEVICE_ERROR;
+    }
+    build_note("STYLEOS POOL SCRATCH SPLIT BYTES ",scratch_bytes);
     build_note("STYLEOS POOL SCRATCH NODES ",nodes);build_note("STYLEOS POOL SCRATCH RUNS ",runs);
     /* Always recover through the same controller. FREE is read-only.
      * A non-FREE journal is resolved before any executable is loaded. */
@@ -208,7 +218,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
     if(!recovered||
        !pc130_open(&pool_control,&io,d.sectors,false)||!pool_control.hold.writable||
        pool_control.hold.state.phase!=UR130_FREE){
-        free_image(bs,scratch);pool_work.scratch=(struct pg130_scratch){0};
+        free_scratch(bs,scratch);
         arch_puts("STYLEOS POOL REFUSE RECOVERY\n");return EFI_DEVICE_ERROR;
     }
     arch_puts("STYLEOS POOL RECOVERY END\n");
@@ -222,11 +232,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *table){
                    allocate_image,free_image,bs,&buffer,&length,&m,&selected);
     pool_read_enabled=false;prw132_invalidate(&pool_read_window);
     if(!loaded){
-        free_image(bs,scratch);pool_work.scratch=(struct pg130_scratch){0};
+        free_scratch(bs,scratch);
         arch_puts("STYLEOS POOL REFUSE GENERATION\n");return EFI_DEVICE_ERROR;
     }
     arch_puts("STYLEOS POOL GENERATION END\n");
-    free_image(bs,scratch);pool_work.scratch=(struct pg130_scratch){0};
+    free_scratch(bs,scratch);
     if(length<IM_HEADER||m.bytes!=length-IM_HEADER||m.build!=recovery.new_build){
         free_image(bs,buffer);return EFI_DEVICE_ERROR;
     }

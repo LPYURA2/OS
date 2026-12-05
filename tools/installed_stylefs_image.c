@@ -22,9 +22,12 @@ static bool host_scratch(const struct pv64_geometry *g){
     if(s->bytes&&pg130_scratch_matches(s,g))return true;
     if(pool_workspace.volume.attached||pool_workspace.volume.objects.active||pool_workspace.writer.active||block.busy)return false;
     size_t n,r,b;if(!pg130_scratch_size(g,&n,&r,&b))return false;
-    void *p=malloc(b);struct pg130_scratch next;
-    if(!p||!pg130_scratch_bind(&next,g,p,b)){free(p);return false;}
-    free(s->nodes);*s=next;return true;
+    size_t nb=n*sizeof(struct dc64_node),rb=r*sizeof(struct sfs64_run);
+    void *nodes=malloc(nb),*runs=malloc(rb),*previous=malloc(rb);struct pg130_scratch next;
+    if(!pg130_scratch_bind_split(&next,g,nodes,nb,runs,rb,previous,rb)){
+        free(nodes);free(runs);free(previous);return false;
+    }
+    free(s->nodes);free(s->runs);free(s->previous);*s=next;return true;
 }
 #define HOST_NODES pool_workspace.scratch.nodes
 #define HOST_RUNS pool_workspace.scratch.runs

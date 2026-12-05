@@ -45,6 +45,13 @@ int main(void){
  assert(!pg130_scratch_bind(&workspace.scratch,&g,memory,b-1)&&!workspace.scratch.bytes);
  assert(!pg130_scratch_bind(&workspace.scratch,&g,(char*)memory+1,b)&&!workspace.scratch.bytes);
  assert(pg130_scratch_bind(&workspace.scratch,&g,memory,b)&&pg130_workspace_matches(&workspace,&g));
+ free(memory);workspace.scratch=(struct pg130_scratch){0};
+ size_t nb=n*sizeof(struct dc64_node),rb=r*sizeof(struct sfs64_run);
+ void *nodes=malloc(nb),*runs=malloc(rb),*prior=malloc(rb);assert(nodes&&runs&&prior);
+ assert(!pg130_scratch_bind_split(&workspace.scratch,&g,nodes,nb,runs,rb,runs,rb)&&!workspace.scratch.bytes);
+ assert(!pg130_scratch_bind_split(&workspace.scratch,&g,nodes,nb,runs,rb-1,prior,rb)&&!workspace.scratch.bytes);
+ assert(!pg130_scratch_bind_split(&workspace.scratch,&g,nodes,nb,runs,rb,(char *)prior+1,rb)&&!workspace.scratch.bytes);
+ assert(pg130_scratch_bind_split(&workspace.scratch,&g,nodes,nb,runs,rb,prior,rb)&&pg130_workspace_matches(&workspace,&g));
  assert(!pg130_workspace_matches(&workspace,&large));
  struct pg130_scratch wrong=workspace.scratch;wrong.previous=wrong.runs;
  assert(!pg130_scratch_matches(&wrong,&g));
@@ -80,7 +87,7 @@ int main(void){
  assert(po64_snapshot(&volume.objects,&snapshot)==PO64_OK);
  assert(po64_child_at(&volume.objects,snapshot,1,OBJECTS-1,&last)==PO64_OK&&last.entry.target==OBJECTS+1);
  assert(pv64_close(&volume)==PO64_OK&&bs_detach(&block,gen)==BS_OK);
- assert(!fclose(f));free(memory);
+ assert(!fclose(f));free(nodes);free(runs);free(prior);
  printf("StyleFS 500 GB: %u objects, %zu extents, old ceilings refused, real paired mount and final row PASS\n",OBJECTS,current);
  return 0;
 }

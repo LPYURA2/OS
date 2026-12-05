@@ -40,21 +40,47 @@ static inline bool pg130_scratch_size(const struct pv64_geometry *g,size_t *node
     if(!count||count>(SIZE_MAX-n*sizeof(struct dc64_node))/(2*sizeof(struct sfs64_run)))return false;
     *nodes=n;*runs=(size_t)count;*bytes=n*sizeof(struct dc64_node)+(size_t)count*2*sizeof(struct sfs64_run);return true;
 }
+/* Three exclusive backing extents, possibly in different RAM regions. */
+static inline bool pg130_scratch_span(const void *p,size_t n,size_t align){
+    uintptr_t a=(uintptr_t)p;return a&&n&&!(a%align)&&n<=UINTPTR_MAX-a;
+}
+static inline bool pg130_scratch_disjoint(const void *p,size_t n,const void *q,size_t m){
+    return pg130_scratch_span(p,n,1)&&pg130_scratch_span(q,m,1)&&
+        ((uintptr_t)p+n<=(uintptr_t)q||(uintptr_t)q+m<=(uintptr_t)p);
+}
+static inline bool pg130_scratch_bind_split(struct pg130_scratch *s,const struct pv64_geometry *g,
+    void *nodes,size_t nb,void *runs,size_t rb,void *previous,size_t pb){
+    size_t n=0,r=0,b=0;
+    if(!s||!pg130_scratch_size(g,&n,&r,&b)||nb!=n*sizeof(struct dc64_node)||
+       rb!=r*sizeof(struct sfs64_run)||pb!=rb||
+       !pg130_scratch_span(nodes,nb,_Alignof(struct dc64_node))||
+       !pg130_scratch_span(runs,rb,_Alignof(struct sfs64_run))||
+       !pg130_scratch_span(previous,pb,_Alignof(struct sfs64_run))||
+       !pg130_scratch_disjoint(nodes,nb,runs,rb)||!pg130_scratch_disjoint(nodes,nb,previous,pb)||
+       !pg130_scratch_disjoint(runs,rb,previous,pb)||
+       !pg130_scratch_disjoint(nodes,nb,s,sizeof *s)||!pg130_scratch_disjoint(runs,rb,s,sizeof *s)||
+       !pg130_scratch_disjoint(previous,pb,s,sizeof *s)||
+       !pg130_scratch_disjoint(nodes,nb,g,sizeof *g)||!pg130_scratch_disjoint(runs,rb,g,sizeof *g)||
+       !pg130_scratch_disjoint(previous,pb,g,sizeof *g))return false;
+    *s=(struct pg130_scratch){*g,nodes,runs,previous,n,r,b};return true;
+}
+/* Compatibility for historical callers with contiguous storage. */
 static inline bool pg130_scratch_bind(struct pg130_scratch *s,const struct pv64_geometry *g,void *memory,size_t bytes){
-    size_t n=0,r=0,b=0;uintptr_t p=(uintptr_t)memory;
-    if(!s||!p||p%_Alignof(struct dc64_node)||p%_Alignof(struct sfs64_run)||
-       !pg130_scratch_size(g,&n,&r,&b)||bytes!=b||b>UINTPTR_MAX-p||
-       !((uintptr_t)s+sizeof *s<=p||p+b<=(uintptr_t)s)||
-       !((uintptr_t)g+sizeof *g<=p||p+b<=(uintptr_t)g))return false;
-    struct sfs64_run *runs=(void *)(p+n*sizeof(struct dc64_node));
-    *s=(struct pg130_scratch){*g,memory,runs,runs+r,n,r,b};return true;
+    size_t n=0,r=0,b=0;
+    if(!pg130_scratch_size(g,&n,&r,&b)||bytes!=b||!pg130_scratch_span(memory,b,_Alignof(struct dc64_node)))return false;
+    size_t nb=n*sizeof(struct dc64_node),rb=r*sizeof(struct sfs64_run);
+    uintptr_t p=(uintptr_t)memory;
+    return pg130_scratch_bind_split(s,g,memory,nb,(void *)(p+nb),rb,(void *)(p+nb+rb),rb);
 }
 static inline bool pg130_scratch_matches(const struct pg130_scratch *s,const struct pv64_geometry *g){
-    struct pg130_scratch q;
-    return s&&g&&s->geometry.start==g->start&&s->geometry.sectors==g->sectors&&
+    struct pg130_scratch q;size_t n=0,r=0,b=0;
+    return s&&pg130_scratch_size(g,&n,&r,&b)&&s->node_cap==n&&s->run_cap==r&&s->bytes==b&&
+       s->geometry.start==g->start&&s->geometry.sectors==g->sectors&&
        s->geometry.dir_sectors==g->dir_sectors&&s->geometry.inode_sectors==g->inode_sectors&&s->geometry.data_start==g->data_start&&
-       pg130_scratch_bind(&q,g,s->nodes,s->bytes)&&q.nodes==s->nodes&&q.runs==s->runs&&q.previous==s->previous&&
-       q.node_cap==s->node_cap&&q.run_cap==s->run_cap;
+       pg130_scratch_bind_split(&q,g,s->nodes,n*sizeof(struct dc64_node),s->runs,r*sizeof(struct sfs64_run),s->previous,r*sizeof(struct sfs64_run))&&
+       pg130_scratch_disjoint(s->nodes,n*sizeof(struct dc64_node),s,sizeof *s)&&
+       pg130_scratch_disjoint(s->runs,r*sizeof(struct sfs64_run),s,sizeof *s)&&
+       pg130_scratch_disjoint(s->previous,r*sizeof(struct sfs64_run),s,sizeof *s);
 }
 struct pg130_workspace {
     struct pg130_scratch scratch; /* installed callers bind before admission */
@@ -92,8 +118,9 @@ static inline bool pg130_workspace_matches(const struct pg130_workspace *w,const
     if(!w->scratch.bytes)return true;
 #endif
     return pg130_scratch_matches(&w->scratch,g)&&
-        ((uintptr_t)w+sizeof *w<=(uintptr_t)w->scratch.nodes||
-         (uintptr_t)w->scratch.nodes+w->scratch.bytes<=(uintptr_t)w);
+        pg130_scratch_disjoint(w->scratch.nodes,w->scratch.node_cap*sizeof(struct dc64_node),w,sizeof *w)&&
+        pg130_scratch_disjoint(w->scratch.runs,w->scratch.run_cap*sizeof(struct sfs64_run),w,sizeof *w)&&
+        pg130_scratch_disjoint(w->scratch.previous,w->scratch.run_cap*sizeof(struct sfs64_run),w,sizeof *w);
 }
 struct pg130_source { im_read read; void *context; uint64_t size; };
 enum pg130_boundary { PG130_HELD, PG130_DATA, PG130_STAGED,

@@ -285,23 +285,28 @@ static _Alignas(4096) union {
 _Static_assert(sizeof s130_private%4096==0,"update pages");
 static bool s130_private_admitted;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-/* Exactly one shared scratch lease: signed generation verification and
- * ordinary Data mounts are mutually exclusive. No borrowed app pointers. */
+/* Three exact supervisor leases, no borrowed application pointers. */
 static bool s130_scratch_ready(const struct pv64_geometry *g){
  struct pg130_workspace *w=&s130_private.pool.work;
- return w->scratch.bytes&&pg130_workspace_matches(w,g)&&s132_pool_stylefs_matches(w->scratch.nodes,w->scratch.bytes);
+ return w->scratch.bytes&&pg130_workspace_matches(w,g)&&
+    s132_pool_stylefs_matches(0,w->scratch.nodes,w->scratch.node_cap*sizeof(struct dc64_node))&&
+    s132_pool_stylefs_matches(1,w->scratch.runs,w->scratch.run_cap*sizeof(struct sfs64_run))&&
+    s132_pool_stylefs_matches(2,w->scratch.previous,w->scratch.run_cap*sizeof(struct sfs64_run));
 }
 static bool s130_scratch_open(const struct pv64_geometry *g){
  struct pg130_workspace *w=&s130_private.pool.work;
  if(w->scratch.bytes)return s130_scratch_ready(g);
  size_t n,r,b;if(!pg130_scratch_size(g,&n,&r,&b))return false;
- void *p=s132_pool_stylefs_allocate(b);if(!p)return false;
- if(!pg130_scratch_bind(&w->scratch,g,p,b)||!s130_scratch_ready(g)){
-  if(!s132_pool_stylefs_release(p,b))fail("132-stylefs-scratch-release");
-  w->scratch=(struct pg130_scratch){0};return false;
- }
+ size_t sizes[3]={n*sizeof(struct dc64_node),r*sizeof(struct sfs64_run),r*sizeof(struct sfs64_run)};
+ void *parts[3]={0};
+ for(unsigned i=0;i<3;i++)if(!(parts[i]=s132_pool_stylefs_allocate(i,sizes[i])))goto rollback;
+ if(!pg130_scratch_bind_split(&w->scratch,g,parts[0],sizes[0],parts[1],sizes[1],parts[2],sizes[2])||!s130_scratch_ready(g))goto rollback;
  arch_puts("STYLEOS PM132 STYLEFS SCRATCH");field("nodes",n);field("runs",r);field("bytes",b);arch_putc('\n');
+ arch_puts("STYLEOS PM132 STYLEFS SPLIT");field("nodes",(uintptr_t)parts[0]);field("runs",(uintptr_t)parts[1]);field("previous",(uintptr_t)parts[2]);field("node-bytes",sizes[0]);field("run-bytes",sizes[1]);arch_putc('\n');
  return true;
+rollback:
+ for(unsigned i=0;i<3;i++)if(parts[i]&&!s132_pool_stylefs_release(i,parts[i],sizes[i]))fail("132-stylefs-scratch-release");
+ w->scratch=(struct pg130_scratch){0};return false;
 }
 #define S130_NODES pg130_nodes(&s130_private.pool.work)
 #define S130_RUNS pg130_runs(&s130_private.pool.work)
