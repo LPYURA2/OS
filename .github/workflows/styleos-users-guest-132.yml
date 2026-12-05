@@ -25,6 +25,14 @@ jobs:
             args: "--capacity-only"
           - scenario: capacity-16g
             args: "--capacity-only --memory-mib 16384"
+          - scenario: capacity-64g
+            args: "--capacity-only --memory-mib 65536"
+          - scenario: ordinary-6g
+            args: "--memory-mib 6144"
+          - scenario: ordinary-16g
+            args: "--memory-mib 16384"
+          - scenario: ordinary-64g
+            args: "--memory-mib 65536"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,6 +41,8 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
+      - name: Host acceptance verifier negative tests
+        run: python3 tests/test_users_capacity_132.py
       - name: Build clean installed kernel
         run: |
           if [[ "${{ matrix.scenario }}" == capacity* ]]; then

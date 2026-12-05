@@ -26,6 +26,8 @@ VIEW = b"STYLEOS USER VIEW132 "
 SESSION = b"STYLEOS USER SESSION132"
 DISK_BYTES = 20_000_000_000
 TB_BYTES = 1_000_000_000_000
+PAGE = 4096
+MIB = 1024 * 1024
 
 
 def session(line):
@@ -71,7 +73,7 @@ def guest(out, disk, protected=False, memory_mib=4096, peer=None):
         # TCG must expose RDRAND for the real guest entropy provider.
         command[1:1] = ["-cpu", "qemu64,+rdrand"]
     # Hosted CI may have less physical RAM/commit allowance than the guest.
-    # Capacity-only 16 GiB uses a disposable, sparse shared file backing:
+    # Large-RAM guests use a disposable, sparse shared file backing:
     # guest physical geometry and all hardware checks stay unchanged.
     # Do not preallocate, retain, or upload guest RAM.
     with contextlib.ExitStack() as cleanup:
@@ -507,12 +509,12 @@ def poweroff(d, a):
     print("GUEST132 lock cancellation, retained session and actual guest poweroff PASS", flush=True)
 
 
-def root_lifecycle(lines, minimum_peak):
+def root_lifecycle(lines, minimum_peak, spans):
     """Check real supervisor lease receipts against launched process roots.
     No allocator capacity inference from this small guest scenario."""
     live, owners, retired = {}, {}, set()
     peak = last = launches = 0
-    saved_pages = 0
+    table_pages = []
     receipt_capacity = capacity_events = 0
     pending_capacity = False
     for line in lines:
@@ -532,13 +534,15 @@ def root_lifecycle(lines, minimum_peak):
             require(match, "malformed root table receipt")
             action = match[1]
             slot, root, generation, pages = (int(match[i], 16) for i in range(2, 6))
-            require(root and not root % 4096 and generation and 0 < pages <= 32, "invalid root table receipt")
+            require(root and not root % PAGE and generation and pages > 0 and
+                    sum(pa <= root and root + pages * PAGE <= pa + count * PAGE
+                        for pa, count in spans) == 1, "invalid root table receipt or outside admitted RAM")
             if action == b"ACQUIRE":
                 require(slot not in live and all(root + pages*4096 <= v[0] or v[0]+v[2]*4096 <= root for v in live.values()) and generation > last,
                         "overlapping or stale root table lease")
                 live[slot] = (root, generation, pages)
                 last = generation
-                saved_pages += 32 - pages
+                table_pages.append(pages)
                 peak = max(peak, len(live))
             else:
                 require(live.get(slot) == (root, generation, pages), "wrong root table released")
@@ -570,12 +574,12 @@ def root_lifecycle(lines, minimum_peak):
             "guest root table leases not fully reclaimed or missing concurrent roots")
     require(not pending_capacity and capacity_events and receipt_capacity == 0,
             "dynamic root receipt storage not fully reclaimed")
-    require(saved_pages > 0, "installed table allocation still fixed at 32 pages")
-    print(f"GUEST132 exact child tables: saved {saved_pages} pages across allocations", flush=True)
+    require(table_pages, "missing actual child table leases")
+    print(f"GUEST132 child table leases: min={min(table_pages)} max={max(table_pages)} pages", flush=True)
     return launches, peak
 
 
-def verify_regions(lines, require_multiple=False):
+def verify_regions(lines, require_multiple=False, memory_mib=None):
     headers = [re.fullmatch(rb"STYLEOS PM132 REGIONS count=0x([0-9a-f]+) unmapped-pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGIONS ")]
     require(len(headers) == 1 and headers[0], "missing region inventory")
     count, excluded = (int(x, 16) for x in headers[0].groups())
@@ -599,6 +603,42 @@ def verify_regions(lines, require_multiple=False):
     require(len(active)==1 and active[0] and int(active[0].group(1),16)==desktop, "dynamic desktop root not active")
     print(f"GUEST132 PM132 boot tables {apic_pages}+{desktop_pages} pages, active root and pool exclusion PASS",flush=True)
     print(f"GUEST132 PM132 regions={count} total={sum(pages for _,pages in spans)*4096//1048576} MiB unmapped={excluded} pages PASS", flush=True)
+    if memory_mib is not None:
+        verify_memory_budget(spans, excluded, memory_mib)
+        if memory_mib >= 65536:
+            require(apic_pages > 32 and desktop_pages > 32, "64 GiB did not exercise the expanded boot roots")
+    return spans
+
+
+def verify_memory_budget(spans, excluded, memory_mib):
+    # Acceptance target for the supported Q35/OVMF matrix, NOT an allocator cap.
+    # Session memory excludes firmware, kernel, KDF, metadata and boot tables.
+    installed = memory_mib * MIB
+    admitted = sum(count * PAGE for _, count in spans)
+    require(excluded == 0, "reserved RAM left unmapped")
+    require(0 < admitted <= installed and admitted * 10 >= installed * 9,
+            "less than 90 percent of configured Q35 RAM is in PM132, or invalid total")
+    if memory_mib >= 65536:
+        require(any(pa >= 32 * 1024 * MIB or pa + count * PAGE > 32 * 1024 * MIB
+                    for pa, count in spans), "64 GiB configuration has no high physical RAM")
+    print(f"GUEST132 RAM configured={memory_mib} MiB admitted={admitted // MIB} MiB outside-session={((installed-admitted)+MIB-1)//MIB} MiB PASS", flush=True)
+
+
+def verify_region_access(lines, spans):
+    prefix = b"STYLEOS PM132 REGION LEASE "
+    rows = [re.fullmatch(rb"STYLEOS PM132 REGION LEASE index=0x([0-9a-f]+) pa=0x([0-9a-f]+)", x)
+            for x in lines if x.startswith(prefix)]
+    require(len(rows) == len(spans) and all(rows), "missing individual physical region access receipts")
+    receipts = [tuple(int(x, 16) for x in row.groups()) for row in rows]
+    require({i for i, _ in receipts} == set(range(len(spans))), "duplicate physical region access index")
+    matched = []
+    for _, pa in receipts:
+        require(pa % PAGE == 0, "unaligned physical region access receipt")
+        indices = [i for i, (start, count) in enumerate(spans) if start <= pa < start + count * PAGE]
+        require(len(indices) == 1, "physical access outside admitted RAM")
+        matched += indices
+    require(len(set(matched)) == len(spans), "not all admitted regions exercised")
+    print(f"GUEST132 exact allocation/write/release receipts for {len(spans)} regions PASS", flush=True)
 
 
 def verify_adaptive_pool(lines, minimum_mib=256):
@@ -609,18 +649,19 @@ def verify_adaptive_pool(lines, minimum_mib=256):
     print(f"GUEST132 adaptive PM132: {pages} pages ({pages*4096//1048576} MiB) PASS", flush=True)
 
 
-def verify_no_legacy_arena(lines):
+def verify_no_legacy_arena(lines, memory_mib):
     require(b"STYLEOS PM132 LEGACY ARENA ABSENT" in lines, "native boot still depends on legacy arena")
     verify_adaptive_pool(lines)
-    verify_regions(lines)
+    spans = verify_regions(lines, memory_mib=memory_mib)
     require(b"STYLEOS PM132 LAZY LEDGER READY" in lines, "installed allocator did not enable lazy ledger")
     require(not any(x.startswith((b"STYLEOS S844 RESERVE", b"STYLEOS S844 ADMIT", b"STYLEOS S858 ARENA")) for x in lines),
             "legacy firmware reservation or runtime arena present")
+    return spans
 
 
-def verify_root_lifecycle(d, minimum_peak):
+def verify_root_lifecycle(d, minimum_peak, memory_mib):
     lines = complete_serial_lines(d.uart.read_bytes())
-    verify_no_legacy_arena(lines)
+    spans = verify_no_legacy_arena(lines, memory_mib)
     scratch = [re.fullmatch(rb"STYLEOS PM132 STYLEFS SCRATCH nodes=0x([0-9a-f]+) runs=0x([0-9a-f]+) bytes=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 STYLEFS SCRATCH ")]
     split = [re.fullmatch(rb"STYLEOS PM132 STYLEFS SPLIT nodes=0x([0-9a-f]+) runs=0x([0-9a-f]+) previous=0x([0-9a-f]+) node-bytes=0x([0-9a-f]+) run-bytes=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 STYLEFS SPLIT ")]
     require(len(scratch)==len(split)==1 and scratch[0] and split[0], "missing split scratch receipt")
@@ -633,7 +674,7 @@ def verify_root_lifecycle(d, minimum_peak):
     physical = [(int(m[1],16),int(m[1],16)+int(m[2],16)*4096) for m in regions]
     require(all(sum(a<=p and e<=b for a,b in physical)==1 for p,e in extents), "scratch outside admitted regions")
     print(f"GUEST132 StyleFS split scratch {nb}+{rb}+{rb} bytes, disjoint owned leases PASS",flush=True)
-    launches, peak = root_lifecycle(lines, minimum_peak)
+    launches, peak = root_lifecycle(lines, minimum_peak, spans)
     require(b"STYLEOS PM132 NATIVE EXECUTOR READY" in lines, "PM132 executor not active")
     require(b"STYLEOS PM132 CAPACITY BEGIN" not in lines, "test workload in ordinary system")
     require(b"STYLEOS PM132 DYNAMIC SERVICES BOUND" in lines, "dynamic runtime not bound")
@@ -709,9 +750,9 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         with guest(out / "capacity", disk, protected, memory_mib) as d:
             wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
             lines = complete_serial_lines(d.uart.read_bytes())
-            verify_no_legacy_arena(lines)
-            if memory_mib >= 16384: verify_adaptive_pool(lines, 4096)
-            verify_regions(lines, True)
+            spans = verify_no_legacy_arena(lines, memory_mib)
+            require(len(spans) >= 2, "multiple physical regions required")
+            verify_region_access(lines, spans)
             require(b"STYLEOS PM132 EVERY REGION ALLOCATED AND RECLAIMED" in lines, "physical placement across regions not proved")
             require(b"STYLEOS PM132 PROCESS PANEL 40 ROWS PASS" in lines, "process panel paging not proved")
             require(b"STYLEOS PM132 80 MIB LEASE RECLAIMED" in lines, "physical lease beyond old pool not proved")
@@ -723,7 +764,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         print("GUEST132 PM132 40 simultaneous real CPL3 processes PASS", flush=True)
         return
     program = helper(out)
-    with guest(out / "fresh", disk, protected, peer=peer) as d:
+    with guest(out / "fresh", disk, protected, memory_mib=memory_mib, peer=peer) as d:
         a, b = fresh(d, protected)
         lines = complete_serial_lines(d.uart.read_bytes())
         receipts = [re.fullmatch(rb"STYLEOS PM132 STYLEFS SCRATCH nodes=0x([0-9a-f]+) runs=0x([0-9a-f]+) bytes=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 STYLEFS SCRATCH")]
@@ -731,24 +772,24 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         nodes, runs, scratch = (int(x,16) for x in receipts[0].groups())
         if disk_bytes >= 500_000_000_000: require(nodes>16384 and runs>32768, "old StyleFS workspace ceiling")
         print(f"GUEST132 StyleFS geometry: disk={disk_bytes} nodes={nodes} runs={runs} scratch={scratch} PASS", flush=True)
-        verify_root_lifecycle(d, 1)
+        verify_root_lifecycle(d, 1, memory_mib)
     verify(program, disk, public, pkg)
-    with guest(out / "cold", disk, protected, peer=peer) as d:
+    with guest(out / "cold", disk, protected, memory_mib=memory_mib, peer=peer) as d:
         cold(d, a, b, protected)
-        verify_root_lifecycle(d, 2)
+        verify_root_lifecycle(d, 2, memory_mib)
     verify(program, disk, public, pkg)
-    with guest(out / "poweroff", disk, protected, peer=peer) as d:
+    with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer) as d:
         poweroff(d, a)
-        verify_root_lifecycle(d, 1)
+        verify_root_lifecycle(d, 1, memory_mib)
     verify(program, disk, public, pkg)
     if peer is not None:
         verify_peer(program, peer, public, pkg, peer_digest)
         # Both signed disks can independently serve as the system disk; this
         # does NOT establish simultaneous mount or cross-volume copying.
         original = sparse_digest(disk)
-        with guest(out / "peer-fresh", peer, protected, peer=disk) as d:
+        with guest(out / "peer-fresh", peer, protected, memory_mib=memory_mib, peer=disk) as d:
             fresh(d, protected)
-            verify_root_lifecycle(d, 1)
+            verify_root_lifecycle(d, 1, memory_mib)
         verify_peer(program, disk, public, pkg, original)
         verify(program, peer, public, pkg)
         print("GUEST132 two independent 1 TB disks: boot/use each as primary, peer preservation PASS (not concurrent mount)", flush=True)
@@ -761,9 +802,9 @@ if __name__ == "__main__":
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--protected", action="store_true", help="exercise a password-protected second account with TCG RDRAND")
     p.add_argument("--capacity-only", action="store_true", help="requires separate CI-only kernel")
-    p.add_argument("--memory-mib", type=int, default=4096, choices=(4096,16384))
+    p.add_argument("--memory-mib", type=int, default=4096, help="configured guest RAM in MiB")
     p.add_argument("--disk-bytes",type=int,default=DISK_BYTES,choices=(DISK_BYTES,500_000_000_000,TB_BYTES))
     p.add_argument("--dual-1tb",action="store_true",help="two independently signed 1 TB disks, verify unmounted peer preservation")
     args = p.parse_args()
-    if args.memory_mib != 4096 and not args.capacity_only: p.error("alternate RAM requires isolated capacity scenario")
+    if args.memory_mib <= 0: p.error("RAM must be positive")
     main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb)

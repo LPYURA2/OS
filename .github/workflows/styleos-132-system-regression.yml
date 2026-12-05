@@ -1,7 +1,7 @@
 name: StyleOS 132 comprehensive regression
 on:
   push:
-    branches: [feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81]
+    branches: [feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82]
   workflow_dispatch:
 permissions:
   contents: read
