@@ -1204,6 +1204,59 @@ static void copy13122(void){
  check('a',2,1,8193,117);check('g',6,1,8193,117);
  puts("STYLEFS 13123 COPY BROKER PASS: exclusive cursor, busy isolation, cancellation, revoke, cold identity");
 }
+/* Durable copy and recursive removal above the former depth bound. */
+static void deep_tree132(void){
+ static struct dc64_node dn[256];static struct sfs64_run cr[256],pr[256];
+ memset(disk27,0,sizeof disk27);memset(durable27,0,sizeof durable27);writes=fail=0;attach27();
+ assert(dc64_provision(&b,7,l.dir,D27)==DC64_OK);
+ assert(ir64_provision(&b,7,l.inode,I27,F27,1)==IP64_OK);
+ assert(pp64_provision_ids(&b,&l,&w.pair,dn,256,cr,256,&pair)==PP64_OK);
+ assert(po64_mount_rw(&service,&b,&l,&w,dn,256,cr,pr,256)==PO64_OK);
+ struct po64_snapshot snap;struct po64_row row;
+ struct sd64_key src=key('s'),dst=key('d');
+ assert(po64_snapshot(&service,&snap)==PO64_OK&&po64_mkdir(&service,snap,&src,0)==PO64_OK);
+ uint64_t id=2;
+ for(unsigned i=1;i<70;i++){
+  struct sd64_key k={.parent=id,.length=1,.name={'a'}};
+  assert(po64_snapshot(&service,&snap)==PO64_OK&&po64_mkdir(&service,snap,&k,0)==PO64_OK);++id;
+ }
+ struct sd64_key leaf={.parent=id,.length=1,.name={'f'}},sibling={.parent=2,.length=1,.name={'z'}};
+ struct pattern p={42,UINT64_MAX,0};
+ assert(po64_snapshot(&service,&snap)==PO64_OK&&po64_create_file(&service,snap,&leaf,513,source,&p,&row)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK&&po64_create_empty(&service,snap,&sibling,0)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ struct po64_row original={.entry={src,2,SD64_DIRECTORY}};
+ struct po131_tree job={0};struct pp131_copy file={0};bool staged=false;size_t peak=0;
+ assert(po131_tree_stream_begin(&service,snap,&original,&dst,&job)==PO64_OK&&job.total==72);
+ for(unsigned i=0;job.active;i++){
+  assert(i<1000&&po131_tree_stream_step(&service,&job,&file,&staged)==PO64_OK);
+  if(job.depth>peak)peak=job.depth;
+ }
+ assert(peak==70&&job.done==72&&job.bytes_done==513&&!service.busy&&!staged);
+ assert(po64_unmount(&service)==PO64_OK);memcpy(disk27,durable27,sizeof disk27);attach27();
+ assert(po64_mount_rw(&service,&b,&l,&w,dn,256,cr,pr,256)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);
+ struct sd64_key path[71]={0};path[0]=dst;
+ for(unsigned i=1;i<70;i++){path[i].length=1;path[i].name[0]='a';}path[70].length=1;path[70].name[0]='f';
+ assert(po132_lookup_path(&service,snap,path,71,&row)==PO64_OK&&row.bytes==513);
+ uint64_t grant=0;struct pattern verify={42,UINT64_MAX,0};
+ assert(po64_grant(&service,101,&row.entry.key,row.entry.target,row.revision,&grant)==PO64_OK);
+ assert(po64_read(&service,101,grant,sink,&verify)==PO64_OK&&verify.seen==513);
+ assert(po159_lookup(&service,snap,&dst,&row)==PO64_OK);sibling.parent=row.entry.target;
+ struct po64_row check;assert(po159_lookup(&service,snap,&sibling,&check)==PO64_OK&&check.bytes==0);
+ assert(po162_remove_tree(&service,snap,&row)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK&&po159_lookup(&service,snap,&dst,&row)==PO64_END);
+ path[0]=src;assert(po132_lookup_path(&service,snap,path,71,&row)==PO64_OK&&row.bytes==513);
+ assert(po64_unmount(&service)==PO64_OK);
+ assert(po130_mount_subtree(&service,&b,&l,&w,dn,256,cr,pr,256,(struct sfs64_inventory){0},2)==PO64_OK);
+ assert(po64_snapshot(&service,&snap)==PO64_OK);uint64_t parent=0;
+ assert(po132_directory_parent(&service,snap,id,&parent)==PO64_OK&&parent==id-1);
+ assert(po132_directory_parent(&service,snap,2,&parent)==PO64_END);
+ assert(po132_directory_parent(&service,snap,1,&parent)==PO64_DENIED);
+ assert(po64_child_at(&service,snap,id,0,&row)==PO64_OK&&row.bytes==513);
+ assert(po64_unmount(&service)==PO64_OK);
+ puts("STYLEFS 132 DEEP TREE PASS: 70 directories, copy, ascent, cold bytes, recursive remove, scoped parent");
+}
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -2072,5 +2125,6 @@ int main(void){
  puts("STYLEFS 35 OBJECT SERVICE PASS: exact revision, principal isolation, revoke, reentry, stale grant, readonly media");
  copy13122();
  tree13127();
+ deep_tree132();
  return 0;
 }

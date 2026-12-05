@@ -365,7 +365,7 @@ bool pg130_context_make(const struct pc130_control *c,uint64_t sectors,uint64_t 
     if(!pg130_context_shape(&ctx))return false;
     *out=ctx;return true;
 }
-bool pg130_running_match(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,
+enum pg130_match_result pg130_running_match_detail(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,
                          const struct pg130_boot_context *ctx,uint64_t sequence){
     if(!w||!c||!pg130_context_shape(ctx)||sequence<ctx->fs_sequence||!c->layout.redundant||
        !c->hold.valid||!c->hold.writable||
@@ -375,20 +375,29 @@ bool pg130_running_match(struct pg130_workspace *w,struct pc130_control *c,uint6
        ctx->pool_sectors!=c->layout.part[IP130_POOL].sectors||
        !equal_bytes(ctx->disk_id,c->layout.id,16)||
        !equal_bytes(ctx->control_id,c->layout.part[IP130_CONTROL].id,16)||
-       !equal_bytes(ctx->pool_id,c->layout.part[IP130_POOL].id,16))return false;
+       !equal_bytes(ctx->pool_id,c->layout.part[IP130_POOL].id,16))return PG130_MATCH_CONTEXT;
     const struct bs_backend be={c,1,c->layout.part[IP130_POOL].sectors,false,false,pool_rd,0,0};
     uint64_t gen=0;struct pv64_volume *v=&w->volume;
-    if(v->attached||v->objects.active||v->objects.busy)return false;
-    if(!pg130_workspace_matches(w,&c->geometry)||bs_attach(&w->block,&be,&gen)!=BS_OK)return false;
+    if(v->attached||v->objects.active||v->objects.busy)return PG130_MATCH_BUSY;
+    if(!pg130_workspace_matches(w,&c->geometry))return PG130_MATCH_WORKSPACE;
+    if(bs_attach(&w->block,&be,&gen)!=BS_OK)return PG130_MATCH_ATTACH;
     bool ok=pv64_mount(v,&w->block,gen,1,&c->geometry,false,&w->work,pg130_nodes(w),pg130_node_cap(w),
                       pg130_runs(w),0,pg130_run_cap(w))==PO64_OK;
+    bool mounted=ok;
     struct po64_row row;struct im_manifest m;struct po64_snapshot snap;
     if(ok)ok=pg130_selected(&v->objects,ctx->public_key,&row,&m,&snap)&&
              snap.sequence==sequence&&row.entry.target==ctx->object&&
              row.revision==ctx->revision&&m.build==ctx->build&&m.bytes==ctx->bytes&&
              equal_bytes(m.digest,ctx->digest,64);
     bool retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
-    return ok&&retired;
+    if(!retired)return PG130_MATCH_RETIRE;
+    if(!mounted)return PG130_MATCH_MOUNT;
+    return ok?PG130_MATCH_OK:PG130_MATCH_RECEIPT;
+}
+
+bool pg130_running_match(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,
+                         const struct pg130_boot_context *ctx,uint64_t sequence){
+    return pg130_running_match_detail(w,c,sectors,ctx,sequence)==PG130_MATCH_OK;
 }
 
 bool pg130_context_match(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,

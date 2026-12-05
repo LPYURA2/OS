@@ -135,16 +135,30 @@ static bool graph_valid(struct dc64_node *a,size_t n){
  for(size_t i=0;i<n;i++)
   if(a[i].id<=1||!a[i].parent||(i&&a[i-1].id==a[i].id)||
     (a[i].kind!=SD64_FILE&&a[i].kind!=SD64_DIRECTORY))return false;
- for(size_t i=0;i<n;i++){
-  uint64_t parent=a[i].parent;unsigned depth=1;
-  while(parent!=1){
-   if(depth>=DC64_PATH_MAX)return false;
-   size_t p=node_index(a,n,parent);
-   if(p==n||a[p].kind!=SD64_DIRECTORY)return false;
-   parent=a[p].parent;depth++;
+ /* The kind byte is validated above. Its unused high bits are temporary
+  * traversal marks, restored on every exit. Each node is visited at most
+  * twice; no recursion, arbitrary depth cap, or additional allocation. */
+ enum { VISITING=0x80,DONE=0x40,TYPE=0x3f };
+ bool valid=true;
+ for(size_t i=0;valid&&i<n;i++){
+  size_t at=i;
+  while(!(a[at].kind&DONE)){
+   if(a[at].kind&VISITING){valid=false;break;}
+   a[at].kind|=VISITING;
+   if(a[at].parent==1)break;
+   at=node_index(a,n,a[at].parent);
+   if(at==n||(a[at].kind&TYPE)!=SD64_DIRECTORY){valid=false;break;}
+  }
+  if(!valid)break;
+  at=i;
+  while(a[at].kind&VISITING){
+   a[at].kind=(a[at].kind&TYPE)|DONE;
+   if(a[at].parent==1)break;
+   at=node_index(a,n,a[at].parent);
   }
  }
- return true;
+ for(size_t i=0;i<n;i++)a[i].kind&=TYPE;
+ return valid;
 }
 static enum dc64_status graph_collect(struct dc64_state *s,struct dc64_edit_workspace *w,struct dc64_node *a,size_t cap){
  struct dc64_state live;
@@ -199,8 +213,8 @@ enum dc64_status dc64_hierarchy_apply(struct dc64_state *s,struct dc64_edit_work
  return apply(s,w,e,true);
 }
 enum dc64_status dc64_resolve(struct dc64_state *s,struct dc64_edit_workspace *w,struct dc64_node *a,size_t cap,
- const struct dc64_path_part *parts,unsigned count,uint64_t *object,uint8_t *kind){
- if(!graph_workspace(s,w,a,cap)||count>DC64_PATH_MAX||
+ const struct dc64_path_part *parts,size_t count,uint64_t *object,uint8_t *kind){
+ if(!graph_workspace(s,w,a,cap)||count>cap||count>SIZE_MAX/sizeof *parts||
     !disjoint(object,sizeof *object,kind,sizeof *kind)||
     !disjoint(object,sizeof *object,s,sizeof *s)||!disjoint(kind,sizeof *kind,s,sizeof *s)||
     !disjoint(object,sizeof *object,w,sizeof *w)||!disjoint(kind,sizeof *kind,w,sizeof *w)||
@@ -216,7 +230,7 @@ enum dc64_status dc64_resolve(struct dc64_state *s,struct dc64_edit_workspace *w
  enum dc64_status rc=graph_collect(s,w,a,cap);
  if(rc!=DC64_OK)return rc;
  uint64_t id=1;uint8_t type=SD64_DIRECTORY;
- for(unsigned i=0;i<count;i++){
+ for(size_t i=0;i<count;i++){
   if(type!=SD64_DIRECTORY)return DC64_INVALID;
   struct sd64_key k={.parent=id,.length=parts[i].length};
   for(unsigned j=0;j<SD64_NAME;j++)k.name[j]=parts[i].name[j];

@@ -501,7 +501,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                         time.sleep(.025)
                                     raise RuntimeError("dual Explorer "+label+": "+repr(actual))
                                 mark=[(0x145,0),(0x143,0),(0x147,0),(0x143,0)]
-                                listing=[(0x144,0),(0x143,0)]*2
+                                listing=[(0x144,0),(0x143,0)]*3 # volume count, then both slots
                                 select=[(0x14b,0),(0x143,0),(0x147,0),(0x143,0)]
                                 # Launch may leave the native window without keyboard
                                 # focus until a real primary pointer action, as in the
@@ -666,7 +666,7 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                     time.sleep(.05)
                                 else:raise RuntimeError("file properties changed across F10")
                                 click_explorer(260,160,child_runs,"explorer-126-properties-close")
-                                click_explorer(95,235,14,"explorer-126-volume")
+                                click_explorer(95,235,15,"explorer-126-volume")
                                 click_explorer(95,205,23,"explorer-126-root")
                                 lines=complete_lines(uart.read_bytes())
                                 calls=[v for _,v in records(lines,b"STYLEOS EXPLORER114 CALL",("pid","op","status","value")) if v["pid"]==pid_num]

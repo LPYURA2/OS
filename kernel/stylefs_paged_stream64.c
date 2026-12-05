@@ -567,14 +567,15 @@ enum pp64_status pp162_remove_tree(struct bs_service *b,const struct pp64_layout
  if(cur.sequence!=expected)return PP64_INVALID;
  size_t count=(size_t)w->pair.dir.count,removed=0,files=0;
  for(size_t i=0;i<count;++i){
-  uint64_t id=a[i].id;bool selected=false;
-  for(unsigned depth=0;depth<=DC64_PATH_MAX;++depth){
-   if(id==root->target){selected=true;break;}
-   if(id==1)break;
+  uint64_t id=a[i].id;bool selected=false,finished=false;
+  for(size_t depth=0;depth<=count;++depth){
+   if(id==root->target){selected=finished=true;break;}
+   if(id==1){finished=true;break;}
    size_t j=tree_index162(a,count,id);
    if(j==count)return PP64_CORRUPT;
    id=a[j].parent;
   }
+  if(!finished)return PP64_CORRUPT;
   if(selected){if(a[i].kind==SD64_FILE)++files;a[i].kind=0;++removed;}
  }
  if(!removed||files>w->pair.inode.root.files)return PP64_CORRUPT;

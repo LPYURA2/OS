@@ -70,16 +70,19 @@ int main(void){
  assert(run(make(DC64_REMOVE,1,"A",2,SD64_DIRECTORY))==DC64_OK);
  assert(run(make(DC64_REMOVE,1,"C",5,SD64_DIRECTORY))==DC64_OK);
  assert(s.count==0);reopen();
- /* Deep chain ordered by parent ID; 64 components accepted, 65 refused. */
+ /* Deep chain ordered by parent ID; the old 64-component policy is gone. */
  struct raw raw={0};
  for(unsigned i=0;i<64;i++)raw.r[i]=(struct sd64_record){key(i+1,"d"),i+2,SD64_DIRECTORY};
  assert(dc64_publish(&s,&w.publish,64,next,&raw)==DC64_OK);
  assert(dc64_hierarchy_check(&s,&w,nodes,128)==DC64_OK);
  assert(dc64_hierarchy_check(&s,&w,nodes,63)==DC64_FULL);
- reject(make(DC64_CREATE,65,"too-deep",66,SD64_FILE));
- struct dc64_path_part parts[64]={0};for(unsigned i=0;i<64;i++){parts[i].length=1;parts[i].name[0]='d';}
+ for(unsigned i=64;i<100;i++)assert(run(make(DC64_CREATE,i+1,"d",i+2,SD64_DIRECTORY))==DC64_OK);
+ struct dc64_path_part parts[100]={0};for(unsigned i=0;i<100;i++){parts[i].length=1;parts[i].name[0]='d';}
  uint64_t id=0;uint8_t kind=0;
- assert(dc64_resolve(&s,&w,nodes,128,parts,64,&id,&kind)==DC64_OK&&id==65);
+ assert(dc64_resolve(&s,&w,nodes,128,parts,100,&id,&kind)==DC64_OK&&id==101&&kind==SD64_DIRECTORY);
+ e=make(DC64_RENAME,1,"d",2,SD64_DIRECTORY);e.destination=key(101,"loop");reject(e);
+ reopen();assert(dc64_resolve(&s,&w,nodes,128,parts,100,&id,&kind)==DC64_OK&&id==101);
+ for(size_t i=0;i<s.count;i++)assert(nodes[i].kind==SD64_DIRECTORY);
  /* Deliberately malformed but structurally valid raw snapshot. */
  raw.r[0]=(struct sd64_record){key(7,"orphan"),2,SD64_DIRECTORY};
  assert(dc64_publish(&s,&w.publish,1,next,&raw)==DC64_OK);
@@ -95,6 +98,6 @@ int main(void){
  raw.r[1]=(struct sd64_record){key(1,"b"),2,SD64_FILE};
  assert(dc64_publish(&s,&w.publish,2,next,&raw)==DC64_OK);
  assert(dc64_hierarchy_check(&s,&w,nodes,128)==DC64_CORRUPT);
- puts("STYLEFS 24 HIERARCHY PASS: nested paths, move, empty directory removal, cycle/orphan/alias/depth refusal, 10 interrupted move writes");
+ puts("STYLEFS 24 HIERARCHY PASS: nested paths, move, empty directory removal, cycle/orphan/alias refusal, 100-level path, 10 interrupted move writes");
  return 0;
 }

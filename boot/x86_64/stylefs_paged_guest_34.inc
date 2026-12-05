@@ -200,7 +200,9 @@ static bool s34_pause(void *ctx){
 static const struct ata_runtime_ops_863 s34_ops={{s34_status,s34_reg,s34_rd},s34_wr,s34_pause};
 static bool s34_physical_read(void *ctx,uint64_t lba,uint8_t *p){
  struct s34_guard *g=ctx;
- return g&&s34_begin(g,S34_READ,lba)&&ata48_read(&g->ata,lba,p);
+ bool ok=g&&s34_begin(g,S34_READ,lba)&&ata48_read(&g->ata,lba,p);
+ if(!ok&&g){arch_puts("STYLEOS SFS READ REFUSED");field("lba",lba);field("guard",g->denied);field("ata",g->ata.quarantined);arch_putc('\n');}
+ return ok;
 }
 static bool s34_read(void *ctx,uint64_t lba,uint8_t *p){
  struct s34_guard *g=ctx;
@@ -254,8 +256,6 @@ struct s34_work {
  uint64_t token;
  unsigned observations;
  struct dp41_view root_view;
- uint64_t ancestors[DC64_PATH_MAX+1];
- unsigned depth;
 #endif
 #ifdef STYLEOS_OBJECT_GUEST_37
  struct po64_service object;
@@ -428,7 +428,6 @@ static bool s42_load(uint64_t,uint64_t);
 #ifdef STYLEOS_INSTALLED_STYLEFS
 static void installed_refresh(uint64_t parent,uint64_t first){
  if(s42_load(parent,first))return;
- s34_work.depth=0;
  if(!s42_load(s130_data_root(),0))arch_puts("STYLEFS DIRECTORY UNAVAILABLE\n");
 }
 #endif
@@ -470,7 +469,6 @@ void s90_native_file_pump(void){
     s34_work.token=0;
     (void)po64_grant(q->files->fs,101,&k,2,1,&s34_work.token);
     if(!s42_load(parent,first)){
-     s34_work.depth=0;
      if(!s42_load(1,0))arch_puts("STYLEOS EXPLORER121 LEGACY VIEW UNAVAILABLE\n");
     }
    }else if(po64_grant(q->files->fs,101,&k,2,1,&s34_work.token)!=PO64_OK||!s42_load(parent,first)){
@@ -1191,9 +1189,7 @@ bool s42_select(unsigned row,bool open){
   return true;
  }
  if(v->rows[row].entry.kind!=SD64_DIRECTORY)return true;
- if(s34_work.depth>=DC64_PATH_MAX)return true;
  uint64_t id=v->rows[row].entry.target;
- s34_work.ancestors[s34_work.depth++]=v->parent;
  bool changed=s42_page(id,0);
  if(v->valid)arch_puts("SFS42 ENTER DIRECTORY\n");
  return changed;
@@ -1207,8 +1203,9 @@ bool s42_navigate(unsigned key){
  case 0x150:if(v->selected+1<v->count)v->selected++;return true;
  case 0x1c:case 0x11c:return s42_select(v->selected,true);
  case 0x0e:
-  if(!s34_work.depth)return false;
-  {uint64_t parent=s34_work.ancestors[--s34_work.depth];
+  {uint64_t parent=0;struct po64_snapshot snap;
+   struct po64_service *s=&s34_work.volume.objects;
+   if(po64_snapshot(s,&snap)!=PO64_OK||po132_directory_parent(s,snap,v->parent,&parent)!=PO64_OK)return false;
    bool changed=s42_page(parent,0);
    if(v->valid)arch_puts("SFS42 UP DIRECTORY\n");
    return changed;}
@@ -1864,7 +1861,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  if(can_switch&&!logout&&saved.owner.pid&&park_slot==parks->capacity){
   if(!kr132_grow(parks,sizeof(struct ex132_park))){if(switching)return false;can_switch=false;}
  }
- uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;unsigned depth=s34_work.depth;
+ uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
  uint32_t locked=0;uint64_t seq=0;enum po64_status rc=os132_leave(v,u,logout,&seq,&locked);
  if(rc!=PO64_OK){kr132_reclaim(parks,sizeof(struct ex132_park));if(!s132_authenticated_session())fail("132-session-retire");return false;}
  ex112_discard(ex);if(ex->scope.active)fail("132-session-explorer-retire");
@@ -1872,15 +1869,14 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  if(parked){s132_park_records(parks)[park_slot]=saved;s132_park_receipt(parks);
   arch_puts("STYLEOS USER EXPLORER132 PARK");field("pid",saved.owner.pid);field("session",sid);arch_putc('\n');}
  (void)nf85_reconcile(&s34_work.native_files);
- s34_work.root_view=(struct dp41_view){0};s34_work.depth=0;s46_cancel();s132_sequence=seq;
+ s34_work.root_view=(struct dp41_view){0};s46_cancel();s132_sequence=seq;
  if(logout||switching)desk132_end_profile();
  *changed=s132_login(s132_surface,switching?0:locked,can_switch);
  s132_resume_explorer();
  if(switching||*changed){arch_puts("STYLEOS USER SWITCH132 READY\n");}
  if(!logout&&!switching&&!*changed){
   if(s132_authenticated_session()!=sid||fs->namespace_root!=root)fail("132-lock-wrong-profile");
-  if(parent&&s42_load(parent,first))s34_work.depth=depth;
-  else if(!s42_load(root,0))fail("132-lock-view");
+  if(!(parent&&s42_load(parent,first))&&!s42_load(root,0))fail("132-lock-view");
   if(scope.active&&!parked){
    const struct nf85_owner o=scope.owner;
    if(s113_explorer_offer(o.pid,o.handle,o.root,root)!=PO64_OK||
@@ -1906,18 +1902,21 @@ bool s132_rebind_text(const struct po64_row *row,uint64_t *mount){
 static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
                            const struct pg130_boot_context *context){
  if(!s130_private_admitted||!context||installed_boot_context()||installed_trial_ticket()||
-    context->disk_sectors!=g->ata.sectors)return false;
+    context->disk_sectors!=g->ata.sectors){arch_puts("STYLEOS POOL ADMISSION CONTEXT REFUSED\n");return false;}
  struct installed_pool_disk pool;
- if(!installed_pool_open(s34_physical_read,g,g->ata.sectors,&pool)||!pool.redundant)return false;
+ if(!installed_pool_open(s34_physical_read,g,g->ata.sectors,&pool)||!pool.redundant){arch_puts("STYLEOS POOL ADMISSION GPT REFUSED\n");return false;}
  g->data=pool.part[IP130_POOL];g->control=pool.part[IP130_CONTROL];
  g->pool_mode=g->pool_probe=true;
  struct pc130_control *control=&s130_private.pool.control;
  struct iu_io probe={g,s34_physical_read,s130_probe_no_write,s130_probe_no_flush};
- bool ok=pc130_open(control,&probe,g->ata.sectors,false)&&
+ bool ok=pc130_open(control,&probe,g->ata.sectors,false);
+ if(!ok)arch_puts("STYLEOS POOL ADMISSION CONTROL REFUSED\n");
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-         s130_scratch_open(&control->geometry)&&
+ if(ok&&!(ok=s130_scratch_open(&control->geometry)))arch_puts("STYLEOS POOL ADMISSION SCRATCH REFUSED\n");
 #endif
-         pg130_context_match(&s130_private.pool.work,control,g->ata.sectors,context);
+ if(ok){enum pg130_match_result detail=pg130_running_match_detail(&s130_private.pool.work,control,g->ata.sectors,context,context->fs_sequence);
+  ok=detail==PG130_MATCH_OK;
+  if(!ok){arch_puts("STYLEOS POOL ADMISSION RECEIPT REFUSED");field("reason",detail);arch_putc('\n');}}
  g->pool_probe=false;
  if(!ok||g->denied)return false;
  struct pv64_geometry geometry=control->geometry;

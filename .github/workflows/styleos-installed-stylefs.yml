@@ -1,7 +1,7 @@
 name: Installed paged StyleFS
 on:
   push:
-    branches: [feature/styleos-unified-stylefs-128, feature/styleos-unified-stylefs-129, feature/styleos-unified-stylefs-130, feature/styleos-explorer-131, feature/styleos-dynamic-runtime-132-80]
+    branches: [feature/styleos-unified-stylefs-128, feature/styleos-unified-stylefs-129, feature/styleos-unified-stylefs-130, feature/styleos-explorer-131, feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,6 +37,8 @@ jobs:
             "build/installed/paged-hold-$cc"
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -DSTYLEOS_UPDATE_HOLD_TEST -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_stylefs_paged_stream64.c kernel/{stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c -o "build/installed/fenced-writers-$cc"
             "build/installed/fenced-writers-$cc"
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_stylefs_hierarchy64.c kernel/{stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,block_service}.c -o "build/installed/hierarchy-$cc"
+            "build/installed/hierarchy-$cc"
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -DSTYLEOS_UPDATE_HOLD_TEST -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_stylefs_paged_object64.c kernel/{stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c -o "build/installed/fenced-broker-$cc"
             "build/installed/fenced-broker-$cc"
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_installed_update.c kernel/installed_update.c -o "build/installed/journal-$cc"

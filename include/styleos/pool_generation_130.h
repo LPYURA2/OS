@@ -165,6 +165,10 @@ bool pg130_context_match(struct pg130_workspace *,struct pc130_control *,uint64_
 /* Live supervisor re-admission: exact sequence from the retired trusted
  * Data mount, with the original authenticated system receipt and unchanged
  * FREE journal. Does not fabricate or modify the boot receipt. */
+enum pg130_match_result {PG130_MATCH_OK,PG130_MATCH_CONTEXT,PG130_MATCH_BUSY,PG130_MATCH_WORKSPACE,
+ PG130_MATCH_ATTACH,PG130_MATCH_MOUNT,PG130_MATCH_RECEIPT,PG130_MATCH_RETIRE};
+enum pg130_match_result pg130_running_match_detail(struct pg130_workspace *,struct pc130_control *,uint64_t,
+                         const struct pg130_boot_context *,uint64_t sequence);
 bool pg130_running_match(struct pg130_workspace *,struct pc130_control *,uint64_t,
                          const struct pg130_boot_context *,uint64_t sequence);
 /* Startup admission only: freshly opened control, copied trusted context,

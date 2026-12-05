@@ -127,6 +127,8 @@ enum po64_status po64_children(struct po64_service *,struct po64_snapshot,
 /* Trusted exact-name lookup on the validated snapshot. No new capability,
  * no scan of unrelated directory entries, no result on error. */
 enum po64_status po159_lookup(struct po64_service *,struct po64_snapshot,const struct sd64_key *,struct po64_row *);
+/* Exact validated parent; END at the root of the admitted namespace. */
+enum po64_status po132_directory_parent(struct po64_service *,struct po64_snapshot,uint64_t,uint64_t *);
 /* Supervisor-only exact path walk. Each component after the first has
  * parent zero, resolved only from the preceding validated directory.
  * One full snapshot validation; no handles or mutation. Missing final
@@ -217,15 +219,17 @@ struct po131_tree {
  struct po64_service *service,*source;
  struct po64_snapshot at,from;
  struct sd64_key stage,destination;
- struct po131_walk stack[DC64_PATH_MAX];
- uint64_t first,bytes_total,bytes_done;
+ /* Ascend using the validated source/destination parent graph. No fixed
+  * stack: the trusted cursor stores only the current directory pair. */
+ struct po131_walk cursor;
+ uint64_t source_root,first,bytes_total,bytes_done;
  unsigned depth,total,done;
  bool active,streamed;
 };
 enum po64_status po131_tree_begin(struct po64_service *,struct po64_snapshot,
  const struct po64_row *,const struct sd64_key *,struct po131_tree *);
 /* Streamed admission is bounded by the validated volume graph, path
- * depth, 32-bit wire count and 64-bit byte total, not demo quotas. */
+ * inventory, 32-bit wire count and 64-bit byte total, not demo quotas. */
 enum po64_status po131_tree_stream_begin(struct po64_service *,struct po64_snapshot,
  const struct po64_row *,const struct sd64_key *,struct po131_tree *);
 enum po64_status po131_tree_step(struct po64_service *,struct po131_tree *);

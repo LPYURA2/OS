@@ -155,7 +155,7 @@ def boot(out, disk, parts, mode, automatic_watchdog=False, pci_watchdog=False, p
     shutil.copyfile(var, nvram)
     uart = out/"serial.log"
     command = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg,thread=single",
-               "-smp", "1", "-m", "128M", "-display", "none", "-vga", "std", "-net", "none",
+               "-smp", "1", "-m", "4096M" if single_pool else "128M", "-display", "none", "-vga", "std", "-net", "none",
                "-serial", f"file:{uart}", "-monitor", "none", "-qmp", "stdio", "-no-reboot", "-S",
                "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
                "-drive", f"if=pflash,format=raw,file={nvram}",

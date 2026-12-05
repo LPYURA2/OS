@@ -55,17 +55,27 @@ static bool scope_root(const struct dc64_node *a,size_t count,uint64_t root,uint
  const struct dc64_node *n=node(a,count,root);
  return n&&n->kind==SD64_DIRECTORY&&n->parent==parent;
 }
-static bool scope_parent(const struct po64_service *s,uint64_t parent){
- if(!s->namespace_root)return true;
+/* All parent walks are bounded by the actual validated graph population.
+ * Return an exact distance only if the requested ancestor is reached. */
+static bool ancestor_distance(const struct po64_service *s,uint64_t parent,uint64_t root,size_t *distance){
  const size_t count=(size_t)s->work->pair.dir.count;
- for(unsigned depth=0;depth<=DC64_PATH_MAX;depth++){
-  if(parent==s->namespace_root)return true;
+ if(count>s->node_cap)return false;
+ for(size_t depth=0;depth<=count;depth++){
+  if(parent==root){
+   const struct dc64_node *n=root==1?0:node(s->nodes,count,root);
+   if(root!=1&&(!n||n->kind!=SD64_DIRECTORY))return false;
+   if(distance)*distance=depth;
+   return true;
+  }
   if(parent<=1)return false;
   const struct dc64_node *n=node(s->nodes,count,parent);
   if(!n||n->kind!=SD64_DIRECTORY)return false;
   parent=n->parent;
  }
  return false;
+}
+static bool scope_parent(const struct po64_service *s,uint64_t parent){
+ return !s->namespace_root||ancestor_distance(s,parent,s->namespace_root,0);
 }
 static enum po64_status mount(struct po64_service *s,struct bs_service *b,const struct pp64_layout *l,
  struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,bool write,struct sfs64_inventory fence,uint64_t root){
@@ -472,6 +482,21 @@ enum po64_status po64_child_at(struct po64_service *s,struct po64_snapshot snap,
  return rc==PO64_OK&&!count?PO64_END:rc;
 }
 
+/* Follow only validated directory edges; a scoped root cannot be escaped. */
+enum po64_status po132_directory_parent(struct po64_service *s,struct po64_snapshot snap,uint64_t id,uint64_t *out){
+ if(!s||!out||!id||!snap.mount||!snap.sequence)return PO64_INVALID;
+ if(s->busy)return PO64_BUSY;
+ if(!s->active||!po64_snapshot_available(s,snap))return PO64_STALE;
+ if(!span(s,out,sizeof *out))return PO64_INVALID;
+ enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+ if(!scope_parent(s,id))return PO64_DENIED;
+ if(id==1||id==s->namespace_root)return PO64_END;
+ const struct dc64_node *n=node(s->nodes,(size_t)s->work->pair.dir.count,id);
+ if(!n||n->kind!=SD64_DIRECTORY)return PO64_INVALID;
+ if(!scope_parent(s,n->parent))return PO64_DENIED;
+ *out=n->parent;return PO64_OK;
+}
+
 /* Exact key lookup for trusted callers, using the existing on-disk B-tree.
  * Do not weaken the full mounted-snapshot validation or permit access
  * outside a scoped Data subtree. Do not fetch unrelated file inodes. */
@@ -507,10 +532,11 @@ enum po64_status po159_lookup(struct po64_service *s,struct po64_snapshot snap,c
  return lookup_validated(s,key,out);
 }
 enum po64_status po132_lookup_path(struct po64_service *s,struct po64_snapshot snap,const struct sd64_key *parts,size_t count,struct po64_row *out){
- if(!s||!parts||!out||!count||count>DC64_PATH_MAX||!snap.mount||!snap.sequence)return PO64_INVALID;
+ if(!s||!parts||!out||!count||count>SIZE_MAX/sizeof *parts||!snap.mount||!snap.sequence)return PO64_INVALID;
  if(s->busy)return PO64_BUSY;
  if(!s->active)return PO64_STALE;
  if(s->namespace_root||s->namespace_account||s->namespace_session)return PO64_DENIED;
+ if(count>s->node_cap)return PO64_INVALID;
  if(!span(s,parts,count*sizeof *parts)||!span(s,out,sizeof *out)||!sep(parts,count*sizeof *parts,out,sizeof *out))return PO64_INVALID;
  for(size_t i=0;i<count;i++){
   struct sd64_key k=parts[i];if(i){if(k.parent)return PO64_INVALID;k.parent=1;}
@@ -715,15 +741,14 @@ enum po64_status po64_mkdir(struct po64_service *s,struct po64_snapshot snap,
  * before staging, including empty-directory removal. Lower layers repeat
  * full graph validation including the depth of all moved descendants. */
 static bool directory_cycle(struct po64_service *s,uint64_t parent,uint64_t id){
- for(unsigned depth=0;depth<=DC64_PATH_MAX;depth++){
+ const size_t count=(size_t)s->work->pair.dir.count;
+ if(count>s->node_cap)return true;
+ for(size_t depth=0;depth<=count;depth++){
   if(parent==id)return true;
   if(parent==1)return false;
-  bool found=false;
-  for(size_t i=0;i<(size_t)s->work->pair.dir.count;i++)
-   if(s->nodes[i].id==parent&&s->nodes[i].kind==SD64_DIRECTORY){
-    parent=s->nodes[i].parent;found=true;break;
-   }
-  if(!found)return true;
+  const struct dc64_node *n=node(s->nodes,count,parent);
+  if(!n||n->kind!=SD64_DIRECTORY)return true;
+  parent=n->parent;
  }
  return true;
 }
@@ -1049,31 +1074,15 @@ static enum po64_status tree_begin(struct po64_service *s,struct po64_snapshot s
   struct sd64_record e;
   rc=row_read(a,i,&e);if(rc!=PO64_OK)return rc;
   if(!stage_record(&e))continue;
-  uint64_t parent=e.key.parent;
-  for(unsigned depth=0;parent!=1&&depth<DC64_PATH_MAX;++depth){
-   if(parent==old->entry.target)return PO64_DENIED;
-   const struct dc64_node *n=node(a->nodes,count,parent);
-   if(!n)return PO64_CORRUPT;
-   parent=n->parent;
-  }
+  if(ancestor_distance(a,e.key.parent,old->entry.target,0))return PO64_DENIED;
  }
- unsigned total=1,dest_depth=0;uint64_t bytes=0,needed_sectors=0;
- for(uint64_t parent=dest->parent;parent!=1;){
-  const struct dc64_node *n=node(s->nodes,dest_count,parent);
-  if(!n||++dest_depth>=DC64_PATH_MAX)return PO64_FULL;
-  parent=n->parent;
- }
+ unsigned total=1;uint64_t bytes=0,needed_sectors=0;
+ if(!ancestor_distance(s,dest->parent,1,0))return PO64_CORRUPT;
  for(size_t i=0;i<count;++i){
   const struct dc64_node item=a->nodes[i];
   if(item.id==old->entry.target)continue;
-  unsigned relative=1;uint64_t parent=item.parent;
-  while(parent!=1&&parent!=old->entry.target&&relative<=DC64_PATH_MAX){
-   const struct dc64_node *n=node(a->nodes,count,parent);
-   if(!n)return PO64_CORRUPT;
-   parent=n->parent;++relative;
-  }
-  if(parent!=old->entry.target)continue;
-  if(total==UINT32_MAX||dest_depth+1+relative>DC64_PATH_MAX)return PO64_FULL;
+  if(!ancestor_distance(a,item.parent,old->entry.target,0))continue;
+  if(total==UINT32_MAX)return PO64_FULL;
   ++total;
   if(!streamed&&total>PO131_TREE_MAX)return PO64_FULL;
   if(item.kind==SD64_FILE){
@@ -1117,8 +1126,8 @@ static enum po64_status tree_begin(struct po64_service *s,struct po64_snapshot s
  if(rc!=PO64_OK)return rc;
  snap.sequence=s->pair.sequence;
  *job=(struct po131_tree){.service=s,.source=a,.at=snap,.from=from,.stage=stage,.destination=*dest,
+  .cursor={old->entry.target,first,0},.source_root=old->entry.target,
   .first=first,.bytes_total=bytes,.depth=1,.total=total,.done=1,.active=true,.streamed=streamed};
- job->stack[0]=(struct po131_walk){old->entry.target,first,0};
  return PO64_OK;
 }
 enum po64_status po131_tree_begin(struct po64_service *s,struct po64_snapshot snap,
@@ -1135,10 +1144,45 @@ void po131_tree_abandon(struct po131_tree *job){
 static enum po64_status tree_failed(struct po131_tree *job){
  job->active=false;return PO64_UNCERTAIN;
 }
+/* A trusted cursor must remain inside both original/staging subtrees at
+ * the exact same depth. Checked against the live graph before each step. */
+static bool tree_cursor_valid(const struct po131_tree *job,const struct po64_service *a,const struct po64_service *b){
+ if(!job->depth)return !job->cursor.source&&!job->cursor.target&&!job->cursor.ordinal;
+ size_t from=0,to=0;
+ return job->source_root>1&&job->first>1&&scope_parent(a,job->cursor.source)&&scope_parent(b,job->cursor.target)&&
+  ancestor_distance(a,job->cursor.source,job->source_root,&from)&&
+  ancestor_distance(b,job->cursor.target,job->first,&to)&&from==to&&from==job->depth-1;
+}
+/* Resume at the sibling after the exhausted directory. Both parent edges
+ * and the copied name are recovered from the current authenticated graphs;
+ * no depth-sized stack or application-supplied path. */
+static bool tree_up(struct po131_tree *job,struct po64_service *a,struct po64_service *b){
+ if(!job->depth)return false;
+ if(job->depth==1){job->depth=0;job->cursor=(struct po131_walk){0};return true;}
+ size_t ac=(size_t)a->work->pair.dir.count,bc=(size_t)b->work->pair.dir.count;
+ const struct dc64_node *src=node(a->nodes,ac,job->cursor.source),*dst=node(b->nodes,bc,job->cursor.target);
+ if(!src||!dst||src->kind!=SD64_DIRECTORY||dst->kind!=SD64_DIRECTORY)return false;
+ uint64_t sp=src->parent,tp=dst->parent;
+ uint64_t lo=0,hi=ac;struct sd64_record entry;
+ while(lo<hi){uint64_t mid=lo+(hi-lo)/2;
+  if(row_read(a,mid,&entry)!=PO64_OK)return false;
+  if(entry.key.parent<sp)lo=mid+1;else hi=mid;
+ }
+ for(uint64_t i=lo;i<ac;i++){
+  if(row_read(a,i,&entry)!=PO64_OK||entry.key.parent!=sp)return false;
+  if(entry.target!=job->cursor.source)continue;
+  if(entry.kind!=SD64_DIRECTORY||i-lo==UINT64_MAX)return false;
+  struct sd64_key key=entry.key;key.parent=tp;struct po64_row found;
+  if(lookup_validated(b,&key,&found)!=PO64_OK||found.entry.kind!=SD64_DIRECTORY||found.entry.target!=job->cursor.target)return false;
+  job->cursor=(struct po131_walk){sp,tp,i-lo+1};--job->depth;
+  return tree_cursor_valid(job,a,b);
+ }
+ return false;
+}
 static enum po64_status tree_step(struct po64_service *s,struct po131_tree *job,struct pp131_copy *file,bool *staged){
  if(!s||!span(s,job,sizeof *job)||!job->active||job->service!=s)return PO64_INVALID;
  if(job->source!=s||job->streamed!=(file!=0))return PO64_INVALID;
- if(!job->total||job->done>job->total||job->depth>DC64_PATH_MAX||
+ if(!job->total||job->done>job->total||job->depth>job->done||
     job->bytes_done>job->bytes_total)return tree_failed(job);
  if(file){
   if(!span(s,file,sizeof *file)||!span(s,staged,sizeof *staged)||
@@ -1148,7 +1192,7 @@ static enum po64_status tree_step(struct po64_service *s,struct po131_tree *job,
    if(s->copy!=file||!job->depth||job->done>=job->total||
       job->at.mount!=s->mount_id||job->at.sequence!=s->pair.sequence||
       file->writer.file.bytes>job->bytes_total-job->bytes_done||
-      job->stack[job->depth-1].ordinal==UINT64_MAX)return PO64_INVALID;
+      job->cursor.ordinal==UINT64_MAX)return PO64_INVALID;
    const uint64_t bytes=file->writer.file.bytes;
    enum po64_status pr=*staged?po131_file_commit(s,file):po131_file_step(s,file,staged);
    if(pr==PO64_BUSY)return pr;
@@ -1158,7 +1202,7 @@ static enum po64_status tree_step(struct po64_service *s,struct po131_tree *job,
    }
    if(file->writer.active)return PO64_OK;
    *staged=false;
-   ++job->stack[job->depth-1].ordinal;
+   ++job->cursor.ordinal;
    job->bytes_done+=bytes;++job->done;job->at.sequence=s->pair.sequence;
    return PO64_OK;
   }
@@ -1166,19 +1210,19 @@ static enum po64_status tree_step(struct po64_service *s,struct po131_tree *job,
  }
  enum po64_status rc=edit_ready(s,job->at);
  if(rc==PO64_BUSY)return rc;
- if(rc!=PO64_OK)return tree_failed(job);
+ if(rc!=PO64_OK||!tree_cursor_valid(job,s,s))return tree_failed(job);
  if(job->depth){
-  struct po131_walk *p=&job->stack[job->depth-1];
+  struct po131_walk *p=&job->cursor;
   struct po64_row row;
   rc=po64_child_at(s,job->at,p->source,p->ordinal,&row);
-  if(rc==PO64_END){--job->depth;return PO64_OK;}
+  if(rc==PO64_END)return tree_up(job,s,s)?PO64_OK:tree_failed(job);
   if(rc!=PO64_OK||job->done>=job->total||p->ordinal==UINT64_MAX)return tree_failed(job);
   struct sd64_key next=row.entry.key;next.parent=p->target;
   const uint64_t new_id=s->pair.id_floor+1;
   if(row.entry.kind==SD64_DIRECTORY){
-   if(job->depth>=DC64_PATH_MAX)return tree_failed(job);
+   if(job->depth>=job->total)return tree_failed(job);
    rc=po64_mkdir(s,job->at,&next,0);
-   if(rc==PO64_OK)job->stack[job->depth++]=(struct po131_walk){row.entry.target,new_id,0};
+   if(rc==PO64_OK){job->cursor=(struct po131_walk){row.entry.target,new_id,0};++job->depth;}
   }else if(row.entry.kind==SD64_FILE){
    if(row.bytes>job->bytes_total-job->bytes_done)return tree_failed(job);
    if(file){
@@ -1190,7 +1234,8 @@ static enum po64_status tree_step(struct po64_service *s,struct po131_tree *job,
    }
   }else return tree_failed(job);
   if(rc!=PO64_OK)return tree_failed(job);
-  ++p->ordinal;job->at.sequence=s->pair.sequence;++job->done;
+  if(row.entry.kind==SD64_FILE)++p->ordinal;
+  job->at.sequence=s->pair.sequence;++job->done;
   return PO64_OK;
  }
  if(job->done!=job->total||job->bytes_done!=job->bytes_total)return tree_failed(job);
@@ -1222,40 +1267,40 @@ enum po64_status po131_cross_tree_step(struct po131_tree *job,struct po131_cross
     !span(a,staged,sizeof *staged)||!span(b,staged,sizeof *staged)||
     !sep(job,sizeof *job,child,sizeof *child)||!sep(job,sizeof *job,staged,sizeof *staged)||
     !sep(child,sizeof *child,staged,sizeof *staged))return PO64_INVALID;
- if(!job->total||job->done>job->total||job->depth>DC64_PATH_MAX||
+ if(!job->total||job->done>job->total||job->depth>job->done||
     job->bytes_done>job->bytes_total)return PO64_INVALID;
  if(child->active){
   if(child->source!=a||child->destination!=b||!job->depth||job->done>=job->total||
      child->from.mount!=job->from.mount||child->from.sequence!=job->from.sequence||
      child->to.mount!=job->at.mount||child->to.sequence!=job->at.sequence||
      child->file.writer.file.bytes>job->bytes_total-job->bytes_done||
-     job->stack[job->depth-1].ordinal==UINT64_MAX)return PO64_INVALID;
+     job->cursor.ordinal==UINT64_MAX)return PO64_INVALID;
   const uint64_t bytes=child->file.writer.file.bytes;
   enum po64_status rc=*staged?po131_cross_commit(child):po131_cross_step(child,staged);
   if(rc==PO64_BUSY)return rc;
   if(rc!=PO64_OK){if(child->active)(void)po131_cross_cancel(child);*staged=false;return tree_failed(job);}
   if(child->active)return PO64_OK;
-  *staged=false;++job->stack[job->depth-1].ordinal;
+  *staged=false;++job->cursor.ordinal;
   ++job->done;job->bytes_done+=bytes;job->at.sequence=b->pair.sequence;return PO64_OK;
  }
  if(*staged)return PO64_INVALID;
  if(!po64_snapshot_available(a,job->from)||!po64_snapshot_available(b,job->at))return tree_failed(job);
  if(a->busy||b->busy)return PO64_BUSY;
  enum po64_status rc=live(a);if(rc!=PO64_OK)return tree_failed(job);
- rc=edit_ready(b,job->at);if(rc!=PO64_OK)return tree_failed(job);
+ rc=edit_ready(b,job->at);if(rc!=PO64_OK||!tree_cursor_valid(job,a,b))return tree_failed(job);
  if(job->depth){
-  struct po131_walk *p=&job->stack[job->depth-1];
+  struct po131_walk *p=&job->cursor;
   struct po64_row row;
   rc=po64_child_at(a,job->from,p->source,p->ordinal,&row);
-  if(rc==PO64_END){--job->depth;return PO64_OK;}
+  if(rc==PO64_END)return tree_up(job,a,b)?PO64_OK:tree_failed(job);
   if(rc!=PO64_OK||job->done>=job->total||p->ordinal==UINT64_MAX)return tree_failed(job);
   struct sd64_key next=row.entry.key;next.parent=p->target;
   if(row.entry.kind==SD64_DIRECTORY){
-   if(job->depth>=DC64_PATH_MAX)return tree_failed(job);
+   if(job->depth>=job->total)return tree_failed(job);
    uint64_t id=b->pair.id_floor+1;
    rc=po64_mkdir(b,job->at,&next,0);if(rc!=PO64_OK)return tree_failed(job);
-   job->stack[job->depth++]=(struct po131_walk){row.entry.target,id,0};
-   ++p->ordinal;++job->done;job->at.sequence=b->pair.sequence;return PO64_OK;
+   job->cursor=(struct po131_walk){row.entry.target,id,0};++job->depth;
+   ++job->done;job->at.sequence=b->pair.sequence;return PO64_OK;
   }
   if(row.entry.kind!=SD64_FILE||row.bytes>job->bytes_total-job->bytes_done)return tree_failed(job);
   rc=po131_cross_begin(child,a,job->from,&row,b,job->at,&next);
