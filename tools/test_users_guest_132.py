@@ -583,7 +583,7 @@ def verify_regions(lines, require_multiple=False, memory_mib=None):
     headers = [re.fullmatch(rb"STYLEOS PM132 REGIONS count=0x([0-9a-f]+) unmapped-pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGIONS ")]
     require(len(headers) == 1 and headers[0], "missing region inventory")
     count, excluded = (int(x, 16) for x in headers[0].groups())
-    rows = [re.fullmatch(rb"STYLEOS PM132 REGION pa=0x([0-9a-f]+) pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGION ")]
+    rows = [re.fullmatch(rb"STYLEOS PM132 REGION pa=0x([0-9a-f]+) pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGION ") and not x.startswith(b"STYLEOS PM132 REGION LEASE ")]
     require(count >= (2 if require_multiple else 1) and len(rows) == count and all(rows), "physical regions missing")
     spans = sorted(tuple(int(x,16) for x in row.groups()) for row in rows)
     require(all(pa and pages and pa % 4096 == 0 for pa,pages in spans), "invalid physical region")
@@ -670,7 +670,7 @@ def verify_root_lifecycle(d, minimum_peak, memory_mib):
     require(n and r and nb and rb and nb+2*rb==total, "invalid scratch geometry")
     extents = sorted((p,p+((b+4095)//4096)*4096) for p,b in ((nodes,nb),(runs,rb),(previous,rb)))
     require(all(p and p%4096==0 for p,_ in extents) and all(e<=p for (_,e),(p,_) in zip(extents,extents[1:])), "overlapping scratch leases")
-    regions = [re.fullmatch(rb"STYLEOS PM132 REGION pa=0x([0-9a-f]+) pages=0x([0-9a-f]+)",x) for x in lines if x.startswith(b"STYLEOS PM132 REGION ")]
+    regions = [re.fullmatch(rb"STYLEOS PM132 REGION pa=0x([0-9a-f]+) pages=0x([0-9a-f]+)",x) for x in lines if x.startswith(b"STYLEOS PM132 REGION ") and not x.startswith(b"STYLEOS PM132 REGION LEASE ")]
     physical = [(int(m[1],16),int(m[1],16)+int(m[2],16)*4096) for m in regions]
     require(all(sum(a<=p and e<=b for a,b in physical)==1 for p,e in extents), "scratch outside admitted regions")
     print(f"GUEST132 StyleFS split scratch {nb}+{rb}+{rb} bytes, disjoint owned leases PASS",flush=True)

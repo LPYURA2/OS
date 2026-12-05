@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_users_guest_132 import (PAGE, MIB, root_lifecycle,
-                                  verify_memory_budget, verify_region_access)
+                                  verify_memory_budget, verify_region_access, verify_regions)
 
 
 def region(index, address):
@@ -44,6 +44,21 @@ class CapacityReceiptTests(unittest.TestCase):
                       [region(0, spans[0][0]), region(1, spans[1][0]+32*PAGE)]):
             with self.assertRaises(RuntimeError):
                 verify_region_access(lines, spans)
+
+    def test_inventory_and_access_receipts_can_coexist(self):
+        spans = [(0x100000, 32), (0x900000000, 32)]
+        rows = [b'STYLEOS PM132 REGIONS count=0x2 unmapped-pages=0x0',
+                b'STYLEOS PM132 REGION pa=0x100000 pages=0x20',
+                b'STYLEOS PM132 REGION pa=0x900000000 pages=0x20',
+                b'STYLEOS NATIVE RUNTIME READY slots=0x0 pages=0x40 root=0x121000',
+                b'STYLEOS PM132 BOOT TABLES apic=0x120000 apic-pages=0x1 desktop=0x121000 desktop-pages=0x1 pool-end=0x120000',
+                b'STYLEOS S842 READY low-table=0x120000 low-used=0x1 end=1',
+                b'STYLEOS S850 ROOT detached=0x121000 source=0x120000 used=0x1 end=1',
+                region(0, spans[0][0]), region(1, spans[1][0])]
+        self.assertEqual(verify_regions(rows, True), spans)
+        verify_region_access(rows, spans)
+        with self.assertRaises(RuntimeError):
+            verify_regions(rows + [b'STYLEOS PM132 REGION malformed'], True)
 
     def test_root_above_32(self):
         root = 0x900000000
