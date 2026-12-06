@@ -152,7 +152,7 @@ static bool provision(struct image *image,const struct pv64_geometry *g){
     return ok&&retired;
 }
 static const char *const folders[]={"Загрузки","Документы","Проекты","Музыка","Изображения","Видео"};
-enum { POOL_FIXTURE_ROLE=INST_ROLES, POOL_EMPTY_ROLE };
+enum { POOL_FIXTURE_ROLE=INST_ROLES, POOL_EMPTY_ROLE, SHARED_DATA_ROLE };
 /* Offline test provisioning only. The physical root contains disjoint
  * System and Data directories. No executable or boot selector is installed. */
 /* Offline fixture only: a nonempty user document survives every cut. */
@@ -236,7 +236,7 @@ static bool visit(struct image disk,const struct installed_part *part,unsigned r
                   const char *efi,const char *tea,const struct query *query){
     struct pv64_geometry g;
     bool redundant=false;
-    if(!installed_volume_open(read_sector,&disk,part,&g,&redundant)||(format&&!redundant))return false;
+    if(!installed_volume_open(read_sector,&disk,part,&g,&redundant)||((format||role==SHARED_DATA_ROLE)&&!redundant))return false;
     struct image image={disk.fd,part->first,part->sectors};
     if(!host_scratch(&g)||(format&&!provision(&image,&g)))return false;
     const struct bs_backend be={&image,1,image.sectors,format,false,read_sector,
@@ -248,6 +248,7 @@ static bool visit(struct image disk,const struct installed_part *part,unsigned r
             v.objects.pair.id_floor;
     if(ok&&(role==POOL_FIXTURE_ROLE||role==POOL_EMPTY_ROLE))
         ok=pool_tree(&v.objects,format,role==POOL_FIXTURE_ROLE);
+    else if(ok&&role==SHARED_DATA_ROLE)ok=(!format&&!verify_layout)||v.objects.work->pair.dir.count==0;
     else if(ok&&format)ok=populate(&v.objects,role,efi,tea);
     else if(ok&&verify_layout)ok=verify_install(&v.objects,role,efi,tea);
     if(ok&&query&&role==INST_DATA){
@@ -591,12 +592,13 @@ int main(int argc,char **argv){
     bool pool_user=pool_bad||((argc==5||argc==6)&&(!strcmp(argv[1],"put-pool-user-package")||
         !strcmp(argv[1],"verify-pool-user-package")||!strcmp(argv[1],"rewrite-pool-user-package")))||
         ((argc==4||argc==5)&&!strcmp(argv[1],"install-pool-user-package"));
+    bool shared=argc==3&&(!strcmp(argv[1],"provision-shared-data")||!strcmp(argv[1],"verify-shared-empty")||!strcmp(argv[1],"verify-shared-data"));
     if(pool_interrupt){
         const char *cuts[]={"held","data","staged","committed","accepted","checkpoint","released"};
         bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
         if(!known)return 2;
     }
-    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify)return 2;
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify&&!shared)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -604,6 +606,12 @@ int main(int argc,char **argv){
     if(errno||*end||fd<0||fd>INT32_MAX||fstat((int)fd,&st)||!S_ISREG(st.st_mode)||
        st.st_size<=0||st.st_size%512)return 2;
     struct image disk={(int)fd,0,(uint64_t)st.st_size/512};
+    if(shared){
+        struct installed_shared_disk data;
+        if(!installed_shared_open(read_sector,&disk,disk.sectors,&data))return 1;
+        return visit(disk,&data.part,SHARED_DATA_ROLE,!strcmp(argv[1],"provision-shared-data"),
+                     !strcmp(argv[1],"verify-shared-empty"),NULL,NULL,NULL)?0:1;
+    }
     if(prefs_create||prefs_verify)return initial_preferences(disk,prefs_create,argv+3)?0:1;
     if(pool_user){
         bool install=!strcmp(argv[1],"install-pool-user-package");

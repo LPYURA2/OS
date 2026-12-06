@@ -78,8 +78,22 @@ bool ata48_discover(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *o
 {
     return identify(a,ops,ctx,0,0,false);
 }
+bool ata48_discover_slave(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *ops,void *ctx)
+{
+    return identify(a,ops,ctx,0,0,true);
+}
 static bool ready(const struct ata_runtime_48 *a)
 {return a&&a->bound&&!a->busy&&!a->quarantined&&a->sectors&&a->sectors<=ATA48_SECTORS;}
+bool ata48_reselect_master(struct ata_runtime_48 *a)
+{
+    if(!ready(a)||a->slave||a->pending_flush)return false;
+    a->busy=true;
+    uint8_t status=0;
+    bool ok=a->ops->read_ops.status(a->context,&status)&&
+        (status==0||status==UINT8_MAX||!(status&(BSY|DRQ)))&&
+        reg(a,8,2)&&reg(a,6,0xe0)&&delay(a)&&wait_status(a,false,ATA857_POLLS);
+    return finish(a,ok);
+}
 bool ata48_enable_sector_io(struct ata_runtime_48 *a,bool (*read)(void *,uint16_t [256]),
                             bool (*write)(void *,const uint16_t [256]))
 {

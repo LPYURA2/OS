@@ -22,6 +22,15 @@ bool ata48_bind(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,
 /* Explicit trusted two-device fixture; never a port or discovery grant. */
 bool ata48_bind_slave(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,void *,const char serial[20],uint64_t);
 bool ata48_discover(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,void *);
+/* Supervisor-owned optional peer probe. Discovery conveys geometry only,
+ * never authority to access a filesystem. Channel must be idle and the
+ * master selected; caller must restore it even after a refused probe. */
+bool ata48_discover_slave(struct ata_runtime_48 *,const struct ata_runtime_ops_863 *,void *);
+/* Serialized channel handoff: caller proves no pending command/data/flush
+ * on either device and authorizes ONLY device-control=2, drive-head=0xe0.
+ * Permit floating/absent or idle error status on the old selection, but
+ * never switch a busy or data-requesting device. Failure quarantines master. */
+bool ata48_reselect_master(struct ata_runtime_48 *);
 bool ata48_enable_sector_io(struct ata_runtime_48 *,bool (*)(void *,uint16_t [256]),
                             bool (*)(void *,const uint16_t [256]));
 bool ata48_read(struct ata_runtime_48 *,uint64_t lba,uint8_t out[512]);

@@ -63,7 +63,80 @@ static void trace(const struct fixture *f,uint64_t lba,uint8_t command){
         0,1,(uint8_t)lba,(uint8_t)(lba>>8),(uint8_t)(lba>>16),command};
     assert(f->nregs==sizeof regs&&!memcmp(f->regs,regs,sizeof regs)&&!memcmp(f->values,values,sizeof values));
 }
+/* Both devices share the taskfile and current selection, rather than two
+ * unrelated single-drive fixtures. The supervisor serializes each call. */
+struct channel {
+    uint16_t identity[2][256],data[2][256],durable[2][256];
+    unsigned selected,cmd,index,commands[2],data_writes[2],selections;
+    bool present[2],force_status;uint8_t forced;
+};
+struct endpoint {struct channel *c;struct ata_runtime_48 *a;unsigned slot;};
+static bool ch_status(void *p,uint8_t *v){
+    struct endpoint *e=p;struct channel *c=e->c;assert(e->a->busy);
+    if(c->force_status){*v=c->forced;return true;}
+    if(!c->present[c->selected]){*v=0;return true;}
+    *v=(uint8_t)(64|((c->cmd==0xec||c->cmd==0x24||c->cmd==0x34)&&c->index<256?8:0));return true;
+}
+static bool ch_reg(void *p,unsigned r,uint8_t v){
+    struct endpoint *e=p;struct channel *c=e->c;assert(e->a->busy);
+    if(r==8){assert(v==2);return true;}
+    if(r==6){assert(((v>>4)&1u)==e->slot);c->selected=e->slot;c->cmd=c->index=0;++c->selections;return true;}
+    assert(c->selected==e->slot&&c->present[e->slot]);
+    if(r==7){c->cmd=v;c->index=0;++c->commands[e->slot];
+        if(v==0xea)memcpy(c->durable[e->slot],c->data[e->slot],sizeof c->data[0]);}
+    return true;
+}
+static bool ch_rd(void *p,uint16_t *v){
+    struct endpoint *e=p;struct channel *c=e->c;assert(e->a->busy&&c->selected==e->slot&&c->index<256);
+    assert(c->cmd==0xec||c->cmd==0x24);
+    *v=(c->cmd==0xec?c->identity[e->slot]:c->durable[e->slot])[c->index++];return true;
+}
+static bool ch_wr(void *p,uint16_t v){
+    struct endpoint *e=p;struct channel *c=e->c;assert(e->a->busy&&c->selected==e->slot&&c->cmd==0x34&&c->index<256);
+    ++c->data_writes[e->slot];c->data[e->slot][c->index++]=v;return true;
+}
+static const struct ata_runtime_ops_863 channel_ops={{ch_status,ch_reg,ch_rd},ch_wr,0};
+static void channel_init(struct channel *c,struct ata_runtime_48 *m,struct ata_runtime_48 *s){
+    *c=(struct channel){.present={true,true}};*m=(struct ata_runtime_48){0};*s=(struct ata_runtime_48){0};
+    struct fixture one=model(m,UINT64_C(1953125000)),two=model(s,UINT64_C(3906250000));
+    memcpy(c->identity[0],one.identify,sizeof one.identify);memcpy(c->identity[1],two.identify,sizeof two.identify);
+}
+static void channel_tests(void){
+    struct channel c;struct ata_runtime_48 m,s;struct endpoint master={&c,&m,0},slave={&c,&s,1};
+    uint8_t a[512],b[512],out[512];memset(a,0x53,sizeof a);memset(b,0x97,sizeof b);
+    channel_init(&c,&m,&s);
+    assert(ata48_discover(&m,&channel_ops,&master)&&m.sectors==1953125000);
+    assert(ata48_discover_slave(&s,&channel_ops,&slave)&&s.slave&&s.sectors==3906250000&&c.selected==1);
+    assert(c.commands[0]==1&&c.commands[1]==1&&!c.data_writes[0]&&!c.data_writes[1]);
+    assert(ata48_reselect_master(&m)&&c.selected==0&&c.commands[0]==1&&c.commands[1]==1);
+    assert(ata48_write(&m,m.sectors-1,a)&&ata48_flush(&m));
+    assert(ata48_write(&s,s.sectors-1,b)&&ata48_flush(&s));
+    assert(ata48_read(&m,m.sectors-1,out)&&!memcmp(a,out,sizeof a));
+    assert(ata48_read(&s,s.sectors-1,out)&&!memcmp(b,out,sizeof b));
+    assert(ata48_reselect_master(&m)&&c.selected==0&&c.data_writes[0]==256&&c.data_writes[1]==256);
+    /* An absent peer may leave its select latched, but cannot issue a
+     * command or write a sector. The proven idle master remains usable. */
+    channel_init(&c,&m,&s);c.present[1]=false;
+    assert(ata48_discover(&m,&channel_ops,&master));
+    assert(!ata48_discover_slave(&s,&channel_ops,&slave)&&s.quarantined&&c.selected==1&&!c.commands[1]);
+    assert(ata48_reselect_master(&m)&&c.selected==0&&!m.quarantined);
+    assert(ata48_write(&m,5,a)&&ata48_flush(&m)&&ata48_read(&m,5,out)&&!memcmp(a,out,sizeof a));
+    /* A rejected non-LBA48 peer also leaves the correct master selectable. */
+    channel_init(&c,&m,&s);c.identity[1][83]=0;
+    assert(ata48_discover(&m,&channel_ops,&master)&&!ata48_discover_slave(&s,&channel_ops,&slave));
+    assert(ata48_reselect_master(&m)&&c.selected==0&&!c.data_writes[1]);
+    for(unsigned i=0;i<2;++i){
+        channel_init(&c,&m,&s);assert(ata48_discover(&m,&channel_ops,&master));
+        unsigned before=c.selections;c.force_status=true;c.forced=i?8:128;
+        assert(!ata48_reselect_master(&m)&&m.quarantined&&c.selections==before);
+    }
+    channel_init(&c,&m,&s);assert(ata48_discover(&m,&channel_ops,&master)&&ata48_write(&m,0,a));
+    unsigned before=c.selections;assert(!ata48_reselect_master(&m)&&c.selections==before&&m.pending_flush);
+    assert(ata48_flush(&m));
+    puts("ATA48 shared taskfile PASS: 1/2 TB independent geometry, separate durable bytes, absent/unsupported peer restore, BSY/DRQ and pending-flush refusal (model only)");
+}
 int main(void){
+    channel_tests();
     struct ata_runtime_48 a={0};struct fixture f;
     uint8_t in[512],out[512];
     for(unsigned i=0;i<512;++i)in[i]=(uint8_t)(i^(i>>4));

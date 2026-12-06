@@ -34,4 +34,12 @@ struct installed_pool_disk {
     bool redundant;
 };
 bool installed_pool_open(installed_read,void *,uint64_t,struct installed_pool_disk *);
+/* Explicit shared data-only media (one paged StyleFS partition, no system
+ * or CONTROL). Requires two identical valid GPT replicas and the entire
+ * usable aligned span. This is format recognition, not user authorization. */
+struct installed_shared_disk {
+    uint8_t id[16];
+    struct installed_part part;
+};
+bool installed_shared_open(installed_read,void *,uint64_t,struct installed_shared_disk *);
 #endif

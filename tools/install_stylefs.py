@@ -20,6 +20,8 @@ TYPES = [make_disk.ESP_TYPE_GUID] + [
 LABELS = ("StyleOS ESP", "StyleOS Boot State", "StyleOS A", "StyleOS B", "StyleOS Data")
 POOL_TYPES = (TYPES[0], TYPES[1], uuid.UUID("7c3921d5-04a2-47d7-b501-3469108d7105"))
 POOL_LABELS = ("StyleOS ESP", "StyleOS Boot State", "StyleOS Pool")
+SHARED_TYPES = (uuid.UUID("7c3921d5-04a2-47d7-b501-3469108d7106"),)
+SHARED_LABELS = ("StyleOS Shared Data",)
 SOURCES = ("installed_disk", "stylefs_paged_volume64", "stylefs_paged_object64",
            "stylefs_paged_stream64", "stylefs_paged_pair64", "stylefs_inode_root64",
            "stylefs_inode_pages64", "stylefs_namespace64", "stylefs_dircommit64",
@@ -79,6 +81,15 @@ def pool_sizes(disk_bytes):
     return [(start, make_disk.ESP_SECTORS), (control, ALIGN), (pool, remaining)]
 
 
+def shared_data_sizes(disk_bytes):
+    if disk_bytes <= 0 or disk_bytes % SECTOR or disk_bytes > (1 << 63) - 1:
+        raise ValueError("invalid disk length")
+    remaining = disk_bytes // SECTOR - 33 - ALIGN
+    if remaining < ALIGN:
+        raise ValueError("insufficient shared data capacity")
+    return [(ALIGN, remaining)]
+
+
 def geometry_sector(sectors, ident):
     # Two metadata banks, each containing complete 4 KiB pages. Explicit
     # on-disk widths can evolve independently of this installer's defaults.
@@ -93,8 +104,11 @@ def geometry_sector(sectors, ident):
     return header
 
 
-def partition_table(f, total, uid, parts, ids, *, pool=False):
-    types, labels = (POOL_TYPES, POOL_LABELS) if pool else (TYPES, LABELS)
+def partition_table(f, total, uid, parts, ids, *, pool=False, shared=False):
+    if pool and shared:
+        raise ValueError("mutually exclusive disk layouts")
+    types, labels = ((SHARED_TYPES, SHARED_LABELS) if shared else
+                     (POOL_TYPES, POOL_LABELS) if pool else (TYPES, LABELS))
     if len(parts) != len(ids) or len(parts) != len(types):
         raise ValueError("wrong partition count")
     table = bytearray(make_disk.GPT_ENTRY_COUNT * make_disk.GPT_ENTRY_SIZE)
@@ -117,6 +131,40 @@ def partition_table(f, total, uid, parts, ids, *, pool=False):
 def run_image(program, command, f, *args):
     subprocess.run([program, command, str(f.fileno()), *args],
                    pass_fds=(f.fileno(),), check=True)
+
+
+def create_shared_data(output, disk_bytes):
+    """Explicitly create a new shared data disk, never format existing media.
+
+    This is the same ID-managed paged StyleFS as the system pool, without
+    accounts, ESP, CONTROL or boot generation. Mounting is a separate policy.
+    """
+    output = Path(output)
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    parts = shared_data_sizes(disk_bytes)
+    disk_id, part_id = uuid.uuid4(), uuid.uuid4()
+    with tempfile.TemporaryDirectory(prefix=".styleos-data-", dir=output.parent) as tmp:
+        directory = Path(tmp)
+        program = helper(directory)
+        image = directory / "data.raw"
+        with image.open("x+b") as f:
+            f.truncate(disk_bytes)
+            partition_table(f, disk_bytes // SECTOR, disk_id, parts, [part_id], shared=True)
+            f.seek(parts[0][0]*SECTOR)
+            f.write(geometry_sector(parts[0][1], part_id)*2)
+            f.flush()
+            os.fsync(f.fileno())
+            run_image(program, "provision-shared-data", f)
+        with image.open("rb") as f:
+            run_image(program, "verify-shared-empty", f)
+        os.link(image, output)
+        parent_fd = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(parent_fd)
+        finally:
+            os.close(parent_fd)
+    return parts
 
 
 def install(efi, output, disk_bytes, growth_bytes, app=None):
@@ -270,6 +318,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--efi", type=Path, help="direct EFI diagnostic only")
     mode.add_argument("--generation", type=Path, help="signed STYUPD02 generation")
+    mode.add_argument("--shared-data", action="store_true", help="create a new explicitly shared data-only StyleFS disk")
     parser.add_argument("--public", type=Path, help="trusted raw Ed25519 public key for signed install")
     parser.add_argument("--single-pool", action="store_true", help="signed ESP + CONTROL + one StyleFS pool")
     parser.add_argument("--output", type=Path, required=True)
@@ -290,6 +339,12 @@ if __name__ == "__main__":
             parser.error("UTC_MINUTES must be an integer")
     if (args.generation is None) != (args.public is None):
         parser.error("--generation and --public must be supplied together")
+    if args.shared_data:
+        if args.single_pool or args.public or args.growth_bytes is not None or args.explorer or args.preferences:
+            parser.error("--shared-data does not take system generation, key, growth or app options")
+        for label, (first, sectors) in zip(SHARED_LABELS, create_shared_data(args.output, args.disk_bytes)):
+            print(f"{label}: first={first}, sectors={sectors}")
+        raise SystemExit(0)
     budget = args.growth_bytes if args.growth_bytes is not None else (args.generation or args.efi).stat().st_size
     if args.single_pool:
         if not args.generation or args.growth_bytes is not None or args.explorer:

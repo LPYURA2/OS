@@ -220,9 +220,9 @@ def main(out, kernel):
     out.mkdir(parents=True,exist_ok=False)
     program=helper(out)
     with tempfile.TemporaryDirectory(prefix="keys-",dir=out) as tmp:
-        keys=Path(tmp)
-        key=keys/"key.pem"
-        foreign=keys/"foreign.pem"
+        key_directory=Path(tmp)
+        key=key_directory/"key.pem"
+        foreign=key_directory/"foreign.pem"
         for k in (key,foreign):
             subprocess.run(["openssl","genpkey","-algorithm","ED25519","-out",k],check=True)
         public=out/"test-public.bin"

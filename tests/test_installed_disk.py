@@ -30,6 +30,10 @@ class PoolDisk(C.Structure):
     _fields_ = [("id", Byte*16), ("part", Part*3), ("redundant", C.c_bool)]
 
 
+class SharedDisk(C.Structure):
+    _fields_ = [("id", Byte*16), ("part", Part)]
+
+
 class Geometry(C.Structure):
     _fields_ = [(name, U64) for name in ("start","sectors","dir","inode","data_start")]
 
@@ -46,6 +50,8 @@ class InstalledDisk(unittest.TestCase):
         cls.lib.installed_disk_open.restype=C.c_bool
         cls.lib.installed_pool_open.argtypes=[Read,C.c_void_p,U64,C.POINTER(PoolDisk)]
         cls.lib.installed_pool_open.restype=C.c_bool
+        cls.lib.installed_shared_open.argtypes=[Read,C.c_void_p,U64,C.POINTER(SharedDisk)]
+        cls.lib.installed_shared_open.restype=C.c_bool
         cls.lib.installed_volume_open.argtypes=[Read,C.c_void_p,C.POINTER(Part),C.POINTER(Geometry),C.POINTER(C.c_bool)]
         cls.lib.installed_volume_open.restype=C.c_bool
 
@@ -206,6 +212,59 @@ class InstalledDisk(unittest.TestCase):
         self.assertFalse(admitted())  # old layout cannot silently become the pool
         with self.assertRaises(ValueError):
             install.pool_sizes(512)
+
+    def test_shared_data_exact_geometry_and_no_system_fallback(self):
+        parts = install.shared_data_sizes(self.size)
+        ident = uuid.uuid4()
+        shared = SharedDisk()
+        def admitted():
+            return self.lib.installed_shared_open(self.read,None,self.count,C.byref(shared))
+        self.assertFalse(admitted())  # legacy system partitions
+        pool = install.pool_sizes(self.size)
+        install.partition_table(self.image,self.count,self.diskid,pool,[uuid.uuid4() for _ in pool],pool=True)
+        self.assertFalse(admitted())  # another system's signed-pool layout
+        install.partition_table(self.image,self.count,self.diskid,parts,[ident],shared=True)
+        self.reads.clear()
+        self.assertTrue(admitted())
+        self.assertEqual(bytes(shared.id),self.diskid.bytes_le)
+        self.assertEqual(bytes(shared.part.id),ident.bytes_le)
+        self.assertEqual((shared.part.first,shared.part.sectors),parts[0])
+        self.assertEqual(set(self.reads),set(range(34))|set(range(self.count-33,self.count)))
+        self.assertFalse(self.open_disk())
+        self.assertFalse(self.lib.installed_pool_open(self.read,None,self.count,C.byref(PoolDisk())))
+        header = install.geometry_sector(parts[0][1],ident)
+        self.write(parts[0][0],header*2)
+        self.assertTrue(self.lib.installed_volume_open(self.read,None,C.byref(shared.part),C.byref(self.geo),C.byref(self.red)))
+        self.assertTrue(self.red.value)
+        original = self.get(1)
+        self.write(1,bytes(512)); self.assertFalse(admitted())
+        self.write(1,original); self.assertTrue(admitted())
+        install.partition_table(self.image,self.count,uuid.uuid4(),parts,[ident],shared=True)
+        self.write(1,original); self.assertFalse(admitted())  # conflicting valid replicas
+        first,count = parts[0]
+        for malformed in ([(first,count-1)],[(first+2048,count-2048)]):
+            install.partition_table(self.image,self.count,self.diskid,malformed,[ident],shared=True)
+            self.assertFalse(admitted())
+        install.partition_table(self.image,self.count,self.diskid,parts,[self.diskid],shared=True)
+        self.assertFalse(admitted())  # disk and partition UUID must be distinct
+
+    def test_shared_data_real_sparse_image(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory=Path(root)
+            image=directory/"shared.raw"
+            size=1_000_000_000_000
+            parts=install.create_shared_data(image,size)
+            self.assertEqual(image.stat().st_size,size)
+            self.assertEqual(parts,install.shared_data_sizes(size))
+            self.assertLess(image.stat().st_blocks*512,64*1024*1024)
+            program=install.helper(directory)
+            with image.open("rb") as disk:
+                install.run_image(program,"verify-shared-data",disk)
+                install.run_image(program,"verify-shared-empty",disk)
+            with self.assertRaises(FileExistsError):
+                install.create_shared_data(image,size)
+            with self.assertRaises(ValueError):
+                install.shared_data_sizes(512)
 
     def test_single_pool_real_paged_fixture(self):
         # Sparse regular file, no bootloader or executable installed.
