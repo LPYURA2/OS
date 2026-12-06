@@ -369,8 +369,14 @@ def main(out, kernel):
     before=disk_digest(actual)
     with guest(out/"desktop-updated-cold",actual) as d:
         profile_login(d,alice);profile_documents(d)
-        line=wait(d,b"STYLEOS POOL DATA READY ",seconds=120)
-        require(b"build=0x0000000000000195" in line,"wrong cold signed generation")
+        # The clean installed profile never publishes the old unrestricted
+        # Data mount. Require the exact signed EFI build and post-EBS pool
+        # admission, in order, before the authenticated profile is published.
+        lines=complete_serial_lines(d.uart.read_bytes())
+        markers=[b"STYLEOS POOL VERIFIED 405",b"STYLEOS POOL START 405",b"STYLEOS USER POOL132 VERIFIED"]
+        require(all(lines.count(marker)==1 for marker in markers),"missing or ambiguous cold signed generation")
+        require([line for line in lines if line.startswith((b"STYLEOS POOL VERIFIED ",b"STYLEOS POOL START "))]==markers[:2],"wrong cold signed generation")
+        require(lines.index(markers[0])<lines.index(markers[1])<lines.index(markers[2])<next(i for i,line in enumerate(lines) if line.startswith(SESSION)),"invalid cold signed admission order")
     with guest(out/"desktop-bob-cold",actual) as d:
         profile_login(d,bob,1);private_file(d,bob[1],True,"bob-after-update")
     require(disk_digest(actual)==before,"cold verification wrote disk")
