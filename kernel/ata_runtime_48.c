@@ -95,7 +95,8 @@ static bool setup(struct ata_runtime_48 *a,uint64_t lba,uint8_t command)
         reg(a,4,(uint8_t)(lba>>32))&&reg(a,5,(uint8_t)(lba>>40))&&
         reg(a,1,0)&&reg(a,2,1)&&reg(a,3,(uint8_t)lba)&&
         reg(a,4,(uint8_t)(lba>>8))&&reg(a,5,(uint8_t)(lba>>16))&&
-        reg(a,7,command)&&delay(a)&&wait_status(a,true,ATA857_POLLS);
+        reg(a,7,command)&&delay(a)&&wait_status(a,true,
+            command==0x24?ATA863_COMPLETION_POLLS:ATA857_POLLS);
 }
 bool ata48_read(struct ata_runtime_48 *a,uint64_t lba,uint8_t out[512])
 {
@@ -106,7 +107,10 @@ bool ata48_read(struct ata_runtime_48 *a,uint64_t lba,uint8_t out[512])
         if(!a->read_sector_words(a->context,temp))return finish(a,false);
     }else for(unsigned i=0;i<256;++i)
         if(!a->ops->read_ops.read_data(a->context,&temp[i]))return finish(a,false);
-    if(!delay(a)||!wait_status(a,false,ATA857_POLLS))return finish(a,false);
+    /* Read data and completion may both depend on host-backed I/O.
+     * Wait for the one already issued command; never replay it or publish
+     * a partial buffer. A bounded BUSY wait uses the existing pause policy. */
+    if(!delay(a)||!wait_status(a,false,ATA863_COMPLETION_POLLS))return finish(a,false);
     for(unsigned i=0;i<256;++i){out[2*i]=(uint8_t)temp[i];out[2*i+1]=(uint8_t)(temp[i]>>8);}
     return finish(a,true);
 }

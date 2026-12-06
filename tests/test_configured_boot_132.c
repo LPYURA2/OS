@@ -15,7 +15,7 @@ static struct ac132_identity identity[2];
 static void mount_fixture(struct image *part,const struct pv64_geometry *g){
  struct bs_backend be={part,1,part->sectors,true,false,read_sector,write_sector,flush};
  assert(bs_attach(&block,&be,&generation)==BS_OK);
- assert(pv64_mount(&volume,&block,generation,7,g,true,&work,nodes,PG130_NODES,runs,previous,PG130_RUNS)==PO64_OK);
+ assert(pv64_mount(&volume,&block,generation,7,g,true,&work,HOST_NODES,HOST_NODE_CAP,HOST_RUNS,HOST_PREVIOUS,HOST_RUN_CAP)==PO64_OK);
 }
 static void unmount_fixture(void){assert(pv64_close(&volume)==PO64_OK&&bs_detach(&block,generation)==BS_OK);}
 int main(int argc,char **argv){
@@ -26,7 +26,7 @@ int main(int argc,char **argv){
  assert(keyfd>=0&&read(keyfd,public_key,32)==32&&read(keyfd,&extra,1)==0&&!close(keyfd));
  struct installed_pool_disk pool;struct pv64_geometry g;bool redundant=false;
  assert(installed_pool_open(read_sector,&disk,disk.sectors,&pool)&&pool.redundant&&
-        installed_volume_open(read_sector,&disk,&pool.part[IP130_POOL],&g,&redundant)&&redundant);
+        installed_volume_open(read_sector,&disk,&pool.part[IP130_POOL],&g,&redundant)&&redundant&&host_scratch(&g));
  struct image part={disk.fd,pool.part[IP130_POOL].first,pool.part[IP130_POOL].sectors};
  struct pc130_control control;struct iu_io io={&disk,read_sector,write_sector,flush};
  assert(pc130_open(&control,&io,disk.sectors,false)&&control.hold.state.phase==UR130_FREE);
@@ -48,12 +48,26 @@ int main(int argc,char **argv){
  struct pg130_boot_context context;
  assert(pg130_context_make(&control,disk.sectors,1,public_key,&selected_manifest,&selected,&context)&&
         pg130_context_match(&pool_workspace,&control,disk.sectors,&context));
+ /* Diagnostic distinctions preserve the exact previous denial contract.
+  * Deliberately use a wrong sequence, identity and signed build; no write
+  * or retained volume is permitted on any refusal. */
+ assert(pg130_running_match_detail(&pool_workspace,&control,disk.sectors,&context,sequence)==PG130_MATCH_OK);
+ struct pg130_boot_context bad=context;bad.disk_id[0]^=1;
+ assert(pg130_running_match_detail(&pool_workspace,&control,disk.sectors,&bad,sequence)==PG130_MATCH_CONTEXT);
+ assert(pg130_running_match_detail(&pool_workspace,&control,disk.sectors,&context,sequence+1)==PG130_MATCH_GENERATION);
+ bad=context;bad.build++;
+ assert(pg130_running_match_detail(&pool_workspace,&control,disk.sectors,&bad,sequence)==PG130_MATCH_GENERATION);
+ bad=context;bad.public_key[0]^=1;
+ assert(pg130_running_match_detail(&pool_workspace,&control,disk.sectors,&bad,sequence)==PG130_MATCH_AUTHENTICATE);
+ assert(!pool_workspace.volume.attached&&!pool_workspace.volume.objects.active&&
+        pg130_context_match(&pool_workspace,&control,disk.sectors,&context));
+ puts("CONFIGURED132 cold match diagnosis PASS: identity, sequence, build, key, retired volume");
  for(unsigned i=0;i<2;i++){
   struct bs_backend be={&part,1,part.sectors,true,false,read_sector,write_sector,flush};
   assert(bs_attach(&block,&be,&generation)==BS_OK);enum os132_phase phase=0;
-  assert(os132_boot_inspect(&volume,&block,generation,7,&g,&work,nodes,PG130_NODES,runs,PG130_RUNS,sequence,&phase)==PO64_OK&&phase==OS132_READY);
+  assert(os132_boot_inspect(&volume,&block,generation,7,&g,&work,HOST_NODES,HOST_NODE_CAP,HOST_RUNS,HOST_RUN_CAP,sequence,&phase)==PO64_OK&&phase==OS132_READY);
   assert(!volume.attached&&!volume.objects.active);
-  assert(pv64_mount(&volume,&block,generation,7,&g,true,&work,nodes,PG130_NODES,runs,previous,PG130_RUNS)==PO64_OK);
+  assert(pv64_mount(&volume,&block,generation,7,&g,true,&work,HOST_NODES,HOST_NODE_CAP,HOST_RUNS,HOST_PREVIOUS,HOST_RUN_CAP)==PO64_OK);
   assert(os132_probe(fs,&state)==PO64_OK&&state.phase==OS132_READY&&state.snapshot.sequence==sequence);
   struct os132_selection pick;
   assert(os132_select(fs,state.snapshot,i,&pick)==PO64_OK&&pick.account.identity.account_id==identity[i].account_id);

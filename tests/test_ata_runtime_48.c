@@ -8,6 +8,8 @@ struct fixture {
     unsigned calls,fail_at,index,command,commands,nregs;
     uint8_t regs[32],values[32];
     bool stuck;
+    unsigned read_busy,read_done_busy,pauses;
+    bool read_error;
     unsigned sector_reads,sector_writes;
     bool sector_fail;
 };
@@ -16,6 +18,11 @@ static bool call(struct fixture *f){assert(f->a->busy);return ++f->calls!=f->fai
 static bool status(void *p,uint8_t *v){
     struct fixture *f=p;if(!call(f))return false;
     if(f->stuck){*v=128;return true;}
+    if(f->command==0x24){
+        unsigned *left=f->index<256?&f->read_busy:&f->read_done_busy;
+        if(*left){--*left;*v=128;return true;}
+        if(f->read_error){*v=65;return true;}
+    }
     if(f->command==0xea)memcpy(f->durable,f->media,sizeof f->media);
     *v=(uint8_t)(64|((f->command==0xec||f->command==0x24||f->command==0x34)&&f->index<256?8:0));return true;
 }
@@ -50,6 +57,8 @@ static bool sector_write(void *p,const uint16_t words[256]){
     return !f->sector_fail;
 }
 static const struct ata_runtime_ops_863 ops={{status,reg,rd},wr,0};
+static bool pause_read(void *p){struct fixture *f=p;++f->pauses;return call(f);}
+static const struct ata_runtime_ops_863 slow_ops={{status,reg,rd},wr,pause_read};
 static struct fixture model(struct ata_runtime_48 *a,uint64_t cap){
     struct fixture f={.a=a};f.identify[0]=0x40;f.identify[49]=0x200;
     f.identify[83]=0x6400;
@@ -165,6 +174,26 @@ int main(void){
             unsigned before=f.calls;assert(!ata48_read(&a,lba,out)&&f.calls==before);
         }else assert(ok&&!memcmp(out,in,512)&&!a.quarantined);
     }
+    /* Delayed DRQ and delayed completion beyond the old short poll limit.
+     * Verify exactly one command, atomic output, pauses and terminal refusal. */
+    for(unsigned mode=0;mode<4;mode++){
+        a=(struct ata_runtime_48){0};f=model(&a,cap);
+        assert(ata48_bind(&a,&slow_ops,&f,serial,cap));
+        assert(ata48_enable_sector_io(&a,sector_read,sector_write));
+        f.nregs=0;unsigned commands=f.commands;
+        f.read_busy=mode==1?ATA863_COMPLETION_POLLS+8:ATA857_POLLS+16;
+        f.read_done_busy=mode==2?ATA863_COMPLETION_POLLS+8:ATA857_POLLS+16;
+        f.read_error=mode==3;memset(out,0xa5,sizeof out);
+        bool ok=ata48_read(&a,lba,out);
+        assert(f.commands==commands+1&&f.pauses>ATA857_POLLS&&!a.busy);
+        trace(&f,lba,0x24);
+        if(mode==0){assert(ok&&!a.quarantined&&f.sector_reads==1);
+            for(unsigned i=0;i<512;i++)assert(out[i]==0);}
+        else{assert(!ok&&a.quarantined&&f.sector_reads==(mode==2));
+            for(unsigned i=0;i<512;i++)assert(out[i]==0xa5);
+            unsigned before=f.calls;assert(!ata48_read(&a,lba,out)&&f.calls==before);}
+    }
+    puts("ATA48 delayed read PASS: DRQ, completion, bounded timeout, ERR, one command and no partial publication");
     puts("ATA48 sector IO: real command model, one callback per sector, durable readback, partial-read denial and uncertain-write quarantine PASS");
     assert(!ata857_allowed(7,0x24)&&!ata857_allowed_lba28(7,0x34)&&!ata857_allowed_lba28(7,0xea));
     printf("ATA48 PASS: 256GiB/512GiB/1TiB/4TiB/max geometry, high-first taskfile, durable readback, %u callback failures, old allowlist unchanged (model only)\n",count);

@@ -17,6 +17,8 @@ jobs:
             args: ""
           - scenario: protected
             args: "--protected"
+          - scenario: signed-update
+            args: "--signed-update"
           - scenario: disk-500gb
             args: "--disk-bytes 500000000000"
           - scenario: dual-1tb

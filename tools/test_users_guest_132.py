@@ -20,7 +20,10 @@ from sign_installed_generation import sign
 from system_update import raw_public
 from test import firmware_path
 from test_desktop_v0 import Desktop
-from test_installed_stylefs_guest import complete_serial_lines, require, wait
+from test_installed_stylefs_guest import complete_serial_lines, require, wait, stats
+from test_installed_pool_130 import invoke
+from test_installed_generation import span_digest
+from install_stylefs import pool_sizes
 
 VIEW = b"STYLEOS USER VIEW132 "
 SESSION = b"STYLEOS USER SESSION132"
@@ -685,17 +688,21 @@ def verify_root_lifecycle(d, minimum_peak):
     print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
 
 
-def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False):
+def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False, signed_update=False):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
     require(re.search(r"\bversion 8\.2\.2\b", version), "acceptance requires QEMU 8.2.2")
     disk, public, pkg = out / "installed.raw", out / "test-public.bin", out / "system.supdate"
+    require(not signed_update or (not capacity_only and not dual_1tb), "signed update needs ordinary installed user scenario")
+    update_pkg = out / "system-next.supdate"
     with tempfile.TemporaryDirectory(prefix="signing-", dir=out) as tmp:
         key = Path(tmp) / "key.pem"
         subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", key], check=True)
         public.write_bytes(raw_public(key))
         sign(efi, pkg, 13226, key)
+        if signed_update:
+            sign(efi, update_pkg, 13227, key)
     install_signed_pool(pkg, public, disk, disk_bytes)
     require(disk.stat().st_size == disk_bytes, "disk geometry")
     peer = None
@@ -733,6 +740,24 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         print(f"GUEST132 StyleFS geometry: disk={disk_bytes} nodes={nodes} runs={runs} scratch={scratch} PASS", flush=True)
         verify_root_lifecycle(d, 1)
     verify(program, disk, public, pkg)
+    if signed_update:
+        # Distinct signed generation number; same tested executable bytes.
+        # Offline maintenance, NOT a claim of interactive update support.
+        esp = pool_sizes(disk.stat().st_size)[0]
+        # pool_sizes returns partition (first, sectors) tuples.
+        before_esp = span_digest(disk, *esp)
+        invoke(program, disk, public, "update-pool-signed", update_pkg)
+        verify(program, disk, public, update_pkg)
+        require(span_digest(disk, *esp) == before_esp, "update modified ESP")
+        pkg = update_pkg
+        # First cold chooser must not modify the signed disk before login.
+        before = sparse_digest(disk)
+        with guest(out / "updated-chooser", disk, protected) as d:
+            initial_welcome(d)
+            d.call("stop")
+            require(stats(d)["wr_bytes"] == 0, "updated chooser wrote disk")
+        require(sparse_digest(disk) == before, "updated cold chooser changed disk")
+        print("GUEST132 signed offline update, preserved ESP and no-write chooser PASS", flush=True)
     with guest(out / "cold", disk, protected, peer=peer) as d:
         cold(d, a, b, protected)
         verify_root_lifecycle(d, 2)
@@ -752,6 +777,8 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         verify_peer(program, disk, public, pkg, original)
         verify(program, peer, public, pkg)
         print("GUEST132 two independent 1 TB disks: boot/use each as primary, peer preservation PASS (not concurrent mount)", flush=True)
+    if signed_update:
+        print("GUEST132 signed offline update: two durable profiles and their native files, actual cold login and poweroff PASS", flush=True)
     print("GUEST132 PASS: fresh setup, lock/unlock, logout, distinct second user, guest reset, cold account identity, guest poweroff and signed generation", flush=True)
 
 
@@ -764,6 +791,7 @@ if __name__ == "__main__":
     p.add_argument("--memory-mib", type=int, default=4096, choices=(4096,16384))
     p.add_argument("--disk-bytes",type=int,default=DISK_BYTES,choices=(DISK_BYTES,500_000_000_000,TB_BYTES))
     p.add_argument("--dual-1tb",action="store_true",help="two independently signed 1 TB disks, verify unmounted peer preservation")
+    p.add_argument("--signed-update",action="store_true",help="signed offline generation replacement between fresh and cold user sessions")
     args = p.parse_args()
     if args.memory_mib != 4096 and not args.capacity_only: p.error("alternate RAM requires isolated capacity scenario")
-    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb)
+    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb,args.signed_update)

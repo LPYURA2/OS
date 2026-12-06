@@ -381,18 +381,19 @@ enum pg130_match_result pg130_running_match_detail(struct pg130_workspace *w,str
     if(v->attached||v->objects.active||v->objects.busy)return PG130_MATCH_BUSY;
     if(!pg130_workspace_matches(w,&c->geometry))return PG130_MATCH_WORKSPACE;
     if(bs_attach(&w->block,&be,&gen)!=BS_OK)return PG130_MATCH_ATTACH;
-    bool ok=pv64_mount(v,&w->block,gen,1,&c->geometry,false,&w->work,pg130_nodes(w),pg130_node_cap(w),
-                      pg130_runs(w),0,pg130_run_cap(w))==PO64_OK;
-    bool mounted=ok;
-    struct po64_row row;struct im_manifest m;struct po64_snapshot snap;
-    if(ok)ok=pg130_selected(&v->objects,ctx->public_key,&row,&m,&snap)&&
-             snap.sequence==sequence&&row.entry.target==ctx->object&&
-             row.revision==ctx->revision&&m.build==ctx->build&&m.bytes==ctx->bytes&&
-             equal_bytes(m.digest,ctx->digest,64);
+    enum pg130_match_result result=PG130_MATCH_MOUNT;
+    if(pv64_mount(v,&w->block,gen,1,&c->geometry,false,&w->work,pg130_nodes(w),pg130_node_cap(w),
+                      pg130_runs(w),0,pg130_run_cap(w))==PO64_OK){
+        struct po64_row row;struct im_manifest m;struct po64_snapshot snap;
+        result=PG130_MATCH_AUTHENTICATE;
+        if(pg130_selected(&v->objects,ctx->public_key,&row,&m,&snap)){
+            result=snap.sequence==sequence&&row.entry.target==ctx->object&&
+                row.revision==ctx->revision&&m.build==ctx->build&&m.bytes==ctx->bytes&&
+                equal_bytes(m.digest,ctx->digest,64)?PG130_MATCH_OK:PG130_MATCH_GENERATION;
+        }
+    }
     bool retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
-    if(!retired)return PG130_MATCH_RETIRE;
-    if(!mounted)return PG130_MATCH_MOUNT;
-    return ok?PG130_MATCH_OK:PG130_MATCH_RECEIPT;
+    return retired?result:PG130_MATCH_RETIRE;
 }
 
 bool pg130_running_match(struct pg130_workspace *w,struct pc130_control *c,uint64_t sectors,

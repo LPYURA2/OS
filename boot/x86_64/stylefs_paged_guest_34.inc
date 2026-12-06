@@ -201,7 +201,7 @@ static const struct ata_runtime_ops_863 s34_ops={{s34_status,s34_reg,s34_rd},s34
 static bool s34_physical_read(void *ctx,uint64_t lba,uint8_t *p){
  struct s34_guard *g=ctx;
  bool ok=g&&s34_begin(g,S34_READ,lba)&&ata48_read(&g->ata,lba,p);
- if(!ok&&g){arch_puts("STYLEOS SFS READ REFUSED");field("lba",lba);field("guard",g->denied);field("ata",g->ata.quarantined);arch_putc('\n');}
+ if(!ok&&g){arch_puts("STYLEOS SFS READ REFUSED");field("lba",lba);field("guard",g->denied);field("ata",g->ata.quarantined);field("words",g->words);field("issued",g->issued);arch_putc('\n');}
  return ok;
 }
 static bool s34_read(void *ctx,uint64_t lba,uint8_t *p){

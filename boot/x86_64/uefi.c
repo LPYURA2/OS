@@ -255,7 +255,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
 #endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     status=s132_pool_reserve(table->boot_services);
-    if(status==EFI_OUT_OF_RESOURCES)arch_puts("STYLEOS PM132 pool unavailable\n");
+    if(status==EFI_OUT_OF_RESOURCES){arch_puts("STYLEOS PM132 FAIL insufficient firmware-reservable memory\n");arch_halt();}
     else if(status!=EFI_SUCCESS){arch_puts("STYLEOS PM132 EFI reservation failed\n");arch_halt();}
 #endif
     arch_puts("STYLEOS x86_64 acquiring memory map\n");
