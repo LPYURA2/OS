@@ -56,6 +56,50 @@ static void format(void){
  assert(po64_mkdir(&volume.objects,snap,&key,0)==PO64_OK);
 }
 
+static uint8_t peer_disk[N][512],primary_before[N][512];
+static struct pv64_volume peer_volume;
+static struct pp64_stream_workspace peer_work;
+static struct dc64_node peer_nodes[256];
+static struct sfs64_run peer_runs[256],peer_previous[256];
+static bool peer_rd(void *ctx,uint64_t n,uint8_t *p){(void)ctx;if(n>=N)return false;memcpy(p,peer_disk[n],512);return true;}
+static bool peer_wr(void *ctx,uint64_t n,const uint8_t *p){(void)ctx;if(n>=N)return false;memcpy(peer_disk[n],p,512);return true;}
+static bool peer_fl(void *ctx){(void)ctx;return true;}
+static void secondary_storage_test(const struct usr_runtime *u){
+ memcpy(primary_before,disk,sizeof disk);
+ struct bs_backend backend={0,2,N,true,false,peer_rd,peer_wr,peer_fl};uint64_t pg=0;
+ assert(bs_attach(&block,&backend,&pg)==BS_OK&&pg!=gen);
+ struct pp64_layout l={.owner=7,.dir_sectors=D,.inode_sectors=I,.data_sectors=F,.data_start=1};
+ assert(bs_grant_range(&block,pg,7,0,2,3,&l.receipt)==BS_OK);
+ assert(bs_grant_range(&block,pg,7,2,D,3,&l.dir)==BS_OK);
+ assert(bs_grant_range(&block,pg,7,2+D,I,3,&l.inode)==BS_OK);
+ assert(bs_grant_range(&block,pg,7,2+D+I,F,3,&l.data)==BS_OK);
+ assert(dc64_provision(&block,7,l.dir,D)==DC64_OK);
+ assert(ir64_provision(&block,7,l.inode,I,F,1)==IP64_OK);
+ struct pp64_pair result;
+ assert(pp64_provision_ids(&block,&l,&peer_work.pair,peer_nodes,256,peer_runs,256,&result)==PP64_OK);
+ assert(bs_revoke_owner(&block,7)==BS_OK);
+ struct pv64_geometry geo={0,N,D,I,1};
+ assert(pv64_mount(&peer_volume,&block,pg,8,&geo,true,&peer_work,peer_nodes,256,peer_runs,peer_previous,256)==PO64_OK);
+ assert(os132_machine_storage_ready(&volume,u,false)==PO64_DENIED);
+ assert(os132_machine_storage_ready_extra(&volume,u,false,&volume)==PO64_DENIED);
+ assert(os132_machine_storage_ready_extra(&volume,u,false,&peer_volume)==PO64_OK);
+ peer_volume.objects.busy=true;
+ assert(os132_machine_storage_ready_extra(&volume,u,false,&peer_volume)==PO64_BUSY);
+ peer_volume.objects.busy=false;peer_volume.objects.namespace_account=99;
+ assert(os132_machine_storage_ready_extra(&volume,u,false,&peer_volume)==PO64_DENIED);
+ peer_volume.objects.namespace_account=0;peer_volume.generation=gen;
+ assert(os132_machine_storage_ready_extra(&volume,u,false,&peer_volume)==PO64_DENIED);
+ peer_volume.generation=pg;
+ struct po64_snapshot snap;struct sd64_key key={.parent=1,.length=10,.name="shared.txt"};
+ assert(po64_snapshot(&peer_volume.objects,&snap)==PO64_OK);
+ assert(po64_create_empty(&peer_volume.objects,snap,&key,0)==PO64_OK);
+ assert(os132_machine_storage_ready_extra(&volume,u,false,&peer_volume)==PO64_OK);
+ assert(pv64_close(&peer_volume)==PO64_OK&&bs_detach(&block,pg)==BS_OK);
+ assert(os132_machine_storage_ready(&volume,u,false)==PO64_OK);
+ assert(!memcmp(primary_before,disk,sizeof disk));
+ puts("132 secondary mount: distinct grants, write isolation, retirement, scope and busy refusal PASS");
+}
+
 static const struct sp132_preferences prefs={SP132_RU,SP132_EN,{'D','E'},60};
 static const struct ac132_login first={"Первый",{0,0}},second={"Second",{0,0}};
 static void eq(struct ac132_identity a,struct ac132_identity b){assert(a.account_id==b.account_id&&a.profile_id==b.profile_id&&a.role==b.role);}
@@ -330,6 +374,7 @@ int main(int argc,char **argv){
  uint64_t seq=0,prior_mount=fs->mount_id;uint32_t locked=0;before=writes;
  assert(os132_leave(&volume,&u,true,&seq,&locked)==PO64_BUSY&&os132_bound_session(fs,&u)==sid&&!seq&&!locked);
  assert(os132_machine_storage_ready(&volume,&u,false)==PO64_OK&&pr_is_live(&p,pid));
+ secondary_storage_test(&u);
  assert(os132_machine_ready(&volume,&u)==PO64_BUSY&&os132_machine_retire(&volume,&u)==PO64_BUSY&&os132_bound_session(fs,&u)==sid);
  fs->busy=true;assert(os132_leave(&volume,&u,false,&seq,&locked)==PO64_BUSY&&!seq&&!locked);fs->busy=false;
  assert(os132_leave(&volume,&u,false,&seq,&locked)==PO64_OK&&locked==sid&&!volume.attached&&!fs->active&&!os132_bound_session(fs,&u));

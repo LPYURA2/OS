@@ -21,6 +21,8 @@ jobs:
             args: "--disk-bytes 500000000000"
           - scenario: dual-1tb
             args: "--disk-bytes 1000000000000 --dual-1tb"
+          - scenario: shared-1tb
+            args: "--disk-bytes 1000000000000 --shared-1tb"
           - scenario: capacity
             args: "--capacity-only"
           - scenario: capacity-16g

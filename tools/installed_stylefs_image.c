@@ -251,7 +251,7 @@ static bool visit(struct image disk,const struct installed_part *part,unsigned r
     else if(ok&&role==SHARED_DATA_ROLE)ok=(!format&&!verify_layout)||v.objects.work->pair.dir.count==0;
     else if(ok&&format)ok=populate(&v.objects,role,efi,tea);
     else if(ok&&verify_layout)ok=verify_install(&v.objects,role,efi,tea);
-    if(ok&&query&&role==INST_DATA){
+    if(ok&&query&&(role==INST_DATA||role==SHARED_DATA_ROLE)){
         uint64_t parent=0;
         parent=1;const char *at=query->folder;
         while(ok&&*at){
@@ -592,7 +592,8 @@ int main(int argc,char **argv){
     bool pool_user=pool_bad||((argc==5||argc==6)&&(!strcmp(argv[1],"put-pool-user-package")||
         !strcmp(argv[1],"verify-pool-user-package")||!strcmp(argv[1],"rewrite-pool-user-package")))||
         ((argc==4||argc==5)&&!strcmp(argv[1],"install-pool-user-package"));
-    bool shared=argc==3&&(!strcmp(argv[1],"provision-shared-data")||!strcmp(argv[1],"verify-shared-empty")||!strcmp(argv[1],"verify-shared-data"));
+    bool shared_check=argc==5&&!strcmp(argv[1],"check-shared-file");
+    bool shared=shared_check||(argc==3&&(!strcmp(argv[1],"provision-shared-data")||!strcmp(argv[1],"verify-shared-empty")||!strcmp(argv[1],"verify-shared-data")));
     if(pool_interrupt){
         const char *cuts[]={"held","data","staged","committed","accepted","checkpoint","released"};
         bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
@@ -609,8 +610,9 @@ int main(int argc,char **argv){
     if(shared){
         struct installed_shared_disk data;
         if(!installed_shared_open(read_sector,&disk,disk.sectors,&data))return 1;
+        struct query q={0};if(shared_check)q=(struct query){"",argv[3],argv[4],false};
         return visit(disk,&data.part,SHARED_DATA_ROLE,!strcmp(argv[1],"provision-shared-data"),
-                     !strcmp(argv[1],"verify-shared-empty"),NULL,NULL,NULL)?0:1;
+                     !strcmp(argv[1],"verify-shared-empty"),NULL,NULL,shared_check?&q:NULL)?0:1;
     }
     if(prefs_create||prefs_verify)return initial_preferences(disk,prefs_create,argv+3)?0:1;
     if(pool_user){

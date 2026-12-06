@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import time
 
-from install_stylefs import helper, install_signed_pool, run_image
+from install_stylefs import helper, install_signed_pool, run_image, create_shared_data
 from sign_installed_generation import sign
 from system_update import raw_public
 from test import firmware_path
@@ -726,7 +726,49 @@ def verify_root_lifecycle(d, minimum_peak, memory_mib):
     print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
 
 
-def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False):
+def shared_roundtrip(d, profile, copy):
+    if copy:
+        keys(d,"f3","ctrl-n","a","b","c","ctrl-s")
+        wait(d,b"SFS129 DOCUMENT SAVE PASS",seconds=180)
+    pid=open_idle_explorer(d,profile)
+    wait(d,b"STYLEOS SHARED132 MOUNT ",seconds=120)
+    prefix=b"STYLEOS SYSTEM EXPLORER RECEIPT pid="+pid
+    park=b"STYLEOS TEA70 PARK pid="+pid+b" "
+    def parked_after(receipt):
+        deadline=time.monotonic()+180
+        while time.monotonic()<deadline:
+            lines=complete_serial_lines(d.uart.read_bytes())
+            if receipt in lines and any(l.startswith(park) for l in lines[lines.index(receipt)+1:]):return
+            if d.proc.poll() is not None:break
+            time.sleep(.05)
+        raise RuntimeError("Explorer did not park after shared-volume receipt")
+    if copy:
+        keys(d,"ctrl-j")
+        parked_after(wait(d,prefix+b" op=0x000000000000000c status=0x0000000000000000",seconds=180))
+        keys(d,"1")
+        parked_after(wait(d,prefix+b" op=0x0000000000000002 status=0x0000000000000000",seconds=180))
+        keys(d,"ctrl-c")
+        parked_after(wait(d,prefix+b" op=0x0000000000000005 status=0x0000000000000000",seconds=180))
+    before=sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
+    keys(d,"tab");wait(d,park,seconds=180,occurrence=before+1)
+    before=sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
+    keys(d,"down");wait(d,park,seconds=180,occurrence=before+1)
+    keys(d,"ret")
+    parked_after(wait(d,b"STYLEOS SHARED132 SELECT pid="+pid+b" slot=0x0000000000000001 ",seconds=180))
+    if copy:
+        keys(d,"ctrl-v","ctrl-a","s","h","a","r","e","d","dot","t","x","t","ret")
+        parked_after(wait(d,prefix+b" op=0x0000000000000005 status=0x0000000000000000 directory=0x0000000000000001",seconds=240))
+    else:
+        keys(d,"ctrl-n","s","h","a","r","e","d","dot","t","x","t","ret")
+        parked_after(wait(d,prefix+b" op=0x0000000000000005 status=0x0000000000000002 directory=0x0000000000000001",seconds=180))
+        keys(d,"esc")
+    d.screen("shared-volume")
+    keys(d,"esc")
+    wait(d,b"STYLEOS TEA69 RETIRED pid="+pid+b" ",seconds=120)
+    wait(d,b"STYLEOS SHARED132 RETIRED",seconds=120)
+
+
+def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False, shared_1tb=False):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
@@ -746,6 +788,10 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         install_signed_pool(pkg, public, peer, TB_BYTES)
         require(peer.stat().st_size == TB_BYTES and not peer.samefile(disk), "independent peer geometry")
         peer_digest = sparse_digest(peer)
+    if shared_1tb:
+        require(disk_bytes==TB_BYTES and not dual_1tb and not capacity_only and not protected,"shared disk scenario requires ordinary 1 TB system")
+        peer=out/"shared.raw";create_shared_data(peer,TB_BYTES)
+        require(peer.stat().st_size==TB_BYTES,"shared disk geometry")
     if capacity_only:
         with guest(out / "capacity", disk, protected, memory_mib) as d:
             wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
@@ -774,6 +820,25 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         print(f"GUEST132 StyleFS geometry: disk={disk_bytes} nodes={nodes} runs={runs} scratch={scratch} PASS", flush=True)
         verify_root_lifecycle(d, 1, memory_mib)
     verify(program, disk, public, pkg)
+    if shared_1tb:
+        with guest(out / "shared-copy", disk, memory_mib=memory_mib, peer=peer) as d:
+            initial_welcome(d);keys(d,"ret")
+            require(session(wait(d,SESSION,seconds=120))[:2]==a[:2],"wrong copy actor")
+            wait(d,b"STYLEOS DESKTOP READY",seconds=120)
+            shared_roundtrip(d,a[1],True)
+        expected=out/"shared-expected.txt";expected.write_bytes(b"abc")
+        with peer.open("rb") as f:run_image(program,"check-shared-file",f,"shared.txt",str(expected))
+        before=sparse_digest(peer)
+        with guest(out / "shared-cold", disk, memory_mib=memory_mib, peer=peer) as d:
+            initial_welcome(d);keys(d,"down","ret")
+            require(session(wait(d,SESSION,seconds=120))[:2]==b[:2],"wrong cold actor")
+            wait(d,b"STYLEOS DESKTOP READY",seconds=120)
+            shared_roundtrip(d,b[1],False)
+        with peer.open("rb") as f:run_image(program,"check-shared-file",f,"shared.txt",str(expected))
+        require(sparse_digest(peer)==before,"duplicate refusal changed shared disk")
+        verify(program,disk,public,pkg)
+        print("GUEST132 shared 1 TB data: two mounted volumes, cross-volume copy, cold bytes and duplicate refusal PASS",flush=True)
+        return
     with guest(out / "cold", disk, protected, memory_mib=memory_mib, peer=peer) as d:
         cold(d, a, b, protected)
         verify_root_lifecycle(d, 2, memory_mib)
@@ -805,6 +870,7 @@ if __name__ == "__main__":
     p.add_argument("--memory-mib", type=int, default=4096, help="configured guest RAM in MiB")
     p.add_argument("--disk-bytes",type=int,default=DISK_BYTES,choices=(DISK_BYTES,500_000_000_000,TB_BYTES))
     p.add_argument("--dual-1tb",action="store_true",help="two independently signed 1 TB disks, verify unmounted peer preservation")
+    p.add_argument("--shared-1tb",action="store_true",help="system and explicitly shared data volume, each 1 TB")
     args = p.parse_args()
     if args.memory_mib <= 0: p.error("RAM must be positive")
-    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb)
+    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb,args.shared_1tb)

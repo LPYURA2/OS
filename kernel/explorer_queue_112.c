@@ -211,7 +211,7 @@ enum po64_status ex132_capture(struct ex112_queue *q,struct ex132_park *out){
  if(!authorized(q,o.pid,o.handle,o.root)||!s->fs->namespace_account||
     s->dirs[0]!=s->fs->namespace_root||q->state_fs!=s->fs||q->state_root!=s->dirs[0])return PO64_DENIED;
  if(q->state||q->preview_reader.active||q->preview_token||q->file.writer.active||q->cross.active||
-    q->search_poll||s->clip_op||q->cross_clip.active||q->volume_count!=1||q->volume_selected)return PO64_BUSY;
+    q->search_poll||s->clip_op||q->cross_clip.active||!q->volume_count||q->volume_selected)return PO64_BUSY;
  struct po64_snapshot now;enum po64_status rc=po64_snapshot(s->fs,&now);
  if(rc!=PO64_OK)return rc;
  if(now.mount!=s->snapshot.mount||now.sequence!=s->snapshot.sequence)return PO64_STALE;
@@ -228,7 +228,7 @@ enum po64_status ex132_restore(struct ex112_queue *q,const struct ex132_park *p)
     s->dirs[0]!=p->profile||s->fs->namespace_account!=p->account||s->fs->namespace_root!=p->profile||
     q->state_fs!=s->fs||q->state_root!=p->profile||q->state_parent!=p->profile||
     s->edit_allowed!=p->edit_allowed||q->state_loaded||q->state_id||q->state_revision)return PO64_DENIED;
- if(q->state||q->volume_count!=1||q->volume_selected||s->clip_op||q->cross_clip.active)return PO64_BUSY;
+ if(q->state||!q->volume_count||q->volume_selected||s->clip_op||q->cross_clip.active)return PO64_BUSY;
  /* Recheck the state file revision, never import an old storage token. */
  if(p->state_loaded){
   struct po64_row row;enum po64_status rc=state_find(q,s->snapshot,&row);

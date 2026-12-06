@@ -54,13 +54,13 @@ enum { S34_OBJECTS=32,S34_RUNS=32 };
 #define S34_SERIAL "STYLEOS-SFS34-DATA  "
 #define S34_TAG "STYLEOS-SFS34-PRIVATE-V1"
 #endif
-enum s34_action { S34_IDENT,S34_READ,S34_WRITE,S34_FLUSH };
+enum s34_action { S34_IDENT,S34_READ,S34_WRITE,S34_FLUSH,S34_SELECT };
 struct s34_guard {
  struct ata857_live *live; struct ata_runtime_48 ata;
  struct {unsigned r;uint8_t v;} seq[13];
  unsigned len,pos,words;enum s34_action action;
  bool issued,tagged,denied;
-#ifdef STYLEOS_EXPLORER_DUAL_133
+#if defined(STYLEOS_EXPLORER_DUAL_133) || defined(STYLEOS_CLEAN_INSTALLED_130)
  bool peer;
 #endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
@@ -70,6 +70,12 @@ struct s34_guard {
  const struct iu_scope *update_scope;
 #endif
 };
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Live endpoints share one taskfile. The peer pointer is installed only
+ * after successful media recognition; optional discovery is separately
+ * serialized and always restores the master selection. */
+static struct s34_guard *s85_master_guard,*s85_peer_guard;
+#endif
 static bool s34_deny(struct s34_guard *g){if(g)g->denied=true;return false;}
 static bool s34_live(struct s34_guard *g){
  if(!g||g->denied||g->live!=&disk863.s.live||!ata857_live_check(g->live))
@@ -81,6 +87,16 @@ static void s34_add(struct s34_guard *g,unsigned r,uint8_t v){
 }
 static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
  if(g->denied||g->pos!=g->len||(g->issued&&g->words!=(g->action==S34_FLUSH?0u:256u)))return s34_deny(g);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ const struct s34_guard *other=g==s85_master_guard?s85_peer_guard:g==s85_peer_guard?s85_master_guard:0;
+ if(other&&(other->ata.busy||other->ata.pending_flush))return s34_deny(g);
+ if(a==S34_SELECT){
+  if(g->peer||g->ata.busy||g->ata.pending_flush||g->ata.quarantined)return s34_deny(g);
+  g->live->ops=0;if(!same_cache(&shell_cache863)||!s34_live(g))return false;
+  g->len=g->pos=g->words=0;g->issued=false;g->action=a;
+  s34_add(g,8,2);s34_add(g,6,0xe0);return true;
+ }
+#endif
  if((a==S34_WRITE||a==S34_FLUSH)&&!g->tagged)return s34_deny(g);
 #ifdef STYLEOS_INSTALLED_STYLEFS
  if(a==S34_WRITE||a==S34_FLUSH){
@@ -123,7 +139,7 @@ static bool s34_begin(struct s34_guard *g,enum s34_action a,uint64_t lba){
  }
  g->len=g->pos=g->words=0;g->issued=false;g->action=a;
  uint8_t drive=a==S34_IDENT?0xa0:0xe0;
-#ifdef STYLEOS_EXPLORER_DUAL_133
+#if defined(STYLEOS_EXPLORER_DUAL_133) || defined(STYLEOS_CLEAN_INSTALLED_130)
  if(g->peer)drive|=0x10;
 #endif
  s34_add(g,8,2);s34_add(g,6,drive);
@@ -246,6 +262,17 @@ struct s34_work {
  struct ex112_queue explorer;
 #endif
  struct s34_guard guard;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ /* Explicit shared-data disk only; metadata backing is allocated from
+  * PM132 according to its on-disk geometry, never from an application. */
+ struct s34_guard shared_guard;
+ struct pv64_volume shared_volume;
+ struct pp64_stream_workspace shared_stream;
+ struct pg130_scratch shared_scratch;
+ struct pv64_geometry shared_geometry;
+ uint64_t shared_generation,shared_identity;
+ bool shared_probed,shared_valid;
+#endif
 #ifdef STYLEOS_EXPLORER_DUAL_133
  struct s34_guard peer_guard;
  struct pv64_volume peer_volume;
@@ -393,6 +420,89 @@ static void s37_replace(struct bs_service *svc,const struct pp64_layout *l){
 /* Borrow the existing live object service: no second mount, no new grants
  * to blocks and no file capability issued merely because a process exists.
  * Called only at serialized safe-root supervisor/retirement boundaries. */
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static bool s85_same_id(const uint8_t a[16],const uint8_t b[16]){
+ for(unsigned i=0;i<16;++i)if(a[i]!=b[i])return false;
+ return true;
+}
+static bool s85_master_restore(void){
+ struct s34_guard *m=&s34_work.guard;
+ return s34_begin(m,S34_SELECT,0)&&ata48_reselect_master(&m->ata);
+}
+static bool s85_shared_probe(void){
+ if(s34_work.shared_probed)return s34_work.shared_valid;
+ struct s34_guard *m=&s34_work.guard,*g=&s34_work.shared_guard;
+ if(!s865_executor_idle()||disk863.s.block.busy||!m->tagged||!m->pool_mode||
+    m->ata.busy||m->ata.pending_flush||m->ata.quarantined||m->denied)return false;
+ const struct pg130_boot_context *ctx=installed_pool_boot_context();
+ if(!ctx)return false;
+ s34_work.shared_probed=true;g->live=m->live;g->peer=true;g->live->ops=0;
+ struct installed_shared_disk media;struct pv64_geometry geo;bool redundant=false;
+ bool ok=s34_begin(g,S34_IDENT,0)&&ata48_discover_slave(&g->ata,&s34_ops,g)&&
+    ata48_enable_sector_io(&g->ata,s34_sector_read,s34_sector_write)&&
+    installed_shared_open(s34_physical_read,g,g->ata.sectors,&media)&&
+    !s85_same_id(media.id,ctx->disk_id)&&!s85_same_id(media.id,ctx->pool_id)&&
+    !s85_same_id(media.part.id,ctx->disk_id)&&!s85_same_id(media.part.id,ctx->pool_id);
+ if(ok){g->data=media.part;ok=installed_volume_open(s34_physical_read,g,&g->data,&geo,&redundant)&&redundant;}
+ /* Optional or foreign media must not leave the wrong device selected. */
+ if(!s85_master_restore())fail("132-shared-master-restore");
+ if(!ok||g->denied||g->ata.quarantined){arch_puts("STYLEOS SHARED132 REFUSED OR ABSENT\n");return false;}
+ uint64_t id=UINT64_C(14695981039346656037);
+ for(unsigned i=0;i<16;++i){id^=media.part.id[i];id*=UINT64_C(1099511628211);}
+ s34_work.shared_identity=id?id:1;s34_work.shared_geometry=geo;s34_work.shared_valid=true;
+ s85_master_guard=m;s85_peer_guard=g;
+ arch_puts("STYLEOS SHARED132 DISCOVERED");field("sectors",g->ata.sectors);field("partition",g->data.sectors);arch_putc('\n');
+ return true;
+}
+static void s85_shared_release_scratch(void){
+ struct pg130_scratch *s=&s34_work.shared_scratch;
+ if(!s->bytes)return;
+ void *parts[3]={s->nodes,s->runs,s->previous};
+ size_t sizes[3]={s->node_cap*sizeof *s->nodes,s->run_cap*sizeof *s->runs,s->run_cap*sizeof *s->previous};
+ for(unsigned i=0;i<3;++i)if(!s132_pool_stylefs_release(3+i,parts[i],sizes[i]))fail("132-shared-scratch-retire");
+ *s=(struct pg130_scratch){0};
+}
+/* Caller has retired the Explorer scope; the broker and allocator are
+ * not reset, and all other system mount grants remain untouched. */
+static bool s85_shared_close(void){
+ struct pv64_volume *v=&s34_work.shared_volume;struct s34_guard *g=&s34_work.shared_guard;
+ if(!s34_work.shared_generation)return !v->attached&&!s34_work.shared_scratch.bytes;
+ if(s34_work.explorer.scope.active||g->ata.busy||g->ata.pending_flush||g->denied||g->ata.quarantined||
+    v->objects.busy||v->objects.reader||v->objects.writer||v->objects.copy||disk863.s.block.busy)return false;
+ if(pv64_close(v)!=PO64_OK||bs_detach(&disk863.s.block,s34_work.shared_generation)!=BS_OK)return false;
+ if(!s85_master_restore())return false;
+ g->tagged=g->writable=false;s34_work.shared_generation=0;s85_shared_release_scratch();
+ arch_puts("STYLEOS SHARED132 RETIRED\n");return true;
+}
+static bool s85_shared_mount(void){
+ struct pv64_volume *v=&s34_work.shared_volume;struct s34_guard *g=&s34_work.shared_guard;
+ struct pg130_scratch *s=&s34_work.shared_scratch;const struct pv64_geometry *geo=&s34_work.shared_geometry;
+ if(s34_work.shared_generation)return v->attached&&v->objects.active;
+ if(!s85_shared_probe()||g->denied||g->ata.quarantined||s->bytes)return false;
+ size_t n,r,b;if(!pg130_scratch_size(geo,&n,&r,&b))return false;
+ size_t sizes[3]={n*sizeof(struct dc64_node),r*sizeof(struct sfs64_run),r*sizeof(struct sfs64_run)};
+ void *parts[3]={0};
+ for(unsigned i=0;i<3;++i)if(!(parts[i]=s132_pool_stylefs_allocate(3+i,sizes[i])))goto rollback;
+ if(!pg130_scratch_bind_split(s,geo,parts[0],sizes[0],parts[1],sizes[1],parts[2],sizes[2]))goto rollback;
+ for(unsigned i=0;i<3;++i)if(!s132_pool_stylefs_matches(3+i,parts[i],sizes[i]))fail("132-shared-scratch-owner");
+ const struct bs_backend backend={g,s34_work.shared_identity,g->data.sectors,true,false,s34_read,s34_write,s34_flush};
+ g->tagged=g->writable=true;
+ uint64_t gen=0;
+ if(bs_attach(&disk863.s.block,&backend,&gen)!=BS_OK)goto rollback;
+ if(pv64_mount(v,&disk863.s.block,gen,BLOCK_SHELL_OWNER,geo,true,&s34_work.shared_stream,s->nodes,n,s->runs,s->previous,r)!=PO64_OK||!v->objects.pair.id_floor){
+  if(pv64_close(v)!=PO64_OK||bs_detach(&disk863.s.block,gen)!=BS_OK||!s85_master_restore())fail("132-shared-mount-retire");
+  if(g->denied||g->ata.quarantined)s34_work.shared_valid=false;
+  goto rollback;
+ }
+ s34_work.shared_generation=gen;
+ arch_puts("STYLEOS SHARED132 MOUNT");field("generation",gen);field("sectors",g->data.sectors);
+ field("scratch",b);field("sequence",v->objects.pair.sequence);arch_putc('\n');return true;
+rollback:
+ g->tagged=g->writable=false;
+ for(unsigned i=0;i<3;++i)if(parts[i]&&!s132_pool_stylefs_release(3+i,parts[i],sizes[i]))fail("132-shared-rollback");
+ *s=(struct pg130_scratch){0};return false;
+}
+#endif
 void s88_native_file_reconcile(void){
  struct ex112_queue *ex=&s34_work.explorer;
  if(ex->scope.active){
@@ -406,6 +516,9 @@ void s88_native_file_reconcile(void){
    ex112_discard(ex);
  }
 
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(!ex->scope.active&&s34_work.shared_generation&&!s85_shared_close())fail("132-shared-scope-retire");
+#endif
  struct nf85_service *s=&s34_work.native_files;
  struct nf89_queue *q=&s34_work.native_queue;
  if(!s->ready){
@@ -563,6 +676,14 @@ enum po64_status s113_explorer_offer(uint32_t pid,uint64_t handle,uint64_t root,
    if(ex153_bind_state(q,profile.entry.target)==PO64_OK)(void)ex154_bind_places(q,users.entry.target);
  }
 #endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ /* The distinct shared-data partition is explicit media opt-in. No other
+  * installation's system partitions or accounts are ever admitted here. */
+ if(rc==PO64_OK&&q->scope.fs->namespace_account&&s85_shared_mount()){
+  enum po64_status peer=ex131_admit_volume(q,&s34_work.shared_volume,0,1,true);
+  if(peer!=PO64_OK){ex112_discard(q);if(!s85_shared_close())fail("132-shared-offer-retire");return peer;}
+ }
+#endif
  if(rc!=PO64_OK)ex112_discard(q);
  return rc;
 }
@@ -636,6 +757,10 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    * data in the diagnostic serial record. */
   unsigned kind=q->op;uint64_t pending=q->id;
   enum po64_status rc=ex112_take(q,pid,handle,root,token,out,(size_t)size);
+  if(pending==token&&pending&&!q->id&&kind==EX131_VOLUME_SELECT_OP&&rc==PO64_OK){
+   arch_puts("STYLEOS SHARED132 SELECT");field("pid",pid);field("slot",q->volume_selected);
+   field("generation",q->volume?q->volume->generation:0);arch_putc('\n');
+  }
   if(pending==token&&pending&&!q->id&&(kind==2||kind==3||kind==5||kind==EX154_PLACES||
       kind==EX153_STATE_LOAD||kind==EX153_STATE_SAVE)){
    arch_puts("STYLEOS SYSTEM EXPLORER RECEIPT");field("pid",pid);field("op",kind);field("status",rc);
@@ -1389,7 +1514,7 @@ static bool s130_terminal_installed_confirmed(bool allow_parked,bool poweroff){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  struct usr_runtime *users=(struct usr_runtime*)usr_global();
  if(!recovery&&(!s132_configured||!native_audit(0)||
-    os132_machine_storage_ready(&s34_work.volume,users,allow_parked)!=PO64_OK||
+    os132_machine_storage_ready_extra(&s34_work.volume,users,allow_parked,s34_work.shared_generation?&s34_work.shared_volume:0)!=PO64_OK||
     !s132_terminal_apps_ready(users,allow_parked)))return false;
 #endif
  g->live->ops=0;
@@ -1400,6 +1525,7 @@ static bool s130_terminal_installed_confirmed(bool allow_parked,bool poweroff){
  if(poweroff&&s132_power_port()!=power_port)return false;
  if(!recovery){
   s132_terminal_apps_retire(users);
+  if(!s85_shared_close())fail("132-terminal-shared-retire");
   if(os132_machine_retire_confirmed(&s34_work.volume,users,allow_parked)!=PO64_OK||!s130_block_retired(&disk863.s.block))fail("132-restart-retire");
   g->tagged=g->writable=false;
  }
@@ -1844,6 +1970,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
     ex->file.writer.active||ex->cross.active||s34_work.native_streams.write.state!=NF100_IDLE||s34_work.native_streams.read.state!=NF101_IDLE)return false;
  for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state!=NF89_FREE)return false;
  if((logout||switching)&&desk_sessions_has_unsaved(desk_sessions_global()))return false;
+ if(ex->scope.active&&ex->volume_selected)return false; /* return to personal volume before parking */
  uint32_t sid=s132_authenticated_session();uint64_t root=fs->namespace_root;
  /* Native system Explorer may remain resident at an exact input wait.
   * Legacy shared state, other apps, clipboard tickets and busy work
@@ -1874,19 +2001,19 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
   for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid&&usr_owner_records_const(u)[i].session_id==sid)own_apps=true;
   if(own_apps){
    if(!can_switch||!saved.owner.pid||!s132_terminal_apps_ready(u,true)||
-      os132_machine_storage_ready(v,u,true)!=PO64_OK)return false;
+      os132_machine_storage_ready_extra(v,u,true,s34_work.shared_generation?&s34_work.shared_volume:0)!=PO64_OK)return false;
    if(desk_terminal_screen_132(s132_surface,"Завершение сеанса","Приложения будут закрыты","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("132-logout-render");
    arch_puts("STYLEOS USER VIEW132 APPS_LOGOUT\n");
    for(;;){unsigned k=s132_setup_key();if(k==1){arch_puts("STYLEOS USER LOGOUT132 CANCELLED\n");return false;}if(k==0x1c||k==0x11c)break;}
    /* The modal supervisor does not dispatch applications. Recheck before
     * any irreversible action, then flush before retiring this sole owner. */
    if(s132_authenticated_session()!=sid||!s132_terminal_apps_ready(u,true)||
-      os132_machine_storage_ready(v,u,true)!=PO64_OK)return false;
+      os132_machine_storage_ready_extra(v,u,true,s34_work.shared_generation?&s34_work.shared_volume:0)!=PO64_OK)return false;
    g->live->ops=0;
    if(!s34_live(g)||!s34_begin(g,S34_FLUSH,0)||!ata48_sync_clean(&g->ata)||
       g->ata.pending_flush||g->ata.quarantined)return false;
    if(s865_native_stop(saved.owner.pid,saved.owner.handle,true)!=PS_OK||
-      ex->scope.active||!native_accounting()||!native_audit(0))fail("132-logout-app-retire");
+      ex->scope.active||!s85_shared_close()||!native_accounting()||!native_audit(0))fail("132-logout-app-retire");
    arch_puts("STYLEOS USER EXPLORER132 LOGOUT");field("pid",saved.owner.pid);field("session",sid);arch_putc('\n');
   }
  }
@@ -1898,7 +2025,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
  uint32_t locked=0;uint64_t seq=0;enum po64_status rc=os132_leave(v,u,logout,&seq,&locked);
  if(rc!=PO64_OK){kr132_reclaim(parks,sizeof(struct ex132_park));if(!s132_authenticated_session())fail("132-session-retire");return false;}
- ex112_discard(ex);if(ex->scope.active)fail("132-session-explorer-retire");
+ ex112_discard(ex);if(ex->scope.active||!s85_shared_close())fail("132-session-explorer-retire");
  bool parked=can_switch&&!logout&&saved.owner.pid;
  if(parked){s132_park_records(parks)[park_slot]=saved;s132_park_receipt(parks);
   arch_puts("STYLEOS USER EXPLORER132 PARK");field("pid",saved.owner.pid);field("session",sid);arch_putc('\n');}

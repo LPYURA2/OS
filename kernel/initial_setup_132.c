@@ -219,7 +219,7 @@ enum po64_status os132_leave(struct pv64_volume *v,struct usr_runtime *u,bool lo
  if(logout&&usr_close(u,sid)!=USR_OK)return PO64_CORRUPT;
  *sequence=snap.sequence;*locked=logout?0:sid;return PO64_OK;
 }
-enum po64_status os132_machine_storage_ready(const struct pv64_volume *v,const struct usr_runtime *u,bool allow_parked){
+enum po64_status os132_machine_storage_ready_extra(const struct pv64_volume *v,const struct usr_runtime *u,bool allow_parked,const struct pv64_volume *extra){
  if(!v||!u||!u->ready||!v->attached||!v->block||!v->generation)return PO64_INVALID;
  const struct po64_service *fs=&v->objects;
  if(!fs->active||!fs->writable||fs->block!=v->block)return PO64_DENIED;
@@ -232,22 +232,33 @@ enum po64_status os132_machine_storage_ready(const struct pv64_volume *v,const s
   if(u->sessions[i].state!=USR_LOCKED)return PO64_CORRUPT;
   if(!allow_parked)return PO64_BUSY;
  }
+ if(extra){
+  const struct po64_service *e=&extra->objects;
+  if(extra==v||!extra->attached||extra->block!=v->block||!extra->generation||extra->generation==v->generation||
+     !e->active||!e->writable||e->block!=v->block||e->namespace_root||e->namespace_account||e->namespace_session)return PO64_DENIED;
+  if(e->busy||e->reader||e->writer||e->copy)return PO64_BUSY;
+  if(!po64_snapshot_available(e,(struct po64_snapshot){e->mount_id,e->pair.sequence}))return PO64_STALE;
+ }
  unsigned devices=0;
  for(unsigned i=0;i<bs_device_capacity(v->block);i++){
   const struct bs_device *d=bs_device_at(v->block,i);
   if(!d->generation)continue;
-  if(d->generation!=v->generation||d->recovery)return PO64_DENIED;
+  if((d->generation!=v->generation&&(!extra||d->generation!=extra->generation))||d->recovery)return PO64_DENIED;
   ++devices;
  }
- if(devices!=1)return PO64_STALE;
+ if(devices!=(extra?2u:1u))return PO64_STALE;
  /* A second broker's live grant must not be silently detached. */
  for(unsigned i=0;i<bs_grant_capacity(v->block);i++){
   const struct bs_grant *g=bs_grant_at(v->block,i);
   if(!g->token)continue;
-  if(g->generation!=v->generation||g->owner!=v->layout.owner||
-     (g->token!=v->layout.receipt&&g->token!=v->layout.dir&&g->token!=v->layout.inode&&g->token!=v->layout.data))return PO64_BUSY;
+  const struct pv64_volume *owner=g->generation==v->generation?v:extra;
+  if(!owner||g->generation!=owner->generation||g->owner!=owner->layout.owner||
+     (g->token!=owner->layout.receipt&&g->token!=owner->layout.dir&&g->token!=owner->layout.inode&&g->token!=owner->layout.data))return PO64_BUSY;
  }
  return PO64_OK;
+}
+enum po64_status os132_machine_storage_ready(const struct pv64_volume *v,const struct usr_runtime *u,bool allow_parked){
+ return os132_machine_storage_ready_extra(v,u,allow_parked,0);
 }
 enum po64_status os132_machine_ready_confirmed(const struct pv64_volume *v,const struct usr_runtime *u,bool allow_parked){
  enum po64_status rc=os132_machine_storage_ready(v,u,allow_parked);if(rc!=PO64_OK)return rc;

@@ -49,7 +49,9 @@ static unsigned runtime_last_capacity[4];
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 static struct nb132_bank native_backing132;
 static struct nr132_bank native_roots132;
-static struct pm132_table_store stylefs_store[3];
+/* Three independently owned arrays for each of the two devices of the
+ * attested legacy ATA channel. No per-volume byte quota. */
+static struct pm132_table_store stylefs_store[6];
 #endif
 /* Round the required data+ledger capacity to one large-page boundary.
  * No fixed image allocation and no speculative writes to firmware RAM. */
@@ -228,7 +230,7 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
     !pm132_table_start_shared(&grant_store,&session_pool,0x13270004u)||
     !pm132_table_start_shared(&volume_store,&session_pool,0x13270005u))return false;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- for(unsigned i=0;i<3;i++)if(!pm132_table_start_shared(&stylefs_store[i],&session_pool,0x13271004u+i))return false;
+ for(unsigned i=0;i<sizeof stylefs_store/sizeof *stylefs_store;i++)if(!pm132_table_start_shared(&stylefs_store[i],&session_pool,0x13271004u+i))return false;
 #endif
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
  for(unsigned i=0;i<13;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
@@ -293,9 +295,9 @@ bool s132_pool_table_release(unsigned kind,void *p,size_t n){return auth_context
 bool s132_pool_table_resize(unsigned kind,void *p,size_t old,size_t n){return auth_context()&&pm132_table_resize(storage(kind),p,old,n);}
 
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-void *s132_pool_stylefs_allocate(unsigned kind,size_t n){return kind<3&&auth_context()&&pm132_table_matches(&stylefs_store[kind],0,0)?pm132_table_allocate(&stylefs_store[kind],n):0;}
-bool s132_pool_stylefs_matches(unsigned kind,const void *p,size_t n){return kind<3&&auth_context()&&pm132_table_matches(&stylefs_store[kind],p,n); }
-bool s132_pool_stylefs_release(unsigned kind,void *p,size_t n){return kind<3&&auth_context()&&pm132_table_release(&stylefs_store[kind],p,n); }
+void *s132_pool_stylefs_allocate(unsigned kind,size_t n){return kind<sizeof stylefs_store/sizeof *stylefs_store&&auth_context()&&pm132_table_matches(&stylefs_store[kind],0,0)?pm132_table_allocate(&stylefs_store[kind],n):0;}
+bool s132_pool_stylefs_matches(unsigned kind,const void *p,size_t n){return kind<sizeof stylefs_store/sizeof *stylefs_store&&auth_context()&&pm132_table_matches(&stylefs_store[kind],p,n); }
+bool s132_pool_stylefs_release(unsigned kind,void *p,size_t n){return kind<sizeof stylefs_store/sizeof *stylefs_store&&auth_context()&&pm132_table_release(&stylefs_store[kind],p,n); }
 #endif
 /* Historical non-dynamic adapter. Installed profile uses the owned
  * relocatable receipt ledger below. */
