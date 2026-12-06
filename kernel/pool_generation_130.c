@@ -447,7 +447,7 @@ static bool import_read(void *opaque,uint64_t at,uint8_t *out,size_t bytes){
     return true;
 }
 static bool approval_same(const struct pg130_approval *a,const struct pg130_approval *b){
-    return a->sequence==b->sequence&&a->journal_sequence==b->journal_sequence&&
+    return a->profile==b->profile&&a->sequence==b->sequence&&a->journal_sequence==b->journal_sequence&&
         a->transaction==b->transaction&&equal_bytes(a->disk_id,b->disk_id,16)&&
         equal_bytes(a->pool_id,b->pool_id,16)&&
         a->source.entry.kind==SD64_FILE&&b->source.entry.kind==SD64_FILE&&
@@ -457,13 +457,13 @@ static bool approval_same(const struct pg130_approval *a,const struct pg130_appr
         same_manifest(&a->candidate,&b->candidate);
 }
 static bool import_prepare(struct pg130_workspace *w,struct pc130_control *c,const uint8_t pub[32],
-                           const struct sd64_key *name,struct pg130_approval *out,
+                           uint64_t profile,const struct sd64_key *name,struct pg130_approval *out,
                            struct pg130_import_reader *reader){
     if(!w||!c||!pub||!name||!out||!reader||!sd64_key_valid(name)||
        !c->writable||!c->hold.writable||c->hold.state.phase!=UR130_FREE||
        w->volume.attached||w->volume.objects.active||w->volume.objects.busy||w->writer.active)
         return false;
-    static const char folder_name[]="Обновления";
+    static const char folder_name[]="Обновления",downloads[]="Загрузки";
     static const char suffix[]=".supdate";
     if(name->length<=sizeof suffix-1||
        !equal_bytes(name->name+name->length-(sizeof suffix-1),(const uint8_t *)suffix,sizeof suffix-1))
@@ -476,8 +476,14 @@ static bool import_prepare(struct pg130_workspace *w,struct pc130_control *c,con
     struct pg130_approval receipt={0};struct po64_snapshot snap;
     struct po64_row canonical,folder;uint64_t token=0;
     struct po64_service *fs=&v->objects;
-    if(ok)ok=pg130_selected(fs,pub,&canonical,&receipt.active,&snap)&&
-             named_child(fs,snap,3,folder_name,sizeof folder_name-1,&folder)&&
+    if(ok)ok=pg130_selected(fs,pub,&canonical,&receipt.active,&snap);
+    if(ok&&profile){
+        struct po64_row users;uint64_t parent=0;
+        ok=profile>3&&named_child(fs,snap,3,"Users",5,&users)&&users.entry.kind==SD64_DIRECTORY&&
+           po132_directory_parent(fs,snap,profile,&parent)==PO64_OK&&parent==users.entry.target;
+    }
+    if(ok)ok=named_child(fs,snap,profile?profile:3,profile?downloads:folder_name,
+                         profile?sizeof downloads-1:sizeof folder_name-1,&folder)&&
              folder.entry.kind==SD64_DIRECTORY&&folder.entry.target==name->parent&&
              named_child(fs,snap,name->parent,(const char *)name->name,name->length,&receipt.source)&&
              receipt.source.entry.kind==SD64_FILE&&receipt.source.entry.target!=canonical.entry.target&&
@@ -502,7 +508,7 @@ static bool import_prepare(struct pg130_workspace *w,struct pc130_control *c,con
     }
     bool retired=pv64_close(v)==PO64_OK&&bs_detach(&w->block,gen)==BS_OK;
     if(!ok||!retired)return false;
-    receipt.sequence=snap.sequence;receipt.journal_sequence=c->hold.state.sequence;
+    receipt.profile=profile;receipt.sequence=snap.sequence;receipt.journal_sequence=c->hold.state.sequence;
     receipt.transaction=c->hold.state.transaction;
     for(unsigned i=0;i<16;i++){
         receipt.disk_id[i]=c->layout.id[i];receipt.pool_id[i]=c->layout.part[IP130_POOL].id[i];
@@ -512,14 +518,19 @@ static bool import_prepare(struct pg130_workspace *w,struct pc130_control *c,con
 bool pg130_preview_data(struct pg130_workspace *w,struct pc130_control *c,const uint8_t pub[32],
                          const struct sd64_key *name,struct pg130_approval *out){
     struct pg130_import_reader r;
-    return import_prepare(w,c,pub,name,out,&r);
+    return import_prepare(w,c,pub,0,name,out,&r);
+}
+bool pg132_preview_profile(struct pg130_workspace *w,struct pc130_control *c,const uint8_t pub[32],
+                           uint64_t profile,const struct sd64_key *name,struct pg130_approval *out){
+    struct pg130_import_reader r;
+    return profile&&import_prepare(w,c,pub,profile,name,out,&r);
 }
 bool pg130_install_data(struct pg130_workspace *w,struct pc130_control *c,const uint8_t pub[32],
                          const struct pg130_approval *approved,struct pg130_report *report,
                          pg130_observer observer,void *context){
     if(!approved||!report||!sd64_key_valid(&approved->source.entry.key))return false;
     struct pg130_approval now;struct pg130_import_reader r;
-    if(!import_prepare(w,c,pub,&approved->source.entry.key,&now,&r)||!approval_same(approved,&now))return false;
+    if(!import_prepare(w,c,pub,approved->profile,&approved->source.entry.key,&now,&r)||!approval_same(approved,&now))return false;
     /* Verify the private map's exact bytes before any reservation. The
      * lower controller independently verifies source, staged and published
      * bytes. A signed but different candidate cannot borrow approval. */

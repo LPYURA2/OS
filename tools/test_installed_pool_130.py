@@ -205,6 +205,25 @@ def main(efi, out):
             require(disk_digest(local)==after_install,"stale user source changed disk")
         local.unlink()
     print("SINGLE POOL USER SOURCE PASS: bounded streaming, bad/stale refusal, exact approval, original preserved",flush=True)
+    # Real profile source; only the trusted caller supplies the profile ID.
+    # Confirm that the old Data API cannot borrow this approval or source.
+    profiled=out/"profile-source.raw"
+    provision_pool(program,profiled,size,empty_user=True)
+    invoke(program,profiled,public,"seed-pool-signed",package)
+    invoke(program,profiled,public,"put-pool-user-package",bad_new,"6")
+    profile_before=disk_digest(profiled)
+    invoke(program,profiled,public,"install-pool-user-package","6",expected=1)
+    invoke(program,profiled,public,"put-pool-user-package",update,"3",expected=1)
+    require(disk_digest(profiled)==profile_before,"bad or foreign profile source wrote disk")
+    invoke(program,profiled,public,"rewrite-pool-user-package",update,"6")
+    invoke(program,profiled,public,"install-pool-user-package","6")
+    invoke(program,profiled,public,"verify-pool-signed",update)
+    invoke(program,profiled,public,"verify-pool-user-package",update,"6")
+    profile_before=disk_digest(profiled)
+    invoke(program,profiled,public,"install-pool-user-package","6",expected=1)
+    require(disk_digest(profiled)==profile_before,"stale profile source wrote disk")
+    profiled.unlink()
+    print("POOL PROFILE SOURCE PASS: wrong scope, corrupt and stale refused, signed update, source retained",flush=True)
     # Each child process stops after a completed durable boundary on
     # a separate sparse clone. Recovery runs in a fresh process without
     # the source package; before commit keep 301, after commit keep 302.

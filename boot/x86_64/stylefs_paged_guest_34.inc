@@ -275,6 +275,10 @@ struct s130_pool_workspace {
  struct pg130_workspace work;struct pc130_control control;
  struct pg130_approval approval;struct po64_row selected;
  uint64_t published_build;bool selected_valid,approved,uncertain;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ uint64_t selected_profile,selected_parent,selected_account,selected_epoch;
+ uint32_t selected_session;
+#endif
 };
 static _Alignas(4096) union {
  struct s130_legacy_workspace value;
@@ -1135,6 +1139,9 @@ bool s46_input(unsigned key,unsigned mods,uint32_t cp,uint64_t protected_id){
 #ifdef STYLEOS_INSTALLED_STYLEFS
 /* Opening an exact package selects the source in the trusted modal.
  * No signature check or staging until an explicit wizard action. */
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static bool s132_update_actor(struct s130_pool_workspace *,bool select);
+#endif
 static bool s130_open_preview(const struct po64_row *selected){
  const struct sd64_key *k=&selected->entry.key;
  static const char suffix[]=".supdate";
@@ -1144,13 +1151,26 @@ static bool s130_open_preview(const struct po64_row *selected){
  struct po64_service *fs=&s34_work.volume.objects;
  struct po64_snapshot snap;struct po64_row folder,exact;
  if(po64_snapshot(fs,&snap)!=PO64_OK||
-    draft129_find(fs,snap,s130_data_root(),"Обновления",&folder)!=PO64_OK||
+    draft129_find(fs,snap,s130_data_root(),
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+                  "Загрузки",
+#else
+                  "Обновления",
+#endif
+                  &folder)!=PO64_OK||
     folder.entry.kind!=SD64_DIRECTORY||folder.entry.target!=k->parent||
     s34_work.root_view.parent!=k->parent)return false;
  if(s34_work.guard.pool_mode){
   struct s130_pool_workspace *p=&s130_private.pool;
   const struct pg130_boot_context *ctx=installed_pool_boot_context();
   struct sd64_key display=*k;display.parent=1;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+  p->selected_valid=p->approved=false;
+  if(!s132_update_actor(p,true)){
+   s46.message="Обновление доступно администратору";
+   arch_puts("STYLEOS POOL WIZARD USER DENIED\n");return true;
+  }
+#endif
   bool ok=ctx&&!p->uncertain&&!p->published_build&&s865_executor_idle()&&
           desk_update_open(&display,ctx->build);
   if(ok){p->selected=*selected;p->selected_valid=true;p->approved=false;}
@@ -1412,6 +1432,20 @@ static struct sp132_preferences s132_defaults;
 static struct ac132_gate s132_gate;
 static const struct desktop_surface *s132_surface;
 static char s132_name[AC132_NAME_MAX+1];static uint32_t s132_name_sid;
+static enum ac132_role s132_role;
+/* Only the supervisor-authenticated selection can authorize the source.
+ * Account, session, profile and selection epoch must all remain unchanged. */
+static bool s132_update_actor(struct s130_pool_workspace *p,bool select){
+ const struct usr_runtime *u=usr_global();
+ struct po64_service *fs=&s34_work.volume.objects;
+ uint32_t sid=s132_authenticated_session();
+ if(!p||!u||!sid||sid!=s132_name_sid||s132_role!=AC132_ADMIN||
+    !fs->namespace_root||!fs->namespace_parent||!fs->namespace_account)return false;
+ if(select){p->selected_profile=fs->namespace_root;p->selected_parent=fs->namespace_parent;
+  p->selected_account=fs->namespace_account;p->selected_session=sid;p->selected_epoch=u->selection_epoch;return true;}
+ return p->selected_profile==fs->namespace_root&&p->selected_parent==fs->namespace_parent&&
+        p->selected_account==fs->namespace_account&&p->selected_session==sid&&p->selected_epoch==u->selection_epoch;
+}
 static uint32_t s132_authenticated_session(void){
  return s132_configured?os132_bound_session(&s34_work.volume.objects,usr_global()):0;
 }
@@ -1640,7 +1674,7 @@ static bool s132_enter_pick(const struct desktop_surface *surface,struct po64_se
  }
  if(rc!=PO64_OK||s132_authenticated_session()!=sid||!s42_load(fs->namespace_root,0)||!native_audit(0))fail("132-login-admission");
  for(size_t i=0;i<sizeof s132_name;i++)s132_name[i]=selection->account.name[i];
- s132_name[sizeof s132_name-1]=0;s132_name_sid=sid;
+ s132_name[sizeof s132_name-1]=0;s132_name_sid=sid;s132_role=selection->account.identity.role;
  arch_puts("STYLEOS AUTHENTICATED PROFILE132 READY\n");
  arch_puts("STYLEOS USER SESSION132");field("account",fs->namespace_account);field("profile",fs->namespace_root);field("session",sid);arch_putc('\n');return true;
 }
@@ -2218,7 +2252,12 @@ static bool s130_pool_suspend(uint64_t *sequence){
     desk_sessions_has_unsaved(desk_sessions_global())||
     !g->tagged||!g->writable||g->denied||g->pool_probe||g->pool_worker||
     g->journal_only||g->update_scope||g->ata.busy||g->ata.pending_flush||g->ata.quarantined||
-    !v->attached||!v->objects.active||!v->objects.writable||v->objects.namespace_root!=3||
+    !v->attached||!v->objects.active||!v->objects.writable||
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    !s132_update_actor(p,false)||os132_machine_ready(v,usr_global())!=PO64_OK||
+#else
+    v->objects.namespace_root!=3||
+#endif
     v->objects.busy||v->objects.reader||v->objects.writer||disk863.s.block.busy||
     s34_work.native_files.busy||q->busy||q->read97_id||q->write99_id||
     s34_work.native_streams.write.state!=NF100_IDLE||
@@ -2268,12 +2307,30 @@ static bool s130_pool_resume(uint64_t sequence){
  for(unsigned i=0;i<16;++i){identity^=g->data.id[i];identity*=UINT64_C(1099511628211);}
  const struct bs_backend backend={g,identity?identity:1,g->data.sectors,true,false,s34_read,s34_write,s34_flush};
  if(bs_attach(&disk863.s.block,&backend,&gen)!=BS_OK){p->uncertain=true;return false;}
+ #ifdef STYLEOS_CLEAN_INSTALLED_130
+ /* Reattach under the original authenticated session. Never publish an
+  * unrestricted Data mount to the desktop, even after a refused preview. */
+ const struct usr_runtime *u=usr_global();
+ const struct usr_session *actor=usr_find(u,p->selected_session);
+ bool ok=u&&actor&&u->selected_session==p->selected_session&&u->selection_epoch==p->selected_epoch&&
+    actor->state==USR_ACTIVE&&actor->account_id==p->selected_account&&
+    pv64_mount(v,&disk863.s.block,gen,BLOCK_SHELL_OWNER,&c->geometry,true,&s34_work.stream,
+       S130_NODES,S130_NODE_CAP,S130_RUNS,S130_PREVIOUS,S130_RUN_CAP)==PO64_OK&&
+    v->objects.pair.sequence==sequence&&
+    po132_restrict_profile(&v->objects,p->selected_profile,p->selected_parent,p->selected_account,p->selected_session)==PO64_OK&&
+    s132_update_actor(p,false);
+ if(ok){s132_generation=gen;s132_sequence=sequence;}
+#else
  bool ok=pv130_mount_subtree(v,&disk863.s.block,gen,BLOCK_SHELL_OWNER,&c->geometry,
       &s34_work.stream,S130_NODES,S130_NODE_CAP,S130_RUNS,S130_PREVIOUS,
       S130_RUN_CAP,(struct sfs64_inventory){0},3)==PO64_OK&&v->objects.pair.sequence==sequence;
+#endif
  if(ok){
   uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
   installed_refresh(parent,first);ok=s34_work.root_view.valid;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+  if(ok){extern bool desk132_storage_rebound(void);ok=desk132_storage_rebound();}
+#endif
  }
  if(!ok){
   (void)pv64_close(v);(void)bs_detach(&disk863.s.block,gen);p->uncertain=true;
@@ -2292,7 +2349,12 @@ static bool s130_pool_verify(struct uw_state *state,const struct sd64_key *displ
  if(!s130_pool_suspend(&sequence))return false;
  bool opened=s130_pool_control_open()&&
      pg130_running_match(&p->work,&p->control,s34_work.guard.ata.sectors,ctx,sequence);
- bool ok=opened&&pg130_preview_data(&p->work,&p->control,ctx->public_key,&p->selected.entry.key,&p->approval)&&
+ bool ok=opened&&
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+     pg132_preview_profile(&p->work,&p->control,ctx->public_key,p->selected_profile,&p->selected.entry.key,&p->approval)&&
+#else
+     pg130_preview_data(&p->work,&p->control,ctx->public_key,&p->selected.entry.key,&p->approval)&&
+#endif
      p->approval.sequence==sequence&&p->approval.active.build==ctx->build&&
      s130_pool_equal(p->approval.active.digest,ctx->digest,64)&&
      s130_pool_same_row(&p->approval.source,&p->selected);
@@ -2334,6 +2396,9 @@ static bool s130_pool_prepare(struct uw_state *state,ig_observe observer,void *c
     state->active_build!=p->approval.active.build||state->selected.build!=p->approval.candidate.build||
     state->selected.bytes!=p->approval.source.bytes||
     !s130_pool_equal(state->selected.digest,p->approval.candidate.digest,64)||
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    p->approval.profile!=p->selected_profile||
+#endif
     s34_work.volume.objects.pair.sequence!=p->approval.sequence)return false;
  uint64_t sequence=0;
  if(!s130_pool_suspend(&sequence))return false;

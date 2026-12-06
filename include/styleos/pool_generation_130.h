@@ -186,11 +186,16 @@ bool pg130_mount_data(struct pg130_workspace *,struct pc130_control *,uint64_t d
 struct pg130_approval {
     struct po64_row source;
     struct im_manifest active,candidate;
-    uint64_t sequence,journal_sequence,transaction;
+    uint64_t sequence,journal_sequence,transaction,profile;
     uint8_t disk_id[16],pool_id[16];
 };
 bool pg130_preview_data(struct pg130_workspace *,struct pc130_control *,const uint8_t [32],
                          const struct sd64_key *,struct pg130_approval *);
+/* Trusted supervisor only: source is the exact Downloads child of an
+ * authenticated profile directly under Data/Users. The caller authorizes the
+ * account and session; this receipt independently checks source ancestry. */
+bool pg132_preview_profile(struct pg130_workspace *,struct pc130_control *,const uint8_t [32],
+                           uint64_t profile,const struct sd64_key *,struct pg130_approval *);
 bool pg130_install_data(struct pg130_workspace *,struct pc130_control *,const uint8_t [32],
                          const struct pg130_approval *,struct pg130_report *,pg130_observer,void *);
 #endif

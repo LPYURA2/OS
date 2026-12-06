@@ -2135,6 +2135,14 @@ static void open_system_explorer(void){
  * application nor the old compositor receives login keystrokes. */
 /* The old profile is scrubbed after mount retirement and BEFORE the chooser.
  * Do not start new desktop windows until the next admission succeeds. */
+/* Update preview/commit retires and restores the same authenticated mount.
+ * Saved editor rows must be revalidated before the new mount is used. */
+bool desk132_storage_rebound(void){
+    if(desk_sessions_has_unsaved(desk_sessions_global()))return false;
+    if(paged_editor_open&&!s132_rebind_text(&paged_editor_row,&paged_editor_mount))return false;
+    if(paged_note_open&&!s132_rebind_text(&paged_note_row,&paged_note_mount))return false;
+    return true;
+}
 void desk132_end_profile(void){
         start132_reset();menu=false;session_notice132=0;
         if(!desk_sessions_end_profile(desk_sessions_global()))arch_halt();

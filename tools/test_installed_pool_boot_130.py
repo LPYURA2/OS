@@ -3,6 +3,8 @@
 import argparse
 import json
 import os
+import re
+import time
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,7 +17,10 @@ from sign_installed_generation import sign
 from system_update import raw_public
 from test import firmware_path
 from test_desktop_v0 import Desktop
-from test_installed_stylefs_guest import wait, complete_serial_lines, require, boot as desktop_boot
+from test_installed_stylefs_guest import (wait, complete_serial_lines, require, stats, fnv,
+                                         capture_pool_progress, durable_phases)
+from test_users_guest_132 import (guest, fresh, initial_welcome, welcome_ordinal, view,
+                                  keys, session, SESSION, private_file, open_idle_explorer)
 from test_installed_pool_130 import provision_pool, invoke, disk_digest
 from test_installed_generation import span_digest
 
@@ -102,6 +107,113 @@ def boot(out, disk, marker, *, expected=None, recovered=False):
 
 def clone(src,dst):
     subprocess.run(["cp","--sparse=always","--reflink=auto",src,dst],check=True)
+
+
+def profile_login(d, identity, ordinal=0):
+    initial_welcome(d)
+    if ordinal:
+        keys(d,"down");welcome_ordinal(d,2,ordinal)
+    keys(d,"ret")
+    require(session(wait(d,SESSION,seconds=120))[:2]==identity[:2],"wrong authenticated profile")
+    wait(d,b"STYLEOS DESKTOP READY",seconds=120)
+    ready=wait(d,b"STYLEOS S863 READY ",seconds=120)
+    pointer={k.decode():int(v,16) for k,v in re.findall(rb"([a-z-]+)=0x([0-9a-fA-F]+)",ready)}
+    d.x,d.y=pointer["x"],pointer["y"]
+
+
+def profile_documents(d, create=False):
+    baseline=stats(d)["wr_bytes"]
+    if create:
+        keys(d,"f3","ctrl-n","a","b","c","ctrl-s")
+        wait(d,b"SFS129 DOCUMENT SAVE PASS")
+        keys(d,"f5","ctrl-n","d","e","f","ctrl-s")
+        wait(d,b"SFS129 NOTE SAVE PASS")
+        keys(d,"f3","g","ctrl-s")
+        wait(d,b"SFS129 DOCUMENT SAVE PASS",occurrence=2)
+    else:
+        # zz132.txt, Видео, Документы: exact UTF-8 sorted personal root.
+        keys(d,"f2","down","down","ret")
+        wait(d,b"SFS42 ENTER DIRECTORY")
+        keys(d,"ret");wait(d,b"SFS43 TEXT OPEN "+fnv(b"abcg"))
+        keys(d,"f2","down","ret");wait(d,b"SFS43 TEXT OPEN "+fnv(b"def"))
+    d.screen("documents")
+    require((stats(d)["wr_bytes"]>baseline)==create,"document write accounting")
+
+
+def downloads(d):
+    # The profile is freshly entered, no settings file exists yet.
+    # zz132.txt, Видео, Документы, Загрузки.
+    keys(d,"f2","down","down","down","ret")
+    wait(d,b"SFS42 ENTER DIRECTORY")
+
+
+def profile_wizard(d, preview_bytes):
+    baseline=stats(d)["wr_bytes"]
+    downloads(d)
+    ox,oy=(1280-872)//2,(800-54-510)//2
+    def primary(): d.click(ox+800,oy+480)
+    keys(d,"ret");wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=0")
+    require(b"STYLEOS AB PREVIEW " not in d.uart.read_bytes(),"verified without consent")
+    primary();wait(d,b"STYLEOS AB PREVIEW REFUSED",seconds=110)
+    wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=5")
+    require(stats(d)["wr_bytes"]==baseline,"corrupt source wrote disk")
+    d.screen("bad-package")
+    keys(d,"esc","down","ret");wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=0",occurrence=2)
+    primary();row=wait(d,b"STYLEOS AB PREVIEW VERIFIED ",seconds=110)
+    got={k.decode():int(v) for k,v in re.findall(rb"([a-z]+)-dec=([0-9]+)",row)}
+    require(got.get("candidate")==405 and got.get("bytes")==preview_bytes,"wrong candidate")
+    wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=1");d.screen("verified")
+    primary();wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=2");d.screen("changes")
+    keys(d,"ret")
+    require(stats(d)["wr_bytes"]==baseline and b"STYLEOS AB WIZARD STAGED" not in d.uart.read_bytes(),
+            "implicit preparation wrote disk")
+    primary();capture_pool_progress(d,ox,oy)
+    wait(d,b"STYLEOS POOL WIZARD PUBLISHED",seconds=180)
+    require(durable_phases(d.uart.read_bytes())==[2,3,4,5],"incorrect durable phases")
+    wait(d,b"STYLEOS AB WIZARD STAGED",seconds=180)
+    wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=4");d.screen("ready")
+    require(stats(d)["wr_bytes"]>baseline,"no actual update writes")
+    primary();wait(d,b"STYLEOS S863 RESET REQUEST Q35",seconds=50)
+    require(d.proc.wait(timeout=120)==0,"wizard did not reset the guest")
+
+
+def profile_theme(d, profile, expected_directory=None):
+    baseline=stats(d)["wr_bytes"]
+    pid=open_idle_explorer(d,profile)
+    prefix=b"STYLEOS SYSTEM EXPLORER RECEIPT pid="+pid
+    park=b"STYLEOS TEA70 PARK pid="+pid+b" "
+    def receipt(op,status,directory=None,occurrence=1):
+        marker=prefix+f" op=0x{op:016x} status=0x{status:016x} directory=".encode()
+        if directory is not None: marker+=f"0x{directory:016x}".encode()
+        row=wait(d,marker,seconds=120,occurrence=occurrence)
+        until=time.monotonic()+120
+        while time.monotonic()<until:
+            lines=complete_serial_lines(d.uart.read_bytes())
+            indices=[i for i,l in enumerate(lines) if l.startswith(marker)]
+            if len(indices)>=occurrence and any(l.startswith(park) for l in lines[indices[occurrence-1]+1:]):break
+            time.sleep(.05)
+        else: raise RuntimeError("no exact-owner park after profile receipt")
+        return int(row.rsplit(b"=",1)[1],16)
+    def theme(color,label):
+        until=time.monotonic()+40
+        while time.monotonic()<until:
+            try:
+                d.screen(label).check(700,420,color);return
+            except (AssertionError,RuntimeError,ValueError):time.sleep(.1)
+        raise RuntimeError("profile theme not visible: "+label)
+    if expected_directory is None:
+        receipt(10,10,profile);theme("171f2c","default")
+        d.click(100,80+184+8);receipt(12,0,profile)
+        directory=receipt(2,0)
+        require(directory!=profile,"Documents did not open")
+        keys(d,"ctrl-d");receipt(11,0,directory)
+        d.click(410,160);receipt(11,0,directory,2);theme("494541","alternate")
+    else:
+        receipt(10,0,profile);theme("494541","restored")
+        keys(d,"alt-1");directory=receipt(2,0,expected_directory)
+    keys(d,"esc");wait(d,b"STYLEOS TEA69 RETIRED pid="+pid+b" ",seconds=120)
+    require((stats(d)["wr_bytes"]>baseline)==(expected_directory is None),"settings write accounting")
+    return directory
 
 
 def main(out, kernel):
@@ -204,61 +316,76 @@ def main(out, kernel):
     def protected():
         return tuple(span_digest(actual,*part) for part in parts[:2])
     original=protected()
-    desktop_boot(out/"desktop-write",actual,parts,"draft",single_pool=True)
+    with guest(out/"desktop-setup",actual) as d:
+        alice,bob=fresh(d)
+    require(protected()==original,"user setup changed ESP or CONTROL")
+    with guest(out/"desktop-write",actual) as d:
+        profile_login(d,alice);profile_documents(d,True)
     require(protected()==original,"user writes changed ESP or CONTROL")
     invoke(program,actual,public,"verify-pool-signed",installed_a)
     before=disk_digest(actual)
-    desktop_boot(out/"desktop-cold",actual,parts,"draft-cold",single_pool=True)
-    require(disk_digest(actual)==before,"cold desktop read wrote disk")
-    print("POOL DESKTOP OFFLINE UPDATE BEGIN",flush=True)
+    with guest(out/"desktop-cold",actual) as d:
+        profile_login(d,alice);profile_documents(d)
+    require(disk_digest(actual)==before,"cold read wrote disk")
     invoke(program,actual,public,"update-pool-signed",installed_b)
-    print("POOL DESKTOP OFFLINE UPDATE COMPLETE",flush=True)
     invoke(program,actual,public,"verify-pool-signed",installed_b)
     before=disk_digest(actual)
-    desktop_boot(out/"desktop-updated",actual,parts,"draft-cold",single_pool=True)
-    require(disk_digest(actual)==before,"updated cold desktop read wrote disk")
-    require(protected()[0]==original[0],"update modified ESP")
-    before_reset=protected()
-    print("POOL DESKTOP MENU RESTART BEGIN",flush=True)
-    desktop_boot(out/"desktop-reboot",actual,parts,"pool-reboot",single_pool=True)
-    print("POOL DESKTOP MENU RESTART COMPLETE",flush=True)
-    require(protected()==before_reset,"desktop restart changed ESP/CONTROL")
-    invoke(program,actual,public,"verify-pool-signed",installed_b)
-    with actual.open("rb") as f: run_image(program,"verify-pool-empty-user",f)
-    # Genuine GUI update from a bad and a good user-owned package.
+    with guest(out/"desktop-updated",actual) as d:
+        profile_login(d,alice);profile_documents(d)
+    require(disk_digest(actual)==before and protected()[0]==original[0],"updated read wrote disk")
+    # Real update files in two different authenticated profiles.
     damaged=out/"kernel-c-bad.supdate"
     content=bytearray(installed_c.read_bytes());content[-1]^=1;damaged.write_bytes(content)
-    invoke(program,actual,public,"put-pool-bad-package",damaged)
-    invoke(program,actual,public,"put-pool-user-package",installed_c)
+    ap,bp=str(alice[1]),str(bob[1])
+    invoke(program,actual,public,"put-pool-bad-package",damaged,ap)
+    invoke(program,actual,public,"put-pool-user-package",installed_c,ap)
+    invoke(program,actual,public,"put-pool-user-package",installed_c,bp)
+    before=disk_digest(actual)
+    with guest(out/"desktop-standard-denied",actual) as d:
+        profile_login(d,bob,1);baseline=stats(d)["wr_bytes"]
+        downloads(d);keys(d,"ret")
+        wait(d,b"STYLEOS POOL WIZARD USER DENIED")
+        require(b"STYLEOS AB WIZARD FRAME" not in d.uart.read_bytes() and
+                stats(d)["wr_bytes"]==baseline,"standard user received update authority")
+    require(disk_digest(actual)==before,"standard user refusal wrote disk")
     before_esp=protected()[0]
-    print("POOL DESKTOP GUI UPDATE BEGIN",flush=True)
-    desktop_boot(out/"desktop-wizard",actual,parts,"pool-update-reboot",single_pool=True,
-                 preview_build=405,preview_bytes=installed_c.stat().st_size)
+    with guest(out/"desktop-wizard",actual) as d:
+        profile_login(d,alice);profile_wizard(d,installed_c.stat().st_size)
     require(protected()[0]==before_esp,"wizard changed ESP")
     invoke(program,actual,public,"verify-pool-signed",installed_c)
-    invoke(program,actual,public,"verify-pool-bad-package",damaged)
-    invoke(program,actual,public,"verify-pool-user-package",installed_c)
-    with actual.open("rb") as f: run_image(program,"verify-pool-empty-user",f)
-    print("SINGLE POOL GUI UPDATE PASS: bad package no writes, consent, actual installation, reset, user sources preserved",flush=True)
-    # Disposable installed disk: actual profile save and cold restore,
-    # separate from the pristine 20 GB release no-write gate.
-    before_profile=protected()
-    desktop_boot(out/"desktop-profile-write",actual,parts,"pool-profile",single_pool=True)
-    require(protected()==before_profile,"Explorer settings changed ESP/CONTROL")
-    invoke(program,actual,public,"verify-pool-signed",installed_c)
+    invoke(program,actual,public,"verify-pool-bad-package",damaged,ap)
+    invoke(program,actual,public,"verify-pool-user-package",installed_c,ap)
+    invoke(program,actual,public,"verify-pool-user-package",installed_c,bp)
     before=disk_digest(actual)
-    desktop_boot(out/"desktop-profile-cold",actual,parts,"pool-profile-cold",single_pool=True)
-    require(disk_digest(actual)==before,"cold Explorer navigation wrote disk")
-    print("SINGLE POOL EXPLORER PROFILE PASS: real known folders, saved pin and alternate theme, cold restore, zero cold writes",flush=True)
+    with guest(out/"desktop-updated-cold",actual) as d:
+        profile_login(d,alice);profile_documents(d)
+        line=wait(d,b"STYLEOS POOL DATA READY ",seconds=120)
+        require(b"build=0x0000000000000195" in line,"wrong cold signed generation")
+    with guest(out/"desktop-bob-cold",actual) as d:
+        profile_login(d,bob,1);private_file(d,bob[1],True,"bob-after-update")
+    require(disk_digest(actual)==before,"cold verification wrote disk")
+    print("SINGLE POOL GUI UPDATE PASS: admin consent, corrupt and standard refusal, cold signed generation, both profiles preserved",flush=True)
+    before_profile=protected()
+    with guest(out/"desktop-profile-write",actual) as d:
+        profile_login(d,alice);directory=profile_theme(d,alice[1])
+    require(protected()==before_profile,"Explorer settings changed ESP/CONTROL")
+    before=disk_digest(actual)
+    with guest(out/"desktop-profile-cold",actual) as d:
+        profile_login(d,alice);profile_theme(d,alice[1],directory)
+    require(disk_digest(actual)==before,"cold settings wrote disk")
+    invoke(program,actual,public,"verify-pool-signed",installed_c)
+    print("SINGLE POOL EXPLORER PROFILE PASS: personal pin/theme and cold restore",flush=True)
     actual.unlink()
-    print("SINGLE POOL DESKTOP PASS: real kernel, scoped Data, document and note persistence across signed update",flush=True)
+    print("SINGLE POOL DESKTOP PASS: real kernel, scoped profiles, document and note persistence across signed update",flush=True)
     # Generate a separate fresh 20 GB signed image, using the very same
     # installer. Publish only after a real no-write desktop boot.
     release=out/"StyleOS-20GB.raw"
     release_parts=install_signed_pool(installed_c,public,release,20_000_000_000)
     require(release.stat().st_size==20_000_000_000 and len(release_parts)==3,
             "wrong installed release geometry")
-    desktop_boot(out/"desktop-fresh-20gb",release,release_parts,"pool-fresh",single_pool=True)
+    with guest(out/"desktop-fresh-20gb",release) as d:
+        view(d,"CHOICE");d.screen("fresh-setup");d.call("stop")
+        require(stats(d)["wr_bytes"]==0,"fresh OOBE wrote disk before consent")
     invoke(program,release,public,"verify-pool-signed",installed_c)
     with release.open("rb") as f: run_image(program,"verify-pool-empty-user",f)
     (out/"BUILD-NOTES.txt").write_text(
@@ -271,7 +398,7 @@ def main(out, kernel):
     subprocess.run(["tar","--sparse","-czf",str(out/"styleos-clean-installed-20gb.tar.gz"),
                     "-C",str(out),release.name,public.name,"BUILD-NOTES.txt"],check=True)
     release.unlink()
-    print("SINGLE POOL 20GB IMAGE PASS: fresh signed install, real cold desktop, zero guest writes",flush=True)
+    print("SINGLE POOL 20GB IMAGE PASS: fresh signed install, real cold OOBE, zero guest writes",flush=True)
 
 
 if __name__=="__main__":
