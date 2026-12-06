@@ -173,7 +173,17 @@ def profile_wizard(d, preview_bytes):
     wait(d,b"STYLEOS AB WIZARD STAGED",seconds=180)
     wait(d,b"STYLEOS AB WIZARD FRAME screen-dec=4");d.screen("ready")
     require(stats(d)["wr_bytes"]>baseline,"no actual update writes")
-    primary();wait(d,b"STYLEOS S863 RESET REQUEST Q35",seconds=50)
+    # The guest can reset on the press, before the release reaches QMP.
+    # Only a final release transport closure is tolerated; the exact UART
+    # reset receipt and clean process exit remain mandatory below.
+    d.move(ox+800,oy+480);d.button(True)
+    try:
+        d.button(False)
+    except BrokenPipeError:
+        pass
+    except RuntimeError as exc:
+        if str(exc)!="QMP closed":raise
+    wait(d,b"STYLEOS S863 RESET REQUEST Q35",seconds=50)
     require(d.proc.wait(timeout=120)==0,"wizard did not reset the guest")
 
 
