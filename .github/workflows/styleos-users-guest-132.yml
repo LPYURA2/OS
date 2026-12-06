@@ -19,6 +19,8 @@ jobs:
             args: "--protected"
           - scenario: disk-500gb
             args: "--disk-bytes 500000000000"
+          - scenario: single-1tb
+            args: "--disk-bytes 1000000000000 --single-data"
           - scenario: dual-1tb
             args: "--disk-bytes 1000000000000 --dual-1tb"
           - scenario: shared-1tb

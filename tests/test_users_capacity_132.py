@@ -8,7 +8,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_users_guest_132 import (PAGE, MIB, root_lifecycle,
-                                  verify_memory_budget, verify_region_access, verify_regions)
+                                  verify_memory_budget, verify_region_access, verify_regions,
+                                  single_volume_capacity, pool_sizes, TB_BYTES)
 
 
 def region(index, address):
@@ -59,6 +60,22 @@ class CapacityReceiptTests(unittest.TestCase):
         verify_region_access(rows, spans)
         with self.assertRaises(RuntimeError):
             verify_regions(rows + [b'STYLEOS PM132 REGION malformed'], True)
+
+    def test_single_volume_capacity(self):
+        pid=b"0x0000000000000002"
+        n=pool_sizes(TB_BYTES)[2][1]*512
+        cat=b"STYLEOS S87 CATALOG pid="+pid+b" count=0x0000000000000001"
+        def row(values):
+            return b"STYLEOS S87 VOLUME pid="+pid+b" "+b" ".join(
+                f"{k}=0x{v:016x}".encode() for k,v in zip(
+                    ("slot","count","writable","volume","visible","free","largest"),values))
+        valid=[0,1,1,n-1024,n,n-8192,n-16384]
+        self.assertEqual(single_volume_capacity([cat,row(valid)],pid,TB_BYTES),valid[5])
+        for i,v in ((0,1),(1,2),(2,0),(3,n),(4,n-512),(5,n),(6,n),(5,n-8191)):
+            bad=valid.copy();bad[i]=v
+            with self.assertRaises(RuntimeError):single_volume_capacity([cat,row(bad)],pid,TB_BYTES)
+        for lines in ([cat],[row(valid)],[cat.replace(b"0001",b"0002"),row(valid)],[cat,row(valid)+b"extra"]):
+            with self.assertRaises(RuntimeError):single_volume_capacity(lines,pid,TB_BYTES)
 
     def test_root_above_32(self):
         root = 0x900000000

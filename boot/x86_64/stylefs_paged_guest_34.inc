@@ -694,6 +694,24 @@ enum po64_status s120_explorer_allow_edit(uint32_t pid,uint64_t handle,uint64_t 
 bool s131_explorer_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
  return ex131_poll_input(&s34_work.explorer,pid,handle,root);
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Only decode the volume receipt after the authorized take consumed it.
+ * Numerical geometry is already visible to this client; no file metadata. */
+static uint64_t s87_volume_number(const uint8_t *p,unsigned n){
+ uint64_t value=0;for(unsigned i=0;i<n;++i)value|=(uint64_t)p[i]<<(8*i);return value;
+}
+static void s87_volume_receipt(uint32_t pid,uint64_t ordinal,const uint8_t *p){
+ unsigned version=(unsigned)s87_volume_number(p,4);
+ if(ordinal==UINT64_MAX&&version==3){
+  arch_puts("STYLEOS S87 CATALOG");field("pid",pid);field("count",s87_volume_number(p+56,4));arch_putc('\n');
+ }else if(version==1||version==2){
+  arch_puts("STYLEOS S87 VOLUME");field("pid",pid);field("slot",ordinal);
+  field("count",version==1?1:s87_volume_number(p+56,4));field("writable",s87_volume_number(p+4,4));
+  field("volume",s87_volume_number(p+24,8));field("visible",s87_volume_number(p+32,8));
+  field("free",s87_volume_number(p+40,8));field("largest",s87_volume_number(p+48,8));arch_putc('\n');
+ }
+}
+#endif
 uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
  uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value){
  *value=0;
@@ -755,8 +773,10 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
 #ifdef STYLEOS_CLEAN_INSTALLED_130
   /* Terminal consumed receipts only. No path, text, file contents or password
    * data in the diagnostic serial record. */
-  unsigned kind=q->op;uint64_t pending=q->id;
+  unsigned kind=q->op;uint64_t pending=q->id,ordinal=q->ordinal;
   enum po64_status rc=ex112_take(q,pid,handle,root,token,out,(size_t)size);
+  if(pending==token&&pending&&!q->id&&kind==4&&rc==PO64_OK&&out&&size==EX117_VOLUME_BYTES)
+   s87_volume_receipt(pid,ordinal,out);
   if(pending==token&&pending&&!q->id&&kind==EX131_VOLUME_SELECT_OP&&rc==PO64_OK){
    arch_puts("STYLEOS SHARED132 SELECT");field("pid",pid);field("slot",q->volume_selected);
    field("generation",q->volume?q->volume->generation:0);arch_putc('\n');
@@ -1968,8 +1988,12 @@ static void s132_resume_explorer(void){
   return;
  }
 }
+static bool s87_transition_refused(unsigned stage,enum po64_status status){
+ arch_puts("STYLEOS USER TRANSITION132 REFUSED");field("stage",stage);field("status",status);arch_putc('\n');return false;
+}
 bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed){
- if(!changed||(logout&&switching))return false;*changed=false;
+ if(!changed||(logout&&switching))return s87_transition_refused(1,PO64_INVALID);*changed=false;
+ arch_puts("STYLEOS USER TRANSITION132 REQUEST");field("logout",logout);field("switch",switching);field("clean",clean);arch_putc('\n');
  struct s34_guard *g=&s34_work.guard;struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
  struct usr_runtime *u=(struct usr_runtime*)usr_global();struct nf89_queue *q=&s34_work.native_queue;struct ex112_queue *ex=&s34_work.explorer;
  s863_shell_guard();
@@ -1977,13 +2001,14 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
     !g->tagged||!g->writable||g->denied||g->pool_worker||g->pool_probe||g->journal_only||g->update_scope||
     g->ata.busy||g->ata.pending_flush||g->ata.quarantined||fs->busy||fs->reader||fs->writer||fs->copy||
     disk863.s.block.busy||s34_work.native_files.busy||q->busy||q->read97_id||q->write99_id||ex->state||ex->preview_reader.active||
-    ex->file.writer.active||ex->cross.active||s34_work.native_streams.write.state!=NF100_IDLE||s34_work.native_streams.read.state!=NF101_IDLE)return false;
- for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state!=NF89_FREE)return false;
- if((logout||switching)&&desk_sessions_has_unsaved(desk_sessions_global()))return false;
+    ex->file.writer.active||ex->cross.active||s34_work.native_streams.write.state!=NF100_IDLE||s34_work.native_streams.read.state!=NF101_IDLE)return s87_transition_refused(2,PO64_BUSY);
+ for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state!=NF89_FREE)return s87_transition_refused(3,PO64_BUSY);
+ if((logout||switching)&&desk_sessions_has_unsaved(desk_sessions_global()))return s87_transition_refused(4,PO64_BUSY);
  if(s34_work.shared_generation){
   struct s34_guard *peer=&s34_work.shared_guard;
-  if(peer->ata.busy||peer->ata.pending_flush||peer->ata.quarantined||peer->denied||
-     os132_machine_storage_ready_extra(v,u,true,&s34_work.shared_volume)!=PO64_OK)return false;
+  if(peer->ata.busy||peer->ata.pending_flush||peer->ata.quarantined||peer->denied)return s87_transition_refused(5,PO64_BUSY);
+  enum po64_status storage=os132_machine_storage_ready_extra(v,u,true,&s34_work.shared_volume);
+  if(storage!=PO64_OK)return s87_transition_refused(6,storage);
  }
  uint32_t sid=s132_authenticated_session();uint64_t root=fs->namespace_root;
  /* Native system Explorer may remain resident at an exact input wait.
@@ -1994,9 +2019,15 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  struct ex132_park saved={0};unsigned park_slot=parks->capacity;
  if(ex->scope.active){
   const struct nf85_owner o=ex->scope.owner;
-  if(!s865_system_explorer_owner(o.pid,sid)||!s865_input_parked(o.pid,o.handle,o.root)||
-     ex132_capture(ex,&saved)!=PO64_OK)can_switch=false;
-  else{
+  enum po64_status captured=PO64_DENIED;
+  if(s865_system_explorer_owner(o.pid,sid)){
+   captured=PO64_BUSY;
+   if(s865_input_parked(o.pid,o.handle,o.root))captured=ex132_capture(ex,&saved);
+  }
+  if(captured!=PO64_OK){
+   can_switch=false;
+   if(switching||ex->volume_selected)return s87_transition_refused(7,captured);
+  }else{
    for(unsigned i=0;i<parks->capacity;i++){
     const struct ex132_park *a=&s132_park_records(parks)[i];
     if(a->owner.pid&&a->owner.session==sid)fail("132-duplicate-park");
@@ -2006,7 +2037,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  }
  for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid&&usr_owner_records_const(u)[i].session_id==sid&&
     (!saved.owner.pid||usr_owner_records_const(u)[i].pid!=saved.owner.pid))can_switch=false;
- if((switching||(ex->scope.active&&ex->volume_selected))&&!can_switch)return false;
+ if((switching||(ex->scope.active&&ex->volume_selected))&&!can_switch)return s87_transition_refused(8,PO64_BUSY);
  struct ex111_scope scope=ex->scope;
  if(scope.active&&(!ex111_authorized(&scope,scope.owner.pid,scope.owner.handle,scope.owner.root)||scope.owner.session!=sid))return false;
  /* Sign out retires only this authenticated desktop, never parked peers. */
@@ -2038,7 +2069,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  }
  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
  uint32_t locked=0;uint64_t seq=0;enum po64_status rc=os132_leave(v,u,logout,&seq,&locked);
- if(rc!=PO64_OK){kr132_reclaim(parks,sizeof(struct ex132_park));if(!s132_authenticated_session())fail("132-session-retire");return false;}
+ if(rc!=PO64_OK){kr132_reclaim(parks,sizeof(struct ex132_park));if(!s132_authenticated_session())fail("132-session-retire");return s87_transition_refused(9,rc);}
  ex112_discard(ex);if(ex->scope.active||!s85_shared_close())fail("132-session-explorer-retire");
  bool parked=can_switch&&!logout&&saved.owner.pid;
  if(parked){s132_park_records(parks)[park_slot]=saved;s132_park_receipt(parks);

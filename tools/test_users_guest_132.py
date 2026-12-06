@@ -15,12 +15,12 @@ import subprocess
 import tempfile
 import time
 
-from install_stylefs import helper, install_signed_pool, run_image, create_shared_data
+from install_stylefs import helper, install_signed_pool, run_image, create_shared_data, pool_sizes
 from sign_installed_generation import sign
 from system_update import raw_public
 from test import firmware_path
 from test_desktop_v0 import Desktop
-from test_installed_stylefs_guest import complete_serial_lines, require, wait
+from test_installed_stylefs_guest import complete_serial_lines, require, wait, fnv
 
 VIEW = b"STYLEOS USER VIEW132 "
 SESSION = b"STYLEOS USER SESSION132"
@@ -761,7 +761,10 @@ def shared_roundtrip(d, profile, copy, retain=False):
     else:
         keys(d,"ctrl-n","s","h","a","r","e","d","dot","t","x","t","ret")
         parked_after(wait(d,prefix+b" op=0x0000000000000005 status=0x0000000000000002 directory=0x0000000000000001",seconds=180))
-        keys(d,"esc")
+        # Escape cancels the duplicate-name dialog. A screenshot is not an
+        # input-wait acknowledgment; a global switch must not race this wake.
+        before=sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
+        keys(d,"esc");wait(d,park,seconds=180,occurrence=before+1)
     d.screen("shared-volume")
     if retain:
         return pid
@@ -770,7 +773,75 @@ def shared_roundtrip(d, profile, copy, retain=False):
     wait(d,b"STYLEOS SHARED132 RETIRED",seconds=120)
 
 
-def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False, shared_1tb=False):
+def single_volume_capacity(lines, pid, disk_bytes):
+    """The broker's visible block span is the GPT pool, not the raw disk."""
+    catalog=b"STYLEOS S87 CATALOG pid="+pid+b" "
+    prefix=b"STYLEOS S87 VOLUME pid="+pid+b" "
+    catalogs=[line for line in lines if line.startswith(catalog)]
+    rows=[line for line in lines if line.startswith(prefix)]
+    require(catalogs and all(line==catalog+b"count=0x0000000000000001" for line in catalogs),
+            "one physical disk must expose one usable volume")
+    require(rows, "missing consumed volume receipt")
+    fields=(b"slot",b"count",b"writable",b"volume",b"visible",b"free",b"largest")
+    pattern=prefix+b" ".join(k+b"=0x([0-9a-f]{16})" for k in fields)
+    expected=pool_sizes(disk_bytes)[2][1]*512
+    for row in rows:
+        m=re.fullmatch(pattern,row);require(m,"malformed volume receipt")
+        slot,count,writable,total,visible,free,largest=(int(x,16) for x in m.groups())
+        require((slot,count,writable)==(0,1,1) and visible==expected and total==expected-1024,
+                "incorrect system pool geometry or catalog")
+        require(0<largest<=free<=total and free%512==largest%512==0,"invalid allocator free bytes")
+    return free
+
+
+def system_pool_space(d, profile, disk_bytes):
+    pid=open_idle_explorer(d,profile)
+    park=b"STYLEOS TEA70 PARK pid="+pid+b" "
+    before=sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
+    keys(d,"tab")
+    wait(d,b"STYLEOS S87 VOLUME pid="+pid+b" ",seconds=180)
+    wait(d,park,seconds=180,occurrence=before+1)
+    free=single_volume_capacity(complete_serial_lines(d.uart.read_bytes()),pid,disk_bytes)
+    d.screen("system-disk-capacity-"+pid.decode())
+    keys(d,"esc");wait(d,b"STYLEOS TEA69 RETIRED pid="+pid+b" ",seconds=120)
+    return free
+
+
+def single_data_acceptance(out,disk,identities,memory_mib,disk_bytes):
+    # Use only the system disk; both accounts create non-empty documents
+    # via the actual UI. Same pool capacity is visible across profiles.
+    prior=None
+    for ordinal,(identity,text) in enumerate(zip(identities,(b"abc",b"def"))):
+        with guest(out/f"single-write-{ordinal}",disk,memory_mib=memory_mib) as d:
+            initial_welcome(d)
+            if ordinal:keys(d,"down");welcome_ordinal(d,2,ordinal)
+            keys(d,"ret")
+            require(session(wait(d,SESSION,seconds=120))[:2]==identity[:2],"wrong system-disk writer")
+            wait(d,b"STYLEOS DESKTOP READY",seconds=120)
+            before=system_pool_space(d,identity[1],disk_bytes)
+            if prior is not None:require(before<=prior,"second profile reported private or enlarged free space")
+            keys(d,"f3","ctrl-n",*(chr(c) for c in text),"ctrl-s")
+            wait(d,b"SFS129 DOCUMENT SAVE PASS",seconds=180)
+            after=system_pool_space(d,identity[1],disk_bytes)
+            require(before-after>=512,"nonempty document did not consume common pool space")
+            prior=after
+            print(f"GUEST132 single-disk profile {ordinal}: free before={before} after={after} PASS",flush=True)
+    for ordinal,(identity,text) in enumerate(zip(identities,(b"abc",b"def"))):
+        with guest(out/f"single-read-{ordinal}",disk,memory_mib=memory_mib) as d:
+            initial_welcome(d)
+            if ordinal:keys(d,"down");welcome_ordinal(d,2,ordinal)
+            keys(d,"ret")
+            require(session(wait(d,SESSION,seconds=120))[:2]==identity[:2],"wrong system-disk reader")
+            wait(d,b"STYLEOS DESKTOP READY",seconds=120)
+            # Fresh private root has zz132.txt, Видео, Документы; the latter
+            # holds exactly the document created through the editor above.
+            keys(d,"f2","down","down","ret");wait(d,b"SFS42 ENTER DIRECTORY",seconds=180)
+            keys(d,"ret");wait(d,b"SFS43 TEXT OPEN "+fnv(text),seconds=180)
+            d.screen("single-private-document")
+    print("GUEST132 single 1 TB system disk: exact volume geometry, both profiles use common space, distinct cold bytes PASS",flush=True)
+
+
+def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False, shared_1tb=False, single_data=False):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
@@ -794,6 +865,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         require(disk_bytes==TB_BYTES and not dual_1tb and not capacity_only and not protected,"shared disk scenario requires ordinary 1 TB system")
         peer=out/"shared.raw";create_shared_data(peer,TB_BYTES)
         require(peer.stat().st_size==TB_BYTES,"shared disk geometry")
+    if single_data:require(disk_bytes==TB_BYTES and not protected and not capacity_only and not dual_1tb and not shared_1tb,"single-data scenario requires one ordinary 1 TB system disk")
     if capacity_only:
         with guest(out / "capacity", disk, protected, memory_mib) as d:
             wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
@@ -864,7 +936,14 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
             marker=b"STYLEOS SYSTEM EXPLORER RECEIPT pid="+pid+b" op=0x0000000000000005 status=0x0000000000000002 directory=0x0000000000000001"
             keys(d,"ctrl-n","s","h","a","r","e","d","dot","t","x","t","ret")
             wait(d,marker,seconds=180,occurrence=2)
-            keys(d,"esc");close_resumed_explorer(d,pid)
+            lines=complete_serial_lines(d.uart.read_bytes())
+            exact=[i for i,line in enumerate(lines) if line.startswith(marker)]
+            require(len(exact)==2,"ambiguous resumed duplicate receipt")
+            count_park=sum(l.startswith(park) for l in lines[:exact[1]+1])
+            wait(d,park,seconds=180,occurrence=count_park+1)
+            count_park=sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
+            keys(d,"esc");wait(d,park,seconds=180,occurrence=count_park+1)
+            close_resumed_explorer(d,pid)
             wait(d,b"STYLEOS SHARED132 RETIRED",seconds=120,occurrence=retired+2)
             print("GUEST132 shared-volume switch: same Explorer and account, new mount generation, exact retirement PASS",flush=True)
         with peer.open("rb") as f:run_image(program,"check-shared-file",f,"shared.txt",str(expected))
@@ -891,6 +970,9 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         verify_peer(program, disk, public, pkg, original)
         verify(program, peer, public, pkg)
         print("GUEST132 two independent 1 TB disks: boot/use each as primary, peer preservation PASS (not concurrent mount)", flush=True)
+    if single_data:
+        single_data_acceptance(out,disk,(a,b),memory_mib,disk_bytes)
+        verify(program,disk,public,pkg)
     print("GUEST132 PASS: fresh setup, lock/unlock, logout, distinct second user, guest reset, cold account identity, guest poweroff and signed generation", flush=True)
 
 
@@ -904,6 +986,7 @@ if __name__ == "__main__":
     p.add_argument("--disk-bytes",type=int,default=DISK_BYTES,choices=(DISK_BYTES,500_000_000_000,TB_BYTES))
     p.add_argument("--dual-1tb",action="store_true",help="two independently signed 1 TB disks, verify unmounted peer preservation")
     p.add_argument("--shared-1tb",action="store_true",help="system and explicitly shared data volume, each 1 TB")
+    p.add_argument("--single-data",action="store_true",help="one 1 TB system disk, both profiles share its actual allocator capacity")
     args = p.parse_args()
     if args.memory_mib <= 0: p.error("RAM must be positive")
-    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb,args.shared_1tb)
+    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb,args.shared_1tb,args.single_data)
