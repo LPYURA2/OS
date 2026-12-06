@@ -400,6 +400,8 @@ bool s132_pool_accept_regions(void){
   if(p[0]||p[P-1])return false;
   p[0]=0x52;p[P-1]=0x76;
   if(p[0]!=0x52||p[P-1]!=0x76||!pm132_release(&session_pool,l.owner,l)||p[0]||p[P-1])return false;
+  arch_puts("STYLEOS PM132 REGION LEASE index=");paging_hex(i);
+  arch_puts(" pa=");paging_hex(l.pa);arch_putc('\n');
  }
  return pm132_stats(&session_pool,&after)&&before.used==after.used&&before.total==after.total;
 }
