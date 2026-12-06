@@ -726,7 +726,7 @@ def verify_root_lifecycle(d, minimum_peak, memory_mib):
     print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
 
 
-def shared_roundtrip(d, profile, copy):
+def shared_roundtrip(d, profile, copy, retain=False):
     if copy:
         keys(d,"f3","ctrl-n","a","b","c","ctrl-s")
         wait(d,b"SFS129 DOCUMENT SAVE PASS",seconds=180)
@@ -763,6 +763,8 @@ def shared_roundtrip(d, profile, copy):
         parked_after(wait(d,prefix+b" op=0x0000000000000005 status=0x0000000000000002 directory=0x0000000000000001",seconds=180))
         keys(d,"esc")
     d.screen("shared-volume")
+    if retain:
+        return pid
     keys(d,"esc")
     wait(d,b"STYLEOS TEA69 RETIRED pid="+pid+b" ",seconds=120)
     wait(d,b"STYLEOS SHARED132 RETIRED",seconds=120)
@@ -833,7 +835,38 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
             initial_welcome(d);keys(d,"down","ret")
             require(session(wait(d,SESSION,seconds=120))[:2]==b[:2],"wrong cold actor")
             wait(d,b"STYLEOS DESKTOP READY",seconds=120)
-            shared_roundtrip(d,b[1],False)
+            pid=shared_roundtrip(d,b[1],False,retain=True)
+            original=session(wait(d,SESSION,seconds=120))
+            selected=wait(d,b"STYLEOS SHARED132 SELECT pid="+pid+b" slot=0x0000000000000001 ")
+            count=sum(l.startswith(VIEW+b"WELCOME") for l in complete_serial_lines(d.uart.read_bytes()))
+            retired=sum(l.startswith(b"STYLEOS SHARED132 RETIRED") for l in complete_serial_lines(d.uart.read_bytes()))
+            keys(d,"ctrl-alt-s");explorer_transition(d,"PARK",pid,original[2]);welcome_ordinal(d,count+1,0)
+            wait(d,b"STYLEOS SHARED132 RETIRED",seconds=120,occurrence=retired+1)
+            keys(d,"ret")
+            require(session(wait(d,SESSION,seconds=120,occurrence=2))[:2]==a[:2],"wrong switched actor")
+            wait(d,b"STYLEOS USER DESKTOP132 READY",seconds=120)
+            keys(d,"ctrl-alt-s");welcome_ordinal(d,count+2,0)
+            keys(d,"down");welcome_ordinal(d,count+3,1);keys(d,"ret")
+            require(session(wait(d,SESSION,seconds=120,occurrence=3))==original,"shared window lost session identity")
+            explorer_transition(d,"RESUME",pid,original[2])
+            resumed=wait(d,b"STYLEOS SHARED132 RESUME pid="+pid+b" slot=0x0000000000000001 ",seconds=120)
+            require(selected.rsplit(b"=",1)[1]!=resumed.rsplit(b"=",1)[1],"stale shared generation reused")
+            wait(d,b"STYLEOS USER DESKTOP132 READY",seconds=120,occurrence=2)
+            d.screen("shared-resumed")
+            # The restored app must consume a fresh listing before using its
+            # old client-side receipt. Test an actual post-resume operation.
+            lines=complete_serial_lines(d.uart.read_bytes())
+            focused=b"STYLEOS SYSTEM EXPLORER FOCUSED"
+            keys(d,"f7");wait(d,focused,seconds=120,occurrence=1+sum(l.startswith(focused) for l in lines))
+            park=b"STYLEOS TEA70 PARK pid="+pid+b" "
+            count_park=sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
+            keys(d,"f5");wait(d,park,seconds=120,occurrence=count_park+1)
+            marker=b"STYLEOS SYSTEM EXPLORER RECEIPT pid="+pid+b" op=0x0000000000000005 status=0x0000000000000002 directory=0x0000000000000001"
+            keys(d,"ctrl-n","s","h","a","r","e","d","dot","t","x","t","ret")
+            wait(d,marker,seconds=180,occurrence=2)
+            keys(d,"esc");close_resumed_explorer(d,pid)
+            wait(d,b"STYLEOS SHARED132 RETIRED",seconds=120,occurrence=retired+2)
+            print("GUEST132 shared-volume switch: same Explorer and account, new mount generation, exact retirement PASS",flush=True)
         with peer.open("rb") as f:run_image(program,"check-shared-file",f,"shared.txt",str(expected))
         require(sparse_digest(peer)==before,"duplicate refusal changed shared disk")
         verify(program,disk,public,pkg)

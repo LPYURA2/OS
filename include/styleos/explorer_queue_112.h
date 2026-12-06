@@ -73,8 +73,9 @@ struct ex112_queue {
 struct ex132_park {
  struct nf85_owner owner;
  uint64_t account,profile,dirs[EX111_DEPTH],state_id,state_revision;
- unsigned depth;
- bool edit_allowed,state_loaded;
+ unsigned depth,volume_slot;
+ uint64_t volume_identity; /* device identity, never an old grant or mount */
+ bool edit_allowed,state_loaded,selected_edit;
 };
 enum po64_status ex132_capture(struct ex112_queue *,struct ex132_park *);
 /* Restore only after a fresh authorized root/volume/state admission. */

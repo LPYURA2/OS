@@ -205,24 +205,44 @@ static enum po64_status state_find(struct ex112_queue *q,struct po64_snapshot at
  if(rc!=PO64_OK)return rc;
  return row->entry.kind==SD64_FILE&&row->bytes==EX153_STATE_BYTES?PO64_OK:PO64_CORRUPT;
 }
+static bool slot_present(const struct ex131_volume_slot *);
+/* Only a live, supervisor-admitted non-system device may be parked. */
+static uint64_t park_device(const struct ex131_volume_slot *a){
+ if(!slot_present(a)||!a->volume->block)return 0;
+ const struct po64_service *fs=&a->volume->objects;
+ if(fs->namespace_root||fs->namespace_account||fs->namespace_session||fs->busy||fs->reader||fs->writer||fs->copy)return 0;
+ for(unsigned i=0;i<bs_device_capacity(a->volume->block);i++){
+  const struct bs_device *d=bs_device_at(a->volume->block,i);
+  if(d->generation==a->generation)return !d->recovery&&!d->backend.system_media?d->backend.identity:0;
+ }
+ return 0;
+}
 enum po64_status ex132_capture(struct ex112_queue *q,struct ex132_park *out){
  if(!q||!out)return PO64_INVALID;
  struct ex111_scope *s=&q->scope;const struct nf85_owner o=s->owner;
- if(!authorized(q,o.pid,o.handle,o.root)||!s->fs->namespace_account||
-    s->dirs[0]!=s->fs->namespace_root||q->state_fs!=s->fs||q->state_root!=s->dirs[0])return PO64_DENIED;
+ if(!authorized(q,o.pid,o.handle,o.root)||!q->volume_count||q->volume_count>volume_capacity(q)||q->volume_selected>=q->volume_count)return PO64_DENIED;
+ const struct ex131_volume_slot *primary=&volume_slots(q)[0],*selected=&volume_slots(q)[q->volume_selected];
+ if(!slot_present(primary)||!slot_present(selected)||q->volume!=selected->volume||s->fs!=&selected->volume->objects||s->dirs[0]!=selected->root)return PO64_STALE;
+ struct po64_service *personal=&primary->volume->objects;
+ const struct usr_session *actor=usr_find(s->users,o.session);
+ if(!actor||!personal->namespace_account||personal->namespace_account!=actor->account_id||personal->namespace_session!=o.session||
+    primary->root!=personal->namespace_root||q->state_fs!=personal||q->state_root!=primary->root||q->state_parent!=primary->root||q->state_mount!=primary->mount)return PO64_DENIED;
  if(q->state||q->preview_reader.active||q->preview_token||q->file.writer.active||q->cross.active||
-    q->search_poll||s->clip_op||q->cross_clip.active||!q->volume_count||q->volume_selected)return PO64_BUSY;
+    q->search_poll||s->clip_op||q->cross_clip.active)return PO64_BUSY;
+ uint64_t identity=q->volume_selected?park_device(selected):0;
+ if(q->volume_selected&&!identity)return PO64_DENIED;
  struct po64_snapshot now;enum po64_status rc=po64_snapshot(s->fs,&now);
  if(rc!=PO64_OK)return rc;
  if(now.mount!=s->snapshot.mount||now.sequence!=s->snapshot.sequence)return PO64_STALE;
- struct ex132_park p={.owner=o,.account=s->fs->namespace_account,.profile=s->dirs[0],
-  .depth=s->depth,.edit_allowed=s->edit_allowed,.state_loaded=q->state_loaded,
+ struct ex132_park p={.owner=o,.account=personal->namespace_account,.profile=primary->root,
+  .depth=s->depth,.volume_slot=q->volume_selected,.volume_identity=identity,
+  .edit_allowed=q->volume_selected?primary->edit:s->edit_allowed,.selected_edit=s->edit_allowed,.state_loaded=q->state_loaded,
   .state_id=q->state_id,.state_revision=q->state_revision};
  for(unsigned i=0;i<p.depth;i++)p.dirs[i]=s->dirs[i];
  *out=p;return PO64_OK;
 }
 enum po64_status ex132_restore(struct ex112_queue *q,const struct ex132_park *p){
- if(!q||!p||!p->depth||p->depth>EX111_DEPTH||p->dirs[0]!=p->profile)return PO64_INVALID;
+ if(!q||!p||!p->depth||p->depth>EX111_DEPTH||(!p->volume_slot&&(p->dirs[0]!=p->profile||p->volume_identity||p->edit_allowed!=p->selected_edit)))return PO64_INVALID;
  struct ex111_scope *s=&q->scope;const struct nf85_owner o=p->owner;
  if(!authorized(q,o.pid,o.handle,o.root)||s->owner.session!=o.session||s->depth!=1||
     s->dirs[0]!=p->profile||s->fs->namespace_account!=p->account||s->fs->namespace_root!=p->profile||
@@ -236,7 +256,16 @@ enum po64_status ex132_restore(struct ex112_queue *q,const struct ex132_park *p)
   else if(rc!=PO64_OK)return rc;
   else if(row.entry.target!=p->state_id||row.revision!=p->state_revision)return PO64_STALE;
  }else if(p->state_id||p->state_revision)return PO64_CORRUPT;
+ if(p->volume_slot>=q->volume_count)return PO64_STALE;
+ const struct ex131_volume_slot *selected=&volume_slots(q)[p->volume_slot];
  struct ex111_scope next=*s;
+ if(p->volume_slot){
+  if(!p->volume_identity||park_device(selected)!=p->volume_identity||selected->root!=p->dirs[0]||selected->edit!=p->selected_edit)return PO64_STALE;
+  next=(struct ex111_scope){0};
+  enum po64_status rc=ex111_open(&next,&selected->volume->objects,s->users,o.pid,o.handle,o.root,selected->root);
+  if(rc!=PO64_OK)return rc;
+  if(p->selected_edit&&(rc=ex119_allow_edit(&next,o.pid,o.handle,o.root))!=PO64_OK)return rc;
+ }
  for(unsigned d=1;d<p->depth;d++){
   bool found=false;
   for(uint64_t i=0;;i++){
@@ -251,7 +280,9 @@ enum po64_status ex132_restore(struct ex112_queue *q,const struct ex132_park *p)
   }
   if(!found)return PO64_STALE;
  }
- *s=next;q->state_loaded=p->state_loaded;q->state_id=p->state_id;q->state_revision=p->state_revision;
+ volume_slots(q)[0].edit=p->edit_allowed;
+ *s=next;q->volume_selected=p->volume_slot;q->volume=selected->volume;q->volume_ro_scratch=selected->scratch;
+ q->state_loaded=p->state_loaded;q->state_id=p->state_id;q->state_revision=p->state_revision;
  return PO64_OK;
 }
 static bool state_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){

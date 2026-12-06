@@ -129,6 +129,73 @@ static void save_park_queue(uint32_t pid,uint64_t handle,uint64_t root,uint64_t 
  assert(park->owner.pid==pid&&park->profile==profile&&park->depth==2&&park->dirs[1]==doc&&park->state_loaded&&park->state_id);
  ex112_discard(q);
 }
+/* Separate media, exact identity and path, new generation after retirement.
+ * No old mount, grant, or shared clipboard is restored. */
+static uint8_t shared_disk[N][512];
+static struct pv64_volume shared_volume;
+static struct pp64_stream_workspace shared_work;
+static struct dc64_node shared_nodes[256];
+static struct sfs64_run shared_runs[256],shared_previous[256];
+static bool shared_rd(void *ctx,uint64_t n,uint8_t *p){(void)ctx;if(n>=N)return false;memcpy(p,shared_disk[n],512);return true;}
+static bool shared_wr(void *ctx,uint64_t n,const uint8_t *p){(void)ctx;if(n>=N)return false;memcpy(shared_disk[n],p,512);return true;}
+static bool shared_fl(void *ctx){(void)ctx;return true;}
+static uint64_t shared_attach(uint64_t identity,bool format){
+ struct bs_backend backend={0,identity,N,true,false,shared_rd,shared_wr,shared_fl};uint64_t g=0;
+ assert(bs_attach(&block,&backend,&g)==BS_OK);
+ if(format){
+  struct pp64_layout l={.owner=7,.dir_sectors=D,.inode_sectors=I,.data_sectors=F,.data_start=1};
+  assert(bs_grant_range(&block,g,7,0,2,3,&l.receipt)==BS_OK);
+  assert(bs_grant_range(&block,g,7,2,D,3,&l.dir)==BS_OK);
+  assert(bs_grant_range(&block,g,7,2+D,I,3,&l.inode)==BS_OK);
+  assert(bs_grant_range(&block,g,7,2+D+I,F,3,&l.data)==BS_OK);
+  assert(dc64_provision(&block,7,l.dir,D)==DC64_OK);
+  assert(ir64_provision(&block,7,l.inode,I,F,1)==IP64_OK);
+  struct pp64_pair result;
+  assert(pp64_provision_ids(&block,&l,&shared_work.pair,shared_nodes,256,shared_runs,256,&result)==PP64_OK);
+  assert(bs_revoke_owner(&block,7)==BS_OK);
+ }
+ struct pv64_geometry geo={0,N,D,I,1};
+ assert(pv64_mount(&shared_volume,&block,g,8,&geo,true,&shared_work,shared_nodes,256,shared_runs,shared_previous,256)==PO64_OK);
+ return g;
+}
+static void shared_close(uint64_t g){assert(pv64_close(&shared_volume)==PO64_OK&&bs_detach(&block,g)==BS_OK);}
+static void shared_park_test(uint32_t pid,uint64_t handle,uint64_t root,uint64_t profile){
+ struct ex112_queue *q=&profile_queue;uint64_t g=shared_attach(2,true),id=0;
+ struct po64_snapshot snap;struct po64_service *fs=&shared_volume.objects;
+ struct sd64_key dir=key(1,"Shared");struct po64_row row;
+ assert(po64_snapshot(fs,&snap)==PO64_OK&&po64_mkdir(fs,snap,&dir,0)==PO64_OK);
+ open_park_queue(pid,handle,root,profile);
+ assert(ex153_submit_state(q,pid,handle,root,false,0,0,&id)==PO64_OK&&ex112_pump(q));
+ assert(ex112_take(q,pid,handle,root,id,readback,sizeof readback)==PO64_OK);
+ assert(ex131_admit_volume(q,&shared_volume,0,1,true)==PO64_OK);
+ assert(ex112_submit(q,pid,handle,root,EX131_VOLUME_SELECT_OP,1,&id)==PO64_OK&&ex112_pump(q));
+ uint8_t receipt[EX120_RECEIPT_BYTES];
+ assert(ex112_take(q,pid,handle,root,id,receipt,sizeof receipt)==PO64_OK);
+ assert(q->scope.fs==fs&&q->volume_selected==1);
+ uint64_t ordinal=visible_row(&q->scope,"Shared",&row),directory=row.entry.target;
+ assert(ex111_enter(&q->scope,pid,handle,root,ordinal)==PO64_OK);
+ struct ex132_park park={0};
+ q->cross_clip.active=true;assert(ex132_capture(q,&park)==PO64_BUSY);q->cross_clip.active=false;
+ unsigned before=writes;assert(ex132_capture(q,&park)==PO64_OK&&writes==before);
+ assert(park.profile==profile&&park.volume_slot==1&&park.volume_identity==2&&park.dirs[0]==1&&park.dirs[1]==directory&&park.state_loaded);
+ uint64_t old_mount=q->scope.snapshot.mount;
+ ex112_discard(q);shared_close(g);
+ open_park_queue(pid,handle,root,profile);
+ assert(ex132_restore(q,&park)==PO64_STALE&&q->volume_selected==0&&!q->state_loaded);
+ g=shared_attach(3,false);assert(ex131_admit_volume(q,&shared_volume,0,1,true)==PO64_OK);
+ assert(ex132_restore(q,&park)==PO64_STALE&&q->volume_selected==0&&!q->state_loaded);
+ ex112_discard(q);shared_close(g);
+ g=shared_attach(2,false);open_park_queue(pid,handle,root,profile);
+ assert(ex131_admit_volume(q,&shared_volume,0,1,true)==PO64_OK);
+ struct ex132_park wrong=park;wrong.account++;
+ assert(ex132_restore(q,&wrong)==PO64_DENIED&&q->volume_selected==0);
+ wrong=park;wrong.dirs[1]=UINT64_MAX;
+ assert(ex132_restore(q,&wrong)==PO64_STALE&&q->volume_selected==0);
+ assert(ex132_restore(q,&park)==PO64_OK&&q->volume_selected==1&&q->scope.snapshot.mount!=old_mount&&q->scope.dirs[1]==directory&&q->state_loaded&&writes==before);
+ struct ex132_park again;assert(ex132_capture(q,&again)==PO64_OK&&again.volume_identity==2&&again.profile==profile);
+ ex112_discard(q);shared_close(g);
+ puts("PROFILE132 shared-volume park: exact identity, remount, same path, foreign account/missing media/stale path and clipboard refusal PASS");
+}
 static void personal_workflow(struct po64_service *fs,uint32_t pid,uint64_t handle,uint64_t root,uint64_t profile,uint64_t doc,const char *payload,size_t length){
  struct ex111_scope scope={0};struct po64_row row;
  assert(ex111_open(&scope,fs,&u,pid,handle,root,profile)==PO64_OK);
@@ -263,6 +330,7 @@ int main(void){
  assert(visible_row(&profile_queue.scope,"Saved",&tmp)<UINT64_MAX&&tmp.bytes==5);
  ex112_discard(&profile_queue);
  puts("PROFILE132 parked Explorer exact identity, path and state revision, foreign/stale refusal PASS");
+ shared_park_test(pa,10,40960,a.profile_id);
  profile_ui(pa,10,40960,a.profile_id,b.profile_id,ad,1,false);
  assert(sp132_profile_read(fs,&personal,&receipt)==PO64_OK&&personal.keyboard==SP132_RU&&receipt.object==alice_receipt.object);
  assert(sp132_profile_commit(fs,bob_receipt,&defaults)==PO64_STALE);

@@ -1951,8 +1951,18 @@ static void s132_resume_explorer(void){
   if(fs->namespace_account!=p->account||fs->namespace_root!=p->profile||
      !s865_system_explorer_owner(o.pid,sid)||!s865_input_parked(o.pid,o.handle,o.root)||
      s113_explorer_offer(o.pid,o.handle,o.root,p->profile)!=PO64_OK||
-     (p->edit_allowed&&s120_explorer_allow_edit(o.pid,o.handle,o.root)!=PO64_OK)||
-     ex132_restore(&s34_work.explorer,p)!=PO64_OK)fail("132-switch-explorer-rebind");
+     (p->edit_allowed&&s120_explorer_allow_edit(o.pid,o.handle,o.root)!=PO64_OK))fail("132-switch-explorer-rebind");
+  enum po64_status restored=ex132_restore(&s34_work.explorer,p);
+  if(restored!=PO64_OK){
+   /* Missing or changed shared media/path must not expose another volume or
+    * strand the authenticated desktop. Retire only the affected window. */
+   if(!p->volume_slot||restored!=PO64_STALE)fail("132-switch-explorer-rebind");
+   ex112_discard(&s34_work.explorer);
+   if(!s85_shared_close()||s865_native_stop(o.pid,o.handle,true)!=PS_OK)fail("132-shared-resume-retire");
+   kr132_zero(p,sizeof *p);kr132_reclaim(parks,sizeof *p);s132_park_receipt(parks);
+   arch_puts("STYLEOS SHARED132 RESUME STALE");field("pid",o.pid);arch_putc('\n');return;
+  }
+  if(p->volume_slot){arch_puts("STYLEOS SHARED132 RESUME");field("pid",o.pid);field("slot",p->volume_slot);field("generation",s34_work.explorer.volume->generation);arch_putc('\n');}
   kr132_zero(p,sizeof *p);kr132_reclaim(parks,sizeof *p);s132_park_receipt(parks);
   arch_puts("STYLEOS USER EXPLORER132 RESUME");field("pid",o.pid);field("session",sid);arch_putc('\n');
   return;
@@ -1970,7 +1980,11 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
     ex->file.writer.active||ex->cross.active||s34_work.native_streams.write.state!=NF100_IDLE||s34_work.native_streams.read.state!=NF101_IDLE)return false;
  for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state!=NF89_FREE)return false;
  if((logout||switching)&&desk_sessions_has_unsaved(desk_sessions_global()))return false;
- if(ex->scope.active&&ex->volume_selected)return false; /* return to personal volume before parking */
+ if(s34_work.shared_generation){
+  struct s34_guard *peer=&s34_work.shared_guard;
+  if(peer->ata.busy||peer->ata.pending_flush||peer->ata.quarantined||peer->denied||
+     os132_machine_storage_ready_extra(v,u,true,&s34_work.shared_volume)!=PO64_OK)return false;
+ }
  uint32_t sid=s132_authenticated_session();uint64_t root=fs->namespace_root;
  /* Native system Explorer may remain resident at an exact input wait.
   * Legacy shared state, other apps, clipboard tickets and busy work
@@ -1992,7 +2006,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  }
  for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid&&usr_owner_records_const(u)[i].session_id==sid&&
     (!saved.owner.pid||usr_owner_records_const(u)[i].pid!=saved.owner.pid))can_switch=false;
- if(switching&&!can_switch)return false;
+ if((switching||(ex->scope.active&&ex->volume_selected))&&!can_switch)return false;
  struct ex111_scope scope=ex->scope;
  if(scope.active&&(!ex111_authorized(&scope,scope.owner.pid,scope.owner.handle,scope.owner.root)||scope.owner.session!=sid))return false;
  /* Sign out retires only this authenticated desktop, never parked peers. */
@@ -2020,7 +2034,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  /* Allocate only for the park operation, before any session state changes.
   * On OOM a lock may still lock the same user; a switch is refused. */
  if(can_switch&&!logout&&saved.owner.pid&&park_slot==parks->capacity){
-  if(!kr132_grow(parks,sizeof(struct ex132_park))){if(switching)return false;can_switch=false;}
+  if(!kr132_grow(parks,sizeof(struct ex132_park))){if(switching||ex->volume_selected)return false;can_switch=false;}
  }
  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
  uint32_t locked=0;uint64_t seq=0;enum po64_status rc=os132_leave(v,u,logout,&seq,&locked);
