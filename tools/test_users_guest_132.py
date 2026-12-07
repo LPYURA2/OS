@@ -155,7 +155,7 @@ def verify_peer(program, peer, public, pkg, digest):
     print("GUEST132 independent 1 TB peer unchanged and signed pool verified PASS", flush=True)
 
 
-def private_file(d, profile, exists, label):
+def private_file(d, profile, exists, label, name="zz132.txt"):
     """Use the real native Explorer and its consumed broker receipts.
     Same filename on two independent profiles, then duplicate refusal on cold boot.
     No direct writes, seeded files, debug syscalls or test-only kernel.
@@ -184,7 +184,8 @@ def private_file(d, profile, exists, label):
             time.sleep(.05)
         raise RuntimeError("Explorer did not park after receipt")
     parked_after(state)
-    keys(d, "ctrl-n", "z", "z", "1", "3", "2", "dot", "t", "x", "t", "ret")
+    require(re.fullmatch(r"[a-z0-9]+\.txt",name), "unsupported fixture filename")
+    keys(d, "ctrl-n", *("dot" if c=="." else c for c in name), "ret")
     result = wait(d, prefix + b" op=0x0000000000000005", seconds=120)
     expected = 2 if exists else 0
     require(result == prefix + f" op=0x{5:016x} status=0x{expected:016x} directory=0x{profile:016x}".encode(),
@@ -193,7 +194,8 @@ def private_file(d, profile, exists, label):
     d.screen(label)
     if exists:
         # Duplicate creation retains the edit dialog; Escape cancels it.
-        keys(d, "esc")
+        count=sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
+        keys(d, "esc");wait(d,park,seconds=120,occurrence=count+1)
     keys(d, "esc")
     wait(d, b"STYLEOS TEA69 RETIRED pid=" + owner + b" ", seconds=120)
     print(f"GUEST132 native private file {label} PASS", flush=True)
@@ -605,9 +607,39 @@ def verify_regions(lines, require_multiple=False, memory_mib=None):
     print(f"GUEST132 PM132 regions={count} total={sum(pages for _,pages in spans)*4096//1048576} MiB unmapped={excluded} pages PASS", flush=True)
     if memory_mib is not None:
         verify_memory_budget(spans, excluded, memory_mib)
+        verify_claim_accounting(lines, spans, excluded, apic, apic_pages+desktop_pages, memory_mib)
         if memory_mib >= 65536:
             require(apic_pages > 32 and desktop_pages > 32, "64 GiB did not exercise the expanded boot roots")
     return spans
+
+
+def verify_claim_accounting(lines, spans, excluded, apic, table_pages, memory_mib):
+    prefix=b"STYLEOS PM132 CLAIM "
+    rows=[re.fullmatch(rb"pa=0x([0-9a-f]+) pages=0x([0-9a-f]+) ledger=0x([0-9a-f]+) auth=0x([0-9a-f]+) tables=0x([0-9a-f]+) managed=0x([0-9a-f]+) unmapped=0x([0-9a-f]+)",x[len(prefix):])
+          for x in lines if x.startswith(prefix)]
+    require(rows and all(rows),"missing or malformed physical claim accounting")
+    claims=[tuple(int(x,16) for x in row.groups()) for row in rows]
+    managed=[];claimed=ledgers=auths=tables=lost=0
+    for i,(pa,pages,ledger,auth,table,usable,unmapped) in enumerate(claims):
+        require(pa and pa%(2*MIB)==0 and pages and pages*PAGE%(2*MIB)==0 and pa+pages*PAGE<=2**64-1,
+                "invalid firmware claim geometry")
+        require(ledger+auth+table+usable+unmapped==pages,"unaccounted claim pages")
+        if i==0:
+            require(auth==64*MIB//PAGE and table==table_pages and usable and not unmapped and
+                    pa+(pages-table)*PAGE==apic,"primary claim does not contain exact KDF and boot tables")
+        else:
+            require(not auth and not table,"unexpected secondary KDF or tables")
+        if unmapped:
+            require(i and unmapped==pages and not (ledger or auth or table or usable),"partially lost claim")
+        else:
+            require(usable and ledger==(pages-table+256)//257,"incorrect physical ledger reservation")
+            managed.append((pa+(ledger+auth)*PAGE,usable))
+        claimed+=pages;ledgers+=ledger;auths+=auth;tables+=table;lost+=unmapped
+    ordered=sorted((pa,pa+pages*PAGE) for pa,pages,*_ in claims)
+    require(all(end<=start for (_,end),(start,_) in zip(ordered,ordered[1:])),"overlapping firmware claims")
+    require(sorted(managed)==sorted(spans) and lost==excluded,"claim/allocator inventory mismatch")
+    require(claimed*PAGE<=memory_mib*MIB,"claimed more than configured RAM")
+    print(f"GUEST132 exact claims pages={claimed} ledger={ledgers} auth={auths} tables={tables} managed={sum(n for _,n in spans)} unmapped={lost} outside-claims={memory_mib*MIB//PAGE-claimed} PASS",flush=True)
 
 
 def verify_memory_budget(spans, excluded, memory_mib):
@@ -724,6 +756,7 @@ def verify_root_lifecycle(d, minimum_peak, memory_mib):
         require(parks and max(used for _, used in parks) >= minimum_peak and parks[-1] == (0, 0),
                 "parked table lifetime or reclamation missing")
     print(f"GUEST132 PM132 root leases launches={launches} peak={peak} fully reclaimed PASS", flush=True)
+    return launches, peak
 
 
 def shared_roundtrip(d, profile, copy, retain=False):
@@ -841,7 +874,44 @@ def single_data_acceptance(out,disk,identities,memory_mib,disk_bytes):
     print("GUEST132 single 1 TB system disk: exact volume geometry, both profiles use common space, distinct cold bytes PASS",flush=True)
 
 
-def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False, shared_1tb=False, single_data=False):
+def endurance_acceptance(out,disk,identity,memory_mib,cycles,seconds):
+    # Normal installed kernel, one continuous VM, real native file transactions
+    # and locks, then an independent cold guest for the duplicate checks.
+    names=[f"endurance{i:02d}.txt" for i in range(cycles)]
+    with guest(out/"endurance",disk,memory_mib=memory_mib) as d:
+        initial_welcome(d);keys(d,"ret")
+        actor=session(wait(d,SESSION,seconds=120))
+        require(actor[:2]==identity[:2],"wrong endurance actor")
+        wait(d,b"STYLEOS DESKTOP READY",seconds=120)
+        start=time.monotonic()
+        for i,name in enumerate(names):
+            private_file(d,actor[1],False,f"endurance-write-{i:02d}",name)
+            keys(d,"ctrl-alt-l");view(d,"LOCK",i+1);keys(d,"ret")
+            require(session(wait(d,SESSION,seconds=120,occurrence=i+2))==actor,"endurance lock changed actor")
+            wait(d,b"STYLEOS USER DESKTOP132 READY",seconds=120,occurrence=i+1)
+            # Space operations over a minimum elapsed interval. Do not pause,
+            # reset or restart the guest to make it appear stable.
+            deadline=start+seconds*(i+1)/cycles
+            while time.monotonic()<deadline:
+                require(d.proc.poll() is None and d.call("query-status").get("running") is True,"endurance guest stopped")
+                time.sleep(min(5,max(0,deadline-time.monotonic())))
+        elapsed=time.monotonic()-start
+        require(elapsed>=seconds,"endurance elapsed time too short")
+        launches,_=verify_root_lifecycle(d,1,memory_mib)
+        require(launches==cycles,"endurance launch/reclaim count mismatch")
+        print(f"GUEST132 continuous {elapsed:.1f}s, {cycles} native create/close and lock/unlock cycles PASS",flush=True)
+    before=sparse_digest(disk)
+    with guest(out/"endurance-cold",disk,memory_mib=memory_mib) as d:
+        initial_welcome(d);keys(d,"ret")
+        require(session(wait(d,SESSION,seconds=120))[:2]==identity[:2],"wrong cold endurance actor")
+        wait(d,b"STYLEOS DESKTOP READY",seconds=120)
+        for i,name in enumerate(names):private_file(d,identity[1],True,f"endurance-cold-{i:02d}",name)
+        verify_root_lifecycle(d,1,memory_mib)
+    require(sparse_digest(disk)==before,"cold duplicate checks changed persistent disk")
+    print(f"GUEST132 endurance cold {cycles} files, duplicate refusal and unchanged disk PASS",flush=True)
+
+
+def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False, shared_1tb=False, single_data=False, endurance_cycles=0, endurance_seconds=0):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
@@ -866,6 +936,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         peer=out/"shared.raw";create_shared_data(peer,TB_BYTES)
         require(peer.stat().st_size==TB_BYTES,"shared disk geometry")
     if single_data:require(disk_bytes==TB_BYTES and not protected and not capacity_only and not dual_1tb and not shared_1tb,"single-data scenario requires one ordinary 1 TB system disk")
+    require((endurance_cycles==endurance_seconds==0) or (single_data and 2<=endurance_cycles<=99 and endurance_seconds>=60),"endurance requires the ordinary single disk scenario and positive bounded test parameters")
     if capacity_only:
         with guest(out / "capacity", disk, protected, memory_mib) as d:
             wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
@@ -973,6 +1044,9 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
     if single_data:
         single_data_acceptance(out,disk,(a,b),memory_mib,disk_bytes)
         verify(program,disk,public,pkg)
+        if endurance_cycles:
+            endurance_acceptance(out,disk,a,memory_mib,endurance_cycles,endurance_seconds)
+            verify(program,disk,public,pkg)
     print("GUEST132 PASS: fresh setup, lock/unlock, logout, distinct second user, guest reset, cold account identity, guest poweroff and signed generation", flush=True)
 
 
@@ -987,6 +1061,8 @@ if __name__ == "__main__":
     p.add_argument("--dual-1tb",action="store_true",help="two independently signed 1 TB disks, verify unmounted peer preservation")
     p.add_argument("--shared-1tb",action="store_true",help="system and explicitly shared data volume, each 1 TB")
     p.add_argument("--single-data",action="store_true",help="one 1 TB system disk, both profiles share its actual allocator capacity")
+    p.add_argument("--endurance-cycles",type=int,default=0,help="normal installed native create/close and lock/unlock cycles")
+    p.add_argument("--endurance-seconds",type=int,default=0,help="minimum uninterrupted active guest time")
     args = p.parse_args()
     if args.memory_mib <= 0: p.error("RAM must be positive")
-    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb,args.shared_1tb,args.single_data)
+    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb,args.shared_1tb,args.single_data,args.endurance_cycles,args.endurance_seconds)

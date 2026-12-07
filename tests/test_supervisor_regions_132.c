@@ -11,7 +11,8 @@
 static struct efi_memory_descriptor fw[24];
 static size_t nr;
 static unsigned allocations,alloc_buffers,free_buffers;
-static bool inherited_allowed;
+static bool inherited_allowed,grow_map,exhaust_map;
+static unsigned growths;
 static unsigned inherited_checks;
 /* This test only exercises ownership/commit logic; no host CR3 or physical
  * address access. Actual inherited translations are checked in QEMU. */
@@ -21,6 +22,11 @@ enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *p,struc
 }
 static EFI_STATUS EFIAPI getmap(UINTN *n,struct efi_memory_descriptor *out,UINTN *key,UINTN *stride,uint32_t *version){
  *stride=sizeof fw[0];*version=1;*key=1;
+ /* Firmware map growth after the first real reservation, beyond the
+  * initial headroom. New query must not reserve the primary twice. */
+ if(out&&allocations==1&&(exhaust_map||(grow_map&&!growths))){
+  ++growths;*n+=sizeof fw[0]*64;return EFI_BUFFER_TOO_SMALL;
+ }
  if(!out||*n<nr*sizeof fw[0]){*n=nr*sizeof fw[0];return EFI_BUFFER_TOO_SMALL;}
  *n=nr*sizeof fw[0];memcpy(out,fw,*n);return EFI_SUCCESS;
 }
@@ -41,7 +47,8 @@ static EFI_STATUS EFIAPI alloc(uint32_t type,uint32_t mem,UINTN pages,uint64_t *
  return EFI_OUT_OF_RESOURCES;
 }
 static EFI_STATUS EFIAPI release(uint64_t a,UINTN n){(void)a;(void)n;return EFI_ABORTED;}
-int main(void){
+int main(int argc,char **argv){
+ grow_map=argc>1&&!strcmp(argv[1],"grow");exhaust_map=argc>1&&!strcmp(argv[1],"exhaust");
  fw[0]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x100000000),.number_of_pages=256*MIB/P,.attribute=8};
  fw[1]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x02000000),.number_of_pages=192*MIB/P,.attribute=8};
  fw[2]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x200000000),.number_of_pages=80*MIB/P,.attribute=8};
@@ -49,7 +56,9 @@ int main(void){
  fw[4]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x400000000),.number_of_pages=512*MIB/P,.attribute=1};
  nr=5;
  struct efi_boot_services bs={.allocate_pages=(void*)alloc,.free_pages=(void*)release,.get_memory_map=getmap,.allocate_pool=alloc_pool,.free_pool=free_pool};
+ if(exhaust_map){assert(s132_pool_reserve(&bs)==EFI_ABORTED&&allocations==1&&growths>1&&alloc_buffers==free_buffers);puts("PM132 map growth exhaustion: fatal partial reservation, no duplicate primary PASS");return 0;}
  assert(s132_pool_reserve(&bs)==EFI_SUCCESS&&allocations==3&&alloc_buffers==free_buffers);
+ assert(grow_map?(growths==1&&alloc_buffers==2):(growths==0&&alloc_buffers==1));
  assert(fw[0].number_of_pages==192*MIB/P&&fw[1].number_of_pages==128*MIB/P&&fw[2].number_of_pages==16*MIB/P);
  struct boot_memory_map map={0};
  for(size_t i=0;i<nr;i++)if(fw[i].type==2)map.reserved[map.nr_reserved++]=(struct boot_range){fw[i].physical_start,fw[i].physical_start+fw[i].number_of_pages*P};

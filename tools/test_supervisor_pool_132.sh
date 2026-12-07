@@ -26,6 +26,8 @@ for cc in gcc clang; do
  "$out/$cc-reserve" fallback | tee "$out/$cc-reserve-fallback.log"
  "$cc" "${flags[@]}" -ffunction-sections -fdata-sections -Wl,--gc-sections -DSTYLEOS_PM132_NATIVE_EXECUTOR -DSTYLEOS_DYNAMIC_RUNTIME_132 -DSTYLEOS_DYNAMIC_BACKING_CANDIDATE_132 -DSTYLEOS_CLEAN_INSTALLED_130 -DSTYLEOS_OWNED_SHELL_865 -DSTYLEOS_LIVE_VOLUME_39 tests/test_supervisor_regions_132.c boot/x86_64/{physical_pool_132,physical_claim_132}.c kernel/{physical_memory_132,physical_mapping_132,physical_arena_844,paging}.c -o "$out/$cc-regions"
  "$out/$cc-regions" | tee "$out/$cc-regions.log"
+ "$out/$cc-regions" grow | tee "$out/$cc-regions-grow.log"
+ "$out/$cc-regions" exhaust | tee "$out/$cc-regions-exhaust.log"
  "$cc" "${flags[@]}" -DSTYLEFS_HOST_FORMAT -DSTYLEOS_SINGLE_POOL_BOOT_130 tests/test_stylefs_scratch_132.c kernel/{stylefs_paged_volume64,stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c -o "$out/$cc-stylefs-scratch"
  "$out/$cc-stylefs-scratch" | tee "$out/$cc-stylefs-scratch.log"
 done

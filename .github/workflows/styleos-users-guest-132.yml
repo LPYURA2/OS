@@ -21,6 +21,8 @@ jobs:
             args: "--disk-bytes 500000000000"
           - scenario: single-1tb
             args: "--disk-bytes 1000000000000 --single-data"
+          - scenario: single-1tb-64g-endurance
+            args: "--disk-bytes 1000000000000 --memory-mib 65536 --single-data --endurance-cycles 12 --endurance-seconds 600"
           - scenario: dual-1tb
             args: "--disk-bytes 1000000000000 --dual-1tb"
           - scenario: shared-1tb
