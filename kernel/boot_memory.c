@@ -12,12 +12,13 @@ enum boot_memory_error bm_extent(uint64_t base, uint64_t size,
 enum boot_memory_error bm_add(struct boot_memory_map *m, uint64_t base,
                               uint64_t size, int reserved)
 {
+    if(!bm_map_shape(m))return BM_LIMIT;
     struct boot_range r;
     enum boot_memory_error error = bm_extent(base, size, &r);
     if (error) return error;
-    struct boot_range *ranges = reserved ? m->reserved : m->ram;
+    struct boot_range *ranges = reserved ? BM_RESERVED(m) : BM_RAM(m);
     size_t *count = reserved ? &m->nr_reserved : &m->nr_ram;
-    if (*count == BOOT_MEMORY_INPUT_MAX) return BM_LIMIT;
+    if (*count >= bm_input_capacity(m)) return BM_LIMIT;
     ranges[(*count)++] = r;
     return BM_OK;
 }
@@ -37,9 +38,9 @@ static void sort(struct boot_range *ranges, size_t count)
 
 int bm_ram_contains(const struct boot_memory_map *m, struct boot_range range)
 {
-    if (range.start >= range.end) return 0;
+    if (!bm_map_shape(m)||range.start >= range.end) return 0;
     for (size_t i = 0; i < m->nr_ram; ++i)
-        if (range.start >= m->ram[i].start && range.end <= m->ram[i].end)
+        if (range.start >= BM_RAM(m)[i].start && range.end <= BM_RAM(m)[i].end)
             return 1;
     return 0;
 }
@@ -57,46 +58,47 @@ static enum boot_memory_error emit(struct boot_memory_map *m, uint64_t start,
                                     uint64_t end, size_t *count)
 {
     if (start >= end) return BM_OK;
-    if (*count && m->candidates[*count - 1].end == start) {
-        m->candidates[*count - 1].end = end;
+    if (*count && BM_CANDIDATES(m)[*count - 1].end == start) {
+        BM_CANDIDATES(m)[*count - 1].end = end;
         return BM_OK;
     }
-    if (*count == BOOT_MEMORY_RANGE_MAX) return BM_LIMIT;
-    m->candidates[(*count)++] = (struct boot_range){start, end};
+    if (*count >= bm_candidate_capacity(m)) return BM_LIMIT;
+    BM_CANDIDATES(m)[(*count)++] = (struct boot_range){start, end};
     return BM_OK;
 }
 
 enum boot_memory_error bm_normalize(struct boot_memory_map *m)
 {
     size_t count = 0, reserved = 0, cursor = 0;
+    if(!bm_map_shape(m))return BM_LIMIT;
     m->nr_candidates = 0;
-    sort(m->ram, m->nr_ram);
-    sort(m->reserved, m->nr_reserved);
+    sort(BM_RAM(m), m->nr_ram);
+    sort(BM_RESERVED(m), m->nr_reserved);
     for (size_t i = 1; i < m->nr_ram; ++i)
-        if (m->ram[i].start < m->ram[i - 1].end) return BM_CONFLICT;
+        if (BM_RAM(m)[i].start < BM_RAM(m)[i - 1].end) return BM_CONFLICT;
 
     /* Sorting raw starts also sorts their aligned starts. Coalesce the
      * overlapping/adjacent protected pages before subtracting them. */
     for (size_t i = 0; i < m->nr_reserved; ++i) {
-        struct boot_range r = m->reserved[i];
+        struct boot_range r = BM_RESERVED(m)[i];
         r.start &= ~(BOOT_MEMORY_PAGE - 1);
         if (!round_up(r.end, &r.end)) return BM_OVERFLOW;
-        if (reserved && r.start <= m->reserved[reserved - 1].end) {
-            if (r.end > m->reserved[reserved - 1].end)
-                m->reserved[reserved - 1].end = r.end;
+        if (reserved && r.start <= BM_RESERVED(m)[reserved - 1].end) {
+            if (r.end > BM_RESERVED(m)[reserved - 1].end)
+                BM_RESERVED(m)[reserved - 1].end = r.end;
         } else {
-            m->reserved[reserved++] = r;
+            BM_RESERVED(m)[reserved++] = r;
         }
     }
     m->nr_reserved = reserved;
     for (size_t i = 0; i < m->nr_ram; ++i) {
-        struct boot_range r = m->ram[i];
+        struct boot_range r = BM_RAM(m)[i];
         if (!round_up(r.start, &r.start)) return BM_OVERFLOW;
         r.end &= ~(BOOT_MEMORY_PAGE - 1);
         if (r.start >= r.end) continue;
-        while (cursor < reserved && m->reserved[cursor].end <= r.start) ++cursor;
-        while (cursor < reserved && m->reserved[cursor].start < r.end) {
-            struct boot_range cut = m->reserved[cursor];
+        while (cursor < reserved && BM_RESERVED(m)[cursor].end <= r.start) ++cursor;
+        while (cursor < reserved && BM_RESERVED(m)[cursor].start < r.end) {
+            struct boot_range cut = BM_RESERVED(m)[cursor];
             enum boot_memory_error error = emit(m, r.start, cut.start, &count);
             if (error) return error;
             r.start = cut.end;

@@ -27,14 +27,14 @@ static bool shape(const struct s842_root *base,const struct s850_gop_plan *g,con
  }
  if(!covered)return false;
  if(!guard)return true;
- if(!e||!e->map||e->live.image.start>=e->live.image.end)return false;
+ if(!e||!bm_map_shape(e->map)||e->live.image.start>=e->live.image.end)return false;
  const struct boot_range forbidden[]={e->live.stack,e->live.handoff,e->live.source,e->workspace};
  for(unsigned i=0;i<3;i++){
   uint64_t x=guard->pa[i],va=S846_IST+3*i*P;bool rw=false;
   if((x&(P-1))||!extent(x,P)||x<e->live.image.start||x+P>e->live.image.end||overlaps(x,P,a,bytes)||overlaps(x,P,base->plan.tables_pa,oldbytes)||overlaps(x,P,fb->pa,fb->bytes))return false;
   for(unsigned j=0;j<i;j++)if(x==guard->pa[j])return false;
   for(unsigned j=0;j<sizeof forbidden/sizeof forbidden[0];j++)if(forbidden[j].start>=forbidden[j].end||overlaps(x,P,forbidden[j].start,forbidden[j].end-forbidden[j].start))return false;
-  for(size_t j=0;j<e->map->nr_candidates;j++){struct boot_range q=e->map->candidates[j];if(q.start>=q.end||overlaps(x,P,q.start,q.end-q.start))return false;}
+  for(size_t j=0;j<e->map->nr_candidates;j++){struct boot_range q=BM_CANDIDATES(e->map)[j];if(q.start>=q.end||overlaps(x,P,q.start,q.end-q.start))return false;}
   for(size_t j=0;j<=base->plan.count;j++){
    const struct pg_mapping *m=&p->maps[j];
    if(j<base->plan.count-2&&m->va==m->pa&&m->flags==PG_WRITE&&x>=m->pa&&x-m->pa<m->bytes&&P<=m->bytes-(x-m->pa))rw=true;

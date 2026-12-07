@@ -386,16 +386,14 @@ enum boot_memory_error boot_memory_collect(const struct boot_info *info,
     /* The allocation was made by this same image before EBS. Raw firmware
      * bytes remain unchanged; scratch is not consulted after root activation. */
     if(info==&handoff&&map_scratch.index){
-        e=bm_uefi_parse_indexed(map,(const void *)(uintptr_t)info->memory_map,
+        map->uefi_index=map_scratch.index;map->uefi_index_capacity=map_scratch.capacity;
+        map->uefi_tables=map_scratch.tables;map->uefi_ranges=map_scratch.ranges;
+        struct boot_memory_evidence evidence={.live=*live,.map=map};
+        e=bm_efi_validate_evidence(&evidence,(const void *)(uintptr_t)info->memory_map,
+            size,info->descriptor_size,info->descriptor_version);
+        if(e)return e;
+        return bm_uefi_parse_indexed(map,(const void *)(uintptr_t)info->memory_map,
             size,info->descriptor_size,info->descriptor_version,map_scratch.index,map_scratch.capacity);
-        if(!e){
-            struct boot_range allocation;
-            map->uefi_index=map_scratch.index;map->uefi_index_capacity=map_scratch.capacity;
-            map->uefi_tables=map_scratch.tables;
-            if(!bm_efi_evidence_envelope(live->source,map,&allocation)||
-               !bm_efi_index_protected((const void*)(uintptr_t)info->memory_map,size,info->descriptor_size,allocation))return BM_METADATA;
-        }
-        return e;
     }
 #endif
     return bm_uefi_parse(map, (const void *)(uintptr_t)info->memory_map,

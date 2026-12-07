@@ -248,7 +248,11 @@ __attribute__((noreturn)) void s790_terminal_trial(struct pg_experiment *p) {
        (cr4()&(UINT64_C(1)<<12u))!=0)
         fail("inherited-cpu-context");
     const struct boot_memory_evidence *e=p->evidence;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(!bm_map_shape(e->map))fail("candidate-capacity");
+#else
     if(e->map->nr_candidates>IGP785_MAX_EXCLUSIONS)fail("candidate-capacity");
+#endif
     struct igp785_request q={0};
     q.reserved_image=e->live.image;
     q.old_cr3_pa=p->old_root;
@@ -268,7 +272,11 @@ __attribute__((noreturn)) void s790_terminal_trial(struct pg_experiment *p) {
     for(size_t i=0;i<IGP785_FRAMES;++i)
         if(ist2_pa==q.pages[i] || ist3_pa==q.pages[i])fail("ist-frame-collision");
     q.nr_candidates=e->map->nr_candidates;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    q.candidate_map=e->map;
+#else
     for(size_t i=0;i<q.nr_candidates;++i)q.candidate_ram[i]=e->map->candidates[i];
+#endif
     const struct boot_range protected[]={e->live.stack,e->live.handoff,
         e->live.source,e->workspace};
     q.nr_protected=sizeof protected/sizeof protected[0];

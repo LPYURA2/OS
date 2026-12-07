@@ -24,10 +24,10 @@ static enum fg_status policy(const struct boot_memory_evidence *e,
     const struct boot_memory_map *m = e->map;
     int reserved = 0;
     for (size_t i=0; i<m->nr_reserved; ++i)
-        if (covered(m->reserved[i], r)) reserved=1;
+        if (covered(BM_RESERVED(m)[i], r)) reserved=1;
     if (!reserved) return FG_NOT_RESERVED;
     for (size_t i=0; i<m->nr_candidates; ++i)
-        if (overlap(m->candidates[i], r)) return FG_CANDIDATE;
+        if (overlap(BM_CANDIDATES(m)[i], r)) return FG_CANDIDATE;
     const struct boot_range excluded[] = {
         e->live.stack, e->live.handoff, e->live.source, e->workspace,
         boot_pool_storage_range(), boot_pool_metadata_range()
@@ -40,8 +40,7 @@ enum fg_status fg_check_policy(const struct boot_memory_evidence *e,
                                 const struct fg_claims *claims)
 {
     if (!e || !e->map || !claims || !range_ok(e->live.image) ||
-        e->map->nr_reserved > BOOT_MEMORY_INPUT_MAX ||
-        e->map->nr_candidates > BOOT_MEMORY_RANGE_MAX) return FG_ARGUMENT;
+        !bm_map_shape(e->map)) return FG_ARGUMENT;
     const uint64_t span = sizeof(struct dvm_storage);
     if (span != (uint64_t)DVM_ROOTS*DVM_TABLES_PER_ROOT*FG_PAGE)
         return FG_LAYOUT;

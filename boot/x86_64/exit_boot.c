@@ -4,7 +4,7 @@
  * map is retrieved again after every allocation, including census growth. */
 static EFI_STATUS allocate_map(struct efi_boot_services *bs,UINTN capacity,bool indexed,bool census,
  UINTN table_bytes,void **buffer,struct styleos_map_scratch *out){
- UINTN total=capacity,offset=0,span_bytes=0;
+ UINTN total=capacity,offset=0,span_bytes=0,range_bytes=0,range_count=0;
  if(indexed){
   EFI_STATUS rc=styleos_map_allocation(capacity,&offset,&total);if(rc!=EFI_SUCCESS)return rc;
   if(census){
@@ -13,6 +13,15 @@ static EFI_STATUS allocate_map(struct efi_boot_services *bs,UINTN capacity,bool 
    span_bytes=n*sizeof(struct bm_efi_table_span);
    if(table_bytes>SIZE_MAX-total-span_bytes)return EFI_OUT_OF_RESOURCES;
    total+=span_bytes+table_bytes;
+   /* The raw map has at most n descriptors, plus the three live reserve
+    * insertions. Subtracting disjoint reserved spans produces at most the
+    * sum of RAM and reserved span counts. No guessed maximum. */
+   if(n>SIZE_MAX-3)return EFI_OUT_OF_RESOURCES;
+   if(n+3>BOOT_MEMORY_INPUT_MAX){
+    range_count=n+3;range_bytes=bm_range_bytes(range_count);
+    if(!range_bytes||total>SIZE_MAX-(BOOT_MEMORY_PAGE-1)||range_bytes>SIZE_MAX-total-(BOOT_MEMORY_PAGE-1))return EFI_OUT_OF_RESOURCES;
+    total+=BOOT_MEMORY_PAGE-1+range_bytes;
+   }
   }
  }
  void *p=NULL;EFI_STATUS rc=bs->allocate_pool(EFI_LOADER_DATA,total,&p);
@@ -22,8 +31,15 @@ static EFI_STATUS allocate_map(struct efi_boot_services *bs,UINTN capacity,bool 
  }
  *buffer=p;*out=(struct styleos_map_scratch){0};
  if(indexed){out->index=(void*)((uint8_t*)p+offset);out->capacity=capacity/40u;}
- if(census){out->tables.spans=(void*)((uint8_t*)p+total-table_bytes-span_bytes);
-  out->tables.capacity=out->capacity;out->tables.bits=(uint8_t*)p+total-table_bytes;out->tables.bytes=table_bytes;}
+ if(census){
+  size_t end=total-(range_count?BOOT_MEMORY_PAGE-1+range_bytes:0);
+  out->tables.spans=(void*)((uint8_t*)p+end-table_bytes-span_bytes);
+  out->tables.capacity=out->capacity;out->tables.bits=(uint8_t*)p+end-table_bytes;out->tables.bytes=table_bytes;
+  if(range_count){
+   uintptr_t a=((uintptr_t)p+end+BOOT_MEMORY_PAGE-1)&~(uintptr_t)(BOOT_MEMORY_PAGE-1);
+   out->ranges=(struct bm_range_storage){(void*)a,range_count,{a,a+range_bytes}};
+  }
+ }
  return EFI_SUCCESS;
 }
 static EFI_STATUS exit_services(struct efi_boot_services *bs,

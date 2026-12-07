@@ -310,20 +310,25 @@ static enum pg_error refuse(const char *stage)
 static int hardware_gdt_write_allowed(const struct boot_memory_evidence *e,
                                       uint64_t page)
 {
-    if (!e || !e->map || (page & (PG_PAGE - 1u)) || page > UINT64_MAX-PG_PAGE ||
-        e->map->nr_reserved > BOOT_MEMORY_INPUT_MAX ||
-        e->map->nr_candidates > BOOT_MEMORY_RANGE_MAX) return 0;
+    if (!e || !bm_map_shape(e->map) || (page & (PG_PAGE - 1u)) || page > UINT64_MAX-PG_PAGE) return 0;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(e->map->uefi_index){
+        struct boot_range allocation;
+        if(!bm_efi_evidence_envelope(e->live.source,e->map,&allocation)||
+           (page<allocation.end&&allocation.start<page+PG_PAGE))return 0;
+    }
+#endif
     if ((page < e->live.image.end && e->live.image.start < page+PG_PAGE) ||
         (page < e->live.source.end && e->live.source.start < page+PG_PAGE)) return 0;
     int reserved = 0;
     for (size_t i = 0; i < e->map->nr_reserved; ++i) {
-        struct boot_range r = e->map->reserved[i];
+        struct boot_range r = BM_RESERVED(e->map)[i];
         if (r.start >= r.end) return 0;
         if (r.start <= page && page + PG_PAGE <= r.end) reserved = 1;
     }
     if (!reserved) return 0;
     for (size_t i = 0; i < e->map->nr_candidates; ++i) {
-        struct boot_range r = e->map->candidates[i];
+        struct boot_range r = BM_CANDIDATES(e->map)[i];
         if (r.start >= r.end || (page < r.end && r.start < page+PG_PAGE)) return 0;
     }
     return 1;

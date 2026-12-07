@@ -22,6 +22,9 @@ struct igp785_request {
     struct boot_range reserved_image;
     struct boot_range candidate_ram[IGP785_MAX_EXCLUSIONS];
     size_t nr_candidates;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    const struct boot_memory_map *candidate_map;
+#endif
     struct boot_range protected_ranges[IGP785_MAX_EXCLUSIONS];
     size_t nr_protected;
     uint64_t old_cr3_pa;

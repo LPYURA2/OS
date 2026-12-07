@@ -14,10 +14,10 @@ static bool kernel_page_ok(const struct boot_memory_evidence *e,
        !contains(e->live.image,pa,DGB_PAGE))return false;
     bool reserved=false;
     for(size_t i=0;i<e->map->nr_reserved;++i)
-        if(contains(e->map->reserved[i],pa,DGB_PAGE))reserved=true;
+        if(contains(BM_RESERVED(e->map)[i],pa,DGB_PAGE))reserved=true;
     if(!reserved)return false;
     for(size_t i=0;i<e->map->nr_candidates;++i){
-        struct boot_range r=e->map->candidates[i];
+        struct boot_range r=BM_CANDIDATES(e->map)[i];
         if(r.start<r.end && overlaps(pa,DGB_PAGE,r.start,r.end-r.start))return false;
     }
     const struct boot_range excluded[]={e->live.stack,e->live.handoff,

@@ -20,7 +20,11 @@ enum igp785_error igp785_prepare_layout(const struct igp785_request *r,
     if (out) *out=(struct igp785_layout){0};
     if (!r || !out || !r->old_cr3_pa ||
         (r->old_cr3_pa & (IGP785_PAGE-1u)) ||
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+        (r->candidate_map?(!bm_map_shape(r->candidate_map)||r->nr_candidates!=r->candidate_map->nr_candidates):r->nr_candidates>IGP785_MAX_EXCLUSIONS) ||
+#else
         r->nr_candidates>IGP785_MAX_EXCLUSIONS ||
+#endif
         !r->nr_protected || r->nr_protected>IGP785_MAX_EXCLUSIONS ||
         r->reserved_image.start>=r->reserved_image.end ||
         r->reserved_image.end>LOWER_CANONICAL_LIMIT ||
@@ -34,6 +38,11 @@ enum igp785_error igp785_prepare_layout(const struct igp785_request *r,
     if (guard_lo>=LOWER_CANONICAL_LIMIT || guard_hi>=LOWER_CANONICAL_LIMIT ||
         (guard_lo>>39u)!=(r->virtual_ist>>39u) ||
         (guard_hi>>39u)!=(r->virtual_ist>>39u)) return IGP785_ALIAS;
+    const struct boot_range *candidates=r->candidate_ram;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(r->candidate_map)candidates=BM_CANDIDATES(r->candidate_map);
+#endif
+    for(size_t j=0;j<r->nr_candidates;++j)if(candidates[j].start>=candidates[j].end)return IGP785_INVALID;
     for(size_t i=0;i<IGP785_FRAMES;++i) {
         uint64_t page=r->pages[i];
         if (!page || (page&(IGP785_PAGE-1u)) ||
@@ -42,7 +51,7 @@ enum igp785_error igp785_prepare_layout(const struct igp785_request *r,
         for(size_t j=0;j<i;++j)
             if(page==r->pages[j]) return IGP785_COLLISION;
         for(size_t j=0;j<r->nr_candidates;++j)
-            if(intersects(r->candidate_ram[j],page)) return IGP785_EXCLUDED;
+            if(intersects(candidates[j],page)) return IGP785_EXCLUDED;
         for(size_t j=0;j<r->nr_protected;++j)
             if(intersects(r->protected_ranges[j],page)) return IGP785_EXCLUDED;
     }

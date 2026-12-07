@@ -39,10 +39,10 @@ static bool inside(struct boot_range a,struct boot_range b){return a.start<a.end
 static bool overlap(struct boot_range a,struct boot_range b){return a.start<b.end&&b.start<a.end;}
 static bool reserved_ram(const struct boot_memory_map *m,struct boot_range r,bool loader_proved){
  bool ram=false,reserved=false;
- if(!m||m->nr_ram>BOOT_MEMORY_INPUT_MAX||m->nr_reserved>BOOT_MEMORY_INPUT_MAX||m->nr_candidates>BOOT_MEMORY_RANGE_MAX||r.start>=r.end)return false;
- for(size_t i=0;i<m->nr_ram;i++){if(m->ram[i].start>=m->ram[i].end)return false;ram|=inside(r,m->ram[i]);}
- for(size_t i=0;i<m->nr_reserved;i++){if(m->reserved[i].start>=m->reserved[i].end)return false;reserved|=inside(r,m->reserved[i]);}
- for(size_t i=0;i<m->nr_candidates;i++){if(m->candidates[i].start>=m->candidates[i].end||overlap(r,m->candidates[i]))return false;}
+ if(!bm_map_shape(m)||r.start>=r.end)return false;
+ for(size_t i=0;i<m->nr_ram;i++){if(BM_RAM(m)[i].start>=BM_RAM(m)[i].end)return false;ram|=inside(r,BM_RAM(m)[i]);}
+ for(size_t i=0;i<m->nr_reserved;i++){if(BM_RESERVED(m)[i].start>=BM_RESERVED(m)[i].end)return false;reserved|=inside(r,BM_RESERVED(m)[i]);}
+ for(size_t i=0;i<m->nr_candidates;i++){if(BM_CANDIDATES(m)[i].start>=BM_CANDIDATES(m)[i].end||overlap(r,BM_CANDIDATES(m)[i]))return false;}
  return (ram||loader_proved)&&reserved;
 }
 static bool build_pe(const struct s790_low_request *pe,
@@ -74,6 +74,13 @@ static bool build_pe(const struct s790_low_request *pe,
   plan=low.plan;
  }
  plan.pa_bits=cache->bits;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(map->uefi_ranges.base){
+  struct boot_range r=map->uefi_ranges.backing;
+  if(!experiment||!loader_proved||!reserved_ram(map,r,true)||plan.count>=PG_MAX_MAPS-2)return false;
+  plan.maps[plan.count++]=(struct pg_mapping){r.start,r.start,r.end-r.start,0};
+ }
+#endif
  if(extra.start||extra.end){
   if(!extra.start||extra.start>=extra.end||plan.count>=PG_MAX_MAPS-2)return false;
   plan.maps[plan.count++]=(struct pg_mapping){extra.start,extra.start,extra.end-extra.start,PG_WRITE};

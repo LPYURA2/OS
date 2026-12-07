@@ -99,9 +99,9 @@ bool s842_audit(const struct s842_root *r,const struct s842_cache *c){
     return pg_x64_table_order(&r->plan,r->built.used)&&audit_table(r,0,4,0,&seen,&leaves)&&seen==r->built.used&&leaves==want;
 }
 static bool safe_device(const struct boot_memory_map *m,uint64_t pa){
-    if(!m||m->nr_ram>BOOT_MEMORY_INPUT_MAX||m->nr_candidates>BOOT_MEMORY_RANGE_MAX)return false;
-    for(size_t i=0;i<m->nr_ram;i++)if(m->ram[i].start>=m->ram[i].end||overlap(pa,pa+PAGE,m->ram[i].start,m->ram[i].end))return false;
-    for(size_t i=0;i<m->nr_candidates;i++)if(m->candidates[i].start>=m->candidates[i].end||overlap(pa,pa+PAGE,m->candidates[i].start,m->candidates[i].end))return false;
+    if(!bm_map_shape(m))return false;
+    for(size_t i=0;i<m->nr_ram;i++)if(BM_RAM(m)[i].start>=BM_RAM(m)[i].end||overlap(pa,pa+PAGE,BM_RAM(m)[i].start,BM_RAM(m)[i].end))return false;
+    for(size_t i=0;i<m->nr_candidates;i++)if(BM_CANDIDATES(m)[i].start>=BM_CANDIDATES(m)[i].end||overlap(pa,pa+PAGE,BM_CANDIDATES(m)[i].start,BM_CANDIDATES(m)[i].end))return false;
     return true;
 }
 static bool patch(struct s842_root *r,uint64_t va){

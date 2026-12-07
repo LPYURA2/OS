@@ -1,5 +1,6 @@
 #include <styleos/ist_guard_plan_785.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
@@ -85,6 +86,19 @@ int main(void)
     r=good();r.pages[8]=r.pages[7];
     CHECK(igp785_prepare_tables(&r,old,&tables,&layout)==IGP785_COLLISION);
     CHECK(tables.pt[3]==0 && !layout.structural_only);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    const size_t count=601,bytes=bm_range_bytes(count);
+    struct boot_range *vec=aligned_alloc(4096,bytes);CHECK(vec);
+    struct boot_memory_map map={.nr_candidates=count,.uefi_ranges={vec,count,{(uintptr_t)vec,(uintptr_t)vec+bytes}}};
+    r=good();r.nr_candidates=count;r.candidate_map=&map;
+    for(size_t i=0;i<count;++i)vec[2*count+i]=(struct boot_range){0x200000+i*8192,0x201000+i*8192};
+    CHECK(igp785_prepare_layout(&r,&l)==IGP785_OK);
+    vec[3*count-1]=(struct boot_range){r.pages[5],r.pages[5]+4096};
+    CHECK(igp785_prepare_layout(&r,&l)==IGP785_EXCLUDED&&!l.activation_allowed);
+    --r.nr_candidates;CHECK(refused(r));++r.nr_candidates;
+    map.uefi_ranges.backing.end--;CHECK(refused(r));free(vec);
+    puts("Installed IST guard: 601 exclusions; late overlap and invalid shape refused PASS");
+#endif
     printf("STYLEOS 785 GUARD TABLE PLAN HOST PASS guards=absent alias=NX supervisor-only activation=0 hardware=not-run\n");
     return 0;
 }

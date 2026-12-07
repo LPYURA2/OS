@@ -88,10 +88,14 @@ enum boot_pool_error boot_pool_check_layout(uint64_t base, uint64_t bytes,
         if (overlaps(pool, excluded[i]) || overlaps(metadata, excluded[i]))
             return BP_OVERLAP;
 
-    if (e->map->nr_reserved > BOOT_MEMORY_INPUT_MAX) return BP_CONTEXT;
+    /* Only the protected vector is relevant to the image-owned pool. */
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if (!bm_storage_shape(e->map->uefi_ranges)) return BP_CONTEXT;
+#endif
+    if (e->map->nr_reserved>bm_input_capacity(e->map)) return BP_CONTEXT;
     int image_reserved = 0;
     for (size_t i = 0; i < e->map->nr_reserved; ++i) {
-        struct boot_range r = e->map->reserved[i];
+        struct boot_range r = BM_RESERVED(e->map)[i];
         if (!valid(r)) return BP_CONTEXT;
         if (contains(r, e->live.image)) image_reserved = 1;
     }

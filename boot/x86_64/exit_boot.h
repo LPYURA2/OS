@@ -24,6 +24,7 @@ static inline EFI_STATUS styleos_map_capacity(UINTN required, UINTN stride,
 struct styleos_map_scratch {
  struct bm_efi_index_entry *index; size_t capacity;
  struct bm_efi_table_storage tables;
+ struct bm_range_storage ranges;
 };
 static inline EFI_STATUS styleos_map_allocation(UINTN raw,UINTN *offset,UINTN *total){
  if(!raw||!offset||!total)return EFI_INVALID_PARAMETER;

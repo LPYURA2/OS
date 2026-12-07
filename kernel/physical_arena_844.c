@@ -284,11 +284,11 @@ bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct 
   if(!bm_efi_evidence_envelope(e->live.source,m,&allocation)||overlap(a,allocation))return false;
  }
 #endif
- if(m->nr_ram>BOOT_MEMORY_INPUT_MAX||m->nr_reserved>BOOT_MEMORY_INPUT_MAX||m->nr_candidates>BOOT_MEMORY_RANGE_MAX)return false;
+ if(!bm_map_shape(m))return false;
  bool reserved=false;
- for(size_t i=0;i<m->nr_reserved;i++){if(!valid(m->reserved[i]))return false;reserved|=inside(a,m->reserved[i]);}
- for(size_t i=0;i<m->nr_ram;i++)if(!valid(m->ram[i])||overlap(a,m->ram[i]))return false;
- for(size_t i=0;i<m->nr_candidates;i++)if(!valid(m->candidates[i])||overlap(a,m->candidates[i]))return false;
+ for(size_t i=0;i<m->nr_reserved;i++){if(!valid(BM_RESERVED(m)[i]))return false;reserved|=inside(a,BM_RESERVED(m)[i]);}
+ for(size_t i=0;i<m->nr_ram;i++)if(!valid(BM_RAM(m)[i])||overlap(a,BM_RAM(m)[i]))return false;
+ for(size_t i=0;i<m->nr_candidates;i++)if(!valid(BM_CANDIDATES(m)[i])||overlap(a,BM_CANDIDATES(m)[i]))return false;
  if(!reserved)return false;
  const unsigned char *raw=(const void *)(uintptr_t)b->memory_map;
  size_t stride=b->descriptor_size,size=(size_t)b->memory_map_size;

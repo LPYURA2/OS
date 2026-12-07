@@ -52,7 +52,7 @@ static enum boot_memory_error reserve(struct boot_range r)
 {
     if (r.start >= r.end) return BM_METADATA;
     for(size_t i=0;i<diagnostic.map.nr_reserved;i++)
-        if(contains(diagnostic.map.reserved[i],r))return BM_OK;
+        if(contains(BM_RESERVED(&diagnostic.map)[i],r))return BM_OK;
     return bm_add(&diagnostic.map, r.start, r.end - r.start, 1);
 }
 
@@ -82,11 +82,11 @@ const struct boot_memory_evidence *boot_memory_diagnose(const struct boot_info *
     print_range("HANDOFF", live.handoff);
     print_range("SOURCE", live.source);
     for (size_t i = 0; i < diagnostic.map.nr_ram; ++i)
-        print_range("RAM", diagnostic.map.ram[i]);
+        print_range("RAM", BM_RAM(&diagnostic.map)[i]);
     for (size_t i = 0; i < diagnostic.map.nr_reserved; ++i)
-        print_range("RESERVED", diagnostic.map.reserved[i]);
+        print_range("RESERVED", BM_RESERVED(&diagnostic.map)[i]);
     for (size_t i = 0; i < diagnostic.map.nr_candidates; ++i)
-        print_range("CANDIDATE", diagnostic.map.candidates[i]);
+        print_range("CANDIDATE", BM_CANDIDATES(&diagnostic.map)[i]);
     diagnostic.proof.live = live;
     diagnostic.proof.workspace = working;
     diagnostic.proof.map = &diagnostic.map;

@@ -11,6 +11,8 @@ for cc in gcc clang; do
  "$out/$cc-raw-map" | tee "$out/$cc-raw-map.log"
  "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 tests/test_boot_memory.c kernel/boot_memory.c boot/x86_64/memory_map.c boot/aarch64/fdt_memory.c -o "$out/$cc-installed-map"
  "$out/$cc-installed-map" | tee "$out/$cc-installed-map.log"
+ "$cc" "${flags[@]}" -DSTYLEOS_CLEAN_INSTALLED_130 tests/test_ist_guard_plan_785.c kernel/ist_guard_plan_785.c -o "$out/$cc-installed-guard"
+ "$out/$cc-installed-guard" | tee "$out/$cc-installed-guard.log"
  "$cc" "${flags[@]}" -Iboot/x86_64 tests/test_hardware_probe_793.c kernel/hardware_probe_793.c -o "$out/$cc-hw-map"
  "$out/$cc-hw-map" | tee "$out/$cc-hw-map.log"
  "$cc" "${flags[@]}" -D_GNU_SOURCE tests/test_apic_pe_842.c kernel/{apic_pe_842,apic_root_842,owned_low_790,paging,cache_policy_800}.c -o "$out/$cc-apic-map"

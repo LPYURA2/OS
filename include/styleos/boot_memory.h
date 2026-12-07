@@ -20,6 +20,18 @@ struct bm_efi_table_storage {
     uint8_t *bits;
     size_t bytes;
 };
+/* Dedicated, page-aligned storage for three normalized range vectors.
+ * Firmware allocation owns every byte of backing. The vectors remain mapped
+ * read-only in the installed roots; historical profiles use inline arrays. */
+struct bm_range_storage {
+    struct boot_range *base;
+    size_t capacity;
+    struct boot_range backing;
+};
+static inline size_t bm_range_bytes(size_t capacity){
+    if(!capacity||capacity>(SIZE_MAX-(BOOT_MEMORY_PAGE-1))/(3*sizeof(struct boot_range)))return 0;
+    return (3*capacity*sizeof(struct boot_range)+BOOT_MEMORY_PAGE-1)&~(size_t)(BOOT_MEMORY_PAGE-1);
+}
 struct boot_memory_map {
     struct boot_range ram[BOOT_MEMORY_INPUT_MAX];
     struct boot_range reserved[BOOT_MEMORY_INPUT_MAX];
@@ -31,8 +43,35 @@ struct boot_memory_map {
     struct bm_efi_index_entry *uefi_index;
     size_t uefi_index_capacity;
     struct bm_efi_table_storage uefi_tables;
+    struct bm_range_storage uefi_ranges;
 #endif
 };
+
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#define BM_RAM(m) ((m)->uefi_ranges.base?(m)->uefi_ranges.base:(m)->ram)
+#define BM_RESERVED(m) ((m)->uefi_ranges.base?(m)->uefi_ranges.base+(m)->uefi_ranges.capacity:(m)->reserved)
+#define BM_CANDIDATES(m) ((m)->uefi_ranges.base?(m)->uefi_ranges.base+2*(m)->uefi_ranges.capacity:(m)->candidates)
+static inline size_t bm_input_capacity(const struct boot_memory_map *m){return m->uefi_ranges.base?m->uefi_ranges.capacity:BOOT_MEMORY_INPUT_MAX;}
+static inline size_t bm_candidate_capacity(const struct boot_memory_map *m){return m->uefi_ranges.base?m->uefi_ranges.capacity:BOOT_MEMORY_RANGE_MAX;}
+static inline int bm_storage_shape(struct bm_range_storage s){
+    if(!s.base)return !s.capacity&&!s.backing.start&&!s.backing.end;
+    size_t bytes=bm_range_bytes(s.capacity);uintptr_t a=(uintptr_t)s.base;
+    return bytes&&!(a&(BOOT_MEMORY_PAGE-1))&&bytes<=UINTPTR_MAX-a&&s.backing.start==a&&s.backing.end==a+bytes;
+}
+#else
+#define BM_RAM(m) ((m)->ram)
+#define BM_RESERVED(m) ((m)->reserved)
+#define BM_CANDIDATES(m) ((m)->candidates)
+static inline size_t bm_input_capacity(const struct boot_memory_map *m){(void)m;return BOOT_MEMORY_INPUT_MAX;}
+static inline size_t bm_candidate_capacity(const struct boot_memory_map *m){(void)m;return BOOT_MEMORY_RANGE_MAX;}
+#endif
+static inline int bm_map_shape(const struct boot_memory_map *m){
+    if(!m)return 0;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(!bm_storage_shape(m->uefi_ranges))return 0;
+#endif
+    return m->nr_ram<=bm_input_capacity(m)&&m->nr_reserved<=bm_input_capacity(m)&&m->nr_candidates<=bm_candidate_capacity(m);
+}
 
 enum boot_memory_error {
     BM_OK, BM_RANGE, BM_OVERFLOW, BM_LIMIT, BM_CONFLICT, BM_EMPTY,

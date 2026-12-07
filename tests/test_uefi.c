@@ -193,6 +193,12 @@ int main(void)
     assert(styleos_exit_boot_services_census(&services,(EFI_HANDLE)(uintptr_t)1,&info,&scratch)==EFI_SUCCESS);
     assert(allocate_calls==2&&free_calls==1&&get_calls==3&&exit_calls==1);
     assert(scratch.tables.capacity==scratch.capacity&&scratch.tables.bytes==bm_table_storage_bytes(200000));
+    assert(scratch.ranges.capacity==scratch.capacity+3&&scratch.ranges.base);
+    assert(scratch.ranges.backing.start==(uintptr_t)scratch.ranges.base);
+    assert(!(scratch.ranges.backing.start&4095)&&scratch.ranges.backing.start>=(uintptr_t)scratch.tables.bits+scratch.tables.bytes);
+    assert(scratch.ranges.backing.end-scratch.ranges.backing.start==bm_range_bytes(scratch.ranges.capacity));
+    scratch.ranges.base[3*scratch.ranges.capacity-1]=(struct boot_range){1,2};
+    assert(!bm_range_bytes(SIZE_MAX));
     struct bm_efi_table_census c;
     assert(bm_efi_index_build((void*)(uintptr_t)info.memory_map,info.memory_map_size,48,1,scratch.index,scratch.capacity)==BM_OK);
     assert(bm_efi_table_init(&c,(void*)(uintptr_t)info.memory_map,scratch.index,200000,scratch.tables));

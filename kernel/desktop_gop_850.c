@@ -11,13 +11,13 @@ static bool desc(const unsigned char *p,struct boot_range *r){
  *r=(struct boot_range){base,base+n*P};return true;
 }
 static bool excluded(const struct boot_memory_evidence *e,struct boot_range fb){
- if(!e||!e->map||e->map->nr_ram>BOOT_MEMORY_INPUT_MAX||e->map->nr_candidates>BOOT_MEMORY_RANGE_MAX||e->map->nr_reserved>BOOT_MEMORY_INPUT_MAX)return false;
+ if(!e||!bm_map_shape(e->map))return false;
  const struct boot_range live[]={e->live.image,e->live.stack,e->live.handoff,e->live.source,e->workspace};
  for(unsigned i=0;i<sizeof live/sizeof live[0];i++)if(!valid(live[i])||overlap(fb,live[i]))return false;
- for(size_t i=0;i<e->map->nr_ram;i++)if(!valid(e->map->ram[i])||overlap(fb,e->map->ram[i]))return false;
- for(size_t i=0;i<e->map->nr_candidates;i++)if(!valid(e->map->candidates[i])||overlap(fb,e->map->candidates[i]))return false;
+ for(size_t i=0;i<e->map->nr_ram;i++)if(!valid(BM_RAM(e->map)[i])||overlap(fb,BM_RAM(e->map)[i]))return false;
+ for(size_t i=0;i<e->map->nr_candidates;i++)if(!valid(BM_CANDIDATES(e->map)[i])||overlap(fb,BM_CANDIDATES(e->map)[i]))return false;
  /* Reserved may include device apertures, hence raw descriptor check below. */
- for(size_t i=0;i<e->map->nr_reserved;i++)if(!valid(e->map->reserved[i]))return false;
+ for(size_t i=0;i<e->map->nr_reserved;i++)if(!valid(BM_RESERVED(e->map)[i]))return false;
  return true;
 }
 static bool map_ok(const struct boot_info *b,const struct boot_memory_evidence *e,struct boot_range fb){

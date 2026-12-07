@@ -15,15 +15,25 @@ enum boot_memory_error bm_uefi_parse_indexed(struct boot_memory_map *m,const voi
                                      size_t size,size_t stride,uint32_t version,
                                      struct bm_efi_index_entry *index,size_t capacity){
  if(!m)return BM_METADATA;
+ if(!bm_map_shape(m))return BM_LIMIT;
  if(index){
   uintptr_t a=(uintptr_t)m,b=(uintptr_t)index;
   if(capacity>SIZE_MAX/sizeof(*index)||capacity*sizeof(*index)>UINTPTR_MAX-b||sizeof(*m)>UINTPTR_MAX-a||
      (a<b+capacity*sizeof(*index)&&b<a+sizeof(*m)))return BM_METADATA;
  }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(m->uefi_ranges.base){
+  struct boot_range r=m->uefi_ranges.backing;
+  uintptr_t a=(uintptr_t)data,b=(uintptr_t)index,c=(uintptr_t)m;
+  if(size>UINTPTR_MAX-a||sizeof(*m)>UINTPTR_MAX-c||
+     (a<r.end&&r.start<a+size)||(c<r.end&&r.start<c+sizeof(*m))||
+     (index&&b<r.end&&r.start<b+capacity*sizeof(*index)))return BM_METADATA;
+ }
+#endif
  bool ordered=false;
  enum boot_memory_error rc=index?bm_efi_index_build(data,size,stride,version,index,capacity):bm_efi_validate(data,size,stride,version,&ordered);
  if(rc)return rc;
- if(!m||m->nr_ram>BOOT_MEMORY_INPUT_MAX||m->nr_reserved>BOOT_MEMORY_INPUT_MAX)return BM_LIMIT;
+
  const uint8_t *raw=data;
  /* Preserve raw diagnostic shape for the old small-map profiles. Large maps
   * are compacted by adjacent identical diagnostic policy, NOT by EFI type

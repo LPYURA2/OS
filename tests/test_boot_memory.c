@@ -200,6 +200,62 @@ static void indexed_evidence(void){
  free(raw);puts("UEFI index envelope: full LoaderData coverage, no stale proof, invalid source refusal PASS");
 }
 
+static void dynamic_range_envelope(void){
+    const size_t page=4096,stride=48,idxcap=300,cap=idxcap+3;
+    const size_t bytes=bm_range_bytes(cap),idxoff=3*stride;
+    const size_t spanoff=idxoff+idxcap*sizeof(struct bm_efi_index_entry);
+    const size_t bitoff=spanoff+idxcap*sizeof(struct bm_efi_table_span);
+    const size_t bitbytes=512,rangeoff=(bitoff+bitbytes+page-1)&~(page-1);
+    size_t total=rangeoff+bytes;
+    uint8_t *raw=aligned_alloc(page,total);assert(raw);memset(raw,0,total);
+    uintptr_t a=(uintptr_t)raw;
+    struct boot_memory_map m={.uefi_index=(void*)(raw+idxoff),.uefi_index_capacity=idxcap,
+        .uefi_tables={(void*)(raw+spanoff),idxcap,raw+bitoff,bitbytes},
+        .uefi_ranges={(void*)(raw+rangeoff),cap,{a+rangeoff,a+total}}};
+    struct boot_memory_evidence e={.live.source={a,a+3*stride},.map=&m};
+    descriptor(raw,7,0x100000,1,8);
+    descriptor(raw+stride,2,a,total/page-1,8);
+    descriptor(raw+2*stride,2,a+total-page,1,8);
+    struct boot_range whole;
+    assert(bm_efi_evidence_envelope(e.live.source,&m,&whole)&&whole.start==a&&whole.end==a+total);
+    assert(bm_efi_validate_evidence(&e,raw,3*stride,stride,1)==BM_OK);
+    /* The complete last page must be firmware-owned, not only the raw map. */
+    descriptor(raw+2*stride,7,a+total-page,1,8);
+    assert(bm_efi_validate_evidence(&e,raw,3*stride,stride,1)==BM_METADATA);
+    descriptor(raw+2*stride,2,a+total-page,1,8);
+    m.uefi_ranges.capacity--;assert(!bm_efi_evidence_envelope(e.live.source,&m,&whole));m.uefi_ranges.capacity++;
+    m.uefi_ranges.base=(void*)(raw+rangeoff-page);
+    assert(!bm_efi_evidence_envelope(e.live.source,&m,&whole));
+    free(raw);puts("UEFI dynamic range envelope: entire backing owned, final page and misplaced vectors rejected PASS");
+}
+
+static void dynamic_ranges(void){
+    const size_t n=1201,stride=48,bytes=n*stride,cap=n+3,storage=bm_range_bytes(cap);
+    uint8_t *raw=calloc(1,bytes),*copy=malloc(bytes);
+    struct bm_efi_index_entry *index=malloc(n*sizeof(*index));
+    struct boot_range *ranges=aligned_alloc(4096,storage);
+    assert(raw&&copy&&index&&ranges);
+    uint64_t base=UINT64_C(0x100000000);
+    for(size_t i=0;i<n;++i){size_t j=n-1-i;descriptor(raw+i*stride,j%2?2:7,base+j*8192,1,8);}
+    memcpy(copy,raw,bytes);
+    struct boot_memory_map m={.uefi_ranges={ranges,cap,{(uintptr_t)ranges,(uintptr_t)ranges+storage}}};
+    assert(bm_uefi_parse_indexed(&m,raw,bytes,stride,1,index,n)==BM_OK);
+    assert(m.nr_ram==601&&m.nr_reserved==600&&bm_normalize(&m)==BM_OK&&m.nr_candidates==601);
+    for(size_t i=0;i<m.nr_candidates;++i)expect(BM_CANDIDATES(&m)[i],base+i*16384,base+i*16384+4096);
+    assert(!memcmp(raw,copy,bytes));
+    /* Last candidate is removed by a later protected claim, not truncated. */
+    assert(bm_add(&m,base+(n-1)*8192,4096,1)==BM_OK&&bm_normalize(&m)==BM_OK&&m.nr_candidates==600);
+    /* Storage shape and count fail closed. */
+    m.uefi_ranges.backing.end--;assert(bm_normalize(&m)==BM_LIMIT);m.uefi_ranges.backing.end++;
+    m.nr_ram=cap+1;assert(bm_normalize(&m)==BM_LIMIT);
+    m.nr_ram=m.nr_reserved=m.nr_candidates=0;
+    memcpy(raw+(n-1)*stride,raw,stride);
+    assert(bm_uefi_parse_indexed(&m,raw,bytes,stride,1,index,n)==BM_CONFLICT&&!m.nr_ram&&!m.nr_reserved);
+    assert(bm_uefi_parse_indexed(&m,ranges,bytes,stride,1,index,n)==BM_METADATA);
+    free(ranges);free(index);free(copy);free(raw);
+    puts("UEFI dynamic normalized ranges: 601 RAM / 600 protected / 601 candidates, exact late reserve and rejection PASS");
+}
+
 #endif
 
 static void be(uint8_t *p, uint32_t value)
@@ -308,6 +364,8 @@ int main(void)
     indexed_large();
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     indexed_evidence();
+    dynamic_ranges();
+    dynamic_range_envelope();
 #endif
     device_tree();
     puts("Boot memory: normalization, limits, UEFI and FDT PASS");

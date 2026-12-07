@@ -28,7 +28,7 @@ bool desktop_surface_excludes_boot_memory(const struct desktop_surface *s,
                                           const struct boot_memory_evidence *e)
 {
     if (!desktop_surface_valid(s) || !e || !e->map ||
-        e->map->nr_ram > BOOT_MEMORY_INPUT_MAX)
+        !bm_map_shape(e->map))
         return false;
     const struct boot_range fb = {
         s->base, s->base + UINT64_C(4) * s->stride * s->height
@@ -38,7 +38,7 @@ bool desktop_surface_excludes_boot_memory(const struct desktop_surface *s,
         overlaps(fb, e->workspace))
         return false;
     for (size_t i = 0; i < e->map->nr_ram; ++i)
-        if (overlaps(fb, e->map->ram[i]))
+        if (overlaps(fb, BM_RAM(e->map)[i]))
             return false;
     return true;
 }

@@ -15,8 +15,7 @@ enum tis782_status tis782_prepare(const struct boot_memory_evidence *e,
 {
     if(out) *out=(struct tis782_plan){0};
     if(!e || !e->map || !prior || !claims || !out || !attest ||
-       e->map->nr_reserved>BOOT_MEMORY_INPUT_MAX ||
-       e->map->nr_candidates>BOOT_MEMORY_RANGE_MAX ||
+       !bm_map_shape(e->map) ||
        fg_check_policy(e,prior)!=FG_OK) return TIS782_ARGUMENT;
     const uint64_t p[]={claims->gdt,claims->tss,claims->rsp0,claims->ist1};
     const struct boot_memory_map *m=e->map;
@@ -36,10 +35,10 @@ enum tis782_status tis782_prepare(const struct boot_memory_evidence *e,
         if(!contains(e->live.image,r)) return TIS782_LAYOUT;
         bool reserved=false;
         for(size_t j=0;j<m->nr_reserved;++j)
-            if(contains(m->reserved[j],r)) reserved=true;
+            if(contains(BM_RESERVED(m)[j],r)) reserved=true;
         if(!reserved) return TIS782_NOT_RESERVED;
         for(size_t j=0;j<m->nr_candidates;++j)
-            if(overlap(m->candidates[j],r)) return TIS782_CONFLICT;
+            if(overlap(BM_CANDIDATES(m)[j],r)) return TIS782_CONFLICT;
         for(unsigned j=0;j<sizeof(protected)/sizeof(protected[0]);++j)
             if(valid_range(protected[j]) && overlap(protected[j],r))
                 return TIS782_CONFLICT;

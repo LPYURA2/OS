@@ -99,13 +99,21 @@ static inline bool bm_efi_index_protected(const void *data,size_t size,size_t st
 static inline bool bm_efi_evidence_envelope(struct boot_range source,const struct boot_memory_map *m,struct boot_range *out){
  if(!m||!bm_efi_index_envelope(source,m->uefi_index,m->uefi_index_capacity,out))return false;
  const struct bm_efi_table_storage *t=&m->uefi_tables;
- if(!t->spans&&!t->capacity&&!t->bits&&!t->bytes)return true;
+ if(!t->spans&&!t->capacity&&!t->bits&&!t->bytes)return !m->uefi_ranges.base&&bm_storage_shape(m->uefi_ranges);
  if(!t->spans||!t->bits||!t->bytes||t->capacity!=m->uefi_index_capacity||
     t->capacity>SIZE_MAX/sizeof(struct bm_efi_table_span)||
     (uintptr_t)t->spans!=out->end)return false;
  size_t n=t->capacity*sizeof(struct bm_efi_table_span);
  if(n>UINTPTR_MAX-out->end||(uintptr_t)t->bits!=out->end+n||t->bytes>UINTPTR_MAX-(uintptr_t)t->bits)return false;
- out->end=(uintptr_t)t->bits+t->bytes;return true;
+ out->end=(uintptr_t)t->bits+t->bytes;
+ struct bm_range_storage r=m->uefi_ranges;
+ if(!bm_storage_shape(r))return false;
+ if(r.base){
+  if(m->uefi_index_capacity>SIZE_MAX-3||r.capacity!=m->uefi_index_capacity+3||out->end>UINTPTR_MAX-(BOOT_MEMORY_PAGE-1)||
+     r.backing.start!=((out->end+BOOT_MEMORY_PAGE-1)&~(BOOT_MEMORY_PAGE-1)))return false;
+  out->end=r.backing.end;
+ }
+ return true;
 }
 #endif
 /* Only early inherited-root consumers may use this scratch; runtime audits
