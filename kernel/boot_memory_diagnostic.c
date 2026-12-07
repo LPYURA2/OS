@@ -51,6 +51,8 @@ static int contains(struct boot_range outer, struct boot_range inner)
 static enum boot_memory_error reserve(struct boot_range r)
 {
     if (r.start >= r.end) return BM_METADATA;
+    for(size_t i=0;i<diagnostic.map.nr_reserved;i++)
+        if(contains(diagnostic.map.reserved[i],r))return BM_OK;
     return bm_add(&diagnostic.map, r.start, r.end - r.start, 1);
 }
 

@@ -2,6 +2,7 @@
 #include "efi.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 int main(void)
 {
@@ -30,11 +31,20 @@ int main(void)
     assert(!hw793_map_inspect(&info,0x80000000,4096,&r));
     info.descriptor_version=1;
     assert(!hw793_map_inspect(&info,UINT64_MAX-4095,8192,&r));
-    info.memory_map_size=sizeof(map[0])*4097u;
+    info.memory_map_size=STYLEOS_UEFI_MAP_BYTES_MAX+32u;
     assert(!hw793_map_inspect(&info,0x80000000,4096,&r));
     info.memory_map_size=sizeof(map);
     map[1].physical_start=0x80000000;
     assert(!hw793_map_inspect(&info,0x80000000,4096,&r));
-    puts("STYLEOS 793 HOST PASS malformed, fragmented and overlapping descriptors rejected");
+    const size_t count=8193;
+    struct efi_memory_descriptor *large=calloc(count,sizeof *large);assert(large);
+    for(size_t i=0;i<count;i++)large[i]=(struct efi_memory_descriptor){.type=11,.physical_start=0x80000000+i*4096,.number_of_pages=1,.attribute=1};
+    info.memory_map=(uintptr_t)large;info.memory_map_size=count*sizeof *large;
+    assert(hw793_map_inspect(&info,0x80000000,count*4096,&r));
+    assert(r.descriptor_count==count&&r.overlaps==count&&r.all_pages_described&&r.covered_bytes==count*4096);
+    large[count-1].physical_start=large[0].physical_start;
+    assert(!hw793_map_inspect(&info,0x80000000,4096,&r));
+    free(large);
+    puts("STYLEOS 793 HOST PASS 8193 descriptors; malformed, fragmented and overlapping descriptors rejected");
     return 0;
 }

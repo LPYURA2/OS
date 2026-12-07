@@ -1,3 +1,4 @@
+#include <styleos/uefi_memory_map.h>
 #include <styleos/physical_arena_844.h>
 #include <styleos/physical_memory_132.h>
 #define P BOOT_MEMORY_PAGE
@@ -272,7 +273,7 @@ bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct 
  b->flags!=STYLEOS_BOOT_EXITED_SERVICES||b->descriptor_version!=1||
  b->descriptor_size<40||b->descriptor_size>4096||(b->descriptor_size&7)||
  !b->memory_map||!b->memory_map_size||b->memory_map_size%b->descriptor_size||
- b->memory_map_size/b->descriptor_size>BOOT_MEMORY_INPUT_MAX||
+ b->memory_map_size>STYLEOS_UEFI_MAP_BYTES_MAX||
  b->memory_map_size>UINT64_MAX-b->memory_map||
  e->live.source.start!=b->memory_map||e->live.source.end!=b->memory_map+b->memory_map_size)return false;
  const struct boot_range protect[]={e->live.image,e->live.stack,e->live.handoff,e->live.source,e->workspace};
@@ -286,10 +287,10 @@ bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct 
  if(!reserved)return false;
  const unsigned char *raw=(const void *)(uintptr_t)b->memory_map;
  size_t stride=b->descriptor_size,size=(size_t)b->memory_map_size;
+ if(bm_efi_validate(raw,size,stride,b->descriptor_version,0)!=BM_OK)return false;
  struct boot_range got={0};uint64_t flags=0;unsigned count=0;
  for(size_t i=0;i<size;i+=stride){
   struct boot_range r;if(!descriptor(raw+i,&r))return false;
-  for(size_t j=0;j<i;j+=stride){struct boot_range x;if(!descriptor(raw+j,&x)||overlap(r,x))return false;}
   if(!overlap(a,r))continue;
   flags=le(raw+i+32,8);
   if(le(raw+i,4)!=2||!(flags&8u)||(flags>>63)||!inside(a,r))return false;

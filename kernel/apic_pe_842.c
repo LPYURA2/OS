@@ -1,3 +1,4 @@
+#include <styleos/uefi_memory_map.h>
 #include <styleos/apic_pe_842.h>
 #define P UINT64_C(4096)
 #ifdef STYLEOS_CLEAN_INSTALLED_130
@@ -119,20 +120,20 @@ static bool build_pe_efi(const struct s790_low_request *pe,
  !inside(pe->boot_stack,pe->image)||!inside(e->live.handoff,pe->image)||
  b->descriptor_version!=1||b->descriptor_size<40||b->descriptor_size>4096||(b->descriptor_size&7)||
  !b->memory_map||!b->memory_map_size||b->memory_map_size%b->descriptor_size||
- b->memory_map_size/b->descriptor_size>BOOT_MEMORY_INPUT_MAX||
+ b->memory_map_size>STYLEOS_UEFI_MAP_BYTES_MAX||
  b->memory_map_size>UINT64_MAX-b->memory_map||e->live.source.start!=b->memory_map||
  e->live.source.end!=b->memory_map+b->memory_map_size||
  !reserved_ram(e->map,e->live.source,true)||
  t->ioapic_count!=1)return false;
  const unsigned char *map=(const unsigned char *)(uintptr_t)b->memory_map;
  const size_t stride=b->descriptor_size,size=(size_t)b->memory_map_size;
- if((pe->image.start|pe->image.end)&(P-1)||pe->image.start>=pe->image.end)return false;
+ if(bm_efi_validate(map,size,stride,b->descriptor_version,0)!=BM_OK||
+    (pe->image.start|pe->image.end)&(P-1)||pe->image.start>=pe->image.end)return false;
  uint64_t covered=0,source_covered=0;
  struct boot_range dev[2]={{t->lapic_physical,(uint64_t)t->lapic_physical+P},
  {t->ioapic[0].physical,(uint64_t)t->ioapic[0].physical+P}};
  for(size_t i=0;i<size;i+=stride){
   struct boot_range a;if(!descriptor(map+i,&a))return false;
-  for(size_t j=0;j<i;j+=stride){struct boot_range c;if(!descriptor(map+j,&c)||overlap(a,c))return false;}
   unsigned type=(unsigned)le(map+i,4);uint64_t attr=le(map+i+32,8);
   if(overlap(a,pe->image)){
    if((type!=1&&type!=2)||!(attr&8u)||(attr>>63))return false;

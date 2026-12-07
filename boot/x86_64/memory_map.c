@@ -1,4 +1,4 @@
-#include "styleos/boot_memory.h"
+#include <styleos/uefi_memory_map.h>
 
 #define EFI_CONVENTIONAL_MEMORY 7u
 /* For this diagnostic subset require WB capability. Known cache/XP bits
@@ -6,45 +6,40 @@
 #define EFI_ATTR_WB UINT64_C(8)
 #define EFI_ATTR_ALLOWED (UINT64_C(0x1f) | UINT64_C(0x4000))
 
-static uint64_t le(const uint8_t *p, unsigned n)
-{
-    uint64_t value = 0;
-    for (unsigned i = 0; i < n; ++i) value |= (uint64_t)p[i] << (i * 8);
-    return value;
+static bool usable(const uint8_t *p){
+ uint64_t attr=bm_efi_le(p+32,8);
+ return bm_efi_le(p,4)==EFI_CONVENTIONAL_MEMORY&&(attr&EFI_ATTR_WB)&&!(attr&~EFI_ATTR_ALLOWED);
 }
 
-static enum boot_memory_error descriptor(const uint8_t *p, struct boot_range *r)
-{
-    uint64_t base = le(p + 8, 8), pages = le(p + 24, 8);
-    if (base & (BOOT_MEMORY_PAGE - 1)) return BM_UEFI_FORMAT;
-    if (!pages) return BM_UEFI_FORMAT;
-    if (pages > UINT64_MAX / BOOT_MEMORY_PAGE) return BM_OVERFLOW;
-    return bm_extent(base, pages * BOOT_MEMORY_PAGE, r);
-}
-
-enum boot_memory_error bm_uefi_parse(struct boot_memory_map *m, const void *data,
-                                     size_t size, size_t stride, uint32_t version)
-{
-    if (!data || version != 1 || stride < 40 || stride > 4096 ||
-        (stride & 7) || !size || size % stride) return BM_UEFI_FORMAT;
-    if (size / stride > BOOT_MEMORY_INPUT_MAX) return BM_LIMIT;
-    const uint8_t *map = data;
-    for (size_t at = 0; at < size; at += stride) {
-        const uint8_t *p = map + at;
-        struct boot_range r;
-        enum boot_memory_error error = descriptor(p, &r);
-        if (error) return error;
-        for (size_t prev = 0; prev < at; prev += stride) {
-            struct boot_range other;
-            error = descriptor(map + prev, &other);
-            if (error) return error;
-            if (r.start < other.end && other.start < r.end) return BM_CONFLICT;
-        }
-        uint64_t attr = le(p + 32, 8);
-        int usable = le(p, 4) == EFI_CONVENTIONAL_MEMORY &&
-                     (attr & EFI_ATTR_WB) && !(attr & ~EFI_ATTR_ALLOWED);
-        error = bm_add(m, r.start, r.end - r.start, !usable);
-        if (error) return error;
-    }
-    return BM_OK;
+enum boot_memory_error bm_uefi_parse(struct boot_memory_map *m,const void *data,
+                                     size_t size,size_t stride,uint32_t version){
+ bool ordered=false;
+ enum boot_memory_error rc=bm_efi_validate(data,size,stride,version,&ordered);
+ if(rc)return rc;
+ if(!m||m->nr_ram>BOOT_MEMORY_INPUT_MAX||m->nr_reserved>BOOT_MEMORY_INPUT_MAX)return BM_LIMIT;
+ const uint8_t *raw=data;
+ /* Preserve raw diagnostic shape for the old small-map profiles. Large maps
+  * are compacted by adjacent identical diagnostic policy, NOT by EFI type
+  * or ownership. All later device/claim checks still inspect original bytes.
+  * Unordered input is traversed by physical address without modifying it. */
+ bool compact=size/stride>BOOT_MEMORY_INPUT_MAX;
+ uint64_t cursor=0;
+ struct boot_range run={0};bool run_usable=false;
+ for(size_t i=0;i<size;i+=stride){
+  const uint8_t *p=raw+i;struct boot_range r;
+  if(compact&&!ordered){
+   p=0;uint64_t lowest=UINT64_MAX;
+   for(size_t j=0;j<size;j+=stride){
+    struct boot_range a;rc=bm_efi_extent(raw+j,&a);if(rc)return rc;
+    if(a.start>=cursor&&a.start<lowest){lowest=a.start;p=raw+j;}
+   }
+   if(!p)return BM_CONFLICT;
+  }
+  rc=bm_efi_extent(p,&r);if(rc)return rc;
+  bool can=usable(p);cursor=r.end;
+  if(compact&&run.end==r.start&&run.start<run.end&&run_usable==can){run.end=r.end;continue;}
+  if(run.start<run.end){rc=bm_add(m,run.start,run.end-run.start,!run_usable);if(rc)return rc;}
+  run=r;run_usable=can;
+ }
+ return bm_add(m,run.start,run.end-run.start,!run_usable);
 }

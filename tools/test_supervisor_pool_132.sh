@@ -5,6 +5,12 @@ out=${1:-build/supervisor-pool-132}
 mkdir -p "$out"
 for cc in gcc clang; do
  flags=(-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude)
+ "$cc" "${flags[@]}" tests/test_boot_memory.c kernel/boot_memory.c boot/x86_64/memory_map.c boot/aarch64/fdt_memory.c -o "$out/$cc-raw-map"
+ "$out/$cc-raw-map" | tee "$out/$cc-raw-map.log"
+ "$cc" "${flags[@]}" -Iboot/x86_64 tests/test_hardware_probe_793.c kernel/hardware_probe_793.c -o "$out/$cc-hw-map"
+ "$out/$cc-hw-map" | tee "$out/$cc-hw-map.log"
+ "$cc" "${flags[@]}" -D_GNU_SOURCE tests/test_apic_pe_842.c kernel/{apic_pe_842,apic_root_842,owned_low_790,paging,cache_policy_800}.c -o "$out/$cc-apic-map"
+ "$out/$cc-apic-map" | tee "$out/$cc-apic-map.log"
  "$cc" "${flags[@]}" tests/test_pool_read_window_132.c -o "$out/$cc-pool-read-window"
  "$out/$cc-pool-read-window" | tee "$out/$cc-pool-read-window.log"
  "$cc" "${flags[@]}" tests/test_ata_runtime_48.c kernel/{ata_runtime_48,ata_diag_857}.c -o "$out/$cc-ata48"
@@ -28,6 +34,7 @@ for cc in gcc clang; do
  "$out/$cc-regions" | tee "$out/$cc-regions.log"
  "$out/$cc-regions" grow | tee "$out/$cc-regions-grow.log"
  "$out/$cc-regions" exhaust | tee "$out/$cc-regions-exhaust.log"
+ "$out/$cc-regions" many | tee "$out/$cc-regions-many.log"
  "$cc" "${flags[@]}" -DSTYLEFS_HOST_FORMAT -DSTYLEOS_SINGLE_POOL_BOOT_130 tests/test_stylefs_scratch_132.c kernel/{stylefs_paged_volume64,stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c -o "$out/$cc-stylefs-scratch"
  "$out/$cc-stylefs-scratch" | tee "$out/$cc-stylefs-scratch.log"
 done

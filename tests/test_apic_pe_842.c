@@ -122,6 +122,18 @@ int main(void){
  descriptor(raw+96,2,0xfee00000,1,15);CHECK(!s842_build_pe_efi(&q,&ev,boot,&c,&t,msr,&r));
  descriptor(raw+96,11,0xfee00000,1,1);CHECK(s842_build_pe_efi(&q,&ev,boot,&c,&t,msr,&r));
  descriptor(raw+96,2,q.image.start,1,15);CHECK(!s842_build_pe_efi(&q,&ev,boot,&c,&t,msr,&r));
+ /* Real, independently bounded descriptor source buffer for >256 entries. */
+ const size_t many=513,bytes=many*48,allocation=(bytes+P-1)&~(size_t)(P-1);
+ unsigned char *large=mmap(NULL,allocation,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_32BIT,-1,0);
+ CHECK(large!=MAP_FAILED);
+ descriptor(large,1,p.image.start,N,15);descriptor(large+48,2,(uintptr_t)large,allocation/P,15);
+ for(size_t i=2;i<many;i++)descriptor(large+i*48,6,UINT64_C(0x100000000)+i*P,1,UINT64_C(0x8000000000000008));
+ boot->memory_map=(uintptr_t)large;boot->memory_map_size=bytes;
+ ev.live.source=(struct boot_range){(uintptr_t)large,(uintptr_t)large+bytes};
+ live.reserved[1]=(struct boot_range){(uintptr_t)large,(uintptr_t)large+allocation};
+ CHECK(s842_build_pe_efi(&q,&ev,boot,&c,&t,msr,&r)&&s842_audit(&r,&c));
+ descriptor(large+(many-1)*48,6,p.image.start,1,8);CHECK(!s842_build_pe_efi(&q,&ev,boot,&c,&t,msr,&r));
+ assert(munmap(large,allocation)==0);
  assert(munmap(image,(N+3u)*P)==0);
  printf("S842 PE/APIC composition: %u PASS (adjacent and separated host fixtures only)\n",n);return 0;
 }

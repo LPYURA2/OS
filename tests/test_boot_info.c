@@ -33,6 +33,7 @@ int main(void)
     REJECT(descriptor_size, 39, BOOT_INFO_MEMORY_MAP);
     REJECT(descriptor_version, 2, BOOT_INFO_MEMORY_MAP);
     REJECT(memory_map_size, 97, BOOT_INFO_MEMORY_MAP);
+    REJECT(memory_map_size, STYLEOS_UEFI_MAP_BYTES_MAX+16, BOOT_INFO_MEMORY_MAP);
     REJECT(dtb, 0x40000000, BOOT_INFO_DTB);
     REJECT(boot_el, 1, BOOT_INFO_EL);
     REJECT(reserved[1], 1, BOOT_INFO_RESERVED);

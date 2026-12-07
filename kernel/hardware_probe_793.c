@@ -1,8 +1,8 @@
+#include <styleos/uefi_memory_map.h>
 #include <styleos/hardware_probe_793.h>
 #include "efi.h"
 
 #define PAGE UINT64_C(4096)
-#define MAX_DESCRIPTORS 4096u
 #define PHYS_MAX (UINT64_C(1)<<52)
 #define RUNTIME_BIT (UINT64_C(1)<<63)
 
@@ -37,9 +37,11 @@ bool hw793_map_inspect(const struct boot_info *info, uint64_t base,
         info->descriptor_size<sizeof(struct efi_memory_descriptor) ||
         info->descriptor_size>4096u || !info->memory_map_size ||
         info->memory_map_size%info->descriptor_size ||
-        info->memory_map_size/info->descriptor_size>MAX_DESCRIPTORS ||
+        info->memory_map_size>STYLEOS_UEFI_MAP_BYTES_MAX ||
         info->memory_map>UINT64_MAX-info->memory_map_size ||
         !range(base,bytes,&end) || end>PHYS_MAX-PAGE) return false;
+    bool ordered=false;
+    if(bm_efi_validate((const void*)(uintptr_t)info->memory_map,info->memory_map_size,info->descriptor_size,info->descriptor_version,&ordered)!=BM_OK)return false;
     out->page_start=base & ~(PAGE-1);
     out->page_end=(end+PAGE-1)&~(PAGE-1);
     out->descriptor_count=(uint32_t)(info->memory_map_size/info->descriptor_size);
@@ -57,12 +59,7 @@ bool hw793_map_inspect(const struct boot_info *info, uint64_t base,
         if(d->type==5u || d->type==6u || (d->attribute&RUNTIME_BIT))
             out->runtime_count++;
         if(!d->number_of_pages) continue;
-        for(uint32_t j=0;j<i;j++){
-            const struct efi_memory_descriptor *prev=entry(info,j);
-            if(prev->number_of_pages &&
-               d->physical_start < prev->physical_start+prev->number_of_pages*PAGE &&
-               prev->physical_start < high) return false;
-        }
+        if(ordered&&d->physical_start<=next&&high>next)next=high;
         if(d->physical_start<out->page_end && high>out->page_start){
             out->overlaps++;
             out->attribute_or|=d->attribute;
@@ -71,7 +68,7 @@ bool hw793_map_inspect(const struct boot_info *info, uint64_t base,
         }
     }
     /* Advance across consecutive firmware descriptors, regardless of ordering. */
-    for(uint32_t pass=0;pass<out->descriptor_count && next<out->page_end;pass++){
+    for(uint32_t pass=0;!ordered&&pass<out->descriptor_count && next<out->page_end;pass++){
         uint64_t furthest=next;
         for(uint32_t i=0;i<out->descriptor_count;i++){
             const struct efi_memory_descriptor *d=entry(info,i);

@@ -1,6 +1,7 @@
 #include "styleos/boot_memory.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void expect(struct boot_range r, uint64_t a, uint64_t b)
@@ -109,6 +110,52 @@ static void uefi(void)
     assert(bm_uefi_parse(&m, map, sizeof map, 48, 1) == BM_UEFI_FORMAT);
 }
 
+/* Oversized raw maps may still describe a small, exact set of normalized
+ * intervals. Protect classification boundaries and retain the original bytes. */
+static void uefi_large(void){
+    const size_t count=8193,stride=48,bytes=count*stride;
+    uint8_t *raw=malloc(bytes),*copy=malloc(bytes);assert(raw&&copy);
+    const uint64_t base=UINT64_C(0x100000000);
+    memset(raw,0xa5,bytes);
+    for(size_t i=0;i<count;i++)descriptor(raw+i*stride,i==4096?2:7,base+i*4096,1,8);
+    memcpy(copy,raw,bytes);
+    struct boot_memory_map m={0};
+    assert(bm_uefi_parse(&m,raw,bytes,stride,1)==BM_OK);
+    assert(m.nr_ram==2&&m.nr_reserved==1&&bm_normalize(&m)==BM_OK&&m.nr_candidates==2);
+    expect(m.candidates[0],base,base+4096*4096u);
+    expect(m.reserved[0],base+4096*4096u,base+4097*4096u);
+    expect(m.candidates[1],base+4097*4096u,base+count*4096u);
+    assert(!memcmp(raw,copy,bytes));
+    /* A real hole, unknown/runtime type and non-WB descriptors never turn
+     * into candidates merely because neighboring descriptors are usable. */
+    const size_t n=513;
+    for(size_t i=0;i<n;i++){
+        size_t j=(i*17)%n;
+        descriptor(raw+i*stride,j==100?0xffffffffu:7,base+(j+(j>=200))*4096,1,
+                   j==300?UINT64_C(0x8000000000000008):j==400?1:8);
+    }
+    memcpy(copy,raw,n*stride);m=(struct boot_memory_map){0};
+    assert(bm_uefi_parse(&m,raw,n*stride,stride,1)==BM_OK&&bm_normalize(&m)==BM_OK);
+    assert(m.nr_candidates==5&&m.nr_reserved==3);
+    expect(m.candidates[0],base,base+100*4096u);
+    expect(m.candidates[1],base+101*4096u,base+200*4096u);
+    expect(m.candidates[2],base+201*4096u,base+301*4096u);
+    expect(m.candidates[3],base+302*4096u,base+401*4096u);
+    expect(m.candidates[4],base+402*4096u,base+(n+1)*4096u);
+    assert(!memcmp(raw,copy,n*stride));
+    /* Duplicate and cross-policy overlap refused before any publication. */
+    memcpy(raw+(n-1)*stride,raw,stride);m=(struct boot_memory_map){0};
+    assert(bm_uefi_parse(&m,raw,n*stride,stride,1)==BM_CONFLICT&&!m.nr_ram&&!m.nr_reserved);
+    descriptor(raw+(n-1)*stride,2,UINT64_MAX&~UINT64_C(4095),1,8);
+    assert(bm_uefi_parse(&m,raw,n*stride,stride,1)==BM_OVERFLOW&&!m.nr_ram);
+    /* The existing normalized interval limit still fails closed, not a
+     * silent truncation. No claim that arbitrary fragmentation is supported. */
+    for(size_t i=0;i<n;i++)descriptor(raw+i*stride,7,base+i*8192,1,8);
+    m=(struct boot_memory_map){0};assert(bm_uefi_parse(&m,raw,n*stride,stride,1)==BM_LIMIT);
+    free(copy);free(raw);
+    puts("UEFI raw maps: 8193 ordered / 513 shuffled descriptors, exact boundaries, unchanged input and malformed refusal PASS");
+}
+
 static void be(uint8_t *p, uint32_t value)
 {
     for (int i = 3; i >= 0; --i) { p[i] = value & 255; value >>= 8; }
@@ -211,6 +258,7 @@ int main(void)
     normalized();
     invalid_ranges();
     uefi();
+    uefi_large();
     device_tree();
     puts("Boot memory: normalization, limits, UEFI and FDT PASS");
     return 0;

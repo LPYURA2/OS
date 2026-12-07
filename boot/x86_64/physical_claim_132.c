@@ -1,3 +1,4 @@
+#include <styleos/uefi_memory_map.h>
 #include "physical_claim_132.h"
 #include <styleos/paging.h>
 #define P BOOT_MEMORY_PAGE
@@ -42,7 +43,7 @@ EFI_STATUS pm132_efi_claim(struct efi_boot_services *bs,struct pm132_claim *r,si
  if(status!=EFI_SUCCESS)return status;
  if(!size||size>*map_bytes||version!=1||stride<40||stride>4096||(stride&7)||size%stride)return EFI_INVALID_PARAMETER;
  const unsigned char *raw=map;
- for(size_t i=0;i<size;i+=stride){struct boot_range v;if(!desc(raw+i,&v))return EFI_INVALID_PARAMETER;for(size_t j=0;j<i;j+=stride){struct boot_range w;if(!desc(raw+j,&w)||overlap(v,w))return EFI_INVALID_PARAMETER;}}
+ if(bm_efi_validate(raw,size,stride,version,0)!=BM_OK)return EFI_INVALID_PARAMETER;
  for(size_t i=0;i<n;i++){
   bool found=false;for(size_t j=0;j<size;j+=stride){struct boot_range v;if(!desc(raw+j,&v))return EFI_INVALID_PARAMETER;uint64_t attr=le(raw+j+32,8);
    if(v.start<=r[i].range.start&&r[i].range.end<=v.end&&le(raw+j,4)==7&&(attr&WB)&&!(attr&~ALLOWED))found=true;
@@ -104,9 +105,9 @@ static EFI_STATUS claim_aligned(struct efi_boot_services *bs,struct pm132_claim 
  if(rc!=EFI_SUCCESS)return rc;
  if(!n||n>*capacity||version!=1||stride<40||stride>4096||(stride&7)||n%stride)return EFI_INVALID_PARAMETER;
  const unsigned char *raw=map;struct boot_range best={0};uint64_t best_span=0;
+ if(bm_efi_validate(raw,n,stride,version,0)!=BM_OK)return EFI_INVALID_PARAMETER;
  for(size_t i=0;i<n;i+=stride){
   struct boot_range v;if(!desc(raw+i,&v))return EFI_INVALID_PARAMETER;
-  for(size_t j=0;j<i;j+=stride){struct boot_range w;if(!desc(raw+j,&w)||overlap(v,w))return EFI_INVALID_PARAMETER;}
   uint64_t attr=le(raw+i+32,8);if(le(raw+i,4)!=7||!(attr&WB)||(attr&~ALLOWED))continue;
   uint64_t lo=v.start<0x100000u?0x100000u:v.start,hi=v.end;
   /* Identity mapping needs the lower canonical half of the 4-level root. */

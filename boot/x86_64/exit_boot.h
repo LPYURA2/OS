@@ -4,7 +4,7 @@
 #include <styleos/boot_info.h>
 
 #define STYLEOS_EBS_MAX_ATTEMPTS 8u
-#define STYLEOS_MAX_MEMORY_MAP (UINT64_C(8) * 1024u * 1024u)
+#define STYLEOS_MAX_MEMORY_MAP STYLEOS_UEFI_MAP_BYTES_MAX
 
 /* On success, the map allocation remains live and its physical address is
  * handed to the kernel. No boot-service call is legal after this returns OK. */

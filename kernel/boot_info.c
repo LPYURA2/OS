@@ -16,7 +16,8 @@ enum boot_info_error boot_info_validate(const struct boot_info *b, uint32_t arch
         if (!b->memory_map || (b->memory_map & 7) ||
             b->descriptor_size < 40 || b->descriptor_size > 4096 ||
             (b->descriptor_size & 7) || b->descriptor_version != 1 ||
-            !b->memory_map_size || b->memory_map_size % b->descriptor_size ||
+            !b->memory_map_size || b->memory_map_size > STYLEOS_UEFI_MAP_BYTES_MAX ||
+            b->memory_map_size % b->descriptor_size ||
             b->memory_map > UINT64_MAX - b->memory_map_size)
             return BOOT_INFO_MEMORY_MAP;
         if (b->dtb) return BOOT_INFO_DTB;

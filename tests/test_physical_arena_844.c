@@ -2,6 +2,7 @@
 #include <styleos/physical_memory_132.h>
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 static _Alignas(4096) unsigned char memory[S844_BYTES];
 static struct s844_arena arena;
@@ -109,5 +110,16 @@ int main(void){
  descriptor(raw,2,r.start,(r.end-r.start)/4096,8);map.nr_candidates=1;map.candidates[0]=r;
  CHECK(!pm132_efi_reserved_proof(&ev,&boot,r,&d,&attr));map.nr_candidates=0;
  CHECK(!pm132_efi_reserved_proof(&ev,&boot,(struct boot_range){r.start+1,r.end},&d,&attr));
+ /* A large raw map does not broaden a single exact LoaderData receipt. */
+ const size_t many=513;unsigned char *large=calloc(many,48);CHECK(large!=NULL);
+ for(size_t i=0;i<many-1;i++)descriptor(large+i*48,7,0x200000+i*4096,1,8);
+ descriptor(large+(many-1)*48,2,r.start,(r.end-r.start)/4096,8);
+ boot.memory_map=(uintptr_t)large;boot.memory_map_size=many*48;
+ ev.live.source=(struct boot_range){(uintptr_t)large,(uintptr_t)large+many*48};
+ CHECK(pm132_efi_reserved_proof(&ev,&boot,r,&d,&attr)&&d.start==r.start&&d.end==r.end&&attr==8);
+ descriptor(large+48,7,r.start,1,8);CHECK(!pm132_efi_reserved_proof(&ev,&boot,r,&d,&attr));
+ descriptor(large+48,7,0x201000,1,8);
+ descriptor(large+(many-1)*48,7,r.start,(r.end-r.start)/4096,8);
+ CHECK(!pm132_efi_reserved_proof(&ev,&boot,r,&d,&attr));free(large);
  printf("S844 physical arena host assertions: %u PASS\n",checks);return 0;
 }

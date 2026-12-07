@@ -8,7 +8,7 @@
 #include <string.h>
 #define MIB UINT64_C(1048576)
 #define P UINT64_C(4096)
-static struct efi_memory_descriptor fw[24];
+static struct efi_memory_descriptor fw[550];
 static size_t nr;
 static unsigned allocations,alloc_buffers,free_buffers;
 static bool inherited_allowed,grow_map,exhaust_map;
@@ -55,6 +55,8 @@ int main(int argc,char **argv){
  fw[3]=(struct efi_memory_descriptor){.type=6,.physical_start=UINT64_C(0x300000000),.number_of_pages=512*MIB/P,.attribute=UINT64_C(0x8000000000000008)};
  fw[4]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x400000000),.number_of_pages=512*MIB/P,.attribute=1};
  nr=5;
+ if(argc>1&&!strcmp(argv[1],"many"))for(size_t i=0;i<512;i++)
+  fw[nr++]=(struct efi_memory_descriptor){.type=6,.physical_start=UINT64_C(0x500000000)+i*P,.number_of_pages=1,.attribute=UINT64_C(0x8000000000000008)};
  struct efi_boot_services bs={.allocate_pages=(void*)alloc,.free_pages=(void*)release,.get_memory_map=getmap,.allocate_pool=alloc_pool,.free_pool=free_pool};
  if(exhaust_map){assert(s132_pool_reserve(&bs)==EFI_ABORTED&&allocations==1&&growths>1&&alloc_buffers==free_buffers);puts("PM132 map growth exhaustion: fatal partial reservation, no duplicate primary PASS");return 0;}
  assert(s132_pool_reserve(&bs)==EFI_SUCCESS&&allocations==3&&alloc_buffers==free_buffers);

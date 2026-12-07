@@ -545,9 +545,13 @@ def boot(folder, iso, raw, n, serial, receipt, expected_writes, fw, live=False, 
                                 require(scan.count((0x14b,0))==2 and scan.count((0x141,0))==4 and scan.count((0x142,0))==4 and all(status==0 for _,status in scan),"search traverses both admitted roots")
                                 dual_key("down","search135-second-hit",[])
                                 dual_key("down","search135-third-hit",[])
-                                dual_key("ret","search135-locate-peer-clone",[(0x14b,0),(0x143,0),(0x140,0),(0x143,0),(0x141,0),(0x143,0),(0x147,0),(0x143,0)],17)
+                                # Graph-backed locator restores the full verified parent
+                                # chain, then captures the current path after a fresh
+                                # listing. The same 17-run frame and zero writes
+                                # remain mandatory; no legacy ordinal replay.
+                                dual_key("ret","search135-locate-peer-clone",[(0x14b,0),(0x143,0),(0x14e,0),(0x143,0),(0x147,0),(0x143,0),(0x14e,0),(0x143,0)],17)
                                 require(both_writes()==frozen,"search or selection wrote disk")
-                                print("EXPLORER135 actual Computer search PASS: three nested matches, two devices, exact path replay, no writes",flush=True)
+                                print("EXPLORER135 actual Computer search PASS: three nested matches, two devices, verified graph path, no writes",flush=True)
                                 lines=complete_lines(uart.read_bytes())
                             else:
                                 # Same real root, two app-local palettes, no filesystem writes or requests.

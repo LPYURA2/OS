@@ -211,5 +211,15 @@ int main(void){struct s850_gop_request r=reset();struct s850_gop_plan o;
  REFUSE(descriptor(1,7,BASE,0x1000,8));REFUSE(descriptor(1,11,BASE,0x1000,UINT64_C(1)<<63));REFUSE(descriptor(1,11,BASE,0,1));REFUSE(descriptor(1,11,0x200000,1,1));
  REFUSE(c.def=6);REFUSE(c.count=0);REFUSE(c.pairs[0].base|=6);REFUSE(c.pat=0x0606060606060606);REFUSE(c.pat=0x0207040600070406);REFUSE(c.bits=35);REFUSE(c.pairs[0].mask^=0x200000000);REFUSE(c.pairs[0].base|=0x1000000);REFUSE(c.pairs[0].mask|=1);
  REFUSE(t[2][1]=0);REFUSE(t[2][1]=(BASE+0x400000)|0x83);REFUSE(t[2][1]|=8);REFUSE(t[0][0]=0x9003);REFUSE(r.inherited_cr3=0);REFUSE(r.read_entry=NULL);
+ r=reset();const size_t large_count=513;unsigned char *large=calloc(large_count,40);CHECK(large!=NULL);
+ memcpy(large,raw,40);
+ for(size_t i=1;i<large_count-1;i++){
+  unsigned char *p=large+40*i;setle(p,2,4);setle(p+8,UINT64_C(0x100000000)+i*4096,8);setle(p+24,1,8);setle(p+32,8,8);
+ }
+ memcpy(large+40*(large_count-1),raw+40,40);
+ b.memory_map=(uintptr_t)large;b.memory_map_size=large_count*40;
+ e.live.source=(struct boot_range){b.memory_map,b.memory_map+b.memory_map_size};
+ CHECK(s850_gop_prepare(&r,&o)&&o.ready);
+ setle(large+40,7,4);setle(large+48,BASE,8);CHECK(!s850_gop_prepare(&r,&o)&&!o.ready);free(large);
  CHECK(!s850_gop_prepare(NULL,&o)&&!o.ready);CHECK(!s850_gop_prepare(&r,NULL));
  printf("S850 GOP detached mapping proposal: %u PASS (host only)\n",count);root_tests();guarded_tests();sized_roots();printf("S850 combined: %u PASS\n",count);return 0;}
