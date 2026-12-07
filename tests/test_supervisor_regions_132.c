@@ -11,7 +11,7 @@
 static struct efi_memory_descriptor fw[550];
 static size_t nr;
 static unsigned allocations,alloc_buffers,free_buffers;
-static bool inherited_allowed,grow_map,exhaust_map;
+static bool inherited_allowed,grow_map,exhaust_map,large_map;
 static unsigned growths;
 static unsigned inherited_checks;
 /* This test only exercises ownership/commit logic; no host CR3 or physical
@@ -21,14 +21,25 @@ enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *p,struc
  ++inherited_checks;return inherited_allowed?PG_OK:PG_PLATFORM;
 }
 static EFI_STATUS EFIAPI getmap(UINTN *n,struct efi_memory_descriptor *out,UINTN *key,UINTN *stride,uint32_t *version){
- *stride=sizeof fw[0];*version=1;*key=1;
+ *stride=large_map?4096:sizeof fw[0];*version=1;*key=1;
  /* Firmware map growth after the first real reservation, beyond the
   * initial headroom. New query must not reserve the primary twice. */
  if(out&&allocations==1&&(exhaust_map||(grow_map&&!growths))){
   ++growths;*n+=sizeof fw[0]*64;return EFI_BUFFER_TOO_SMALL;
  }
- if(!out||*n<nr*sizeof fw[0]){*n=nr*sizeof fw[0];return EFI_BUFFER_TOO_SMALL;}
- *n=nr*sizeof fw[0];memcpy(out,fw,*n);return EFI_SUCCESS;
+ const size_t count=large_map?2051:nr;
+ const UINTN bytes=count * (*stride);
+ if(!out||*n<bytes){*n=bytes;return EFI_BUFFER_TOO_SMALL;}
+ *n=bytes;
+ if(!large_map)memcpy(out,fw,*n);
+ else {
+  memset(out,0,*n);
+  for(size_t i=0;i<count;i++){
+   struct efi_memory_descriptor d=i<nr?fw[i]:(struct efi_memory_descriptor){.type=6,.physical_start=UINT64_C(0x600000000)+i*P,.number_of_pages=1,.attribute=UINT64_C(0x8000000000000008)};
+   memcpy((unsigned char*)out+i * (*stride),&d,sizeof d);
+  }
+ }
+ return EFI_SUCCESS;
 }
 static EFI_STATUS EFIAPI alloc_pool(uint32_t type,UINTN n,void **out){assert(type==2);++alloc_buffers;*out=malloc(n);return *out?EFI_SUCCESS:EFI_OUT_OF_RESOURCES;}
 static EFI_STATUS EFIAPI free_pool(void *p){++free_buffers;free(p);return EFI_SUCCESS;}
@@ -48,6 +59,7 @@ static EFI_STATUS EFIAPI alloc(uint32_t type,uint32_t mem,UINTN pages,uint64_t *
 }
 static EFI_STATUS EFIAPI release(uint64_t a,UINTN n){(void)a;(void)n;return EFI_ABORTED;}
 int main(int argc,char **argv){
+ large_map=argc>1&&!strcmp(argv[1],"large-map");
  grow_map=argc>1&&!strcmp(argv[1],"grow");exhaust_map=argc>1&&!strcmp(argv[1],"exhaust");
  fw[0]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x100000000),.number_of_pages=256*MIB/P,.attribute=8};
  fw[1]=(struct efi_memory_descriptor){.type=7,.physical_start=UINT64_C(0x02000000),.number_of_pages=192*MIB/P,.attribute=8};
@@ -62,6 +74,7 @@ int main(int argc,char **argv){
  assert(s132_pool_reserve(&bs)==EFI_SUCCESS&&allocations==3&&alloc_buffers==free_buffers);
  assert(grow_map?(growths==1&&alloc_buffers==2):(growths==0&&alloc_buffers==1));
  assert(fw[0].number_of_pages==192*MIB/P&&fw[1].number_of_pages==128*MIB/P&&fw[2].number_of_pages==16*MIB/P);
+ if(large_map)puts("PM132 >8 MiB firmware scratch allocation and exact claims PASS");
  struct boot_memory_map map={0};
  for(size_t i=0;i<nr;i++)if(fw[i].type==2)map.reserved[map.nr_reserved++]=(struct boot_range){fw[i].physical_start,fw[i].physical_start+fw[i].number_of_pages*P};
  struct boot_info boot={.magic=STYLEOS_BOOT_MAGIC,.version=1,.size=sizeof boot,.arch=STYLEOS_ARCH_X86_64,.platform=STYLEOS_PLATFORM_UEFI,.flags=STYLEOS_BOOT_EXITED_SERVICES,.memory_map=(uintptr_t)fw,.memory_map_size=nr*sizeof fw[0],.descriptor_size=sizeof fw[0],.descriptor_version=1};

@@ -12,8 +12,6 @@
 #define STYLEOS_PLATFORM_QEMU_VIRT 2u
 #define STYLEOS_BOOT_EXITED_SERVICES UINT64_C(1)
 #define STYLEOS_BOOT_HAS_DTB UINT64_C(2)
-/* Existing EFI map buffer byte budget, independent of descriptor count. */
-#define STYLEOS_UEFI_MAP_BYTES_MAX (UINT64_C(8)*1024u*1024u)
 
 /* Fixed-width v1 physical-address contract, 96 bytes, naturally aligned to 8.
  * No C pointers, firmware callbacks or allocator ownership cross this boundary.

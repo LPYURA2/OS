@@ -120,7 +120,7 @@ static bool build_pe_efi(const struct s790_low_request *pe,
  !inside(pe->boot_stack,pe->image)||!inside(e->live.handoff,pe->image)||
  b->descriptor_version!=1||b->descriptor_size<40||b->descriptor_size>4096||(b->descriptor_size&7)||
  !b->memory_map||!b->memory_map_size||b->memory_map_size%b->descriptor_size||
- b->memory_map_size>STYLEOS_UEFI_MAP_BYTES_MAX||
+ b->memory_map_size>SIZE_MAX||
  b->memory_map_size>UINT64_MAX-b->memory_map||e->live.source.start!=b->memory_map||
  e->live.source.end!=b->memory_map+b->memory_map_size||
  !reserved_ram(e->map,e->live.source,true)||

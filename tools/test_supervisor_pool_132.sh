@@ -35,6 +35,7 @@ for cc in gcc clang; do
  "$out/$cc-regions" grow | tee "$out/$cc-regions-grow.log"
  "$out/$cc-regions" exhaust | tee "$out/$cc-regions-exhaust.log"
  "$out/$cc-regions" many | tee "$out/$cc-regions-many.log"
+ "$out/$cc-regions" large-map | tee "$out/$cc-regions-large-map.log"
  "$cc" "${flags[@]}" -DSTYLEFS_HOST_FORMAT -DSTYLEOS_SINGLE_POOL_BOOT_130 tests/test_stylefs_scratch_132.c kernel/{stylefs_paged_volume64,stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c -o "$out/$cc-stylefs-scratch"
  "$out/$cc-stylefs-scratch" | tee "$out/$cc-stylefs-scratch.log"
 done

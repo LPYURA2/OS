@@ -21,7 +21,7 @@ static bool excluded(const struct boot_memory_evidence *e,struct boot_range fb){
  return true;
 }
 static bool map_ok(const struct boot_info *b,const struct boot_memory_evidence *e,struct boot_range fb){
- if(!b||b->magic!=STYLEOS_BOOT_MAGIC||b->version!=1||b->size!=sizeof *b||b->arch!=STYLEOS_ARCH_X86_64||b->platform!=STYLEOS_PLATFORM_UEFI||b->flags!=STYLEOS_BOOT_EXITED_SERVICES||b->descriptor_version!=1||b->descriptor_size<40||b->descriptor_size>4096||(b->descriptor_size&7)||!b->memory_map||!b->memory_map_size||b->memory_map_size%b->descriptor_size||b->memory_map_size>STYLEOS_UEFI_MAP_BYTES_MAX||b->memory_map_size>UINTPTR_MAX-b->memory_map)return false;
+ if(!b||b->magic!=STYLEOS_BOOT_MAGIC||b->version!=1||b->size!=sizeof *b||b->arch!=STYLEOS_ARCH_X86_64||b->platform!=STYLEOS_PLATFORM_UEFI||b->flags!=STYLEOS_BOOT_EXITED_SERVICES||b->descriptor_version!=1||b->descriptor_size<40||b->descriptor_size>4096||(b->descriptor_size&7)||!b->memory_map||!b->memory_map_size||b->memory_map_size%b->descriptor_size||b->memory_map_size>SIZE_MAX||b->memory_map_size>UINTPTR_MAX-b->memory_map)return false;
  if(e->live.handoff.start!=(uintptr_t)b||e->live.handoff.end-e->live.handoff.start!=sizeof *b||e->live.source.start!=b->memory_map||e->live.source.end!=b->memory_map+b->memory_map_size)return false;
  const unsigned char *p=(const void *)(uintptr_t)b->memory_map;size_t stride=b->descriptor_size;
  if(bm_efi_validate(p,b->memory_map_size,stride,b->descriptor_version,0)!=BM_OK)return false;

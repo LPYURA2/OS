@@ -21,16 +21,10 @@ EFI_STATUS styleos_exit_boot_services(struct efi_boot_services *bs,
         status = bs->get_memory_map(&map_size, buffer, &map_key, &stride,
                                     &descriptor_version);
         if (status == EFI_BUFFER_TOO_SMALL) {
-            UINTN slack;
-            if (stride < sizeof(struct efi_memory_descriptor) || stride > 4096u) {
-                status = EFI_INVALID_PARAMETER;
-                break;
-            }
-            slack = stride * 8u;
-            if (map_size == 0 || map_size > STYLEOS_MAX_MEMORY_MAP - slack) {
-                status = EFI_OUT_OF_RESOURCES;
-                break;
-            }
+            UINTN next;
+            status = styleos_map_capacity(map_size, stride, 8u, &next);
+            if (status != EFI_SUCCESS) break;
+            if (map_size <= capacity) { status = EFI_INVALID_PARAMETER; break; }
             if (buffer != NULL) {
                 status = bs->free_pool(buffer);
                 buffer = NULL;
@@ -38,7 +32,7 @@ EFI_STATUS styleos_exit_boot_services(struct efi_boot_services *bs,
                 if (status != EFI_SUCCESS)
                     return status;
             }
-            capacity = map_size + slack;
+            capacity = next;
             status = bs->allocate_pool(EFI_LOADER_DATA, capacity, &buffer);
             if (status != EFI_SUCCESS || buffer == NULL) {
                 buffer = NULL;
@@ -53,7 +47,7 @@ EFI_STATUS styleos_exit_boot_services(struct efi_boot_services *bs,
             break;
         if (buffer == NULL || map_size == 0 || map_size > capacity ||
             stride < sizeof(struct efi_memory_descriptor) || stride > 4096u ||
-            map_size % stride != 0 || descriptor_version != 1u) {
+            (stride & 7u) || map_size % stride != 0 || descriptor_version != 1u) {
             status = EFI_INVALID_PARAMETER;
             break;
         }

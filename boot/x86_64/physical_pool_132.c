@@ -74,11 +74,12 @@ EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
  EFI_STATUS rc=bs->get_memory_map(&size,0,&key,&stride,&version);
  if(rc!=EFI_BUFFER_TOO_SMALL)return rc==EFI_SUCCESS?EFI_INVALID_PARAMETER:rc;
  for(unsigned attempt=0;attempt<STYLEOS_EBS_MAX_ATTEMPTS;attempt++){
-  if(!size||stride<40||stride>4096||size>STYLEOS_MAX_MEMORY_MAP-stride*8)return receipt.held?EFI_ABORTED:EFI_INVALID_PARAMETER;
-  UINTN capacity=size+stride*8;void *map=0;
+  UINTN capacity=0,extra=8;void *map=0;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-  if(stride*(2*PG_MAX_MAPS)<=STYLEOS_MAX_MEMORY_MAP-capacity)capacity+=stride*(2*PG_MAX_MAPS);
+  extra+=2*PG_MAX_MAPS;
 #endif
+  rc=styleos_map_capacity(size,stride,extra,&capacity);
+  if(rc!=EFI_SUCCESS)return receipt.held?EFI_ABORTED:rc;
   rc=bs->allocate_pool(EFI_LOADER_DATA,capacity,&map);
   if(rc!=EFI_SUCCESS||!map)return receipt.held?EFI_ABORTED:rc==EFI_SUCCESS?EFI_OUT_OF_RESOURCES:rc;
   size=capacity;

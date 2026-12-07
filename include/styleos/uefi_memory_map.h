@@ -6,8 +6,8 @@
 /* Read-only view of the actual firmware buffer. No allocation, sorting or
  * modification of descriptors, and no authority inferred from classification.
  * Ordered maps (usual UEFI) validate in one pass. Unordered firmware maps
- * retain the full pairwise overlap check. The byte limit is the existing EBS
- * buffer contract, not a count of physical regions. */
+ * retain the full pairwise overlap check. Capacity is the actual firmware
+ * allocation, with numerical bounds checked before traversal. */
 static inline uint64_t bm_efi_le(const uint8_t *p,unsigned n){
  uint64_t v=0;for(unsigned i=0;i<n;++i)v|=(uint64_t)p[i]<<(8*i);return v;
 }
@@ -19,7 +19,6 @@ static inline enum boot_memory_error bm_efi_extent(const uint8_t *p,struct boot_
 }
 static inline enum boot_memory_error bm_efi_validate(const void *data,size_t size,size_t stride,uint32_t version,bool *ordered){
  if(!data||version!=1||stride<40||stride>4096||(stride&7)||!size||size%stride||size>UINTPTR_MAX-(uintptr_t)data)return BM_UEFI_FORMAT;
- if(size>STYLEOS_UEFI_MAP_BYTES_MAX)return BM_LIMIT;
  const uint8_t *raw=data;uint64_t start=0,end=0;bool sorted=true;
  for(size_t i=0;i<size;i+=stride){
   struct boot_range a;enum boot_memory_error rc=bm_efi_extent(raw+i,&a);if(rc)return rc;

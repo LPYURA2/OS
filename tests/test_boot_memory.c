@@ -113,7 +113,7 @@ static void uefi(void)
 /* Oversized raw maps may still describe a small, exact set of normalized
  * intervals. Protect classification boundaries and retain the original bytes. */
 static void uefi_large(void){
-    const size_t count=8193,stride=48,bytes=count*stride;
+    const size_t count=200001,stride=48,bytes=count*stride;
     uint8_t *raw=malloc(bytes),*copy=malloc(bytes);assert(raw&&copy);
     const uint64_t base=UINT64_C(0x100000000);
     memset(raw,0xa5,bytes);
@@ -153,7 +153,7 @@ static void uefi_large(void){
     for(size_t i=0;i<n;i++)descriptor(raw+i*stride,7,base+i*8192,1,8);
     m=(struct boot_memory_map){0};assert(bm_uefi_parse(&m,raw,n*stride,stride,1)==BM_LIMIT);
     free(copy);free(raw);
-    puts("UEFI raw maps: 8193 ordered / 513 shuffled descriptors, exact boundaries, unchanged input and malformed refusal PASS");
+    puts("UEFI raw maps: 200001 ordered (>8 MiB) / 513 shuffled descriptors, exact boundaries, unchanged input and malformed refusal PASS");
 }
 
 static void be(uint8_t *p, uint32_t value)

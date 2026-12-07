@@ -7,7 +7,7 @@
 
 enum scenario {
     NORMAL, STALE_KEY, MAP_GROWS, ALLOCATION_FAILS, MAP_FAILS,
-    EXIT_FAILS, NEVER_STABLE, NEVER_FITS, BAD_DESCRIPTOR, HUGE_MAP, NULL_ALLOCATION
+    EXIT_FAILS, NEVER_STABLE, NEVER_FITS, BAD_DESCRIPTOR, HUGE_MAP, NULL_ALLOCATION, LARGE_MAP, BAD_GROWTH
 };
 static enum scenario scenario;
 static unsigned int get_calls, allocate_calls, free_calls, exit_calls;
@@ -24,12 +24,26 @@ static EFI_STATUS EFIAPI get_map(UINTN *size, struct efi_memory_descriptor *map,
     if (scenario == MAP_FAILS)
         return EFI_DEVICE_ERROR;
     if (scenario == HUGE_MAP) {
-        *size = STYLEOS_MAX_MEMORY_MAP;
+        *size = UINT64_MAX - UINT64_MAX % 48;
         return EFI_BUFFER_TOO_SMALL;
     }
     if (map == NULL) {
-        *size = 96;
+        *size = scenario == LARGE_MAP ? 48u*200000u : 96u;
         return EFI_BUFFER_TOO_SMALL;
+    }
+    if (scenario == BAD_GROWTH) return EFI_BUFFER_TOO_SMALL;
+    if (scenario == LARGE_MAP) {
+        assert(*size >= 48u*200000u);
+        memset(map, 0, 48u*200000u);
+        for (size_t i = 0; i < 200000u; ++i) {
+            struct efi_memory_descriptor d = {.type=7,
+                .physical_start=UINT64_C(0x100000000)+i*4096u,
+                .number_of_pages=1, .attribute=8};
+            memcpy((unsigned char *)map+i*48u, &d, sizeof d);
+        }
+        *size = 48u*200000u;
+        *key = ++latest_key;
+        return EFI_SUCCESS;
     }
     if (scenario == NEVER_FITS) {
         *size += 48;
@@ -52,7 +66,7 @@ static EFI_STATUS EFIAPI allocate_pool(uint32_t type, UINTN size, void **buffer)
 {
     assert(!exited);
     assert(type == EFI_LOADER_DATA);
-    assert(size <= STYLEOS_MAX_MEMORY_MAP);
+    assert(size > 0);
     ++allocate_calls;
     if (scenario == ALLOCATION_FAILS)
         return EFI_OUT_OF_RESOURCES;
@@ -109,7 +123,7 @@ static void release_successful_map(struct boot_info *info)
 {
     assert(exited);
     assert(info->flags == STYLEOS_BOOT_EXITED_SERVICES);
-    assert(info->memory_map != 0 && info->memory_map_size == 96);
+    assert(info->memory_map != 0 && info->memory_map_size == (scenario == LARGE_MAP ? 48u*200000u : 96u));
     assert(info->descriptor_size == 48 && info->descriptor_version == 1);
     /* Host test cleanup, not a firmware call after ExitBootServices. */
     free((void *)(uintptr_t)info->memory_map);
@@ -118,6 +132,10 @@ static void release_successful_map(struct boot_info *info)
 int main(void)
 {
     struct boot_info info;
+    UINTN cap = 123;
+    assert(styleos_map_capacity(48,48,UINT64_MAX,&cap)==EFI_OUT_OF_RESOURCES && cap==123);
+    assert(styleos_map_capacity(48,41,8,&cap)==EFI_INVALID_PARAMETER && cap==123);
+    assert(styleos_map_capacity(48,48,8,&cap)==EFI_SUCCESS && cap==432);
     assert(run(NORMAL, &info) == EFI_SUCCESS);
     assert(get_calls == 2 && allocate_calls == 1 && free_calls == 0 && exit_calls == 1);
     release_successful_map(&info);
@@ -155,6 +173,12 @@ int main(void)
     assert(run(HUGE_MAP, &info) == EFI_OUT_OF_RESOURCES);
     assert(allocate_calls == 0 && exit_calls == 0);
 
+    assert(run(LARGE_MAP, &info) == EFI_SUCCESS);
+    assert(allocate_calls == 1 && exit_calls == 1 && free_calls == 0);
+    release_successful_map(&info);
+    assert(run(BAD_GROWTH, &info) == EFI_INVALID_PARAMETER);
+    assert(allocate_calls == 1 && exit_calls == 0 && free_calls == 1);
+
     assert(run(NULL_ALLOCATION, &info) == EFI_OUT_OF_RESOURCES);
     assert(exit_calls == 0 && free_calls == 0);
 
@@ -163,6 +187,6 @@ int main(void)
     assert(styleos_exit_boot_services(&services, NULL, &info) == EFI_INVALID_PARAMETER);
     assert(styleos_exit_boot_services(&services, (EFI_HANDLE)(uintptr_t)1, NULL) ==
            EFI_INVALID_PARAMETER);
-    puts("UEFI HOST TESTS PASS: map, stale key, growth, failures, bounded retries (14 cases)");
+    puts("UEFI HOST TESTS PASS: map, stale key, growth, failures, bounded retries, >8 MiB, invalid growth (16 cases)");
     return 0;
 }

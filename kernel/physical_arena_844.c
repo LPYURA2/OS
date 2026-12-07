@@ -273,7 +273,7 @@ bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct 
  b->flags!=STYLEOS_BOOT_EXITED_SERVICES||b->descriptor_version!=1||
  b->descriptor_size<40||b->descriptor_size>4096||(b->descriptor_size&7)||
  !b->memory_map||!b->memory_map_size||b->memory_map_size%b->descriptor_size||
- b->memory_map_size>STYLEOS_UEFI_MAP_BYTES_MAX||
+ b->memory_map_size>SIZE_MAX||
  b->memory_map_size>UINT64_MAX-b->memory_map||
  e->live.source.start!=b->memory_map||e->live.source.end!=b->memory_map+b->memory_map_size)return false;
  const struct boot_range protect[]={e->live.image,e->live.stack,e->live.handoff,e->live.source,e->workspace};

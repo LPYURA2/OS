@@ -8,7 +8,8 @@
  * to switch production CR3 or to assume effective PAT/MTRR policy. */
 struct hw793_map_report {
     uint64_t page_start, page_end, covered_bytes, attribute_or;
-    uint32_t descriptor_count, overlaps, runtime_count, matched_type;
+    uint64_t descriptor_count, overlaps, runtime_count;
+    uint32_t matched_type;
     bool all_pages_described, type_mixed;
 };
 bool hw793_map_inspect(const struct boot_info *info, uint64_t base,
