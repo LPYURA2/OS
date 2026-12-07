@@ -179,6 +179,16 @@ int main(void)
     assert(run(BAD_GROWTH, &info) == EFI_INVALID_PARAMETER);
     assert(allocate_calls == 1 && exit_calls == 0 && free_calls == 1);
 
+    struct styleos_map_scratch scratch={0};
+    scenario=LARGE_MAP;get_calls=allocate_calls=free_calls=exit_calls=0;exited=0;latest_key=0;memset(&info,0,sizeof info);
+    assert(styleos_exit_boot_services_indexed(&services,(EFI_HANDLE)(uintptr_t)1,&info,&scratch)==EFI_SUCCESS);
+    assert(scratch.capacity>=200000 && (uintptr_t)scratch.index>=info.memory_map+info.memory_map_size);
+    assert(bm_efi_index_build((void*)(uintptr_t)info.memory_map,info.memory_map_size,48,1,scratch.index,scratch.capacity)==BM_OK);
+    assert(scratch.index[199999].offset==199999*48u);
+    release_successful_map(&info);
+    scenario=ALLOCATION_FAILS;exited=0;memset(&info,0,sizeof info);
+    assert(styleos_exit_boot_services_indexed(&services,(EFI_HANDLE)(uintptr_t)1,&info,&scratch)==EFI_OUT_OF_RESOURCES);
+    assert(!scratch.index&&!scratch.capacity);
     assert(run(NULL_ALLOCATION, &info) == EFI_OUT_OF_RESOURCES);
     assert(exit_calls == 0 && free_calls == 0);
 

@@ -1,4 +1,5 @@
 #include "styleos/boot_memory.h"
+#include <styleos/uefi_memory_map.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -156,6 +157,48 @@ static void uefi_large(void){
     puts("UEFI raw maps: 200001 ordered (>8 MiB) / 513 shuffled descriptors, exact boundaries, unchanged input and malformed refusal PASS");
 }
 
+static void indexed_large(void){
+ const size_t n=200001,stride=48,bytes=n*stride;
+ const uint64_t base=UINT64_C(0x100000000);
+ uint8_t *raw=malloc(bytes),*copy=malloc(bytes);
+ struct bm_efi_index_entry *index=malloc(n*sizeof(*index));assert(raw&&copy&&index);
+ memset(raw,0xa5,bytes);
+ /* Reverse ordering deliberately exceeds the earlier quadratic test budget. */
+ for(size_t i=0;i<n;i++){size_t j=n-1-i;descriptor(raw+i*stride,j==100000?2:7,base+j*4096u,1,8);}
+ memcpy(copy,raw,bytes);struct boot_memory_map m={0};
+ assert(bm_uefi_parse_indexed(&m,raw,bytes,stride,1,index,n)==BM_OK);
+ assert(bm_normalize(&m)==BM_OK&&m.nr_candidates==2&&m.nr_reserved==1);
+ expect(m.candidates[0],base,base+100000*4096u);
+ expect(m.candidates[1],base+100001*4096u,base+n*4096u);
+ assert(!memcmp(raw,copy,bytes));
+ for(size_t i=0;i<n;i++)assert(index[i].offset==(n-1-i)*stride);
+ assert(bm_efi_index_build(raw,bytes,stride,1,index,n-1)==BM_LIMIT);
+ assert(bm_efi_index_build(raw,bytes,stride,1,(void*)raw,n)==BM_METADATA);
+ memcpy(raw+(n-1)*stride,raw,stride);m=(struct boot_memory_map){0};
+ assert(bm_uefi_parse_indexed(&m,raw,bytes,stride,1,index,n)==BM_CONFLICT&&!m.nr_ram&&!m.nr_reserved);
+ free(index);free(copy);free(raw);
+ puts("UEFI dynamic index: 200001 reverse-order descriptors, exact offsets, overlap refusal and unchanged raw bytes PASS");
+}
+
+static void indexed_evidence(void){
+ const size_t page=4096,stride=48;
+ uint8_t *raw=aligned_alloc(page,page);assert(raw);memset(raw,0,page);
+ struct bm_efi_index_entry *index=(void*)(raw+256);
+ descriptor(raw,7,0x100000,1,8);
+ descriptor(raw+stride,2,(uintptr_t)raw,1,8);
+ struct boot_memory_map m={.uefi_index=index,.uefi_index_capacity=8};
+ struct boot_memory_evidence e={.live.source={(uintptr_t)raw,(uintptr_t)raw+2*stride},.map=&m};
+ assert(bm_efi_validate_evidence(&e,raw,2*stride,stride,1)==BM_OK);
+ descriptor(raw+stride,7,(uintptr_t)raw,1,8);
+ assert(bm_efi_validate_evidence(&e,raw,2*stride,stride,1)==BM_METADATA);
+ descriptor(raw+stride,2,(uintptr_t)raw,1,8);
+ descriptor(raw,7,(uintptr_t)raw,1,8);
+ assert(bm_efi_validate_evidence(&e,raw,2*stride,stride,1)==BM_CONFLICT);
+ descriptor(raw,7,0x100000,1,8);
+ e.live.source.end--;assert(bm_efi_validate_evidence(&e,raw,2*stride,stride,1)==BM_METADATA);
+ free(raw);puts("UEFI index envelope: full LoaderData coverage, no stale proof, invalid source refusal PASS");
+}
+
 static void be(uint8_t *p, uint32_t value)
 {
     for (int i = 3; i >= 0; --i) { p[i] = value & 255; value >>= 8; }
@@ -259,6 +302,8 @@ int main(void)
     invalid_ranges();
     uefi();
     uefi_large();
+    indexed_large();
+    indexed_evidence();
     device_tree();
     puts("Boot memory: normalization, limits, UEFI and FDT PASS");
     return 0;

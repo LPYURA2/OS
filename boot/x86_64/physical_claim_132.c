@@ -26,15 +26,18 @@ EFI_STATUS pm132_efi_unclaim(struct efi_boot_services *bs,struct pm132_claim *r,
  for(size_t i=n;i>0;i--)if(r[i-1].held){struct boot_range v=r[i-1].range;EFI_STATUS st=((free_fn)bs->free_pages)(v.start,(v.end-v.start)/P);if(st==EFI_SUCCESS)r[i-1].held=false;else result=EFI_ABORTED;}
  return result;
 }
-EFI_STATUS pm132_efi_claim(struct efi_boot_services *bs,struct pm132_claim *r,size_t n,void *map,UINTN *map_bytes){
- struct boot_range claims,buffer,len,services;
+static EFI_STATUS claim_indexed(struct efi_boot_services *bs,struct pm132_claim *r,size_t n,void *map,UINTN *map_bytes,
+ struct bm_efi_index_entry *index,size_t index_count){
+ struct boot_range claims,buffer,len,services,scratch={0};
  if(!bs||!bs->allocate_pages||!bs->free_pages||!bs->get_memory_map||!r||!n||n>SIZE_MAX/sizeof(*r)||
     !map_bytes||(uintptr_t)map_bytes%_Alignof(UINTN)||(uintptr_t)r%_Alignof(struct pm132_claim)||(uintptr_t)map%_Alignof(struct efi_memory_descriptor)||
     !obj(r,n*sizeof(*r),&claims)||!obj(map_bytes,sizeof(*map_bytes),&len)||!obj(map,*map_bytes,&buffer)||!obj(bs,sizeof(*bs),&services)||
     overlap(claims,buffer)||overlap(claims,len)||overlap(claims,services)||overlap(buffer,len)||overlap(buffer,services)||overlap(len,services))return EFI_INVALID_PARAMETER;
+ if(index&&(!index_count||index_count>SIZE_MAX/sizeof(*index)||!obj(index,index_count*sizeof(*index),&scratch)||
+    (uintptr_t)index%_Alignof(struct bm_efi_index_entry)||overlap(scratch,claims)||overlap(scratch,buffer)||overlap(scratch,len)||overlap(scratch,services)))return EFI_INVALID_PARAMETER;
  for(size_t i=0;i<n;i++){
   uint64_t meta;struct boot_range v=r[i].range;
-  if(r[i].held||!range_ok(v)||!metadata_pages((v.end-v.start)/P,&meta)||overlap(v,claims)||overlap(v,buffer)||overlap(v,len)||overlap(v,services))return EFI_INVALID_PARAMETER;
+  if(r[i].held||!range_ok(v)||!metadata_pages((v.end-v.start)/P,&meta)||overlap(v,claims)||overlap(v,buffer)||overlap(v,len)||overlap(v,services)||(index&&overlap(v,scratch)))return EFI_INVALID_PARAMETER;
   for(size_t j=0;j<i;j++)if(overlap(v,r[j].range))return EFI_INVALID_PARAMETER;
  }
  UINTN size=*map_bytes,key=0,stride=0;uint32_t version=0;
@@ -43,7 +46,7 @@ EFI_STATUS pm132_efi_claim(struct efi_boot_services *bs,struct pm132_claim *r,si
  if(status!=EFI_SUCCESS)return status;
  if(!size||size>*map_bytes||version!=1||stride<40||stride>4096||(stride&7)||size%stride)return EFI_INVALID_PARAMETER;
  const unsigned char *raw=map;
- if(bm_efi_validate(raw,size,stride,version,0)!=BM_OK)return EFI_INVALID_PARAMETER;
+ if((index?bm_efi_index_build(raw,size,stride,version,index,index_count):bm_efi_validate(raw,size,stride,version,0))!=BM_OK)return EFI_INVALID_PARAMETER;
  for(size_t i=0;i<n;i++){
   bool found=false;for(size_t j=0;j<size;j+=stride){struct boot_range v;if(!desc(raw+j,&v))return EFI_INVALID_PARAMETER;uint64_t attr=le(raw+j+32,8);
    if(v.start<=r[i].range.start&&r[i].range.end<=v.end&&le(raw+j,4)==7&&(attr&WB)&&!(attr&~ALLOWED))found=true;
@@ -64,6 +67,9 @@ EFI_STATUS pm132_efi_claim(struct efi_boot_services *bs,struct pm132_claim *r,si
  }
  if(status!=EFI_SUCCESS){if(pm132_efi_unclaim(bs,r,n)!=EFI_SUCCESS)return EFI_ABORTED;return status;}
  return EFI_SUCCESS;
+}
+EFI_STATUS pm132_efi_claim(struct efi_boot_services *bs,struct pm132_claim *r,size_t n,void *map,UINTN *map_bytes){
+ return claim_indexed(bs,r,n,map,map_bytes,0,0);
 }
 bool pm132_efi_regions(const struct boot_memory_evidence *e,const struct boot_info *b,const struct pm132_claim *c,const struct pm132_mapping *m,size_t n,const struct pm132_tables *t,struct pm132_region *out){
  struct boot_range output,claims,maps,table,control,ev,info,normalized,source;
@@ -91,21 +97,23 @@ bool pm132_efi_regions(const struct boot_memory_evidence *e,const struct boot_in
  * the exact allocation path. No assumption that the largest physical address
  * is usable RAM. Caller owns the scratch map; no data pages touched here. */
 static EFI_STATUS claim_aligned(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t bytes,uint64_t alignment,
- uint64_t keep,bool adaptive,void *map,UINTN *capacity){
- struct boot_range control,buffer,len,services;
+ uint64_t keep,bool adaptive,void *map,UINTN *capacity,struct bm_efi_index_entry *index,size_t index_count){
+ struct boot_range control,buffer,len,services,scratch={0};
  if(!bs||!bs->get_memory_map||!claim||!capacity||(uintptr_t)claim%_Alignof(struct pm132_claim)||
     (uintptr_t)capacity%_Alignof(UINTN)||(uintptr_t)map%_Alignof(struct efi_memory_descriptor)||
     !obj(claim,sizeof *claim,&control)||!obj(capacity,sizeof *capacity,&len)||!obj(map,*capacity,&buffer)||!obj(bs,sizeof *bs,&services)||
     overlap(control,buffer)||overlap(control,len)||overlap(control,services)||overlap(buffer,len)||overlap(buffer,services)||overlap(len,services)||
     claim->held||!bytes||alignment<P||(alignment&(alignment-1))||(bytes&(alignment-1))||
     (adaptive&&(!keep||(keep&(alignment-1)))))return EFI_INVALID_PARAMETER;
+ if(index&&(!index_count||index_count>SIZE_MAX/sizeof(*index)||!obj(index,index_count*sizeof(*index),&scratch)||
+    (uintptr_t)index%_Alignof(struct bm_efi_index_entry)||overlap(scratch,control)||overlap(scratch,buffer)||overlap(scratch,len)||overlap(scratch,services)))return EFI_INVALID_PARAMETER;
  UINTN n=*capacity,key=0,stride=0;uint32_t version=0;
  EFI_STATUS rc=bs->get_memory_map(&n,map,&key,&stride,&version);
  if(rc==EFI_BUFFER_TOO_SMALL){*capacity=n;return rc;}
  if(rc!=EFI_SUCCESS)return rc;
  if(!n||n>*capacity||version!=1||stride<40||stride>4096||(stride&7)||n%stride)return EFI_INVALID_PARAMETER;
  const unsigned char *raw=map;struct boot_range best={0};uint64_t best_span=0;
- if(bm_efi_validate(raw,n,stride,version,0)!=BM_OK)return EFI_INVALID_PARAMETER;
+ if((index?bm_efi_index_build(raw,n,stride,version,index,index_count):bm_efi_validate(raw,n,stride,version,0))!=BM_OK)return EFI_INVALID_PARAMETER;
  for(size_t i=0;i<n;i+=stride){
   struct boot_range v;if(!desc(raw+i,&v))return EFI_INVALID_PARAMETER;
   uint64_t attr=le(raw+i+32,8);if(le(raw+i,4)!=7||!(attr&WB)||(attr&~ALLOWED))continue;
@@ -125,19 +133,24 @@ static EFI_STATUS claim_aligned(struct efi_boot_services *bs,struct pm132_claim 
   uint64_t base=(hi-wanted)&~(alignment-1);
   struct boot_range candidate={base,base+wanted};
   uint64_t score=adaptive?wanted:hi-lo;
-  if(base<lo||score<best_span||overlap(candidate,control)||overlap(candidate,buffer)||overlap(candidate,len)||overlap(candidate,services))continue;
+  if(base<lo||score<best_span||overlap(candidate,control)||overlap(candidate,buffer)||overlap(candidate,len)||overlap(candidate,services)||(index&&overlap(candidate,scratch)))continue;
   best=candidate;best_span=score;
  }
  if(!best.start)return EFI_OUT_OF_RESOURCES;
- struct pm132_claim chosen={best,false};rc=pm132_efi_claim(bs,&chosen,1,map,capacity);
+ struct pm132_claim chosen={best,false};rc=claim_indexed(bs,&chosen,1,map,capacity,index,index_count);
  /* Even failed rollback must retain the exact receipt. */
  if(rc==EFI_SUCCESS||chosen.held)*claim=chosen;
  return rc;
 }
 
 EFI_STATUS pm132_efi_claim_aligned(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t bytes,uint64_t alignment,void *map,UINTN *capacity){
- return claim_aligned(bs,claim,bytes,alignment,0,false,map,capacity);
+ return claim_aligned(bs,claim,bytes,alignment,0,false,map,capacity,0,0);
 }
 EFI_STATUS pm132_efi_claim_largest(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t minimum,uint64_t alignment,uint64_t keep,void *map,UINTN *capacity){
- return claim_aligned(bs,claim,minimum,alignment,keep,true,map,capacity);
+ return claim_aligned(bs,claim,minimum,alignment,keep,true,map,capacity,0,0);
+}
+
+EFI_STATUS pm132_efi_claim_with_index(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t minimum,uint64_t alignment,uint64_t keep,void *map,UINTN *capacity,struct bm_efi_index_entry *index,size_t index_count){
+ if(!index||!index_count)return EFI_INVALID_PARAMETER;
+ return claim_aligned(bs,claim,minimum,alignment,keep,keep!=0,map,capacity,index,index_count);
 }

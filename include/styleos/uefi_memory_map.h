@@ -17,6 +17,38 @@ static inline enum boot_memory_error bm_efi_extent(const uint8_t *p,struct boot_
  if(pages>(UINT64_MAX-base)/BOOT_MEMORY_PAGE)return BM_OVERFLOW;
  *r=(struct boot_range){base,base+pages*BOOT_MEMORY_PAGE};return BM_OK;
 }
+/* A caller-owned, disjoint index. Entries contain checked extents and the
+ * original byte offset, never replacement descriptors or ownership claims. */
+struct bm_efi_index_entry { struct boot_range range; size_t offset; };
+static inline void bm_efi_index_sift(struct bm_efi_index_entry *a,size_t n,size_t root){
+ while(root<n/2){
+  size_t child=root*2+1;
+  if(child+1<n&&a[child].range.start<a[child+1].range.start)++child;
+  if(a[root].range.start>=a[child].range.start)break;
+  struct bm_efi_index_entry tmp=a[root];a[root]=a[child];a[child]=tmp;root=child;
+ }
+}
+static inline enum boot_memory_error bm_efi_index_build(const void *data,size_t size,size_t stride,uint32_t version,
+ struct bm_efi_index_entry *index,size_t capacity){
+ if(!data||version!=1||stride<40||stride>4096||(stride&7)||!size||size%stride||size>UINTPTR_MAX-(uintptr_t)data)return BM_UEFI_FORMAT;
+ size_t n=size/stride;
+ if(!index||capacity<n||n>SIZE_MAX/sizeof(*index))return BM_LIMIT;
+ uintptr_t a=(uintptr_t)data,b=(uintptr_t)index;size_t bytes=n*sizeof(*index);
+ if(b%_Alignof(struct bm_efi_index_entry)||bytes>UINTPTR_MAX-b||(a<b+bytes&&b<a+size))return BM_METADATA;
+ const uint8_t *raw=data;bool ordered=true;
+ for(size_t i=0;i<n;++i){
+  enum boot_memory_error rc=bm_efi_extent(raw+i*stride,&index[i].range);if(rc)return rc;
+  index[i].offset=i*stride;
+  if(i&&index[i].range.start<index[i-1].range.start)ordered=false;
+ }
+ /* Iterative heapsort: O(n log n) worst case, bounded stack, no raw writes. */
+ if(!ordered){
+  for(size_t i=n/2;i>0;--i)bm_efi_index_sift(index,n,i-1);
+  for(size_t i=n;i>1;--i){struct bm_efi_index_entry tmp=index[0];index[0]=index[i-1];index[i-1]=tmp;bm_efi_index_sift(index,i-1,0);}
+ }
+ for(size_t i=1;i<n;++i)if(index[i].range.start<index[i-1].range.end)return BM_CONFLICT;
+ return BM_OK;
+}
 static inline enum boot_memory_error bm_efi_validate(const void *data,size_t size,size_t stride,uint32_t version,bool *ordered){
  if(!data||version!=1||stride<40||stride>4096||(stride&7)||!size||size%stride||size>UINTPTR_MAX-(uintptr_t)data)return BM_UEFI_FORMAT;
  const uint8_t *raw=data;uint64_t start=0,end=0;bool sorted=true;
@@ -35,5 +67,46 @@ static inline enum boot_memory_error bm_efi_validate(const void *data,size_t siz
  }
  if(ordered)*ordered=sorted;
  return BM_OK;
+}
+/* Compute the complete live allocation envelope (including unused map
+ * headroom). This does not grant ownership of any page. */
+static inline bool bm_efi_index_envelope(struct boot_range source,const struct bm_efi_index_entry *index,size_t capacity,struct boot_range *out){
+ uintptr_t ptr=(uintptr_t)index;
+ if(!out||!index||!capacity||source.start>=source.end||source.end>ptr||ptr%_Alignof(struct bm_efi_index_entry)||capacity>SIZE_MAX/sizeof(*index))return false;
+ size_t bytes=capacity*sizeof(*index);
+ if(bytes>UINTPTR_MAX-ptr)return false;
+ *out=(struct boot_range){source.start,ptr+bytes};return true;
+}
+/* The already validated raw map must cover the entire known firmware-owned
+ * allocation with LoaderData/WB, not only the used descriptor bytes. */
+static inline bool bm_efi_index_protected(const void *data,size_t size,size_t stride,struct boot_range allocation){
+ const uint8_t *raw=data;uint64_t covered=0;
+ if(allocation.start>=allocation.end)return false;
+ for(size_t i=0;i<size;i+=stride){
+  struct boot_range r;if(bm_efi_extent(raw+i,&r))return false;
+  if(r.start>=allocation.end||allocation.start>=r.end)continue;
+  uint64_t attr=bm_efi_le(raw+i+32,8);
+  if(bm_efi_le(raw+i,4)!=2||!(attr&8u)||(attr>>63))return false;
+  uint64_t lo=r.start>allocation.start?r.start:allocation.start,hi=r.end<allocation.end?r.end:allocation.end;
+  if(hi-lo>allocation.end-allocation.start-covered)return false;
+  covered+=hi-lo;
+ }
+ return covered==allocation.end-allocation.start;
+}
+/* Only early inherited-root consumers may use this scratch; runtime audits
+ * use normalized evidence, never the temporary raw-map index. Rebuild on
+ * every call, so changed descriptor bytes cannot borrow a cached proof. */
+static inline enum boot_memory_error bm_efi_validate_evidence(const struct boot_memory_evidence *e,
+ const void *data,size_t size,size_t stride,uint32_t version){
+ if(e&&e->map&&e->map->uefi_index){
+  if(e->live.source.start!=(uintptr_t)data||e->live.source.end<e->live.source.start||
+     e->live.source.end-e->live.source.start!=size)return BM_METADATA;
+  struct boot_range allocation;
+  if(!bm_efi_index_envelope(e->live.source,e->map->uefi_index,e->map->uefi_index_capacity,&allocation))return BM_METADATA;
+  enum boot_memory_error rc=bm_efi_index_build(data,size,stride,version,e->map->uefi_index,e->map->uefi_index_capacity);
+  if(rc)return rc;
+  return bm_efi_index_protected(data,size,stride,allocation)?BM_OK:BM_METADATA;
+ }
+ return bm_efi_validate(data,size,stride,version,0);
 }
 #endif

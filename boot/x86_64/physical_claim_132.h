@@ -34,4 +34,9 @@ EFI_STATUS pm132_efi_claim_aligned(struct efi_boot_services *,struct pm132_claim
  * The result still requires final-map proof and safe-root admission. */
 EFI_STATUS pm132_efi_claim_largest(struct efi_boot_services *,struct pm132_claim *,uint64_t minimum,
  uint64_t alignment,uint64_t keep,void *,UINTN *);
+/* Index storage belongs to the caller, is disjoint from the raw map and
+ * receipt, and is rebuilt on every GetMemoryMap. keep=0 requests exact size. */
+struct bm_efi_index_entry;
+EFI_STATUS pm132_efi_claim_with_index(struct efi_boot_services *,struct pm132_claim *,uint64_t minimum,
+ uint64_t alignment,uint64_t keep,void *,UINTN *,struct bm_efi_index_entry *,size_t);
 #endif

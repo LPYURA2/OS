@@ -127,7 +127,7 @@ static bool build_pe_efi(const struct s790_low_request *pe,
  t->ioapic_count!=1)return false;
  const unsigned char *map=(const unsigned char *)(uintptr_t)b->memory_map;
  const size_t stride=b->descriptor_size,size=(size_t)b->memory_map_size;
- if(bm_efi_validate(map,size,stride,b->descriptor_version,0)!=BM_OK||
+ if(bm_efi_validate_evidence(e,map,size,stride,b->descriptor_version)!=BM_OK||
     (pe->image.start|pe->image.end)&(P-1)||pe->image.start>=pe->image.end)return false;
  uint64_t covered=0,source_covered=0;
  struct boot_range dev[2]={{t->lapic_physical,(uint64_t)t->lapic_physical+P},

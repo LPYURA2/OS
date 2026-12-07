@@ -148,6 +148,9 @@ EFI_STATUS desk_update_boot(EFI_HANDLE, struct efi_boot_services *,
 EFI_STATUS s844_reserve(struct efi_boot_services *);
 #endif
 static struct boot_range loaded_image;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static struct styleos_map_scratch map_scratch;
+#endif
 
 static struct boot_info handoff = {
     .magic = STYLEOS_BOOT_MAGIC,
@@ -259,7 +262,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
     else if(status!=EFI_SUCCESS){arch_puts("STYLEOS PM132 EFI reservation failed\n");arch_halt();}
 #endif
     arch_puts("STYLEOS x86_64 acquiring memory map\n");
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    status = styleos_exit_boot_services_indexed(table->boot_services,image,&handoff,&map_scratch);
+#else
     status = styleos_exit_boot_services(table->boot_services, image, &handoff);
+#endif
     if (status != EFI_SUCCESS) {
         arch_puts("STYLEOS BOOT_ERROR GetMemoryMap/ExitBootServices failed\n");
         arch_puts("STYLEOS UEFI status 0x");
@@ -374,6 +381,21 @@ enum boot_memory_error boot_memory_collect(const struct boot_info *info,
     size_t size = info->memory_map_size;
 #ifdef STYLEOS_TEST_INVALID_MEMORY_MAP
     --size; /* Drop a byte of the last descriptor; leave boot_info intact. */
+#endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    /* The allocation was made by this same image before EBS. Raw firmware
+     * bytes remain unchanged; scratch is not consulted after root activation. */
+    if(info==&handoff&&map_scratch.index){
+        e=bm_uefi_parse_indexed(map,(const void *)(uintptr_t)info->memory_map,
+            size,info->descriptor_size,info->descriptor_version,map_scratch.index,map_scratch.capacity);
+        if(!e){
+            struct boot_range allocation;
+            if(!bm_efi_index_envelope(live->source,map_scratch.index,map_scratch.capacity,&allocation)||
+               !bm_efi_index_protected((const void*)(uintptr_t)info->memory_map,size,info->descriptor_size,allocation))return BM_METADATA;
+            map->uefi_index=map_scratch.index;map->uefi_index_capacity=map_scratch.capacity;
+        }
+        return e;
+    }
 #endif
     return bm_uefi_parse(map, (const void *)(uintptr_t)info->memory_map,
                          size, info->descriptor_size, info->descriptor_version);

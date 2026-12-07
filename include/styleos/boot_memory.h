@@ -12,11 +12,16 @@
 #define BOOT_DTB_MAX (16u * 1024u * 1024u)
 
 struct boot_range { uint64_t start, end; };
+struct bm_efi_index_entry;
 struct boot_memory_map {
     struct boot_range ram[BOOT_MEMORY_INPUT_MAX];
     struct boot_range reserved[BOOT_MEMORY_INPUT_MAX];
     struct boot_range candidates[BOOT_MEMORY_RANGE_MAX];
     size_t nr_ram, nr_reserved, nr_candidates;
+    /* Optional firmware-owned early scratch; absent in historical profiles.
+     * Not part of normalized evidence or a runtime-mapped object. */
+    struct bm_efi_index_entry *uefi_index;
+    size_t uefi_index_capacity;
 };
 
 enum boot_memory_error {
@@ -42,6 +47,9 @@ enum boot_memory_error bm_extent(uint64_t base, uint64_t size,
 enum boot_memory_error bm_add(struct boot_memory_map *, uint64_t base,
                               uint64_t size, int reserved);
 enum boot_memory_error bm_normalize(struct boot_memory_map *);
+enum boot_memory_error bm_uefi_parse_indexed(struct boot_memory_map *, const void *,
+                                    size_t size, size_t stride, uint32_t version,
+                                    struct bm_efi_index_entry *, size_t capacity);
 enum boot_memory_error bm_uefi_parse(struct boot_memory_map *, const void *,
                                      size_t size, size_t stride, uint32_t version);
 enum boot_memory_error bm_fdt_parse(struct boot_memory_map *, const void *,

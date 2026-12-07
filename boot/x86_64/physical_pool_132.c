@@ -80,23 +80,31 @@ EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
 #endif
   rc=styleos_map_capacity(size,stride,extra,&capacity);
   if(rc!=EFI_SUCCESS)return receipt.held?EFI_ABORTED:rc;
-  rc=bs->allocate_pool(EFI_LOADER_DATA,capacity,&map);
+  UINTN offset=0,total=0;
+  rc=styleos_map_allocation(capacity,&offset,&total);
+  if(rc!=EFI_SUCCESS)return receipt.held?EFI_ABORTED:rc;
+  rc=bs->allocate_pool(EFI_LOADER_DATA,total,&map);
   if(rc!=EFI_SUCCESS||!map)return receipt.held?EFI_ABORTED:rc==EFI_SUCCESS?EFI_OUT_OF_RESOURCES:rc;
+  if((uintptr_t)map%8u||total>UINTPTR_MAX-(uintptr_t)map){
+   EFI_STATUS freed=bs->free_pool(map);return receipt.held||freed!=EFI_SUCCESS?EFI_ABORTED:EFI_INVALID_PARAMETER;
+  }
+  struct bm_efi_index_entry *index=(struct bm_efi_index_entry*)((uint8_t*)map+offset);
+  size_t index_count=capacity/40u;
   size=capacity;
   /* A later optional claim may need a larger descriptor buffer. Retain the
    * exact already-held receipts and resume selection on a fresh map. */
   rc=EFI_SUCCESS;
   if(!receipt.held){
-   rc=pm132_efi_claim_largest(bs,&receipt,minimum_reserve_bytes(),PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size);
+   rc=pm132_efi_claim_with_index(bs,&receipt,minimum_reserve_bytes(),PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size,index,index_count);
    if(rc==EFI_OUT_OF_RESOURCES&&!receipt.held){size=capacity;
-    rc=pm132_efi_claim_aligned(bs,&receipt,minimum_reserve_bytes(),PG_LARGE_PAGE,map,&size);
+    rc=pm132_efi_claim_with_index(bs,&receipt,minimum_reserve_bytes(),PG_LARGE_PAGE,0,map,&size,index,index_count);
    }
   }
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
   if(rc==EFI_SUCCESS){
    while(extra_count<PG_MAX_MAPS-1){
     size=capacity;
-    EFI_STATUS more=pm132_efi_claim_largest(bs,&extra_receipts[extra_count],PG_LARGE_PAGE,PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size);
+    EFI_STATUS more=pm132_efi_claim_with_index(bs,&extra_receipts[extra_count],PG_LARGE_PAGE,PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size,index,index_count);
     if(more==EFI_SUCCESS){++extra_count;continue;}
     /* Stop on known resource exhaustion; unknown/partial ownership is fatal. */
     if(extra_receipts[extra_count].held||more==EFI_ABORTED){rc=EFI_ABORTED;break;}

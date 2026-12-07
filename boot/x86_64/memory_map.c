@@ -11,10 +11,17 @@ static bool usable(const uint8_t *p){
  return bm_efi_le(p,4)==EFI_CONVENTIONAL_MEMORY&&(attr&EFI_ATTR_WB)&&!(attr&~EFI_ATTR_ALLOWED);
 }
 
-enum boot_memory_error bm_uefi_parse(struct boot_memory_map *m,const void *data,
-                                     size_t size,size_t stride,uint32_t version){
+enum boot_memory_error bm_uefi_parse_indexed(struct boot_memory_map *m,const void *data,
+                                     size_t size,size_t stride,uint32_t version,
+                                     struct bm_efi_index_entry *index,size_t capacity){
+ if(!m)return BM_METADATA;
+ if(index){
+  uintptr_t a=(uintptr_t)m,b=(uintptr_t)index;
+  if(capacity>SIZE_MAX/sizeof(*index)||capacity*sizeof(*index)>UINTPTR_MAX-b||sizeof(*m)>UINTPTR_MAX-a||
+     (a<b+capacity*sizeof(*index)&&b<a+sizeof(*m)))return BM_METADATA;
+ }
  bool ordered=false;
- enum boot_memory_error rc=bm_efi_validate(data,size,stride,version,&ordered);
+ enum boot_memory_error rc=index?bm_efi_index_build(data,size,stride,version,index,capacity):bm_efi_validate(data,size,stride,version,&ordered);
  if(rc)return rc;
  if(!m||m->nr_ram>BOOT_MEMORY_INPUT_MAX||m->nr_reserved>BOOT_MEMORY_INPUT_MAX)return BM_LIMIT;
  const uint8_t *raw=data;
@@ -27,7 +34,8 @@ enum boot_memory_error bm_uefi_parse(struct boot_memory_map *m,const void *data,
  struct boot_range run={0};bool run_usable=false;
  for(size_t i=0;i<size;i+=stride){
   const uint8_t *p=raw+i;struct boot_range r;
-  if(compact&&!ordered){
+  if(index)p=raw+index[i/stride].offset;
+  else if(compact&&!ordered){
    p=0;uint64_t lowest=UINT64_MAX;
    for(size_t j=0;j<size;j+=stride){
     struct boot_range a;rc=bm_efi_extent(raw+j,&a);if(rc)return rc;
@@ -42,4 +50,9 @@ enum boot_memory_error bm_uefi_parse(struct boot_memory_map *m,const void *data,
   run=r;run_usable=can;
  }
  return bm_add(m,run.start,run.end-run.start,!run_usable);
+}
+
+enum boot_memory_error bm_uefi_parse(struct boot_memory_map *m,const void *data,
+                                    size_t size,size_t stride,uint32_t version){
+ return bm_uefi_parse_indexed(m,data,size,stride,version,0,0);
 }

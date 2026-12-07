@@ -279,6 +279,9 @@ bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct 
  const struct boot_range protect[]={e->live.image,e->live.stack,e->live.handoff,e->live.source,e->workspace};
  for(unsigned i=0;i<sizeof protect/sizeof protect[0];i++)if(!valid(protect[i])||overlap(a,protect[i]))return false;
  const struct boot_memory_map *m=e->map;
+ if(m->uefi_index){struct boot_range allocation;
+  if(!bm_efi_index_envelope(e->live.source,m->uefi_index,m->uefi_index_capacity,&allocation)||overlap(a,allocation))return false;
+ }
  if(m->nr_ram>BOOT_MEMORY_INPUT_MAX||m->nr_reserved>BOOT_MEMORY_INPUT_MAX||m->nr_candidates>BOOT_MEMORY_RANGE_MAX)return false;
  bool reserved=false;
  for(size_t i=0;i<m->nr_reserved;i++){if(!valid(m->reserved[i]))return false;reserved|=inside(a,m->reserved[i]);}
@@ -287,7 +290,7 @@ bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct 
  if(!reserved)return false;
  const unsigned char *raw=(const void *)(uintptr_t)b->memory_map;
  size_t stride=b->descriptor_size,size=(size_t)b->memory_map_size;
- if(bm_efi_validate(raw,size,stride,b->descriptor_version,0)!=BM_OK)return false;
+ if(bm_efi_validate_evidence(e,raw,size,stride,b->descriptor_version)!=BM_OK)return false;
  struct boot_range got={0};uint64_t flags=0;unsigned count=0;
  for(size_t i=0;i<size;i+=stride){
   struct boot_range r;if(!descriptor(raw+i,&r))return false;

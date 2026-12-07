@@ -35,7 +35,7 @@ static EFI_STATUS EFIAPI getmap(UINTN *n,struct efi_memory_descriptor *out,UINTN
  else {
   memset(out,0,*n);
   for(size_t i=0;i<count;i++){
-   struct efi_memory_descriptor d=i<nr?fw[i]:(struct efi_memory_descriptor){.type=6,.physical_start=UINT64_C(0x600000000)+i*P,.number_of_pages=1,.attribute=UINT64_C(0x8000000000000008)};
+   struct efi_memory_descriptor d=i<nr?fw[i]:(struct efi_memory_descriptor){.type=6,.physical_start=UINT64_C(0x600000000)+(count-i)*P,.number_of_pages=1,.attribute=UINT64_C(0x8000000000000008)};
    memcpy((unsigned char*)out+i * (*stride),&d,sizeof d);
   }
  }
