@@ -1,7 +1,7 @@
 name: Installed paged StyleFS
 on:
   push:
-    branches: [feature/styleos-unified-stylefs-128, feature/styleos-unified-stylefs-129, feature/styleos-unified-stylefs-130, feature/styleos-explorer-131, feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82, feature/styleos-dynamic-runtime-132-83, feature/styleos-dynamic-runtime-132-84, feature/styleos-dynamic-runtime-132-85, feature/styleos-dynamic-runtime-132-86, feature/styleos-dynamic-runtime-132-87, feature/styleos-dynamic-runtime-132-88, feature/styleos-dynamic-runtime-132-89]
+    branches: [feature/styleos-unified-stylefs-128, feature/styleos-unified-stylefs-129, feature/styleos-unified-stylefs-130, feature/styleos-explorer-131, feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82, feature/styleos-dynamic-runtime-132-83, feature/styleos-dynamic-runtime-132-84, feature/styleos-dynamic-runtime-132-85, feature/styleos-dynamic-runtime-132-86, feature/styleos-dynamic-runtime-132-87, feature/styleos-dynamic-runtime-132-88, feature/styleos-dynamic-runtime-132-89, feature/styleos-dynamic-runtime-132-90]
   workflow_dispatch:
 permissions:
   contents: read

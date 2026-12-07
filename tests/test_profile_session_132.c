@@ -184,6 +184,28 @@ static void shared_park_test(uint32_t pid,uint64_t handle,uint64_t root,uint64_t
  assert(ex111_enter(&q->scope,pid,handle,root,ordinal)==PO64_OK);
  for(unsigned i=1;i<70;i++)assert(ex111_enter(&q->scope,pid,handle,root,0)==PO64_OK);
  directory=q->scope.current;assert(directory==parent&&q->scope.depth==71);
+ /* Exercise the actual broker wire, not only direct supervisor calls. */
+ uint8_t wire[EX161_PATH_BYTES],packet[EX161_PATH_BYTES];struct sty_ex_path path;
+ assert(ex161_submit_path(q,pid,handle+1,root,4,0,0,&id)==PO64_DENIED);
+ assert(ex161_submit_path(q,pid,handle,root,4,0,0,&id)==PO64_OK&&ex112_pump(q));
+ assert(ex112_take(q,pid,handle,root,id,wire,sizeof wire-1)==PO64_INVALID);
+ assert(ex112_take(q,pid,handle,root,id,wire,sizeof wire)==PO64_OK&&sty_ex_path_decode(wire,sizeof wire,&path));
+ assert(path.root==1&&path.current==directory&&path.depth==71&&path.len==1&&path.name[0]=='n'&&path.ordinal==0);
+ for(unsigned i=0;i<70;i++)assert(ex111_up(&q->scope,pid,handle,root)==PO64_OK);
+ assert(sty_ex_path_encode(packet,sizeof packet,&path,q->scope.snapshot.mount,q->scope.snapshot.sequence));
+ packet[80]=1;assert(ex161_submit_path(q,pid,handle,root,5,packet,sizeof packet,&id)==PO64_INVALID);packet[80]=0;
+ packet[32]^=1;
+ assert(ex161_submit_path(q,pid,handle,root,5,packet,sizeof packet,&id)==PO64_OK&&ex112_pump(q));
+ assert(ex112_take(q,pid,handle,root,id,wire,sizeof wire)==PO64_STALE&&q->scope.current==1);packet[32]^=1;
+ assert(ex135_search_poll(q,pid,handle,root,true)==PO64_OK);
+ assert(ex161_submit_path(q,pid,handle,root,5,packet,sizeof packet,&id)==PO64_DENIED);
+ assert(ex135_search_poll(q,pid,handle,root,false)==PO64_OK);
+ assert(ex161_submit_path(q,pid,handle,root,6,packet,sizeof packet,&id)==PO64_OK&&ex112_pump(q));
+ assert(ex112_take(q,pid,handle,root,id,wire,sizeof wire)==PO64_OK&&sty_ex_path_decode(wire,sizeof wire,&path)&&path.depth==2&&path.len==6&&!memcmp(path.name,"Shared",6));
+ assert(ex111_up(&q->scope,pid,handle,root)==PO64_OK);
+ assert(ex161_submit_path(q,pid,handle,root,5,packet,sizeof packet,&id)==PO64_OK&&ex112_pump(q));
+ assert(ex112_take(q,pid,handle,root,id,wire,sizeof wire)==PO64_OK&&sty_ex_path_decode(wire,sizeof wire,&path)&&path.depth==71&&path.current==directory);
+ puts("EX161 actual broker: depth 71 read/follow/restore, forged proof and owner refusal PASS");
  struct ex132_park park={0};
  q->cross_clip.active=true;assert(ex132_capture(q,&park)==PO64_BUSY);q->cross_clip.active=false;
  unsigned before=writes;assert(ex132_capture(q,&park)==PO64_OK&&writes==before);

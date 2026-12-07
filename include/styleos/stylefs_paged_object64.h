@@ -132,7 +132,7 @@ enum po64_status po132_directory_parent(struct po64_service *,struct po64_snapsh
 /* Supervisor-only directory route. Prove actual ancestry, visible edges and
  * depth on the current snapshot; return a requested ancestor and a digest of
  * the stable ID chain. No caller-supplied ID grants authority. */
-struct po132_route {uint64_t depth,ancestor;uint8_t proof[32];};
+struct po132_route {uint64_t depth,ancestor,child;uint8_t proof[32];};
 enum po64_status po132_directory_route(struct po64_service *,struct po64_snapshot,uint64_t root,uint64_t current,uint64_t steps_up,struct po132_route *);
 /* Supervisor-only exact path walk. Each component after the first has
  * parent zero, resolved only from the preceding validated directory.

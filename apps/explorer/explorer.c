@@ -18,6 +18,10 @@ struct view {
  unsigned count,selected,depth;
  bool more,computer,warm,properties,scope_uncertain,tiles;
  unsigned trail;
+ /* The original array is a legacy state compatibility cache. Once the
+  * path crosses it, use compact graph locators, not an enlarged array. */
+ bool graph;
+ struct sty_ex_path deep,deep_forward;
  struct path_entry path[DEPTH];
 };
 static struct view v;
@@ -54,6 +58,19 @@ static uint64_t select_mount(unsigned slot,uint64_t mount){
   if(rc!=STY_F_BUSY)return rc;
   (void)sty_yield();}
 }
+static uint64_t path_request_at(unsigned mode,const struct sty_ex_path *target,struct sty_ex_path *out,uint64_t root,struct sty_ex_receipt at){
+ if(mode!=4&&!sty_ex_path_encode(wire,STY_EX_PATH_BYTES,target,at.mount,at.sequence))return STY_F_INVALID;
+ struct sty_reply q=sty_ex_path_submit(mode,mode==4?0:wire);
+ if(q.status!=STY_F_OK)return q.status;
+ if(!q.value)return STY_F_CORRUPT;
+ uint64_t rc;
+ do{rc=sty_explorer_take(q.value,wire,STY_EX_PATH_BYTES).status;if(rc==STY_F_BUSY)(void)sty_yield();}while(rc==STY_F_BUSY);
+ if(rc!=STY_F_OK)return rc;
+ if(!sty_ex_path_decode(wire,STY_EX_PATH_BYTES,out)||out->root!=root)return STY_F_CORRUPT;
+ return STY_F_OK;
+}
+static uint64_t path_request(unsigned mode,const struct sty_ex_path *target,struct sty_ex_path *out){return path_request_at(mode,target,out,v.root_id,v.location);}
+static void graph_reset(void){v.graph=false;v.deep=(struct sty_ex_path){0};v.deep_forward=(struct sty_ex_path){0};}
 static void thumbnails_reset(void);
 static bool disk_cached(unsigned slot){return slot>=v.disk_first&&slot-v.disk_first<v.disk_loaded;}
 static void disk_page(unsigned cursor){
@@ -89,6 +106,13 @@ static void load(void){
   v.status=STY_F_CORRUPT;return;
  }
  if(!v.depth)v.root_id=v.location.directory;
+ if(v.graph){
+  struct sty_ex_path p;
+  v.status=path_request(4,0,&p);
+  if(v.status!=STY_F_OK)return;
+  if(p.depth!=(uint64_t)v.depth+1||p.current!=v.location.directory){v.status=STY_F_STALE;return;}
+  v.deep=p;
+ }
  v.count=count>ROWS?ROWS:count;
  v.more=count>ROWS;
 }
@@ -97,21 +121,30 @@ static void load(void){
 static void change_directory(bool up){
  if(v.computer||v.properties||v.status!=STY_F_OK)return;
  if(up&&!v.depth)return;
- if(!up&&(v.depth>=DEPTH||v.selected>=v.count||v.rows[v.selected].kind!=2||v.first>UINT64_MAX-v.selected))return;
+ if(!up&&(v.depth==UINT32_MAX||v.selected>=v.count||v.rows[v.selected].kind!=2||v.first>UINT64_MAX-v.selected))return;
  uint64_t ordinal=up?0:v.first+v.selected;
  uint64_t s=request(up?STY_EX_UP:STY_EX_ENTER,ordinal,0);
  if(s!=STY_F_OK){v.status=s;v.count=0;return;}
  if(up)--v.depth;
  else{
   const struct sty_explorer_row *r=&v.rows[v.selected];
-  v.path[v.depth].ordinal=ordinal;v.path[v.depth].id=r->id;v.path[v.depth].len=r->name_bytes;
-  for(unsigned i=0;i<r->name_bytes;++i)v.path[v.depth].name[i]=r->name[i];
+  if(!v.graph&&v.depth<DEPTH){
+   v.path[v.depth].ordinal=ordinal;v.path[v.depth].id=r->id;v.path[v.depth].len=r->name_bytes;
+   for(unsigned i=0;i<r->name_bytes;++i)v.path[v.depth].name[i]=r->name[i];
+  }else v.graph=true;
   ++v.depth;v.trail=v.depth;
  }
  v.first=0;load();
+ if(!up&&v.graph&&v.status==STY_F_OK)v.deep_forward=v.deep;
 }
 static void forward(void){
  if(v.computer||v.properties||v.status!=STY_F_OK||v.depth>=v.trail)return;
+ if(v.graph){
+  struct sty_ex_path p;
+  uint64_t rc=path_request(6,&v.deep_forward,&p);
+  if(rc!=STY_F_OK||p.depth!=(uint64_t)v.depth+2){v.status=rc==STY_F_OK?STY_F_STALE:rc;v.count=0;v.trail=v.depth;return;}
+  ++v.depth;v.first=0;load();return;
+ }
  uint64_t ordinal=v.path[v.depth].ordinal;
  struct sty_explorer_row r;
  uint64_t s=request(STY_EX_ROW,ordinal,STY_EXPLORER_ROW_BYTES);
@@ -142,6 +175,7 @@ static void refresh(void)
  const bool show_properties=v.properties;
  const uint64_t selected_id=v.selected<v.count?v.rows[v.selected].id:0;
  const unsigned old_depth=v.depth;
+ const struct sty_ex_path old_graph=v.deep;
  const uint64_t old_first=v.first;
  load();
  if(v.computer)return;
@@ -162,7 +196,14 @@ static void refresh(void)
    * Inserts/deletes before a folder must not break F5 or open a substitute. */
   if(root_scope.mount!=v.location.mount||root_scope.directory!=v.root_id){v.status=STY_F_STALE;return;}
   v.location=root_scope;v.depth=0;v.first=0;v.properties=false;v.status=STY_F_OK;
-  while(v.depth<old_depth&&!v.computer&&v.status==STY_F_OK){
+  if(v.graph&&old_depth){
+   struct sty_ex_path p;
+   uint64_t rc=path_request(5,&old_graph,&p);
+   if(rc!=STY_F_OK||p.depth!=(uint64_t)old_depth+1||p.current!=old_graph.current){
+    v.status=rc==STY_F_OK?STY_F_STALE:rc;v.count=0;v.trail=0;graph_reset();return;
+   }
+   v.depth=old_depth;v.deep=p;
+  }else if(!v.graph)while(v.depth<old_depth&&!v.computer&&v.status==STY_F_OK){
    if(!pin_resolve(&v.path[v.depth]))break;
    forward();
   }
@@ -194,6 +235,7 @@ static struct folder_label folder_label(const uint8_t *name,unsigned len){
 }
 static struct folder_label current_folder(void){
  if(!v.depth)return (struct folder_label){0};
+ if(v.graph)return folder_label(v.deep.name,v.deep.len);
  const struct path_entry *p=&v.path[v.depth-1];
  return folder_label(p->name,p->len);
 }
@@ -205,14 +247,16 @@ static struct folder_label current_folder(void){
 enum { PIN_MAX=3 };
 /* Compact durable locator: parent IDs plus exact leaf name. The live path
  * is reconstructed from authorized rows, never copied from a stale ordinal. */
-static struct pin {uint64_t mount,root,ids[DEPTH];unsigned slot,depth,len;uint8_t name[256];} pins[PIN_MAX];
+struct compact_path {uint64_t current;uint8_t proof[32];};
+static struct pin {uint64_t mount,root;union {uint64_t ids[DEPTH];struct compact_path graph_path;};
+ unsigned slot,depth,len;bool graph;uint8_t name[256];} pins[PIN_MAX];
 static bool quick,actions,quick_known,quick_recent;
 /* Session history is a locator, not a read grant. Stable IDs are local to
  * the admitted mount; record every ancestor and exact viewed revision. */
 enum { RECENT_MAX=5 };
 struct recent_file {
- uint64_t mount,root,id,revision,parents[DEPTH];
- unsigned slot,depth,len;
+ uint64_t mount,root,id,revision;union {uint64_t parents[DEPTH];struct compact_path graph_path;};
+ unsigned slot,depth,len;bool graph;
  uint8_t name[256];
 };
 static struct recent_file recent[RECENT_MAX];
@@ -229,8 +273,9 @@ static void recent_record(const struct sty_explorer_row *row){
  for(unsigned i=pos;i>0;--i)recent[i]=recent[i-1];
  struct recent_file *r=&recent[0];
  *r=(struct recent_file){.mount=v.location.mount,.root=v.root_id,.id=row->id,.revision=row->revision,
-  .slot=v.active_volume,.depth=v.depth,.len=row->name_bytes};
- for(unsigned i=0;i<v.depth;++i)r->parents[i]=v.path[i].id;
+  .slot=v.active_volume,.depth=v.depth,.len=row->name_bytes,.graph=v.graph};
+ if(v.graph){r->graph_path.current=v.deep.current;for(unsigned i=0;i<32;++i)r->graph_path.proof[i]=v.deep.proof[i];}
+ else for(unsigned i=0;i<v.depth;++i)r->parents[i]=v.path[i].id;
  for(unsigned i=0;i<row->name_bytes;++i)r->name[i]=row->name[i];
  state_dirty=true;
 }
@@ -312,7 +357,7 @@ static bool known_open(unsigned i){
   if(!known_match(&v.rows[v.selected],i)){v.status=STY_F_STALE;v.count=0;return true;}
   change_directory(false);return true;
  }
- if(v.computer||v.scope_uncertain||v.depth>=DEPTH||!search_same(v.location,known_at)){
+ if(v.computer||v.scope_uncertain||!search_same(v.location,known_at)){
   edit.result=STY_F_STALE;edit.notice=true;return true;
  }
  v.first=known[i].ordinal/ROWS*ROWS;load();
@@ -337,7 +382,7 @@ static bool open_volume(unsigned i){
  uint64_t expected_mount=v.disks[i-v.disk_first].mount;
  uint64_t rc=select_mount(i,expected_mount);
  struct sty_ex_receipt receipt;
- v.depth=v.trail=0;v.first=0;v.properties=false;v.root_id=0;
+ graph_reset();v.depth=v.trail=0;v.first=0;v.properties=false;v.root_id=0;
  /* Do not discard a valid local clipboard just because the user
   * browsed Computer. On returning to the source, require its exact
   * original snapshot; the broker independently enforces this. */
@@ -356,15 +401,20 @@ static bool pin_toggle(void){
  for(unsigned i=0;i<PIN_MAX;++i){
   if(!pins[i].depth){if(slot==PIN_MAX)slot=i;continue;}
   if(pins[i].slot==v.active_volume&&pins[i].mount==v.location.mount&&pins[i].root==v.root_id&&
-     pins[i].ids[pins[i].depth-1]==v.location.directory){
+     (pins[i].graph?pins[i].graph_path.current:pins[i].ids[pins[i].depth-1])==v.location.directory){
    pins[i].depth=0;state_dirty=true;return true;
   }
  }
  if(slot==PIN_MAX)return false;
- struct pin *p=&pins[slot];*p=(struct pin){.mount=v.location.mount,.root=v.root_id,.slot=v.active_volume,.depth=v.depth};
- for(unsigned j=0;j<v.depth;++j)p->ids[j]=v.path[j].id;
- const struct path_entry *last=&v.path[v.depth-1];p->len=last->len;
- for(unsigned j=0;j<p->len;++j)p->name[j]=last->name[j];
+ struct pin *p=&pins[slot];*p=(struct pin){.mount=v.location.mount,.root=v.root_id,.slot=v.active_volume,.depth=v.depth,.graph=v.graph};
+ if(v.graph){
+  p->graph_path.current=v.deep.current;for(unsigned i=0;i<32;++i)p->graph_path.proof[i]=v.deep.proof[i];
+  p->len=v.deep.len;for(unsigned i=0;i<p->len;++i)p->name[i]=v.deep.name[i];
+ }else{
+  for(unsigned j=0;j<v.depth;++j)p->ids[j]=v.path[j].id;
+  const struct path_entry *last=&v.path[v.depth-1];p->len=last->len;
+  for(unsigned j=0;j<p->len;++j)p->name[j]=last->name[j];
+ }
  state_dirty=true;return true;
 }
 static bool pin_remove(unsigned i){
@@ -399,7 +449,7 @@ static bool pin_resolve(struct path_entry *entry){
 static bool pin_unavailable(void){
  /* Do not navigate an unintended root or advertise a successful opening.
   * The stale shortcut remains removable, even after media loss. */
- v.computer=true;v.scope_uncertain=true;v.depth=v.trail=0;v.first=0;
+ graph_reset();v.computer=true;v.scope_uncertain=true;v.depth=v.trail=0;v.first=0;
  clipboard=(struct edit_dialog){0};load();
  edit.result=STY_F_STALE;edit.notice=true;return true;
 }
@@ -421,10 +471,24 @@ static bool reopen_root(unsigned slot,uint64_t mount,uint64_t root_id){
  }
  return true;
 }
+static bool restore_graph(unsigned depth,uint64_t root,const struct compact_path *a){
+ struct sty_ex_path p={.root=root,.current=a->current,.depth=(uint64_t)depth+1},got;
+ for(unsigned i=0;i<32;++i)p.proof[i]=a->proof[i];
+ uint64_t rc=path_request(5,&p,&got);
+ if(rc!=STY_F_OK||got.depth!=p.depth||got.current!=p.current)return false;
+ v.graph=true;v.depth=v.trail=depth;v.deep=v.deep_forward=got;v.first=0;load();
+ return v.status==STY_F_OK;
+}
 static bool pin_open(unsigned i){
  if(i>=PIN_MAX||!pins[i].depth)return false;
  struct pin *p=&pins[i];
  if(!reopen_root(p->slot,p->mount,p->root))return true;
+ if(p->graph){
+  if(!restore_graph(p->depth,p->root,&p->graph_path)||v.deep.len!=p->len)return pin_unavailable();
+  for(unsigned j=0;j<p->len;++j)if(v.deep.name[j]!=p->name[j])return pin_unavailable();
+  return true;
+ }
+ graph_reset();
  for(unsigned j=0;j<p->depth;++j)v.path[j]=(struct path_entry){.id=p->ids[j]};
  struct path_entry *leaf=&v.path[p->depth-1];leaf->len=p->len;
  for(unsigned j=0;j<p->len;++j)leaf->name[j]=p->name[j];
@@ -457,8 +521,10 @@ static void state_encode(uint8_t *p){
   const struct pin *a=&pins[i];
   if(!a->depth||a->slot||a->mount!=state_mount||a->root!=state_root)continue;
   uint8_t *b=p+STATE_HEADER+i*STATE_RECORD;
-  state_record(b,a->depth,a->len,a->ids[a->depth-1],0,a->name);
-  for(unsigned j=0;j<a->depth;++j)sty_ex_put64(b+STATE_IDS+8*j,a->ids[j]);
+  state_record(b,a->depth,a->len,a->graph?a->graph_path.current:a->ids[a->depth-1],0,a->name);
+  if(a->graph){sty_put32(p+4,3);sty_ex_put64(b+24,1);sty_ex_put64(b+STATE_IDS,a->graph_path.current);
+   for(unsigned j=0;j<32;++j)b[STATE_IDS+8+j]=a->graph_path.proof[j];}
+  else for(unsigned j=0;j<a->depth;++j)sty_ex_put64(b+STATE_IDS+8*j,a->ids[j]);
  }
  unsigned used=0;
  for(unsigned i=0;i<recent_count;++i){
@@ -466,12 +532,14 @@ static void state_encode(uint8_t *p){
   if(a->slot||a->mount!=state_mount||a->root!=state_root)continue;
   uint8_t *b=p+STATE_HEADER+(PIN_MAX+used++)*STATE_RECORD;
   state_record(b,a->depth,a->len,a->id,a->revision,a->name);
-  for(unsigned j=0;j<a->depth;++j)sty_ex_put64(b+STATE_IDS+8*j,a->parents[j]);
+  if(a->graph){sty_put32(p+4,3);sty_ex_put64(b+24,1);sty_ex_put64(b+STATE_IDS,a->graph_path.current);
+   for(unsigned j=0;j<32;++j)b[STATE_IDS+8+j]=a->graph_path.proof[j];}
+  else for(unsigned j=0;j<a->depth;++j)sty_ex_put64(b+STATE_IDS+8*j,a->parents[j]);
  }
 }
 static bool state_decode(const uint8_t *p){
  unsigned version=sty_le32(p+4);
- if(version!=1&&version!=2)return false;
+ if(version!=1&&version!=2&&version!=3)return false;
  const unsigned max_depth=version==1?STATE_V1_DEPTH:DEPTH;
  const unsigned record=version==1?STATE_V1_RECORD:STATE_RECORD;
  const unsigned name=version==1?STATE_V1_NAME:STATE_NAME;
@@ -484,8 +552,16 @@ static bool state_decode(const uint8_t *p){
   if(state_zero(b,record)){if(i>=PIN_MAX)recent_end=true;continue;}
   unsigned depth=sty_le32(b),len=sty_le32(b+4);
   uint64_t id=sty_ex_le64(b+8),revision=sty_ex_le64(b+16);
-  if(depth>max_depth||id<2||id==state_root||!sty_ex_name(b+name,len)||!state_zero(b+24,8)||
-     !state_zero(b+name+len,256-len)||!state_zero(b+STATE_IDS+8*depth,8*(max_depth-depth)))return false;
+  uint64_t tag=sty_ex_le64(b+24);
+  if(id<2||id==state_root||!sty_ex_name(b+name,len)||!state_zero(b+name+len,256-len)||tag>(version==3?1u:0u))return false;
+  if(tag){
+   uint64_t current=sty_ex_le64(b+STATE_IDS);
+   if(!current||(!depth)!=(current==state_root)||!state_zero(b+STATE_IDS+40,name-STATE_IDS-40))return false;
+   if(i<PIN_MAX){if(!depth||revision||current!=id)return false;}
+   else if(!revision||recent_end||current==id)return false;
+   continue;
+  }
+  if(depth>max_depth||!state_zero(b+STATE_IDS+8*depth,8*(max_depth-depth)))return false;
   if(i<PIN_MAX){if(!depth||revision||sty_ex_le64(b+STATE_IDS+8*(depth-1))!=id)return false;}
   else if(!revision||recent_end)return false;
   for(unsigned j=0;j<depth;++j){
@@ -503,14 +579,18 @@ static bool state_decode(const uint8_t *p){
   unsigned depth=sty_le32(b),len=sty_le32(b+4);
   if(i<PIN_MAX){
    struct pin *a=&pins[i];a->mount=state_mount;a->root=state_root;a->depth=depth;
-   for(unsigned j=0;j<depth;++j)a->ids[j]=sty_ex_le64(b+STATE_IDS+8*j);
+   a->graph=sty_ex_le64(b+24)!=0;
+   if(a->graph){a->graph_path.current=sty_ex_le64(b+STATE_IDS);for(unsigned j=0;j<32;++j)a->graph_path.proof[j]=b[STATE_IDS+8+j];}
+   else for(unsigned j=0;j<depth;++j)a->ids[j]=sty_ex_le64(b+STATE_IDS+8*j);
    a->len=len;
    for(unsigned j=0;j<len;++j)a->name[j]=b[name+j];
   }else{
    struct recent_file *a=&recent[recent_count++];
    a->mount=state_mount;a->root=state_root;a->depth=depth;a->len=len;
    a->id=sty_ex_le64(b+8);a->revision=sty_ex_le64(b+16);
-   for(unsigned j=0;j<depth;++j)a->parents[j]=sty_ex_le64(b+STATE_IDS+8*j);
+   a->graph=sty_ex_le64(b+24)!=0;
+   if(a->graph){a->graph_path.current=sty_ex_le64(b+STATE_IDS);for(unsigned j=0;j<32;++j)a->graph_path.proof[j]=b[STATE_IDS+8+j];}
+   else for(unsigned j=0;j<depth;++j)a->parents[j]=sty_ex_le64(b+STATE_IDS+8*j);
    for(unsigned j=0;j<len;++j)a->name[j]=b[name+j];
   }
  }
@@ -720,7 +800,7 @@ static bool open_selected(void){
  if(v.computer||v.properties||v.scope_uncertain||v.status!=STY_F_OK||v.selected>=v.count)return false;
  const struct sty_explorer_row *r=&v.rows[v.selected];
  if(r->kind==2){
-  if(v.depth>=DEPTH){edit.result=STY_F_FULL;edit.notice=true;return true;}
+  if(v.depth==UINT32_MAX){edit.result=STY_F_FULL;edit.notice=true;return true;}
   change_directory(false);return true;
  }
  if(r->kind!=1||v.first>UINT64_MAX-v.selected)return false;
@@ -798,7 +878,9 @@ static bool recent_open(unsigned i){
  if(i>=recent_count)return false;
  const struct recent_file r=recent[i];
  if(!reopen_root(r.slot,r.mount,r.root))return true;
- for(unsigned j=0;j<r.depth;++j){
+ if(r.graph){
+  if(!restore_graph(r.depth,r.root,&r.graph_path))return pin_unavailable();
+ }else for(unsigned j=0;j<r.depth;++j){
   if(!recent_locate(r.parents[j],2,0))return true;
   change_directory(false);
   if(v.status!=STY_F_OK||v.depth!=j+1||v.location.directory!=r.parents[j])return pin_unavailable();
@@ -1096,7 +1178,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
  if(v.computer)return literal(r,0,"Мой компьютер");
  /* Keep current component visible, indicate omitted ancestors. */
  if(v.depth){at=literal(r,at,v.depth>1?" / ... / ":" / ");
-  at=clipped(r,at,v.path[v.depth-1].name,v.path[v.depth-1].len);}
+  at=v.graph?clipped(r,at,v.deep.name,v.deep.len):clipped(r,at,v.path[v.depth-1].name,v.path[v.depth-1].len);}
  return at;
 }
 static const char *status(void){
@@ -1300,7 +1382,8 @@ static bool render(void){
   else if(edit.op==STY_EX_MOVE_UP){
    struct sty_text_run *dest=line(196,205,420,t->fg,t->panel);
    dest->count=literal(dest,0,"В: ");
-   if(edit.ancestor){const struct path_entry *p=&v.path[edit.ancestor-1];dest->count=clipped(dest,dest->count,p->name,p->len);}
+   if(edit.ancestor&&v.graph)dest->count=literal(dest,dest->count,"родительская папка");
+   else if(edit.ancestor){const struct path_entry *p=&v.path[edit.ancestor-1];dest->count=clipped(dest,dest->count,p->name,p->len);}
    else dest->count=literal(dest,dest->count,"корень доступного каталога");
   }else label(196,205,420,t->fg,t->panel,edit.replace?"Старые данные будут заменены":edit.op==STY_EX_DELETE?"Удаление требует подтверждения":copy_transfer()?"Enter: начать / Ctrl+Enter: с паузой":"Enter: подтвердить / Esc: отменить");
   if(conflict_replace_available()){

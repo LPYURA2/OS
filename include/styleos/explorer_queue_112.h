@@ -9,7 +9,7 @@ enum { EX112_WIRE_BYTES=296, EX120_EDIT_BYTES=320, EX120_RECEIPT_BYTES=24 };
 enum { EX127_PAGE_OP=7, EX127_PAGE_HEADER=32, EX127_PAGE_BYTES=EX127_PAGE_HEADER+PO64_PAGE_MAX*EX112_WIRE_BYTES };
 /* Fixed concurrent admissions, with guarded reuse of a stale slot for
  * the same long-lived volume object and a fresh mount identity. */
-enum { EX131_VOLUME_SELECT_OP=8, EX140_PREVIEW_OP=9, EX153_STATE_LOAD=10, EX153_STATE_SAVE=11, EX154_PLACES=12, EX160_LOOKUP=13, EX153_STATE_BYTES=4096 };
+enum { EX131_VOLUME_SELECT_OP=8, EX140_PREVIEW_OP=9, EX153_STATE_LOAD=10, EX153_STATE_SAVE=11, EX154_PLACES=12, EX160_LOOKUP=13, EX161_PATH=14, EX161_PATH_BYTES=336, EX153_STATE_BYTES=4096 };
 /* Preview reads and verifies the whole bounded file before publishing a
  * slice. V1 requests a prefix; V2 uses the formerly reserved u32 offset.
  * No file handle, arbitrary path or unverified bytes escape. */
@@ -37,8 +37,8 @@ struct ex112_queue {
  uint64_t serial,id,ordinal,select_mount;
  unsigned op,state;
  enum po64_status result;
- uint8_t wire[EX112_WIRE_BYTES];
- uint8_t edit[EX120_EDIT_BYTES];
+ uint8_t wire[EX161_PATH_BYTES];
+ uint8_t edit[EX161_PATH_BYTES];
  struct pp96_reader preview_reader;
  uint64_t preview_token,preview_seen;
  bool preview_cancel;
@@ -102,6 +102,9 @@ enum po64_status ex153_bind_state(struct ex112_queue *,uint64_t);
 enum po64_status ex154_bind_places(struct ex112_queue *,uint64_t);
 /* Exact current-directory key query, canonical 320-byte packet. */
 enum po64_status ex160_submit_lookup(struct ex112_queue *,uint32_t,uint64_t,uint64_t,const uint8_t *,size_t,uint64_t *);
+/* 4 capture, 5 restore from admitted root, 6 follow one verified edge.
+ * Restore/follow accept a locator, not a permission; packet is copied. */
+enum po64_status ex161_submit_path(struct ex112_queue *,uint32_t,uint64_t,uint64_t,unsigned,const uint8_t *,size_t,uint64_t *);
 enum po64_status ex154_submit_places(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t *);
 enum po64_status ex153_submit_state(struct ex112_queue *,uint32_t,uint64_t,uint64_t,bool,const uint8_t *,size_t,uint64_t *);
 bool ex112_pump(struct ex112_queue *);

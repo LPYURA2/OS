@@ -89,9 +89,37 @@ static inline struct sty_reply sty_ex_state_save(const uint8_t *p,size_t n){
  if(!p||n!=STY_EX_STATE_BYTES)return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(0x14eu,1,(uintptr_t)p,n);
 }
+/* Compact current directory locator; no file/volume capability is conveyed.
+ * Input contains only the observed root, ID, depth, chain proof; output
+ * also contains the actual UTF-8 leaf name. Depth includes the root. */
+enum { STY_EX_PATH_BYTES=336 };
+struct sty_ex_path {uint64_t root,current,depth,parent,ordinal;uint8_t proof[32];unsigned len;uint8_t name[256];};
+static inline bool sty_ex_path_decode(const uint8_t *p,size_t n,struct sty_ex_path *out){
+ if(!p||!out||n!=STY_EX_PATH_BYTES||sty_le32(p)!=1)return false;
+ struct sty_ex_path a={.root=sty_ex_le64(p+8),.current=sty_ex_le64(p+16),.depth=sty_ex_le64(p+24),.len=sty_le32(p+4),.parent=sty_ex_le64(p+320),.ordinal=sty_ex_le64(p+328)};
+ if(!a.root||!a.current||!a.depth||(a.depth==1?(a.root!=a.current||a.len||a.parent||a.ordinal):(a.root==a.current||!a.parent||a.parent==a.current||a.ordinal==UINT64_MAX||!sty_ex_name(p+64,a.len))))return false;
+ for(unsigned i=0;i<32;++i)a.proof[i]=p[32+i];
+ for(unsigned i=0;i<256;++i){if(i>=a.len&&p[64+i])return false;a.name[i]=p[64+i];}
+ *out=a;return true;
+}
+static inline bool sty_ex_path_encode(uint8_t *p,size_t n,const struct sty_ex_path *a,uint64_t mount,uint64_t sequence){
+ if(!p||!a||n!=STY_EX_PATH_BYTES||!a->root||!a->current||!a->depth||!mount||!sequence)return false;
+ for(size_t i=0;i<n;++i)p[i]=0;
+ sty_put32(p,1);sty_put32(p+8,(uint32_t)a->root);sty_put32(p+12,(uint32_t)(a->root>>32));
+ sty_put32(p+16,(uint32_t)a->current);sty_put32(p+20,(uint32_t)(a->current>>32));
+ sty_put32(p+24,(uint32_t)a->depth);sty_put32(p+28,(uint32_t)(a->depth>>32));
+ for(unsigned i=0;i<32;++i)p[32+i]=a->proof[i];
+ sty_put32(p+64,(uint32_t)mount);sty_put32(p+68,(uint32_t)(mount>>32));
+ sty_put32(p+72,(uint32_t)sequence);sty_put32(p+76,(uint32_t)(sequence>>32));
+ return true;
+}
+static inline struct sty_reply sty_ex_path_submit(unsigned mode,const uint8_t *p){
+ if(mode<4||mode>6||(mode==4?(p!=0):(p==0)))return (struct sty_reply){STY_F_INVALID,0};
+ return sty_call(0x14eu,mode,(uintptr_t)p,p?STY_EX_PATH_BYTES:0);
+}
 enum { STY_EX_SNAPSHOT_PREFIX=4096, STY_EX_SNAPSHOT_VERIFY_MAX=65536, STY_EX_SNAPSHOT_BYTES=40+STY_EX_SNAPSHOT_PREFIX };
 static inline struct sty_reply sty_explorer_take(uint64_t id,uint8_t *packet,size_t size){
- if(!id||(!packet)!=(!size)||(size&&size!=STY_EXPLORER_ROW_BYTES&&size!=STY_EXPLORER_VOLUME_BYTES&&size!=24&&size!=STY_EX_PAGE_BYTES&&size!=STY_EX_SNAPSHOT_BYTES&&size!=STY_EX_STATE_BYTES))
+ if(!id||(!packet)!=(!size)||(size&&size!=STY_EXPLORER_ROW_BYTES&&size!=STY_EXPLORER_VOLUME_BYTES&&size!=24&&size!=STY_EX_PAGE_BYTES&&size!=STY_EX_SNAPSHOT_BYTES&&size!=STY_EX_STATE_BYTES&&size!=STY_EX_PATH_BYTES))
   return (struct sty_reply){STY_F_INVALID,0};
  return sty_call(0x143u,id,(uintptr_t)packet,size);
 }

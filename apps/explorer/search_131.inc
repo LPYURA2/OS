@@ -2,8 +2,7 @@
  * Computer mode walks only admitted volume roots. Each worker step
  * consumes one real page or navigation boundary. Cached paths are not grants. */
 enum { SEARCH_MAX=255,SEARCH_ROWS=5 };
-struct search_edge {uint64_t ordinal,id;};
-struct search_hit {struct sty_ex_receipt root;unsigned slot,depth;struct search_edge edges[DEPTH];struct folder_label folder;};
+struct search_hit {struct sty_ex_receipt root;unsigned slot;uint64_t depth;struct sty_ex_path parent;struct folder_label folder;};
 static void search_scope_changed(void);
 static struct search_view {
  struct sty_ex_receipt at;
@@ -12,12 +11,10 @@ static struct search_view {
  struct sty_explorer_row bound;
  unsigned len,count,selected,sort;
  bool active,running,complete,more,bounded,reverse,global,opened,poll;
- unsigned scan_slot,scan_depth,unavailable;
- struct sty_ex_receipt scan_root;
- uint64_t cursors[DEPTH+1];
- struct search_edge edges[DEPTH];
+ unsigned scan_slot,unavailable;uint64_t scan_depth,scan_cursor;
+ struct sty_ex_receipt scan_root,scan_at;
+ struct sty_ex_path scan_path;
  struct search_hit hits[SEARCH_ROWS];
- struct folder_label folders[DEPTH];
  uint8_t query[SEARCH_MAX];
 } search;
 static struct sty_explorer_row search_page[STY_EX_PAGE_ROWS];
@@ -119,32 +116,45 @@ static bool search_start(bool next){
 static void search_error(uint64_t status){
  search_stop();search.status=status;search.count=0;search.complete=search.more=false;
 }
+/* Stackless depth-first traversal. The exact parent and visible ordinal
+ * returned by the scoped broker allow resuming the parent without a depth
+ * array. A result retains one compact parent chain, never a permission. */
+static bool scan_path(void){
+ if(!search.scan_path.depth){
+  uint64_t rc=path_request_at(4,0,&search.scan_path,search.scan_root.directory,search.scan_at);
+  if(rc!=STY_F_OK){search_error(rc);return false;}
+ }
+ if(search.scan_path.current!=search.scan_at.directory||search.scan_path.depth!=search.scan_depth+1){search_error(STY_F_STALE);return false;}
+ return true;
+}
 static bool global_step(void){
  if(!search.opened){
   if(search.scan_slot>=v.disk_count){search_stop();search.complete=true;return true;}
-  unsigned slot=search.scan_slot;
-  if(v.disk_status[slot]!=STY_F_OK){++search.unavailable;++search.scan_slot;return true;}
-  uint64_t rc=select_mount(slot,v.disks[slot].mount);
+  unsigned slot=search.scan_slot,count=v.disk_count;
+  if(!disk_cached(slot))disk_page(slot);
+  if(v.disk_count!=count||!disk_cached(slot)){search_error(STY_F_STALE);return true;}
+  unsigned local=slot-v.disk_first;
+  if(v.disk_status[local]!=STY_F_OK){++search.unavailable;++search.scan_slot;return true;}
+  uint64_t rc=select_mount(slot,v.disks[local].mount);
   if(rc!=STY_F_OK){search_error(rc);return true;}
   if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&search.scan_root)){
    search_error(STY_F_CORRUPT);return true;
   }
-  if(search.scan_root.mount!=v.disks[slot].mount||search.scan_root.sequence!=v.disks[slot].sequence){
+  if(search.scan_root.mount!=v.disks[local].mount||search.scan_root.sequence!=v.disks[local].sequence){
    search_error(STY_F_STALE);return true;
   }
-  search.opened=true;search.scan_depth=0;search.cursors[0]=0;return true;
+  search.opened=true;search.scan_depth=0;search.scan_cursor=0;search.scan_at=search.scan_root;
+  search.scan_path.depth=0;return true;
  }
- const unsigned depth=search.scan_depth;
- uint64_t *cursor=&search.cursors[depth];
- struct sty_ex_receipt expected=search.scan_root,at;
- if(depth)expected.directory=search.edges[depth-1].id;
+ uint64_t *cursor=&search.scan_cursor;
+ struct sty_ex_receipt at;
  unsigned count;
  uint64_t rc=request(STY_EX_PAGE,*cursor,STY_EX_PAGE_BYTES);
  if(rc!=STY_F_OK){search_error(rc);return true;}
  if(!sty_ex_page_decode(wire,sizeof wire,&at,search_page,STY_EX_PAGE_ROWS,&count)){
   search_error(STY_F_CORRUPT);return true;
  }
- if(!search_same(at,expected)){search_error(STY_F_STALE);return true;}
+ if(!search_same(at,search.scan_at)){search_error(STY_F_STALE);return true;}
  for(unsigned i=0;i<count;++i){
   const struct sty_explorer_row *row=&search_page[i];
   bool match=search_match(row->name,row->name_bytes,search.query,search.len);
@@ -152,26 +162,27 @@ static bool global_step(void){
   if(*cursor==UINT64_MAX||search.checked==UINT64_MAX){search_error(STY_F_FULL);return true;}
   uint64_t ordinal=(*cursor)++;++search.checked;
   if(match){
+   if(!scan_path())return true;
    unsigned j=search.count++;
    search.rows[j]=*row;search.ordinals[j]=ordinal;
-   search.hits[j]=(struct search_hit){.root=search.scan_root,.slot=search.scan_slot,.depth=depth};
-   for(unsigned k=0;k<depth;++k)search.hits[j].edges[k]=search.edges[k];
-   if(depth)search.hits[j].folder=search.folders[depth-1];
+   search.hits[j]=(struct search_hit){.root=search.scan_root,.slot=search.scan_slot,.depth=search.scan_depth,.parent=search.scan_path};
+   if(search.scan_depth)search.hits[j].folder=folder_label(search.scan_path.name,search.scan_path.len);
   }
   if(row->kind==2){
-   if(depth==DEPTH){search_error(STY_F_FULL);return true;}
-   for(unsigned k=0;k<depth;++k)if(search.edges[k].id==row->id){search_error(STY_F_CORRUPT);return true;}
-   if(row->id==search.scan_root.directory){search_error(STY_F_CORRUPT);return true;}
+   if(search.scan_depth==UINT64_MAX-1||row->id==search.scan_at.directory||row->id==search.scan_root.directory){search_error(STY_F_CORRUPT);return true;}
    rc=request(STY_EX_ENTER,ordinal,0);
    if(rc!=STY_F_OK){search_error(rc);return true;}
-   search.edges[depth]=(struct search_edge){ordinal,row->id};
-   search.folders[depth]=folder_label(row->name,row->name_bytes);
-   search.cursors[++search.scan_depth]=0;return true;
+   search.scan_at.directory=row->id;++search.scan_depth;*cursor=0;search.scan_path.depth=0;return true;
   }
  }
  if(count<STY_EX_PAGE_ROWS){
-  if(depth){rc=request(STY_EX_UP,0,0);if(rc!=STY_F_OK){search_error(rc);return true;}--search.scan_depth;}
-  else{search.opened=false;++search.scan_slot;}
+  if(search.scan_depth){
+   if(!scan_path())return true;
+   if(!search.scan_path.parent||search.scan_path.ordinal==UINT64_MAX){search_error(STY_F_CORRUPT);return true;}
+   rc=request(STY_EX_UP,0,0);if(rc!=STY_F_OK){search_error(rc);return true;}
+   --search.scan_depth;search.scan_at.directory=search.scan_path.parent;
+   *cursor=search.scan_path.ordinal+1;search.scan_path.depth=0;
+  }else{search.opened=false;++search.scan_slot;}
  }
  return true;
 }
@@ -214,17 +225,14 @@ static bool global_locate(unsigned i){
  if(rc!=STY_F_OK)goto fail;
  if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&at)){rc=STY_F_CORRUPT;goto fail;}
  if(!search_same(at,hit->root)){rc=STY_F_STALE;goto fail;}
- v.depth=v.trail=0;v.root_id=at.directory;v.properties=false;
- for(unsigned j=0;j<hit->depth;++j){
-  const struct search_edge *e=&hit->edges[j];struct sty_explorer_row row;
-  rc=request(STY_EX_ROW,e->ordinal,STY_EXPLORER_ROW_BYTES);
+ graph_reset();v.depth=v.trail=0;v.root_id=at.directory;v.properties=false;
+ if(hit->depth){
+  struct sty_ex_path got;
+  if(hit->depth>UINT32_MAX){rc=STY_F_FULL;goto fail;}
+  rc=path_request_at(5,&hit->parent,&got,at.directory,at);
   if(rc!=STY_F_OK)goto fail;
-  if(!sty_explorer_decode(wire,STY_EXPLORER_ROW_BYTES,&row)||row.kind!=2||row.id!=e->id){rc=STY_F_STALE;goto fail;}
-  rc=request(STY_EX_ENTER,e->ordinal,0);if(rc!=STY_F_OK)goto fail;
-  struct path_entry *p=&v.path[v.depth++];
-  p->ordinal=e->ordinal;p->id=e->id;p->len=row.name_bytes;
-  for(unsigned k=0;k<row.name_bytes;++k)p->name[k]=row.name[k];
-  at.directory=e->id;
+  if(got.current!=hit->parent.current||got.depth!=hit->parent.depth){rc=STY_F_STALE;goto fail;}
+  v.graph=true;v.depth=(unsigned)hit->depth;v.deep=v.deep_forward=got;at.directory=got.current;
  }
  v.trail=v.depth;v.first=search.ordinals[i]/ROWS*ROWS;
  v.active_volume=hit->slot;v.computer=false;v.location=at;load();
@@ -236,7 +244,7 @@ static bool global_locate(unsigned i){
  for(unsigned k=0;k<a->name_bytes;++k)if(v.rows[pos].name[k]!=a->name[k]){rc=STY_F_STALE;goto fail;}
  v.selected=pos;v.scope_uncertain=false;search_close();return true;
 fail:
- v.computer=true;v.scope_uncertain=true;v.depth=v.trail=v.count=0;
+ graph_reset();v.computer=true;v.scope_uncertain=true;v.depth=v.trail=v.count=0;
  edit.result=rc;edit.notice=true;search_close();return true;
 }
 static bool search_locate(unsigned i){

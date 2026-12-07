@@ -46,5 +46,10 @@ enum po64_status ex119_refresh(struct ex111_scope *,uint32_t,uint64_t,uint64_t);
  * after new mount admission. Not a user-supplied locator or grant. */
 enum po64_status ex111_capture_path(struct ex111_scope *,struct ex111_path *);
 enum po64_status ex111_restore_path(struct ex111_scope *,const struct ex111_path *);
+/* Scoped live history: advance exactly one edge toward a previously
+ * observed descendant, only if its full chain and current ancestor match. */
+enum po64_status ex161_follow_path(struct ex111_scope *,const struct ex111_path *);
+/* Query the actual visible directory entry at the current cursor. */
+enum po64_status ex161_path_label(struct ex111_scope *,struct po64_row *,uint64_t *ordinal);
 void ex111_close(struct ex111_scope *);
 #endif

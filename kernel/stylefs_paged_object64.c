@@ -510,11 +510,11 @@ enum po64_status po132_directory_route(struct po64_service *s,struct po64_snapsh
  if(!scope_parent(s,root)||!scope_parent(s,current))return PO64_DENIED;
  const size_t count=(size_t)s->work->pair.dir.count;
  if(count>s->node_cap)return PO64_CORRUPT;
- struct po132_route result={0};uint64_t id=current;
+ struct po132_route result={0};uint64_t id=current,child=0;
  for(size_t depth=0;depth<=count;++depth){
   const struct dc64_node *n=id==1?0:node(s->nodes,count,id);
   if(id!=1&&(!n||n->kind!=SD64_DIRECTORY))return PO64_STALE;
-  if(depth==steps_up)result.ancestor=id;
+  if(depth==steps_up){result.ancestor=id;result.child=child;}
   /* Leaf-to-root, fixed width encoding, including the root. */
   uint8_t chain[40];for(unsigned j=0;j<32;j++)chain[j]=result.proof[j];
   for(unsigned j=0;j<8;j++)chain[32+j]=(uint8_t)(id>>(8*j));
@@ -531,7 +531,7 @@ enum po64_status po132_directory_route(struct po64_service *s,struct po64_snapsh
   enum sd64_status dr=sd64_lookup(s->block,s->layout.owner,s->layout.dir,&d->root,&staged,s->work->pair.dw.page,&target,&kind);
   if(dr==SD64_OK){if(target==id&&kind==SD64_DIRECTORY)return PO64_DENIED;}
   else if(dr!=SD64_MISSING){clear(s);return dr==SD64_IO?PO64_IO:PO64_CORRUPT;}
-  id=n->parent;
+  child=id;id=n->parent;
  }
  return PO64_CORRUPT;
 }

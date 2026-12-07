@@ -102,6 +102,48 @@ enum po64_status ex111_restore_path(struct ex111_scope *s,const struct ex111_pat
  s->current=p->current;s->depth=p->depth;return PO64_OK;
 }
 
+enum po64_status ex161_follow_path(struct ex111_scope *s,const struct ex111_path *p){
+ if(!s||!p||!p->root||!p->current||!p->depth)return PO64_INVALID;
+ const struct nf85_owner o=s->owner;enum po64_status rc=check(s,o.pid,o.handle,o.root);if(rc!=PO64_OK)return rc;
+ if(p->root!=s->directory_root||p->depth<=s->depth)return PO64_DENIED;
+ uint64_t distance=p->depth-s->depth;
+ struct po132_route route;
+ rc=po132_directory_route(s->fs,s->snapshot,p->root,p->current,distance,&route);
+ if(rc==PO64_DENIED||rc==PO64_INVALID)return PO64_STALE;
+ if(rc!=PO64_OK)return rc;
+ if(route.depth!=p->depth||route.ancestor!=s->current)return PO64_STALE;
+ for(unsigned i=0;i<32;++i)if(route.proof[i]!=p->proof[i])return PO64_STALE;
+ if(!route.child)return PO64_CORRUPT;
+ s->current=route.child;++s->depth;return PO64_OK;
+}
+enum po64_status ex161_path_label(struct ex111_scope *s,struct po64_row *out,uint64_t *ordinal){
+ if(!s||!out||!ordinal||!separated(out,sizeof *out,ordinal,sizeof *ordinal))return PO64_INVALID;
+ const struct nf85_owner o=s->owner;enum po64_status rc=check(s,o.pid,o.handle,o.root);if(rc!=PO64_OK)return rc;
+ if(!separated(out,sizeof *out,s,sizeof *s)||!separated(out,sizeof *out,s->fs,sizeof *s->fs)||
+    !separated(out,sizeof *out,s->users,sizeof *s->users)||!separated(out,sizeof *out,s->users->processes,sizeof *s->users->processes)||
+    !usr_storage_separate(s->users,out,sizeof *out)||!separated(ordinal,sizeof *ordinal,s,sizeof *s)||
+    !separated(ordinal,sizeof *ordinal,s->fs,sizeof *s->fs)||!separated(ordinal,sizeof *ordinal,s->users,sizeof *s->users)||
+    !separated(ordinal,sizeof *ordinal,s->users->processes,sizeof *s->users->processes)||!usr_storage_separate(s->users,ordinal,sizeof *ordinal))return PO64_INVALID;
+ if(s->depth==1)return PO64_END;
+ struct po132_route route;
+ rc=po132_directory_route(s->fs,s->snapshot,s->directory_root,s->current,1,&route);
+ if(rc!=PO64_OK)return rc;
+ if(route.depth!=s->depth)return PO64_STALE;
+ uint64_t first=0;
+ for(;;){
+  struct po64_row rows[PO64_PAGE_MAX];size_t count=0;
+  rc=po134_visible_children(s->fs,s->snapshot,route.ancestor,first,rows,PO64_PAGE_MAX,&count);
+  if(rc!=PO64_OK)return rc;
+  for(size_t i=0;i<count;++i)if(rows[i].entry.target==s->current){
+   if(rows[i].entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
+   if(first>UINT64_MAX-i)return PO64_CORRUPT;
+   *out=rows[i];*ordinal=first+i;return PO64_OK;
+  }
+  if(count<PO64_PAGE_MAX||first>UINT64_MAX-count)return PO64_STALE;
+  first+=count;
+ }
+}
+
 enum po64_status ex119_allow_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root){
  enum po64_status rc=check(s,pid,handle,root);
  if(rc!=PO64_OK)return rc;

@@ -6,8 +6,16 @@ static unsigned op,dir,phase;
 static uint64_t ordinal;
 static unsigned catalog_mock;
 static bool shift_folder,child_file,multi_mock,detached_mock,select_fail_mock,tree_mock,poll_mock,known_mock;
-static unsigned places_calls;
-static unsigned mock_slot;
+static unsigned places_calls,mock_slot;
+/* Separate long-chain transport fixture; the real broker is tested against
+ * actual StyleFS media in test_stylefs_paged_volume64.c. */
+static bool deep_mock,deep_stale_once;
+static unsigned path_mode;
+static uint8_t last_path[STY_EX_PATH_BYTES];
+static uint64_t mock_current(void){return deep_mock?dir+1:dir?2:1;}
+static unsigned mock_total(void){return deep_mock?1:dir?(child_file?1:0):11;}
+static void mock_proof(uint8_t *p,unsigned depth){for(unsigned i=0;i<32;++i)p[i]=(uint8_t)(depth*3+mock_slot+i+1);}
+
 static uint64_t serial;
 static bool fail_row,allow_edit,bad_receipt,common_names,reverse_names,changed_receipt;
 static unsigned edits,edit_submissions;
@@ -24,6 +32,11 @@ static unsigned patch_count,drop_offers,drop_accepts,drop_finishes,drop_cancels;
 static bool drop_finish_fail;
 static uint8_t offered_text[STY_DROP_TEXT_MAX];static unsigned offered_count;
 static void put_row(uint8_t *p,unsigned i){
+ if(deep_mock){
+  assert(i==0&&dir<=70);memset(p,0,STY_EXPLORER_ROW_BYTES);p[0]=1;p[4]=dir==70?1:2;p[8]=1;
+  sty_ex_put64(p+16,dir==70?1000:dir+2);p[40]=dir==70?'z':'n';
+  if(dir==70){p[32]=1;p[24]=1;}return;
+ }
  if(shift_folder)i=i==8?0:i==0?8:i;
  if(dir&&child_file)i=1;
  memset(p,0,STY_EXPLORER_ROW_BYTES);
@@ -48,6 +61,11 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  }
  if(operation==0x14e&&arg==2){assert(!address&&!length);++places_calls;op=0x154;phase=0;return (struct sty_reply){0,++serial};}
  if(operation==0x14e&&arg==3){assert(length==sizeof last_lookup);memcpy(last_lookup,p,length);++lookup_calls;op=0x14e;phase=0;return (struct sty_reply){0,++serial};}
+ if(operation==0x14e&&arg>=4&&arg<=6){
+  assert(arg==4?(!address&&!length):(address&&length==STY_EX_PATH_BYTES));
+  path_mode=(unsigned)arg;if(arg!=4)memcpy(last_path,p,length);
+  op=0x161;phase=0;return (struct sty_reply){0,++serial};
+ }
  if(operation==0x145){
   ++edit_submissions;assert(length==STY_EX_EDIT_BYTES&&arg==0);
   memcpy(last_edit,p,sizeof last_edit);
@@ -82,6 +100,21 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
    if(preview_bad_late&&count<STY_EX_SNAPSHOT_PREFIX)p[length-1]=1;
    return (struct sty_reply){0,0};
   }
+  if(op==0x161){
+   assert(length==STY_EX_PATH_BYTES);
+   if(path_mode!=4){
+    unsigned target=(unsigned)sty_ex_le64(last_path+24)-1;uint8_t proof[32];mock_proof(proof,target);
+    if(sty_ex_le64(last_path+8)!=1||sty_ex_le64(last_path+16)!=target+1||
+       sty_ex_le64(last_path+64)!=(tree_mock?1+mock_slot:1)||sty_ex_le64(last_path+72)!=(changed_receipt?2:1)||
+       memcmp(proof,last_path+32,32)||(deep_mock?target>70:target>1)||
+       (path_mode==5?dir!=0:target<=dir))return (struct sty_reply){STY_F_STALE,0};
+    dir=path_mode==5?target:dir+1;
+   }
+   memset(p,0,length);p[0]=1;sty_ex_put64(p+8,1);sty_ex_put64(p+16,mock_current());sty_ex_put64(p+24,dir+1);mock_proof(p+32,dir);
+   if(dir){p[4]=common_names&&!deep_mock?2:1;p[64]=deep_mock?'n':common_names?'x':'a';if(p[4]==2)p[65]='a';
+    sty_ex_put64(p+320,dir);sty_ex_put64(p+328,shift_folder&&!deep_mock?8:0);}
+   return (struct sty_reply){0,0};
+  }
   if(op==0x154){
    assert(length==296);memset(p,0,length);sty_put32(p,1);
    sty_ex_put64(p+8,state_mount);sty_ex_put64(p+16,1);sty_ex_put64(p+24,state_root);
@@ -101,9 +134,9 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
    memset(p,0,length);p[0]=bad_receipt?2:1;p[8]=2;p[16]=dir?2:1;
    return (struct sty_reply){STY_F_OK,0};
   }
-  if(op==0x141){dir=1;return (struct sty_reply){0,0};}
-  if(op==0x142){dir=0;return (struct sty_reply){0,0};}
-  if(op==0x146){dir=0;assert(length==24);memset(p,0,24);p[0]=p[8]=p[16]=1;return (struct sty_reply){0,0};}
+  if(op==0x141){if(deep_mock){assert(dir<70&&ordinal==0);++dir;}else dir=1;return (struct sty_reply){0,0};}
+  if(op==0x142){if(deep_mock){assert(dir);--dir;}else dir=0;return (struct sty_reply){0,0};}
+  if(op==0x146){dir=0;assert(length==24);memset(p,0,24);p[0]=p[16]=1;p[8]=deep_mock&&changed_receipt?2:1;return (struct sty_reply){0,0};}
   if(op==0x14b){assert(length==24);if(select_fail_mock)return (struct sty_reply){STY_F_STALE,0};dir=0;mock_slot=ordinal;memset(p,0,24);p[0]=tree_mock?(uint8_t)(1+mock_slot):1;p[8]=p[16]=1;return (struct sty_reply){0,0};}
   if(op==0x144){assert(length==64);
    unsigned total=catalog_mock?catalog_mock:multi_mock?2u:1u;
@@ -116,17 +149,18 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
    sty_ex_put64(p+24,UINT64_C(1099511627776));sty_ex_put64(p+32,UINT64_C(1099511627776));sty_ex_put64(p+40,512);sty_ex_put64(p+48,512);return (struct sty_reply){0,0};}
   if(op==0x147){
    assert(length==STY_EX_PAGE_BYTES);
+   if(deep_stale_once){deep_stale_once=false;return (struct sty_reply){STY_F_STALE,0};}
    if(fail_row&&ordinal==0)return (struct sty_reply){STY_F_STALE,0};
-   unsigned total=dir?(child_file?1:0):11;
+   unsigned total=mock_total();
    unsigned available=ordinal>=total?0:total-ordinal;
    unsigned count=available>STY_EX_PAGE_ROWS?STY_EX_PAGE_ROWS:available;
-   memset(p,0,length);p[0]=1;p[4]=(uint8_t)count;p[8]=tree_mock?(uint8_t)(1+mock_slot):1;p[16]=changed_receipt?2:1;p[24]=dir?2:1;
+   memset(p,0,length);p[0]=1;p[4]=(uint8_t)count;p[8]=tree_mock?(uint8_t)(1+mock_slot):1;p[16]=changed_receipt?2:1;sty_ex_put64(p+24,mock_current());
    for(unsigned i=0;i<count;++i)put_row(p+32+i*STY_EXPLORER_ROW_BYTES,ordinal+i);
    return (struct sty_reply){0,0};
   }
   assert(op==0x140&&length==296);
   if(fail_row&&ordinal==1)return (struct sty_reply){STY_F_STALE,0};
-  if(ordinal>=(dir?(child_file?1:0):11))return (struct sty_reply){STY_F_END,0};
+  if(ordinal>=mock_total())return (struct sty_reply){STY_F_END,0};
   put_row(p,ordinal);
   return (struct sty_reply){0,0};
  }
@@ -755,6 +789,32 @@ int main(void){
  assert(edit_text((const uint8_t *)"new",3)&&!edit.select_all&&edit.len==3&&!memcmp(edit.name,"new",3));
  assert(key(0x1e,STY_MOD_CTRL)&&edit_backspace()&&!edit.len&&!edit.select_all);
  edit_cancel();
+ /* Native controller's real navigation/state/search code against 70 levels.
+  * No enlarged fixture array; actual graph verification is separately tested. */
+ v=(struct view){0};edit=(struct edit_dialog){0};search_close();preview_close();
+ quick=quick_known=quick_recent=false;actions=false;memset(pins,0,sizeof pins);memset(recent,0,sizeof recent);recent_count=0;
+ deep_mock=true;tree_mock=multi_mock=common_names=reverse_names=shift_folder=child_file=bmp_names=known_mock=false;
+ changed_receipt=false;dir=mock_slot=0;load();assert(v.status==STY_F_OK&&v.count==1);
+ for(unsigned i=0;i<70;++i){assert(open_selected()&&v.depth==i+1&&v.location.directory==i+2&&v.status==STY_F_OK);}
+ assert(v.graph&&v.deep.depth==71&&v.deep.current==71&&v.deep.len==1&&v.deep.name[0]=='n');
+ assert(v.rows[0].id==1000&&v.rows[0].kind==1);
+ for(unsigned i=0;i<70;++i){change_directory(true);assert(v.status==STY_F_OK&&v.depth==69-i);}
+ for(unsigned i=0;i<70;++i){forward();assert(v.status==STY_F_OK&&v.depth==i+1);}
+ changed_receipt=true;deep_stale_once=true;refresh();assert(v.status==STY_F_OK&&v.depth==70&&v.location.sequence==2);
+ assert(pin_toggle()&&pins[0].graph&&pins[0].depth==70);recent_record(&v.rows[0]);
+ assert(recent[0].graph&&recent[0].depth==70&&recent[0].id==1000);
+ state_root=1;state_mount=1;state_encode(saved_state);assert(sty_le32(saved_state+4)==3);
+ assert(state_decode(saved_state)&&pins[0].graph&&pins[0].depth==70&&recent[0].graph&&recent[0].depth==70);
+ saved_state[STATE_HEADER+STATE_IDS+40]=1;assert(!state_decode(saved_state));saved_state[STATE_HEADER+STATE_IDS+40]=0;
+ assert(pin_open(0)&&v.status==STY_F_OK&&v.depth==70&&v.location.directory==71);
+ preview_mock_len=1;preview_mock_data[0]='Z';assert(recent_open(0)&&v.depth==70&&preview.active&&preview.status==STY_F_OK);preview_close();
+ /* Global traversal and exact parent reopening, with a stale chain refusal. */
+ changed_receipt=false;computer();assert(search_open()&&search_text((const uint8_t *)"z",1)&&search_start(false));
+ for(unsigned steps=0;search.running;++steps){assert(steps<160&&search_step());}
+ assert(search.complete&&search.count==1&&search.checked==71&&search.hits[0].depth==70&&search.hits[0].parent.current==71);
+ assert(search_locate(0)&&v.graph&&v.depth==70&&v.rows[v.selected].id==1000);
+ computer();assert(search_open()&&search_text((const uint8_t *)"z",1)&&search_start(false));while(search.running)assert(search_step());
+ search.hits[0].parent.proof[0]^=1;assert(search_locate(0)&&v.computer&&v.scope_uncertain&&edit.result==STY_F_STALE);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

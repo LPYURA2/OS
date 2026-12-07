@@ -734,6 +734,12 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
     if(!packet)return PO64_INVALID;
     return ex160_submit_lookup(q,pid,handle,root,packet,(size_t)size,value);
    }
+   if(token>=4&&token<=6){
+    if(token==4?(address||size):(!address||size!=EX161_PATH_BYTES))return PO64_INVALID;
+    const uint8_t *packet=token==4?0:(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
+    if(token!=4&&!packet)return PO64_INVALID;
+    return ex161_submit_path(q,pid,handle,root,(unsigned)token,packet,(size_t)size,value);
+   }
    if(token>1||(token?(!address||size!=EX153_STATE_BYTES):(address||size)))return PO64_INVALID;
    const uint8_t *packet=token?(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size):0;
    if(token&&!packet)return PO64_INVALID;
@@ -764,7 +770,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    if(address||size||(op==EX113_UP&&token))return PO64_INVALID;
    return ex112_submit(q,pid,handle,root,op==EX131_VOLUME_SELECT?EX131_VOLUME_SELECT_OP:op==EX127_PAGE?EX127_PAGE_OP:op==EX117_VOLUME?4u:(unsigned)(op-EX113_ROW+1),token,value);
   }
-  if((!address)!=(!size)||(size&&size!=EX112_WIRE_BYTES&&size!=EX117_VOLUME_BYTES&&size!=EX120_RECEIPT_BYTES&&size!=EX127_PAGE_BYTES&&size!=EX151_PACKET_BYTES&&size!=EX153_STATE_BYTES))return PO64_INVALID;
+  if((!address)!=(!size)||(size&&size!=EX112_WIRE_BYTES&&size!=EX117_VOLUME_BYTES&&size!=EX120_RECEIPT_BYTES&&size!=EX127_PAGE_BYTES&&size!=EX151_PACKET_BYTES&&size!=EX153_STATE_BYTES&&size!=EX161_PATH_BYTES))return PO64_INVALID;
   uint8_t *out=0;
   if(size){
    out=(uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
