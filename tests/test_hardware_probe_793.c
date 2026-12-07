@@ -44,6 +44,15 @@ int main(void)
     assert(r.descriptor_count==count&&r.overlaps==count&&r.all_pages_described&&r.covered_bytes==count*4096);
     large[count-1].physical_start=large[count-2].physical_start;
     assert(!hw793_map_inspect(&info,0x80000000,4096,&r));
+    /* Preserve the previous distant-duplicate regression independently of
+     * the much larger ordered map. The read-only unordered fallback is
+     * still quadratic, not a performance claim for huge shuffled maps. */
+    const size_t previous=8193;
+    info.memory_map_size=previous*sizeof *large;
+    assert(hw793_map_inspect(&info,0x80000000,previous*4096,&r));
+    assert(r.descriptor_count==previous&&r.overlaps==previous&&r.all_pages_described);
+    large[previous-1].physical_start=large[0].physical_start;
+    assert(!hw793_map_inspect(&info,0x80000000,4096,&r));
     free(large);
     puts("STYLEOS 793 HOST PASS 220000 descriptors (>8 MiB); malformed, fragmented and overlapping descriptors rejected");
     return 0;
