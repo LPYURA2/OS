@@ -5,11 +5,18 @@
 /* LBA48 PIO on the attested secondary master. The platform guard checks
  * the command sequence and bounds on every operation. Discovery only
  * identifies geometry and supplies no authority to write. */
+enum ata48_read_phase { ATA48_READ_IDLE, ATA48_READ_SELECT, ATA48_READ_DRQ,
+    ATA48_READ_DATA, ATA48_READ_COMPLETE };
 struct ata_runtime_48 {
     const struct ata_runtime_ops_863 *ops;
     void *context;
     uint64_t sectors;
     bool busy,bound,quarantined,pending_flush,slave;
+    /* Read failure evidence, sticky while quarantined. No recovery grant. */
+    enum ata48_read_phase read_phase;
+    enum ata863_fault read_fault;
+    unsigned read_polls;
+    uint8_t read_status;
     /* Optional privileged one-sector data callbacks; installed once after
      * discovery. Each performs complete platform admission before and after
      * the serialized PIO burst. No DMA or multi-sector command. */

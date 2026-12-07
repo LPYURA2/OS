@@ -10,12 +10,20 @@ struct fixture {
     bool stuck;
     unsigned sector_reads,sector_writes;
     bool sector_fail;
+    unsigned drq_pauses,complete_pauses,pace_calls;
+    bool pace_fail,force_read_error;
 };
 static const char serial[20]="STYLEOS-LBA48-TEST  ";
 static bool call(struct fixture *f){assert(f->a->busy);return ++f->calls!=f->fail_at;}
 static bool status(void *p,uint8_t *v){
     struct fixture *f=p;if(!call(f))return false;
     if(f->stuck){*v=128;return true;}
+    if(f->command==0x24){
+        if(f->force_read_error){*v=0x41;return true;}
+        if((f->index==0&&f->drq_pauses)||(f->index==256&&f->complete_pauses)){
+            *v=128;return true;
+        }
+    }
     if(f->command==0xea)memcpy(f->durable,f->media,sizeof f->media);
     *v=(uint8_t)(64|((f->command==0xec||f->command==0x24||f->command==0x34)&&f->index<256?8:0));return true;
 }
@@ -50,6 +58,14 @@ static bool sector_write(void *p,const uint16_t words[256]){
     return !f->sector_fail;
 }
 static const struct ata_runtime_ops_863 ops={{status,reg,rd},wr,0};
+static bool pace_read(void *p){
+    struct fixture *f=p;if(!call(f))return false;
+    assert(f->command==0x24);++f->pace_calls;
+    if(f->pace_fail)return false;
+    unsigned *left=f->index==0?&f->drq_pauses:&f->complete_pauses;
+    assert(*left);--*left;return true;
+}
+static const struct ata_runtime_ops_863 paced_ops={{status,reg,rd},wr,pace_read};
 static struct fixture model(struct ata_runtime_48 *a,uint64_t cap){
     struct fixture f={.a=a};f.identify[0]=0x40;f.identify[49]=0x200;
     f.identify[83]=0x6400;
@@ -135,8 +151,41 @@ static void channel_tests(void){
     assert(ata48_flush(&m));
     puts("ATA48 shared taskfile PASS: 1/2 TB independent geometry, separate durable bytes, absent/unsupported peer restore, BSY/DRQ and pending-flush refusal (model only)");
 }
+static void read_wait_tests(void){
+    struct ata_runtime_48 a;struct fixture f;
+    uint8_t out[512];
+    for(unsigned scenario=0;scenario<5;++scenario){
+        a=(struct ata_runtime_48){0};f=model(&a,1953125000);
+        assert(ata48_bind(&a,&paced_ops,&f,serial,1953125000));
+        assert(ata48_enable_sector_io(&a,sector_read,sector_write));
+        f.nregs=0;f.drq_pauses=3;f.complete_pauses=5;
+        if(scenario==1)f.drq_pauses=ATA857_POLLS+1;
+        if(scenario==2)f.pace_fail=true;
+        if(scenario==3)f.force_read_error=true;
+        if(scenario==4)f.sector_fail=true;
+        memset(out,0xa5,sizeof out);
+        unsigned before=f.commands;
+        bool ok=ata48_read(&a,100,out);
+        assert(f.commands==before+1); /* Never reissue READ. */
+        if(!scenario){
+            assert(ok&&!a.quarantined&&f.pace_calls==8&&f.sector_reads==1);
+            assert(!a.read_phase&&!a.read_fault&&!a.read_polls&&!a.read_status);
+        }else{
+            assert(!ok&&a.quarantined&&!a.busy);
+            assert(a.read_phase==(scenario==4?ATA48_READ_DATA:ATA48_READ_DRQ));
+            const enum ata863_fault expected[]={ATA863_NONE,ATA863_STATUS_TIMEOUT,
+                ATA863_PACING_IO,ATA863_STATUS_ERROR,ATA863_DATA_IO};
+            assert(a.read_fault==expected[scenario]);
+            if(scenario==1)assert(a.read_polls==ATA857_POLLS&&a.read_status==128);
+            for(unsigned i=0;i<sizeof out;++i)assert(out[i]==0xa5);
+            before=f.calls;assert(!ata48_read(&a,100,out)&&f.calls==before);
+        }
+    }
+    puts("ATA48 read pacing and first-fault evidence PASS (5 model scenarios; no retry)");
+}
 int main(void){
     channel_tests();
+    read_wait_tests();
     struct ata_runtime_48 a={0};struct fixture f;
     uint8_t in[512],out[512];
     for(unsigned i=0;i<512;++i)in[i]=(uint8_t)(i^(i>>4));

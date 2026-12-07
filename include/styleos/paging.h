@@ -53,6 +53,13 @@ enum pg_error pg_lookup_sized(const struct pg_plan *, uint64_t va, struct pg_loo
 struct pg_experiment;
 enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *,struct boot_range);
 #endif
+/* Explicit x86 vector path. The caller owns maps and attests its entire
+ * lifetime and storage; p->count must be zero. No inline mapping limit.
+ * These helpers do not allocate, publish a root or grant physical authority. */
+size_t pg_x64_table_demand_vector(const struct pg_mapping *,size_t count);
+struct pg_result pg_build_sized_vector(const struct pg_plan *,const struct pg_mapping *,size_t count);
+bool pg_x64_table_order_vector(const struct pg_plan *,const struct pg_mapping *,size_t count,size_t used);
+enum pg_error pg_lookup_sized_vector(const struct pg_plan *,const struct pg_mapping *,size_t count,uint64_t va,struct pg_lookup *);
 const char *pg_error_name(enum pg_error);
 struct pg_storage { struct boot_range tables, control, data; };
 enum pg_error pg_admit_layout(const struct boot_memory_evidence *,

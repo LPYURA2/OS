@@ -1,6 +1,7 @@
 #include "styleos/paging.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 _Alignas(PG_PAGE) static uint64_t tables[PG_TABLE_PAGES][512];
@@ -242,9 +243,46 @@ static void table_demand_test(void){
  p.maps[4].va=p.maps[0].va;assert(!pg_x64_table_demand(&p));
  puts("PG x64 demand: mixed pages, disjoint GiB prefixes and exact builder equality PASS");
 }
+static void vector_test(void){
+    const size_t n=129;
+    struct pg_mapping *maps=calloc(n,sizeof *maps);assert(maps);
+    /* Descending, fragmented, mixed page sizes; multiple ranges share a
+     * table prefix, with one large range spanning many prefixes. */
+    for(size_t i=0;i<n-1;i++){
+        uint64_t va=UINT64_C(0x200000)+(n-2-i)*UINT64_C(0x400000);
+        maps[i]=(struct pg_mapping){va,va,(i%3)?PG_PAGE:PG_LARGE_PAGE,
+            (i%3)?PG_WRITE:(PG_WRITE|PG_KERNEL_LARGE)};
+    }
+    maps[n-1]=(struct pg_mapping){UINT64_C(0x100000000),UINT64_C(0x100000000),
+        UINT64_C(3)*1024*1024*1024,PG_WRITE|PG_KERNEL_LARGE};
+    struct pg_plan p=single(PG_X86);p.count=0;
+    size_t demand=pg_x64_table_demand_vector(maps,n);assert(demand>PG_TABLE_PAGES);
+    p.capacity=demand;p.tables=aligned_alloc(PG_PAGE,demand*PG_PAGE);assert(p.tables);
+    p.tables_pa=UINT64_C(0x800000000);
+    struct pg_result r=pg_build_sized_vector(&p,maps,n);
+    assert(r.error==PG_OK&&r.used==demand&&pg_x64_table_order_vector(&p,maps,n,r.used));
+    for(size_t i=0;i<n;i++){
+        struct pg_lookup out={0};const struct pg_mapping *m=&maps[i];
+        assert(pg_lookup_sized_vector(&p,maps,n,m->va,&out)==PG_OK&&out.pa==m->pa&&out.flags==m->flags);
+        assert(pg_lookup_sized_vector(&p,maps,n,m->va+m->bytes-1,&out)==PG_OK&&out.pa==m->pa+m->bytes-1&&out.flags==m->flags);
+    }
+    unsigned char *copy=malloc(demand*PG_PAGE);assert(copy);memcpy(copy,p.tables,demand*PG_PAGE);
+    assert(pg_build_sized_vector(&p,(void*)p.tables,n).error==PG_CONTEXT);
+    assert(pg_build_sized_vector(&p,maps,SIZE_MAX).error==PG_OVERFLOW);
+    assert(pg_build_sized_vector(&p,0,n).error==PG_ARGUMENT);
+    p.count=1;assert(pg_build_sized_vector(&p,maps,n).error==PG_ARGUMENT);p.count=0;
+    struct pg_mapping old=maps[n-1];maps[n-1]=maps[0];
+    assert(!pg_x64_table_demand_vector(maps,n)&&pg_build_sized_vector(&p,maps,n).error==PG_CONFLICT);
+    maps[n-1]=old;maps[n-1].flags=PG_EXEC|PG_KERNEL_LARGE;
+    assert(pg_build_sized_vector(&p,maps,n).error==PG_RIGHTS);maps[n-1]=old;
+    assert(!memcmp(copy,p.tables,demand*PG_PAGE));
+    free(copy);free(p.tables);free(maps);
+    puts("PG x64 vector: 129 fragmented mappings, exact geometry/order, lookup and nonmutating refusal PASS");
+}
 int main(void)
 {
     table_demand_test();
+    vector_test();
     for (enum pg_arch arch = PG_X86; arch <= PG_ARM; ++arch) {
         successful_build(arch);
         input_refusals(arch);

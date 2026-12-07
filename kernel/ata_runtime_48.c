@@ -15,22 +15,36 @@ bool ata48_geometry(const uint16_t w[256],uint64_t expected)
        (w[106]&0xd000u)==0x5000u)return false;
     return sector_count(w)==expected;
 }
+static bool read_fault(struct ata_runtime_48 *a,enum ata863_fault why)
+{
+    if(a->read_phase!=ATA48_READ_IDLE && a->read_fault==ATA863_NONE)a->read_fault=why;
+    return false;
+}
 static bool sample(struct ata_runtime_48 *a,uint8_t *s)
-{return a->ops->read_ops.status(a->context,s)&&*s&&*s!=255;}
+{
+    if(!a->ops->read_ops.status(a->context,s))return read_fault(a,ATA863_STATUS_IO);
+    if(a->read_phase!=ATA48_READ_IDLE)a->read_status=*s;
+    return (*s&&*s!=255)||read_fault(a,ATA863_STATUS_INVALID);
+}
 static bool wait_status(struct ata_runtime_48 *a,bool data,unsigned budget)
 {
+    if(a->read_phase!=ATA48_READ_IDLE)a->read_polls=0;
     for(unsigned i=0;i<budget;++i){
+        if(a->read_phase!=ATA48_READ_IDLE)++a->read_polls;
         uint8_t s;
         if(!sample(a,&s))return false;
         if(s&BSY){
-            if(budget==ATA863_COMPLETION_POLLS&&i+1<budget&&a->ops->completion_pause&&
-               !a->ops->completion_pause(a->context))return false;
+            /* Pace only an already-issued read, or existing write/flush completion.
+             * Preserve the finite original poll budget and guard checks. */
+            if((budget==ATA863_COMPLETION_POLLS||a->read_phase==ATA48_READ_DRQ||
+                a->read_phase==ATA48_READ_COMPLETE)&&i+1<budget&&a->ops->completion_pause&&
+               !a->ops->completion_pause(a->context))return read_fault(a,ATA863_PACING_IO);
             continue;
         }
-        if(s&(DF|ERR))return false;
+        if(s&(DF|ERR))return read_fault(a,ATA863_STATUS_ERROR);
         if((s&DRDY)&&!!(s&DRQ)==data)return true;
     }
-    return false;
+    return read_fault(a,ATA863_STATUS_TIMEOUT);
 }
 static bool delay(struct ata_runtime_48 *a)
 {
@@ -38,7 +52,7 @@ static bool delay(struct ata_runtime_48 *a)
     return true;
 }
 static bool reg(struct ata_runtime_48 *a,unsigned r,uint8_t v)
-{return a->ops->read_ops.write_reg(a->context,r,v);}
+{return a->ops->read_ops.write_reg(a->context,r,v)||read_fault(a,ATA863_REGISTER_IO);}
 static bool finish(struct ata_runtime_48 *a,bool ok)
 {a->busy=false;if(!ok)a->quarantined=true;return ok;}
 static bool select(struct ata_runtime_48 *a,uint8_t drive)
@@ -52,7 +66,8 @@ static bool identify(struct ata_runtime_48 *a,const struct ata_runtime_ops_863 *
     if(!a||!ops||expected>ATA48_SECTORS||
        !ops->read_ops.status||!ops->read_ops.write_reg||!ops->read_ops.read_data||
        !ops->write_data||a->ops||a->context||a->sectors||a->busy||a->bound||
-       a->quarantined||a->pending_flush||a->slave||a->read_sector_words||a->write_sector_words)return false;
+       a->quarantined||a->pending_flush||a->slave||a->read_sector_words||a->write_sector_words||
+       a->read_phase||a->read_fault||a->read_polls||a->read_status)return false;
     a->ops=ops;a->context=ctx;a->slave=slave;a->busy=true;
     uint16_t w[256];
     if(!select(a,0xa0)||!reg(a,1,0)||!reg(a,2,0)||!reg(a,3,0)||!reg(a,4,0)||
@@ -104,23 +119,29 @@ static bool setup(struct ata_runtime_48 *a,uint64_t lba,uint8_t command)
 {
     /* High-order task-file bytes FIRST, then low-order. Count exactly one.
      * No drive-head address nibble; use the LBA bit for the master. */
-    return select(a,0xe0)&&
+    if(!(select(a,0xe0)&&
         reg(a,1,0)&&reg(a,2,0)&&reg(a,3,(uint8_t)(lba>>24))&&
         reg(a,4,(uint8_t)(lba>>32))&&reg(a,5,(uint8_t)(lba>>40))&&
         reg(a,1,0)&&reg(a,2,1)&&reg(a,3,(uint8_t)lba)&&
         reg(a,4,(uint8_t)(lba>>8))&&reg(a,5,(uint8_t)(lba>>16))&&
-        reg(a,7,command)&&delay(a)&&wait_status(a,true,ATA857_POLLS);
+        reg(a,7,command)))return false;
+    if(command==0x24)a->read_phase=ATA48_READ_DRQ;
+    return delay(a)&&wait_status(a,true,ATA857_POLLS);
 }
 bool ata48_read(struct ata_runtime_48 *a,uint64_t lba,uint8_t out[512])
 {
     if(!ready(a)||!out||a->pending_flush||lba>=a->sectors)return false;
     a->busy=true;uint16_t temp[256];
+    a->read_phase=ATA48_READ_SELECT;
     if(!setup(a,lba,0x24))return finish(a,false);
+    a->read_phase=ATA48_READ_DATA;
     if(a->read_sector_words){
-        if(!a->read_sector_words(a->context,temp))return finish(a,false);
+        if(!a->read_sector_words(a->context,temp))return finish(a,read_fault(a,ATA863_DATA_IO));
     }else for(unsigned i=0;i<256;++i)
-        if(!a->ops->read_ops.read_data(a->context,&temp[i]))return finish(a,false);
+        if(!a->ops->read_ops.read_data(a->context,&temp[i]))return finish(a,read_fault(a,ATA863_DATA_IO));
+    a->read_phase=ATA48_READ_COMPLETE;
     if(!delay(a)||!wait_status(a,false,ATA857_POLLS))return finish(a,false);
+    a->read_phase=ATA48_READ_IDLE;a->read_polls=0;a->read_status=0;
     for(unsigned i=0;i<256;++i){out[2*i]=(uint8_t)temp[i];out[2*i+1]=(uint8_t)(temp[i]>>8);}
     return finish(a,true);
 }
