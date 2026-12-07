@@ -20,6 +20,8 @@ static inline enum boot_memory_error bm_efi_extent(const uint8_t *p,struct boot_
 /* A caller-owned, disjoint index. Entries contain checked extents and the
  * original byte offset, never replacement descriptors or ownership claims. */
 struct bm_efi_index_entry { struct boot_range range; size_t offset; };
+/* Sparse address-to-bitmap index, independent of the mutable raw-map index. */
+struct bm_efi_table_span { struct boot_range range; size_t first; };
 static inline void bm_efi_index_sift(struct bm_efi_index_entry *a,size_t n,size_t root){
  while(root<n/2){
   size_t child=root*2+1;
@@ -93,20 +95,37 @@ static inline bool bm_efi_index_protected(const void *data,size_t size,size_t st
  }
  return covered==allocation.end-allocation.start;
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static inline bool bm_efi_evidence_envelope(struct boot_range source,const struct boot_memory_map *m,struct boot_range *out){
+ if(!m||!bm_efi_index_envelope(source,m->uefi_index,m->uefi_index_capacity,out))return false;
+ const struct bm_efi_table_storage *t=&m->uefi_tables;
+ if(!t->spans&&!t->capacity&&!t->bits&&!t->bytes)return true;
+ if(!t->spans||!t->bits||!t->bytes||t->capacity!=m->uefi_index_capacity||
+    t->capacity>SIZE_MAX/sizeof(struct bm_efi_table_span)||
+    (uintptr_t)t->spans!=out->end)return false;
+ size_t n=t->capacity*sizeof(struct bm_efi_table_span);
+ if(n>UINTPTR_MAX-out->end||(uintptr_t)t->bits!=out->end+n||t->bytes>UINTPTR_MAX-(uintptr_t)t->bits)return false;
+ out->end=(uintptr_t)t->bits+t->bytes;return true;
+}
+#endif
 /* Only early inherited-root consumers may use this scratch; runtime audits
  * use normalized evidence, never the temporary raw-map index. Rebuild on
  * every call, so changed descriptor bytes cannot borrow a cached proof. */
 static inline enum boot_memory_error bm_efi_validate_evidence(const struct boot_memory_evidence *e,
  const void *data,size_t size,size_t stride,uint32_t version){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
  if(e&&e->map&&e->map->uefi_index){
   if(e->live.source.start!=(uintptr_t)data||e->live.source.end<e->live.source.start||
      e->live.source.end-e->live.source.start!=size)return BM_METADATA;
   struct boot_range allocation;
-  if(!bm_efi_index_envelope(e->live.source,e->map->uefi_index,e->map->uefi_index_capacity,&allocation))return BM_METADATA;
+  if(!bm_efi_evidence_envelope(e->live.source,e->map,&allocation))return BM_METADATA;
   enum boot_memory_error rc=bm_efi_index_build(data,size,stride,version,e->map->uefi_index,e->map->uefi_index_capacity);
   if(rc)return rc;
   return bm_efi_index_protected(data,size,stride,allocation)?BM_OK:BM_METADATA;
  }
+#else
+ (void)e;
+#endif
  return bm_efi_validate(data,size,stride,version,0);
 }
 #endif

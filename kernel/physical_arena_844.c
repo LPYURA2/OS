@@ -279,9 +279,11 @@ bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct 
  const struct boot_range protect[]={e->live.image,e->live.stack,e->live.handoff,e->live.source,e->workspace};
  for(unsigned i=0;i<sizeof protect/sizeof protect[0];i++)if(!valid(protect[i])||overlap(a,protect[i]))return false;
  const struct boot_memory_map *m=e->map;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
  if(m->uefi_index){struct boot_range allocation;
-  if(!bm_efi_index_envelope(e->live.source,m->uefi_index,m->uefi_index_capacity,&allocation)||overlap(a,allocation))return false;
+  if(!bm_efi_evidence_envelope(e->live.source,m,&allocation)||overlap(a,allocation))return false;
  }
+#endif
  if(m->nr_ram>BOOT_MEMORY_INPUT_MAX||m->nr_reserved>BOOT_MEMORY_INPUT_MAX||m->nr_candidates>BOOT_MEMORY_RANGE_MAX)return false;
  bool reserved=false;
  for(size_t i=0;i<m->nr_reserved;i++){if(!valid(m->reserved[i]))return false;reserved|=inside(a,m->reserved[i]);}

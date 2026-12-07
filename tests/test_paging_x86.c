@@ -15,17 +15,30 @@ void paging_hex(uint64_t v) { (void)v; }
 enum pg_error pg_lookup(const struct pg_plan *p, uint64_t a, struct pg_lookup *m)
 { (void)p; (void)a; (void)m; return PG_CONTEXT; }
 
-_Alignas(PG_PAGE) static uint64_t old_pages[16][512];
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#define FIXTURE_PAGES 256u
+static struct bm_efi_table_span fixture_span;
+static uint8_t fixture_bits[(FIXTURE_PAGES+7)/8+1];
+#else
+#define FIXTURE_PAGES 16u
+#endif
+_Alignas(PG_PAGE) static uint64_t old_pages[FIXTURE_PAGES][512];
 static size_t next_page;
 
 static struct x86_state fixture(void)
 {
     memset(old_pages, 0, sizeof old_pages);
     next_page = 1;
-    return (struct x86_state){ .cr0=BIT(0)|BIT(31), .cr3=(uintptr_t)old_pages,
+    struct x86_state s={ .cr0=BIT(0)|BIT(31), .cr3=(uintptr_t)old_pages,
         .cr4=BIT(5), .efer=BIT(8)|BIT(10)|BIT(11), .pat=UINT64_C(0x0007040600070406),
         .bits=48, .nx=1, .one_gib=1,
         .pa_mask=(BIT(48)-1u)&ENTRY_ADDRESS };
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    fixture_span=(struct bm_efi_table_span){{(uintptr_t)old_pages,(uintptr_t)old_pages+sizeof old_pages},0};
+    memset(fixture_bits,0,sizeof fixture_bits);
+    s.census=(struct bm_efi_table_census){&fixture_span,fixture_bits,fixture_bits+FIXTURE_PAGES/8,1,FIXTURE_PAGES,FIXTURE_PAGES/8,1,0};
+#endif
+    return s;
 }
 
 static uint64_t *leaf(uint64_t va, unsigned stop)
@@ -34,7 +47,7 @@ static uint64_t *leaf(uint64_t va, unsigned stop)
     for (unsigned level=0; level<stop; ++level) {
         unsigned index=(unsigned)((va>>(39u-level*9u))&511u);
         if (!(table[index]&1u)) {
-            assert(next_page<16);
+            assert(next_page<FIXTURE_PAGES);
             table[index]=(uintptr_t)old_pages[next_page++]|3u;
         }
         table=(uint64_t *)(uintptr_t)(table[index]&ENTRY_ADDRESS);
@@ -141,7 +154,7 @@ static void old_walk_checks(void)
     s.one_gib=0;assert(old_walk(&s,va,&m)==WALK_BAD);
     s=fixture();*leaf(va,0)=0x83;assert(old_walk(&s,va,&m)==WALK_BAD);
     s=fixture();
-    for (size_t i=0;i<16;++i) {
+    for (size_t i=0;i<FIXTURE_PAGES;++i) {
         uint64_t address=(uintptr_t)old_pages[i];*leaf(address,3)=address|3u;
     }
     assert(old_walk(&s,(uintptr_t)old_pages,&m)==WALK_OK);
@@ -155,9 +168,20 @@ static void old_walk_checks(void)
     *leaf(image.end-PG_PAGE,3)|=2u;
     *leaf((uintptr_t)old_pages,3)=((uintptr_t)old_pages+PG_PAGE)|3u;
     assert(!identity_tables(&s));
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    s=fixture();
+    for(size_t i=0;i<FIXTURE_PAGES;++i){uint64_t a=(uintptr_t)old_pages[i];*leaf(a,3)=a|3u;}
+    for(size_t i=0;i<180;++i){uint64_t a=(i+1u)*PG_LARGE_PAGE;*leaf(a,3)=a|3u;assert(old_walk(&s,a,&m)==WALK_OK);}
+    assert(s.census.seen>180&&identity_tables(&s));
+    uint64_t last=(uintptr_t)old_pages[next_page-1];*leaf(last,3)=(last-PG_PAGE)|3u;
+    assert(!identity_tables(&s));
+    assert(!remember_table(&s,(uintptr_t)old_pages+sizeof old_pages));
+    puts("Installed inherited walker: >180 distinct real synthetic table pages, closure and refusal PASS");
+#else
     s=fixture();s.nr_visited=OLD_TABLE_LIMIT;
     for(size_t i=0;i<OLD_TABLE_LIMIT;++i)s.visited[i]=(i+1u)*PG_PAGE;
     assert(!remember_table(&s,(uintptr_t)old_pages));
+#endif
 }
 
 int main(void)

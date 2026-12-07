@@ -189,6 +189,20 @@ int main(void)
     scenario=ALLOCATION_FAILS;exited=0;memset(&info,0,sizeof info);
     assert(styleos_exit_boot_services_indexed(&services,(EFI_HANDLE)(uintptr_t)1,&info,&scratch)==EFI_OUT_OF_RESOURCES);
     assert(!scratch.index&&!scratch.capacity);
+    scenario=LARGE_MAP;get_calls=allocate_calls=free_calls=exit_calls=0;exited=0;latest_key=0;memset(&info,0,sizeof info);
+    assert(styleos_exit_boot_services_census(&services,(EFI_HANDLE)(uintptr_t)1,&info,&scratch)==EFI_SUCCESS);
+    assert(allocate_calls==2&&free_calls==1&&get_calls==3&&exit_calls==1);
+    assert(scratch.tables.capacity==scratch.capacity&&scratch.tables.bytes==bm_table_storage_bytes(200000));
+    struct bm_efi_table_census c;
+    assert(bm_efi_index_build((void*)(uintptr_t)info.memory_map,info.memory_map_size,48,1,scratch.index,scratch.capacity)==BM_OK);
+    assert(bm_efi_table_init(&c,(void*)(uintptr_t)info.memory_map,scratch.index,200000,scratch.tables));
+    for(size_t i=0;i<200000;i+=17)assert(bm_efi_table_remember(&c,UINT64_C(0x100000000)+i*4096u));
+    size_t cursor=0,count=0;uint64_t page;
+    while(bm_efi_table_next(&c,&cursor,&page)){assert(page==UINT64_C(0x100000000)+count*17*4096u);++count;}
+    assert(count==c.seen&&count==(200000+16)/17);
+    assert(!bm_efi_table_remember(&c,UINT64_C(0x100000000)+200000u*4096u));
+    release_successful_map(&info);
+    puts("UEFI dynamic census: final map refreshed after allocation, 11765 observed sparse frames PASS");
     assert(run(NULL_ALLOCATION, &info) == EFI_OUT_OF_RESOURCES);
     assert(exit_calls == 0 && free_calls == 0);
 

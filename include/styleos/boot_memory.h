@@ -13,15 +13,25 @@
 
 struct boot_range { uint64_t start, end; };
 struct bm_efi_index_entry;
+struct bm_efi_table_span;
+struct bm_efi_table_storage {
+    struct bm_efi_table_span *spans;
+    size_t capacity;
+    uint8_t *bits;
+    size_t bytes;
+};
 struct boot_memory_map {
     struct boot_range ram[BOOT_MEMORY_INPUT_MAX];
     struct boot_range reserved[BOOT_MEMORY_INPUT_MAX];
     struct boot_range candidates[BOOT_MEMORY_RANGE_MAX];
     size_t nr_ram, nr_reserved, nr_candidates;
-    /* Optional firmware-owned early scratch; absent in historical profiles.
-     * Not part of normalized evidence or a runtime-mapped object. */
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    /* Private, inherited-root-only firmware allocation. Keep the historical
+     * diagnostic layout unchanged for independent binary and UART verifiers. */
     struct bm_efi_index_entry *uefi_index;
     size_t uefi_index_capacity;
+    struct bm_efi_table_storage uefi_tables;
+#endif
 };
 
 enum boot_memory_error {

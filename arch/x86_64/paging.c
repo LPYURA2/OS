@@ -1,6 +1,7 @@
 #include <stdbool.h>
 #include "styleos/arch.h"
 #include "styleos/paging.h"
+#include <styleos/uefi_table_census.h>
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 #include <styleos/physical_memory_132.h>
 #endif
@@ -38,8 +39,12 @@ struct x86_state {
     struct descriptor_pointer gdtr, idtr;
     uint16_t cs;
     uint64_t code_descriptor;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    struct bm_efi_table_census census;
+#else
     uint64_t visited[OLD_TABLE_LIMIT];
     size_t nr_visited;
+#endif
     uint64_t gdt_va[2], gdt_pa[2];
     size_t gdt_index[2];
     unsigned gdt_flags[2];
@@ -142,11 +147,15 @@ static int remember_table(struct x86_state *s, uint64_t page)
 {
     if (!page || (page & (PG_PAGE - 1u)) || page >= LOW_VA_LIMIT ||
         (page & ~s->pa_mask)) return 0;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    return bm_efi_table_remember(&s->census,page);
+#else
     for (size_t i = 0; i < s->nr_visited; ++i)
         if (s->visited[i] == page) return 1;
     if (s->nr_visited == OLD_TABLE_LIMIT) return 0;
     s->visited[s->nr_visited++] = page;
     return 1;
+#endif
 }
 
 static enum walk_status old_walk(struct x86_state *s, uint64_t va,
@@ -195,11 +204,24 @@ static int identity_tables(struct x86_state *s)
 {
     /* Verification may discover more old tables; bounded closure includes them
      * all. A table PA must itself have the identity access used by this walker. */
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    size_t before;
+    do {
+        before=s->census.seen;size_t cursor=0;uint64_t pa;
+        while(bm_efi_table_next(&s->census,&cursor,&pa)){
+            struct old_mapping mapping;
+            if(old_walk(s,pa,&mapping)!=WALK_OK||mapping.pa!=pa||mapping.type!=6u)return 0;
+        }
+        /* A walk may discover a new lower-address frame. Iterate to exact
+         * closure, not to an arbitrary number of attempts. */
+    }while(before!=s->census.seen);
+#else
     for (size_t i = 0; i < s->nr_visited; ++i) {
         struct old_mapping mapping;
         if (old_walk(s, s->visited[i], &mapping) != WALK_OK ||
             mapping.pa != s->visited[i] || mapping.type != 6u) return 0;
     }
+#endif
     return 1;
 }
 
@@ -339,6 +361,15 @@ enum pg_error arch_paging_prepare(struct pg_experiment *x)
     if (!mode_ok(s)) return refuse("mode");
     s->pa_mask = (BIT(s->bits) - 1u) & ENTRY_ADDRESS;
     if (s->cr3 & ~s->pa_mask) return refuse("old-root");
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    const struct boot_memory_map *map=x->evidence->map;
+    const struct boot_info *boot=(const void *)(uintptr_t)x->evidence->live.handoff.start;
+    if(!map||!map->uefi_index||!map->uefi_tables.bits||!boot||
+       bm_efi_validate_evidence(x->evidence,(const void *)(uintptr_t)boot->memory_map,
+                               boot->memory_map_size,boot->descriptor_size,boot->descriptor_version)!=BM_OK||
+       !bm_efi_table_init(&s->census,(const void *)(uintptr_t)boot->memory_map,map->uefi_index,
+                          boot->memory_map_size/boot->descriptor_size,map->uefi_tables))return refuse("old-table-census");
+#endif
     x->plan.pa_bits = s->bits;
     if (!image_identity(s, x->evidence->live.image)) return refuse("image-identity");
     struct old_mapping m;
@@ -671,7 +702,12 @@ enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *x,struc
 #ifdef STYLEOS_PROVISIONED_STORAGE_864
     if(x!=s->direct_owner||x->result.error||x->result.root||x->result.used||x->after_mode!=(s->cr0|BIT(16)))return PG_PLATFORM;
 #endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    size_t cursor=0;uint64_t pa;
+    while(bm_efi_table_next(&s->census,&cursor,&pa))if(pa>=range.start&&pa<range.end)return PG_PLATFORM;
+#else
     for(size_t i=0;i<s->nr_visited;i++)if(s->visited[i]>=range.start&&s->visited[i]<range.end)return PG_PLATFORM;
+#endif
     return PG_OK;
 }
 #endif

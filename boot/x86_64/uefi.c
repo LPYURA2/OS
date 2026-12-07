@@ -263,7 +263,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
 #endif
     arch_puts("STYLEOS x86_64 acquiring memory map\n");
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-    status = styleos_exit_boot_services_indexed(table->boot_services,image,&handoff,&map_scratch);
+    status = styleos_exit_boot_services_census(table->boot_services,image,&handoff,&map_scratch);
 #else
     status = styleos_exit_boot_services(table->boot_services, image, &handoff);
 #endif
@@ -390,9 +390,10 @@ enum boot_memory_error boot_memory_collect(const struct boot_info *info,
             size,info->descriptor_size,info->descriptor_version,map_scratch.index,map_scratch.capacity);
         if(!e){
             struct boot_range allocation;
-            if(!bm_efi_index_envelope(live->source,map_scratch.index,map_scratch.capacity,&allocation)||
-               !bm_efi_index_protected((const void*)(uintptr_t)info->memory_map,size,info->descriptor_size,allocation))return BM_METADATA;
             map->uefi_index=map_scratch.index;map->uefi_index_capacity=map_scratch.capacity;
+            map->uefi_tables=map_scratch.tables;
+            if(!bm_efi_evidence_envelope(live->source,map,&allocation)||
+               !bm_efi_index_protected((const void*)(uintptr_t)info->memory_map,size,info->descriptor_size,allocation))return BM_METADATA;
         }
         return e;
     }

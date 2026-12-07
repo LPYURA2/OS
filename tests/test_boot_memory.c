@@ -180,6 +180,7 @@ static void indexed_large(void){
  puts("UEFI dynamic index: 200001 reverse-order descriptors, exact offsets, overlap refusal and unchanged raw bytes PASS");
 }
 
+#ifdef STYLEOS_CLEAN_INSTALLED_130
 static void indexed_evidence(void){
  const size_t page=4096,stride=48;
  uint8_t *raw=aligned_alloc(page,page);assert(raw);memset(raw,0,page);
@@ -198,6 +199,8 @@ static void indexed_evidence(void){
  e.live.source.end--;assert(bm_efi_validate_evidence(&e,raw,2*stride,stride,1)==BM_METADATA);
  free(raw);puts("UEFI index envelope: full LoaderData coverage, no stale proof, invalid source refusal PASS");
 }
+
+#endif
 
 static void be(uint8_t *p, uint32_t value)
 {
@@ -303,7 +306,9 @@ int main(void)
     uefi();
     uefi_large();
     indexed_large();
+#ifdef STYLEOS_CLEAN_INSTALLED_130
     indexed_evidence();
+#endif
     device_tree();
     puts("Boot memory: normalization, limits, UEFI and FDT PASS");
     return 0;
