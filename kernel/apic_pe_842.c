@@ -56,41 +56,52 @@ static bool build_pe(const struct s790_low_request *pe,
  if(!(msr&(1u<<11))||(msr&(1u<<10))||(msr&mask)!=t->lapic_physical||(msr&~(mask|UINT64_C(0x900))))return false;
  uint64_t lapic=t->lapic_physical,io=t->ioapic[0].physical;
  if(!lapic||!io||lapic==io||(lapic|io)&(P-1)||t->ioapic[0].id>15)return false;
- if(pe->boot_stack.end>UINT64_MAX-(P-1)||pe->boot_stack.start>=pe->boot_stack.end||pe->owned_tables_pa>UINT64_MAX-PG_TABLE_BYTES)return false;
+ if(pe->boot_stack.end>UINT64_MAX-(P-1)||pe->boot_stack.start>=pe->boot_stack.end)return false;
  struct boot_range stack={pe->boot_stack.start&~(P-1),(pe->boot_stack.end+P-1)&~(P-1)};
- struct boot_range tables={pe->owned_tables_pa,pe->owned_tables_pa+PG_TABLE_BYTES};
- if(!inside(tables,pe->image)||overlap(tables,stack)||!reserved_ram(map,pe->image,loader_proved)||!reserved_ram(map,stack,loader_proved))return false;
- struct s790_low_result low;
- if(!s790_prepare_owned_low(pe,&low)||!s790_audit_owned_low(&low,pe->required_exec,pe->required_write,pe->required_rsp))return false;
- low.plan.pa_bits=cache->bits;
+ if(!reserved_ram(map,pe->image,loader_proved)||!reserved_ram(map,stack,loader_proved))return false;
+ struct pg_plan plan;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(experiment){
+  if(!s790_plan_owned_low(pe,&plan))return false;
+ }else
+#endif
+ {
+  if(pe->owned_tables_pa>UINT64_MAX-PG_TABLE_BYTES)return false;
+  struct boot_range tables={pe->owned_tables_pa,pe->owned_tables_pa+PG_TABLE_BYTES};
+  if(!inside(tables,pe->image)||overlap(tables,stack))return false;
+  struct s790_low_result low;
+  if(!s790_prepare_owned_low(pe,&low)||!s790_audit_owned_low(&low,pe->required_exec,pe->required_write,pe->required_rsp))return false;
+  plan=low.plan;
+ }
+ plan.pa_bits=cache->bits;
  if(extra.start||extra.end){
-  if(!extra.start||extra.start>=extra.end||low.plan.count>=PG_MAX_MAPS-2)return false;
-  low.plan.maps[low.plan.count++]=(struct pg_mapping){extra.start,extra.start,extra.end-extra.start,PG_WRITE};
+  if(!extra.start||extra.start>=extra.end||plan.count>=PG_MAX_MAPS-2)return false;
+  plan.maps[plan.count++]=(struct pg_mapping){extra.start,extra.start,extra.end-extra.start,PG_WRITE};
  }
  if(large.start||large.end){
-  if(!large.start||large.start>=large.end||low.plan.count>=PG_MAX_MAPS-2)return false;
-  low.plan.maps[low.plan.count++]=(struct pg_mapping){large.start,large.start,large.end-large.start,PG_WRITE|PG_KERNEL_LARGE};
+  if(!large.start||large.start>=large.end||plan.count>=PG_MAX_MAPS-2)return false;
+  plan.maps[plan.count++]=(struct pg_mapping){large.start,large.start,large.end-large.start,PG_WRITE|PG_KERNEL_LARGE};
  }
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  /* Every preview is detached, inside an exclusive reservation and checked
   * before the first write. Optional rejected ranges never become allocatable.
   * The final build re-establishes the exact geometry and commits its slices. */
  if(experiment){
-  if(!runtime_root(&low.plan,map,cache,lapic,io,experiment,out,false))return false;
+  if(!runtime_root(&plan,map,cache,lapic,io,experiment,out,false))return false;
   for(size_t i=0;i<count;i++){
-   if(low.plan.count>=PG_MAX_MAPS-6)break;
+   if(plan.count>=PG_MAX_MAPS-6)break;
    struct boot_range r=more[i];
    if(!r.start||r.start>=r.end)return false;
-   low.plan.maps[low.plan.count++]=(struct pg_mapping){r.start,r.start,r.end-r.start,PG_WRITE|PG_KERNEL_LARGE};
-   if(!runtime_root(&low.plan,map,cache,lapic,io,experiment,out,false))--low.plan.count;
+   plan.maps[plan.count++]=(struct pg_mapping){r.start,r.start,r.end-r.start,PG_WRITE|PG_KERNEL_LARGE};
+   if(!runtime_root(&plan,map,cache,lapic,io,experiment,out,false))--plan.count;
   }
-  return runtime_root(&low.plan,map,cache,lapic,io,experiment,out,true);
+  return runtime_root(&plan,map,cache,lapic,io,experiment,out,true);
  }
 #else
  (void)experiment;
 #endif
  if(more||count)return false;
- return s842_build(&low.plan,map,cache,lapic,io,out);
+ return s842_build(&plan,map,cache,lapic,io,out);
 }
 
 bool s842_build_pe(const struct s790_low_request *pe,

@@ -26,6 +26,10 @@ struct s790_low_result {
  * image/stack identity inputs and table exhaustion. Does not install CR3. */
 bool s790_prepare_owned_low(const struct s790_low_request *req,
                              struct s790_low_result *out);
+/* Pure geometry: no table storage, no ready root and no activation authority.
+ * Requires owned_tables/owned_tables_pa to be zero. The caller must build
+ * and audit real PTEs in independently admitted storage. */
+bool s790_plan_owned_low(const struct s790_low_request *,struct pg_plan *);
 /* Audits live (CPU A/D mutated) table pages; does not trust PASS markers. */
 bool s790_audit_owned_low(const struct s790_low_result *low,
                            uint64_t current_code,uint64_t current_write,

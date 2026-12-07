@@ -15,6 +15,8 @@ for cc in gcc clang; do
  "$out/$cc-hw-map" | tee "$out/$cc-hw-map.log"
  "$cc" "${flags[@]}" -D_GNU_SOURCE tests/test_apic_pe_842.c kernel/{apic_pe_842,apic_root_842,owned_low_790,paging,cache_policy_800}.c -o "$out/$cc-apic-map"
  "$out/$cc-apic-map" | tee "$out/$cc-apic-map.log"
+ "$cc" "${flags[@]}" tests/test_paging_admission.c kernel/{paging_admission,boot_pool}.c -o "$out/$cc-direct-admission"
+ "$out/$cc-direct-admission" | tee "$out/$cc-direct-admission.log"
  "$cc" "${flags[@]}" tests/test_pool_read_window_132.c -o "$out/$cc-pool-read-window"
  "$out/$cc-pool-read-window" | tee "$out/$cc-pool-read-window.log"
  "$cc" "${flags[@]}" tests/test_ata_runtime_48.c kernel/{ata_runtime_48,ata_diag_857}.c -o "$out/$cc-ata48"

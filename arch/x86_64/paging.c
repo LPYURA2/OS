@@ -416,16 +416,25 @@ enum pg_error arch_paging_prepare(struct pg_experiment *x)
     }
     /* Identity was checked for every image page. These are translations of
      * known loaded-image objects, not physical values inferred by a cast. */
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
     uint64_t tables_va = (uint64_t)(uintptr_t)styleos_paging_tables;
+#endif
     uint64_t control_va = (uint64_t)(uintptr_t)&styleos_paging_control;
     uint64_t data_va = (uint64_t)(uintptr_t)styleos_paging_data;
-    if (!writable_identity(s, tables_va, PG_TABLE_BYTES, x->evidence->live.image) ||
+    if (
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
+        !writable_identity(s, tables_va, PG_TABLE_BYTES, x->evidence->live.image) ||
+#else
+        x->plan.tables || x->plan.tables_pa || x->plan.capacity ||
+#endif
         !writable_identity(s, control_va, PG_CONTROL_BYTES, x->evidence->live.image) ||
         !writable_identity(s, data_va, PG_DATA_BYTES, x->evidence->live.image) ||
         !identity_tables(s)) return refuse("storage-writable");
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
     if (old_walk(s, tables_va, &m) != WALK_OK || m.pa != tables_va || !m.writable)
         return refuse("tables-translation");
     x->plan.tables_pa = m.pa;
+#endif
     if (old_walk(s, data_va, &m) != WALK_OK || m.pa != data_va || !m.writable)
         return refuse("data-translation");
     x->data_pa = m.pa;

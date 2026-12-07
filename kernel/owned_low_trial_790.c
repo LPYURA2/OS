@@ -32,8 +32,10 @@ bool s843_admit(const struct s842_root *,struct pg_experiment *,uint64_t,uint64_
 
 #if (defined(STYLEOS_TEST_OWNED_LOW_790) || defined(STYLEOS_OWNED_SHELL_865))
 #define PAGE 4096u
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
 _Alignas(PAGE) static uint64_t owned_low_tables[PG_TABLE_PAGES][512];
 static struct s790_low_result owned_low;
+#endif
 #define LONG_MODE_LIMIT (UINT64_C(1)<<47)
 #define IST_MARKER UINT64_C(0x78815a0cafe12345)
 #define IST2_ALIAS (IGP785_IST_ALIAS+3u*PAGE)
@@ -297,26 +299,36 @@ __attribute__((noreturn)) void s790_terminal_trial(struct pg_experiment *p) {
      * PE section roles must not mix writable and executable in one page. */
     uint64_t inherited_rsp=0;
     __asm__ volatile("mov %%rsp,%0":"=r"(inherited_rsp));
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
     if(arch_paging_attest_image_writable(p,(uint64_t)(uintptr_t)owned_low_tables,
              sizeof owned_low_tables)!=PG_OK)
         fail("owned-low-tables-physical-attestation");
+#endif
     const struct s790_low_request low_request={
         .image=e->live.image,.boot_stack=e->live.stack,
         .loaded_image=(const void*)(uintptr_t)e->live.image.start,
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
         .owned_tables=owned_low_tables,
         .owned_tables_pa=(uint64_t)(uintptr_t)owned_low_tables,
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
         .required_exec=(uint64_t)(uintptr_t)&irq807_unexpected,
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+        .required_write=(uint64_t)(uintptr_t)&apic842,
+#else
         .required_write=(uint64_t)(uintptr_t)&owned_low,
+#endif
 #else
         .required_exec=(uint64_t)(uintptr_t)&s790_on_df,
         .required_write=(uint64_t)(uintptr_t)&attested,
 #endif
         .required_rsp=inherited_rsp};
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
     if(!s790_prepare_owned_low(&low_request,&owned_low) ||
        !s790_audit_owned_low(&owned_low,low_request.required_exec,
              low_request.required_write,low_request.required_rsp))
         fail("cannot-stage-owned-pe-low-hierarchy");
+#endif
 #if (defined(STYLEOS_TEST_APIC_ROOT_842) || defined(STYLEOS_OWNED_SHELL_865))
     const struct boot_info *boot842=(const struct boot_info *)(uintptr_t)e->live.handoff.start;
     struct acpi806_topology topo842={0};

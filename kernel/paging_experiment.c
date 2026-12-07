@@ -8,12 +8,16 @@
 #include "styleos/frame_grant_proof.h"
 #endif
 
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
 _Alignas(PG_PAGE) uint64_t styleos_paging_tables[PG_TABLE_PAGES][512];
+#endif
 _Alignas(PG_PAGE) union pg_control styleos_paging_control;
 _Alignas(PG_PAGE) uint64_t styleos_paging_data[PG_DATA_BYTES / sizeof(uint64_t)] = {
     PG_INITIAL
 };
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
 _Static_assert(sizeof styleos_paging_tables == PG_TABLE_BYTES, "tables size");
+#endif
 _Static_assert(sizeof styleos_paging_control == PG_CONTROL_BYTES, "control size");
 _Static_assert(sizeof styleos_paging_data == PG_DATA_BYTES, "data size");
 _Static_assert(sizeof(struct pg_experiment) <= PG_CONTROL_BYTES, "control bound");
@@ -71,11 +75,20 @@ static void verify(struct pg_experiment *s, int print)
 void paging_experiment(const struct boot_memory_evidence *e)
 {
     const struct pg_storage storage = {
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+        {0,0}, /* No temporary RWX hierarchy on this route. */
+#else
         extent(styleos_paging_tables, sizeof styleos_paging_tables),
+#endif
         extent(&styleos_paging_control, sizeof styleos_paging_control),
         extent(styleos_paging_data, sizeof styleos_paging_data)
     };
-    enum pg_error error = pg_admit_layout(e, &storage,
+    enum pg_error error =
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+        pg_admit_direct_layout(e, &storage,
+#else
+        pg_admit_layout(e, &storage,
+#endif
         boot_pool_storage_range(), boot_pool_metadata_range());
     if (error) paging_fail(pg_error_name(error));
     /* First write to experimental working state follows full admission. */
@@ -83,8 +96,10 @@ void paging_experiment(const struct boot_memory_evidence *e)
     *s = (struct pg_experiment){0};
     s->evidence = e;
     s->plan.arch = STYLEOS_EXPECT_ARCH == 1 ? PG_X86 : PG_ARM;
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
     s->plan.tables = styleos_paging_tables;
     s->plan.capacity = PG_TABLE_PAGES;
+#endif
     s->plan.probe = PG_PROBE;
     /* Image closure deliberately preserves every image page RWX, including
      * pages shared by sections. This experiment makes no W^X claim. */
@@ -96,7 +111,9 @@ void paging_experiment(const struct boot_memory_evidence *e)
     s->plan.maps[0] = (struct pg_mapping){start, start, end - start, PG_WRITE | PG_EXEC};
     s->plan.maps[1] = (struct pg_mapping){PG_ALIAS, storage.data.start, PG_DATA_BYTES, PG_WRITE};
     s->plan.count = 2;
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
     paging_range("TABLES", storage.tables.start, storage.tables.end);
+#endif
     paging_range("CONTROL", storage.control.start, storage.control.end);
     paging_range("DATA", storage.data.start, storage.data.end);
     paging_range("WORKSPACE", e->workspace.start, e->workspace.end);

@@ -60,6 +60,17 @@ int main(void)
     unsigned char saved[sizeof fixture]; memcpy(saved, &fixture, sizeof fixture);
     s.control = s.data; assert(check(&s) == PG_CONFLICT);
     assert(!memcmp(saved, &fixture, sizeof fixture));
-    puts("paging admission host tests PASS");
+    s=fresh();
+    assert(pg_admit_direct_layout(&fixture.evidence,&s,pool,metadata)==PG_RANGE);
+    s.tables=(struct boot_range){0,0};
+    assert(check(&s)==PG_RANGE);
+    assert(pg_admit_direct_layout(&fixture.evidence,&s,pool,metadata)==PG_OK);
+    s.control=s.data;
+    assert(pg_admit_direct_layout(&fixture.evidence,&s,pool,metadata)==PG_CONFLICT);
+    s=fresh();s.tables=(struct boot_range){0,0};s.data=metadata;
+    assert(pg_admit_direct_layout(&fixture.evidence,&s,pool,metadata)==PG_CONFLICT);
+    s=fresh();s.tables=(struct boot_range){0,0};fixture.map.nr_reserved=0;
+    assert(pg_admit_direct_layout(&fixture.evidence,&s,pool,metadata)==PG_CONTEXT);
+    puts("paging admission host tests PASS: legacy tables and direct control/data, full context and exclusion checks");
     return 0;
 }

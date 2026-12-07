@@ -35,11 +35,12 @@ static bool expected(struct pg_plan *p,uint64_t at,unsigned flags)
     return pg_lookup(p,at,&found)==PG_OK && found.pa==at && found.flags==flags;
 }
 
-bool s790_prepare_owned_low(const struct s790_low_request *req,
-                             struct s790_low_result *out)
+static bool prepare(const struct s790_low_request *req,
+                    struct s790_low_result *out,bool materialize)
 {
     if(out)*out=(struct s790_low_result){0};
-    if(!req || !out || !req->loaded_image || !req->owned_tables ||
+    if(!req || !out || !req->loaded_image ||
+       (materialize ? !req->owned_tables : (req->owned_tables || req->owned_tables_pa)) ||
        req->image.start>=req->image.end ||
        (req->image.start|req->image.end|req->owned_tables_pa)&(PAGE-1u) ||
        req->image.end>=LIMIT ||
@@ -65,8 +66,9 @@ bool s790_prepare_owned_low(const struct s790_low_request *req,
     if(stack_start>=stack_end || stack_end>=LIMIT ||
        (!embedded_stack &&
         !disjoint(stack_start,stack_end,req->image.start,req->image.end)) ||
-       req->owned_tables_pa<req->image.start ||
-       PG_TABLE_BYTES>req->image.end-req->owned_tables_pa)
+       (materialize && (req->owned_tables_pa<req->image.start ||
+        req->owned_tables_pa>=req->image.end ||
+        PG_TABLE_BYTES>req->image.end-req->owned_tables_pa)))
         return false;
 
     const unsigned char *p=(const unsigned char*)req->loaded_image;
@@ -85,7 +87,7 @@ bool s790_prepare_owned_low(const struct s790_low_request *req,
     struct s790_low_result tmp={0};
     tmp.plan=(struct pg_plan){.arch=PG_X86,.pa_bits=48u,
         .tables=req->owned_tables,.tables_pa=req->owned_tables_pa,
-        .capacity=PG_TABLE_PAGES,.probe=UINT64_C(0x400000001000)};
+        .capacity=materialize?PG_TABLE_PAGES:0,.probe=UINT64_C(0x400000001000)};
     for(uint64_t offset=0;offset<size;offset+=PAGE){
         unsigned role=offset<headers?1u:0u; /* bit 1: RO; bit 2: EXEC; bit 4: WRITE */
         for(uint32_t i=0;i<count;++i){
@@ -112,6 +114,24 @@ bool s790_prepare_owned_low(const struct s790_low_request *req,
        !append_mapping(&tmp.plan,stack_start,stack_end-stack_start,PG_WRITE))
         return false;
     tmp.stack_pages=(uint32_t)((stack_end-stack_start)/PAGE);
+    /* Validate the planned rights without writing any intermediate tables.
+     * The installed caller supplies only this geometry to a separately
+     * admitted, demand-sized builder, whose real PTEs are fully audited. */
+    if(!materialize){
+        if(!pg_x64_table_demand(&tmp.plan))return false;
+        bool exec=false,write=false,rsp=false;
+        uint64_t cursor=stack_start;
+        for(size_t i=0;i<tmp.plan.count;i++){
+            const struct pg_mapping *m=&tmp.plan.maps[i];
+            uint64_t end=m->va+m->bytes;
+            if(m->va<=req->required_exec&&req->required_exec<end)exec=m->flags==PG_EXEC;
+            if(m->va<=req->required_write&&req->required_write<end)write=m->flags==PG_WRITE;
+            if(m->va<=req->required_rsp&&req->required_rsp<end)rsp=m->flags==PG_WRITE;
+            if(m->va<=cursor&&cursor<end&&m->flags==PG_WRITE)cursor=end<stack_end?end:stack_end;
+        }
+        if(!exec||!write||!rsp||cursor!=stack_end)return false;
+        *out=tmp;return true;
+    }
     tmp.built=pg_build(&tmp.plan);
     if(tmp.built.error!=PG_OK || tmp.built.root!=req->owned_tables_pa ||
        tmp.built.used<4u || tmp.built.used>PG_TABLE_PAGES ||
@@ -134,6 +154,17 @@ bool s790_prepare_owned_low(const struct s790_low_request *req,
     tmp.ready=true;
     *out=tmp;
     return true;
+}
+
+bool s790_prepare_owned_low(const struct s790_low_request *req,struct s790_low_result *out){
+    return prepare(req,out,true);
+}
+bool s790_plan_owned_low(const struct s790_low_request *req,struct pg_plan *out){
+    if(!out)return false;
+    *out=(struct pg_plan){0};
+    struct s790_low_result measured;
+    if(!prepare(req,&measured,false))return false;
+    *out=measured.plan;return true;
 }
 
 bool s790_audit_owned_low(const struct s790_low_result *low,

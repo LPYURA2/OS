@@ -64,6 +64,54 @@ static bool exact_plan(const struct s842_root *r,bool adjacent){
  }
  return true;
 }
+/* Pure planning removes the old 32-page staging ceiling. Build and audit
+ * the *real* root with the computed number of pages, not an enlarged quota. */
+static void direct_large(void){
+ const size_t bytes=64u*1024u*1024u;
+ image=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_32BIT,-1,0);
+ assert(image!=MAP_FAILED);pe();
+ u32(image,0x80+24+56,(unsigned)bytes);
+ u32(image,0x80+24+0xf0+80+8,(unsigned)(bytes-4*P));
+ stackbuf=image+6*P;
+ struct s790_low_request req=request();req.image.end=req.image.start+bytes;
+ struct s790_low_result old;
+ assert(!s790_prepare_owned_low(&req,&old)&&!old.ready); /* genuinely too many tables */
+ struct pg_plan plan;
+ assert(!s790_plan_owned_low(&req,&plan)&&!plan.count);
+ req.owned_tables=NULL;req.owned_tables_pa=0;
+ unsigned char header[P];memcpy(header,image,P);
+ assert(s790_plan_owned_low(&req,&plan));
+ assert(!memcmp(header,image,P)&&!plan.tables&&!plan.tables_pa&&!plan.capacity);
+ assert(pg_build(&plan).error!=PG_OK);
+ size_t demand=pg_x64_table_demand(&plan);assert(demand>PG_TABLE_PAGES);
+ struct s790_low_request bad=req;bad.required_exec=req.required_write;
+ struct pg_plan refused;
+ assert(!s790_plan_owned_low(&bad,&refused)&&!refused.count);
+ bad=req;bad.boot_stack=(struct boot_range){req.image.start+P,req.image.start+2*P};bad.required_rsp=bad.boot_stack.start+16;
+ assert(!s790_plan_owned_low(&bad,&refused)&&!refused.count);
+ u32(image,0x80+24+0xf0+36,0xe0000000u);
+ assert(!s790_plan_owned_low(&req,&refused)&&!refused.count);
+ memcpy(image,header,P);
+ const uint64_t lapic=0xfee00000,io=0xfec00000;
+ struct pg_plan with_devices=plan;
+ with_devices.maps[with_devices.count++]=(struct pg_mapping){lapic,lapic,P,PG_WRITE};
+ with_devices.maps[with_devices.count++]=(struct pg_mapping){io,io,P,PG_WRITE};
+ size_t full=pg_x64_table_demand(&with_devices);assert(full>demand);
+ plan.tables=(void*)(image+8*P);plan.tables_pa=(uintptr_t)plan.tables;plan.capacity=full;
+ struct boot_memory_map m={.ram={req.image},.reserved={req.image},.nr_ram=1,.nr_reserved=1};
+ struct s842_cache c={.pat=0x0007040600070406,.cap=1,.def=0x806,.count=1,.bits=48,.pairs={{0x80000000,0xffff80000800}}};
+ struct s842_root root;
+ assert(s842_build_sized(&plan,&m,&c,lapic,io,&root)&&s842_audit(&root,&c));
+ assert(root.built.used==full);
+ struct pg_lookup actual;
+ assert(pg_lookup_sized(&root.plan,req.required_exec,&actual)==PG_OK&&actual.flags==PG_EXEC&&actual.pa==req.required_exec);
+ assert(pg_lookup_sized(&root.plan,req.required_rsp,&actual)==PG_OK&&actual.flags==PG_WRITE&&actual.pa==req.required_rsp);
+ assert(pg_lookup_sized(&root.plan,root.plan.probe,&actual)==PG_RANGE);
+ root.plan.tables[0][0]^=2u;assert(!s842_audit(&root,&c));root.plan.tables[0][0]^=2u;
+ assert(s842_audit(&root,&c));
+ printf("Direct PE geometry: 64 MiB, %zu base / %zu final pages, all PTEs and negative checks PASS\n",demand,full);
+ assert(munmap(image,bytes)==0);
+}
 int main(void){
  /* One reservation makes adjacency and the later one-page gap deterministic.
   * Keep the gap inaccessible in the host too; only named spans are admitted. */
@@ -135,5 +183,5 @@ int main(void){
  descriptor(large+(many-1)*48,6,p.image.start,1,8);CHECK(!s842_build_pe_efi(&q,&ev,boot,&c,&t,msr,&r));
  assert(munmap(large,allocation)==0);
  assert(munmap(image,(N+3u)*P)==0);
- printf("S842 PE/APIC composition: %u PASS (adjacent and separated host fixtures only)\n",n);return 0;
+ printf("S842 PE/APIC composition: %u PASS (adjacent and separated host fixtures only)\n",n);direct_large();return 0;
 }

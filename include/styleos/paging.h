@@ -58,6 +58,11 @@ struct pg_storage { struct boot_range tables, control, data; };
 enum pg_error pg_admit_layout(const struct boot_memory_evidence *,
     const struct pg_storage *, struct boot_range pool, struct boot_range metadata);
 
+/* Direct installed-root route: no table storage is admitted here, only
+ * control/data. The final root must use independently admitted PM132 pages. */
+enum pg_error pg_admit_direct_layout(const struct boot_memory_evidence *,
+    const struct pg_storage *, struct boot_range pool, struct boot_range metadata);
+
 /* Only compiled into new experimental profiles. All three objects are disjoint
  * from the boot pool; active tables are never returned to an allocator. */
 extern uint64_t styleos_paging_tables[PG_TABLE_PAGES][512];
