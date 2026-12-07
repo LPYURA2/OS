@@ -343,8 +343,12 @@ static void cross30(void){
  assert(ex112_take(&q30,pid,16,65536,request,page,sizeof page)==PO64_OK);
  assert(sty_ex_page_decode(page,sizeof page,&shown_at,shown,STY_EX_PAGE_ROWS,&shown_count)&&shown_count==3&&shown[2].id==copied_root);
  assert(ex111_enter(&q30.scope,pid,16,65536,0)==PO64_DENIED); /* visible c, not raw staging directory */
- assert(ex111_enter(&q30.scope,pid,16,65536,2)==PO64_OK&&q30.scope.dirs[1]==copied_root);
+ assert(ex111_enter(&q30.scope,pid,16,65536,2)==PO64_OK&&q30.scope.current==copied_root);
  assert(ex111_up(&q30.scope,pid,16,65536)==PO64_OK);
+ struct po132_route proof={0};
+ assert(po132_directory_route(&z29.objects,sz,1,partial_root+1,0,&proof)==PO64_DENIED&&!proof.depth);
+ assert(po132_directory_route(&z29.objects,sz,1,detached_root,0,&proof)==PO64_DENIED&&!proof.depth);
+ assert(po132_directory_route(&z29.objects,sz,1,copied_root+1,1,&proof)==PO64_OK&&proof.depth==3&&proof.ancestor==copied_root);
  assert(po134_stage_name(&partial_stage)&&po134_stage_name(&detached_stage));
  struct sd64_key ordinary=partial_stage;ordinary.name[27]='g';assert(!po134_stage_name(&ordinary));
  ex112_discard(&q30);
@@ -818,7 +822,7 @@ static void capacity157(void){
  assert(po64_snapshot(fs,&at)==PO64_OK&&po64_create_file(fs,at,&file,513,source,&p,&row)==PO64_OK);
  uint64_t id=row.entry.target;
  uint64_t parent=2; /* d000; already one component below root */
- for(unsigned depth=1;depth<27;++depth){
+ for(unsigned depth=1;depth<70;++depth){
   struct sd64_key key={.parent=parent,.length=1,.name="n"};
   assert(po64_snapshot(fs,&at)==PO64_OK&&po64_mkdir(fs,at,&key,0)==PO64_OK);
   assert(po64_snapshot(fs,&at)==PO64_OK&&po64_child_at(fs,at,parent,0,&row)==PO64_OK);
@@ -864,9 +868,9 @@ static void capacity157(void){
  struct pr_admission spec={PR_NATIVE_USER,0,16,65536,4096,"Explorer"};
  assert(pr_admit(&processes,&spec,&pid)==PR_OK&&usr_bind(&users,sid,pid,16)==USR_OK);
  assert(ex111_open(&scope,fs,&users,pid,16,65536,1)==PO64_OK);
- for(unsigned depth=0;depth<27;++depth)assert(ex111_enter(&scope,pid,16,65536,0)==PO64_OK);
- assert(scope.depth==EX111_DEPTH&&scope.dirs[scope.depth-1]==parent);
- for(unsigned depth=0;depth<27;++depth)assert(ex111_up(&scope,pid,16,65536)==PO64_OK);
+ for(unsigned depth=0;depth<70;++depth)assert(ex111_enter(&scope,pid,16,65536,0)==PO64_OK);
+ assert(scope.depth==71&&scope.current==parent);
+ for(unsigned depth=0;depth<70;++depth)assert(ex111_up(&scope,pid,16,65536)==PO64_OK);
  assert(scope.depth==1&&ex111_up(&scope,pid,16,65536)==PO64_DENIED);
  ex111_close(&scope);
  static struct ex112_queue lookup_queue;
@@ -887,7 +891,7 @@ static void capacity157(void){
  ex112_discard(&lookup_queue);
  puts("EXPLORER160 LOOKUP PASS: live scoped exact lookup, absent name, forged parent, malformed request and wrong owner");
  assert(pv64_close(&many_volume)==PO64_OK&&bs_detach(&many_block,gen)==BS_OK);
- puts("EXPLORER158 DEPTH PASS: 27 real nested folders after cold remount, exact return to root");
+ puts("EXPLORER158 DEPTH PASS: 70 real nested folders after cold remount, exact return to root");
  puts("STYLEFS157 CAPACITY PASS: 300 directories + file, exact cold enumeration and bytes");
 }
 static void multi29(void){

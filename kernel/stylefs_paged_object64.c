@@ -1,4 +1,5 @@
 #include <styleos/stylefs_paged_object64.h>
+#include <styleos/sha256.h>
 static bool sep(const void *a,size_t n,const void *b,size_t m){
  return a&&b&&n<=UINTPTR_MAX-(uintptr_t)a&&m<=UINTPTR_MAX-(uintptr_t)b&&
  ((uintptr_t)a+n<=(uintptr_t)b||(uintptr_t)b+m<=(uintptr_t)a);
@@ -495,6 +496,44 @@ enum po64_status po132_directory_parent(struct po64_service *s,struct po64_snaps
  if(!n||n->kind!=SD64_DIRECTORY)return PO64_INVALID;
  if(!scope_parent(s,n->parent))return PO64_DENIED;
  *out=n->parent;return PO64_OK;
+}
+
+/* The ID graph is already validated and sorted by the selected pair. A
+ * staged tree is deliberately invisible, including through an ID locator.
+ * Check its exact reserved key before admitting each non-root edge. */
+enum po64_status po132_directory_route(struct po64_service *s,struct po64_snapshot snap,uint64_t root,uint64_t current,uint64_t steps_up,struct po132_route *out){
+ if(!s||!out||!root||!current||!snap.mount||!snap.sequence)return PO64_INVALID;
+ if(s->busy)return PO64_BUSY;
+ if(!s->active||!po64_snapshot_available(s,snap))return PO64_STALE;
+ if(!span(s,out,sizeof *out))return PO64_INVALID;
+ enum po64_status rc=live(s);if(rc!=PO64_OK)return rc;
+ if(!scope_parent(s,root)||!scope_parent(s,current))return PO64_DENIED;
+ const size_t count=(size_t)s->work->pair.dir.count;
+ if(count>s->node_cap)return PO64_CORRUPT;
+ struct po132_route result={0};uint64_t id=current;
+ for(size_t depth=0;depth<=count;++depth){
+  const struct dc64_node *n=id==1?0:node(s->nodes,count,id);
+  if(id!=1&&(!n||n->kind!=SD64_DIRECTORY))return PO64_STALE;
+  if(depth==steps_up)result.ancestor=id;
+  /* Leaf-to-root, fixed width encoding, including the root. */
+  uint8_t chain[40];for(unsigned j=0;j<32;j++)chain[j]=result.proof[j];
+  for(unsigned j=0;j<8;j++)chain[32+j]=(uint8_t)(id>>(8*j));
+  styleos_sha256(chain,sizeof chain,result.proof);
+  if(id==root){
+   if(!result.ancestor)return PO64_INVALID;
+   result.depth=(uint64_t)depth+1;*out=result;return PO64_OK;
+  }
+  if(!n||!n->parent)return PO64_DENIED;
+  struct sd64_key staged={.parent=n->parent,.length=28,.name=".style-copy-"};
+  static const char hex[]="0123456789abcdef";
+  for(unsigned j=0;j<16;j++)staged.name[12+j]=(uint8_t)hex[(id>>(60-4*j))&15];
+  struct dc64_state *d=&s->work->pair.dir;uint64_t target=0;uint8_t kind=0;
+  enum sd64_status dr=sd64_lookup(s->block,s->layout.owner,s->layout.dir,&d->root,&staged,s->work->pair.dw.page,&target,&kind);
+  if(dr==SD64_OK){if(target==id&&kind==SD64_DIRECTORY)return PO64_DENIED;}
+  else if(dr!=SD64_MISSING){clear(s);return dr==SD64_IO?PO64_IO:PO64_CORRUPT;}
+  id=n->parent;
+ }
+ return PO64_CORRUPT;
 }
 
 /* Exact key lookup for trusted callers, using the existing on-disk B-tree.

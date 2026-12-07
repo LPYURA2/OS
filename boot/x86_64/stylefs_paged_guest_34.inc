@@ -784,7 +784,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
   if(pending==token&&pending&&!q->id&&(kind==2||kind==3||kind==5||kind==EX154_PLACES||
       kind==EX153_STATE_LOAD||kind==EX153_STATE_SAVE)){
    arch_puts("STYLEOS SYSTEM EXPLORER RECEIPT");field("pid",pid);field("op",kind);field("status",rc);
-   field("directory",q->scope.depth?q->scope.dirs[q->scope.depth-1]:0);arch_putc('\n');
+   field("directory",q->scope.depth?q->scope.current:0);arch_putc('\n');
   }
   return rc;
 #else
@@ -2038,8 +2038,9 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid&&usr_owner_records_const(u)[i].session_id==sid&&
     (!saved.owner.pid||usr_owner_records_const(u)[i].pid!=saved.owner.pid))can_switch=false;
  if((switching||(ex->scope.active&&ex->volume_selected))&&!can_switch)return s87_transition_refused(8,PO64_BUSY);
- struct ex111_scope scope=ex->scope;
+ struct ex111_scope scope=ex->scope;struct ex111_path lock_path={0};
  if(scope.active&&(!ex111_authorized(&scope,scope.owner.pid,scope.owner.handle,scope.owner.root)||scope.owner.session!=sid))return false;
+ if(scope.active&&!logout&&!can_switch&&ex111_capture_path(&scope,&lock_path)!=PO64_OK)return false;
  /* Sign out retires only this authenticated desktop, never parked peers. */
  if(logout){
   bool own_apps=false;
@@ -2065,7 +2066,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  /* Allocate only for the park operation, before any session state changes.
   * On OOM a lock may still lock the same user; a switch is refused. */
  if(can_switch&&!logout&&saved.owner.pid&&park_slot==parks->capacity){
-  if(!kr132_grow(parks,sizeof(struct ex132_park))){if(switching||ex->volume_selected)return false;can_switch=false;}
+  if(!kr132_grow(parks,sizeof(struct ex132_park))){if(switching||ex->volume_selected)return false;can_switch=false;if(scope.active&&ex111_capture_path(&scope,&lock_path)!=PO64_OK)return false;}
  }
  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
  uint32_t locked=0;uint64_t seq=0;enum po64_status rc=os132_leave(v,u,logout,&seq,&locked);
@@ -2087,13 +2088,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
    const struct nf85_owner o=scope.owner;
    if(s113_explorer_offer(o.pid,o.handle,o.root,root)!=PO64_OK||
       (scope.edit_allowed&&s120_explorer_allow_edit(o.pid,o.handle,o.root)!=PO64_OK))fail("132-lock-explorer-rebind");
-   for(unsigned d=1;d<scope.depth;d++){
-    bool found=false;for(uint64_t i=0;;i++){struct po64_row row;rc=ex111_row(&ex->scope,o.pid,o.handle,o.root,i,&row);
-     if(rc==PO64_END)break;if(rc!=PO64_OK)fail("132-lock-explorer-path");
-     if(row.entry.target==scope.dirs[d]&&row.entry.kind==SD64_DIRECTORY){if(ex111_enter(&ex->scope,o.pid,o.handle,o.root,i)!=PO64_OK)fail("132-lock-explorer-enter");found=true;break;}
-     if(i==UINT64_MAX)break;
-    }if(!found)fail("132-lock-explorer-missing");
-   }
+   if(ex111_restore_path(&ex->scope,&lock_path)!=PO64_OK)fail("132-lock-explorer-path");
   }
  }
  return true;

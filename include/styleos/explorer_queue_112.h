@@ -72,8 +72,9 @@ struct ex112_queue {
 /* Private supervisor resume metadata, not a mount, grant, or app ABI. */
 struct ex132_park {
  struct nf85_owner owner;
- uint64_t account,profile,dirs[EX111_DEPTH],state_id,state_revision;
- unsigned depth,volume_slot;
+ uint64_t account,profile,state_id,state_revision;
+ struct ex111_path path;
+ unsigned volume_slot;
  uint64_t volume_identity; /* device identity, never an old grant or mount */
  bool edit_allowed,state_loaded,selected_edit;
 };

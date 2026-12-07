@@ -129,6 +129,11 @@ enum po64_status po64_children(struct po64_service *,struct po64_snapshot,
 enum po64_status po159_lookup(struct po64_service *,struct po64_snapshot,const struct sd64_key *,struct po64_row *);
 /* Exact validated parent; END at the root of the admitted namespace. */
 enum po64_status po132_directory_parent(struct po64_service *,struct po64_snapshot,uint64_t,uint64_t *);
+/* Supervisor-only directory route. Prove actual ancestry, visible edges and
+ * depth on the current snapshot; return a requested ancestor and a digest of
+ * the stable ID chain. No caller-supplied ID grants authority. */
+struct po132_route {uint64_t depth,ancestor;uint8_t proof[32];};
+enum po64_status po132_directory_route(struct po64_service *,struct po64_snapshot,uint64_t root,uint64_t current,uint64_t steps_up,struct po132_route *);
 /* Supervisor-only exact path walk. Each component after the first has
  * parent zero, resolved only from the preceding validated directory.
  * One full snapshot validation; no handles or mutation. Missing final

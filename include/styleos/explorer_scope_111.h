@@ -4,16 +4,14 @@
 /* Trusted serialized adapter; supervisor authorizes directory and identity.
  * No raw user pointers, public syscall, or authority from supplied IDs.
  * Any mutation/remount invalidates the snapshot. */
-/* Root plus 27 path components, matching the native Explorer's durable
- * locator budget. The checked StyleFS hierarchy itself supports 64. */
-enum { EX111_DEPTH=28 };
+/* Stable ID cursor, bounded by the validated hierarchy, not a path array. */
+struct ex111_path {uint64_t root,current,depth;uint8_t proof[32];};
 struct ex111_scope {
  struct po64_service *fs;
  const struct usr_runtime *users;
  struct nf85_owner owner;
  struct po64_snapshot snapshot;
- uint64_t dirs[EX111_DEPTH];
- unsigned depth;
+ uint64_t directory_root,current,depth;
  bool active,edit_allowed;
  /* Private source ticket; no raw path or capability from the client. */
  struct po64_row clip;
@@ -44,5 +42,9 @@ enum po64_status ex131_edit_start(struct ex111_scope *,uint32_t,uint64_t,uint64_
 /* Revalidate same mount and explicit root; discard old path and ordinals.
  * Only ID-managed volumes allow refresh after external namespace change. */
 enum po64_status ex119_refresh(struct ex111_scope *,uint32_t,uint64_t,uint64_t);
+/* Supervisor-only park/rebind: actual ancestry and digest are rechecked
+ * after new mount admission. Not a user-supplied locator or grant. */
+enum po64_status ex111_capture_path(struct ex111_scope *,struct ex111_path *);
+enum po64_status ex111_restore_path(struct ex111_scope *,const struct ex111_path *);
 void ex111_close(struct ex111_scope *);
 #endif

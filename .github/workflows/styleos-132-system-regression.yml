@@ -1,7 +1,7 @@
 name: StyleOS 132 comprehensive regression
 on:
   push:
-    branches: [feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82, feature/styleos-dynamic-runtime-132-83, feature/styleos-dynamic-runtime-132-84, feature/styleos-dynamic-runtime-132-85, feature/styleos-dynamic-runtime-132-86, feature/styleos-dynamic-runtime-132-87, feature/styleos-dynamic-runtime-132-88]
+    branches: [feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82, feature/styleos-dynamic-runtime-132-83, feature/styleos-dynamic-runtime-132-84, feature/styleos-dynamic-runtime-132-85, feature/styleos-dynamic-runtime-132-86, feature/styleos-dynamic-runtime-132-87, feature/styleos-dynamic-runtime-132-88, feature/styleos-dynamic-runtime-132-89]
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,11 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y clang lld qemu-system-x86 qemu-utils ovmf dosfstools mtools xorriso
+      - name: Deep broker navigation, hidden staging and cross-volume host regression
+        run: |
+          mkdir -p build/132-deep-broker
+          gcc -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -DSTYLEOS_EXPLORER_115_TEST -DSTYLEOS_EXPLORER_116_TEST -DSTYLEOS_EXPLORER_117_TEST -DSTYLEOS_EXPLORER_13129_TEST -fsanitize=address,undefined -fno-pie -no-pie -Iinclude -Isdk/native/include tests/test_stylefs_paged_volume64.c kernel/{stylefs_paged_volume64,stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service,explorer_volume_115,process_runtime,window_service,user_session_runtime,native_file_85,explorer_scope_111,explorer_queue_112}.c -o build/132-deep-broker/test
+          build/132-deep-broker/test | tee build/132-deep-broker/test.log
       - name: Historical isolated Explorer mutation and cold data verification
         run: python3 tools/test_explorer_app_125_guest.py --edit-131 --output build/132-explorer-edit
       - name: Historical isolated cross-volume transfer regression (not installed dual-disk acceptance)
@@ -45,6 +50,7 @@ jobs:
         with:
           name: styleos-132-explorer-evidence
           path: |
+            build/132-deep-broker/test.log
             build/132-explorer-edit/**/results.json
             build/132-explorer-edit/**/*.log
             build/132-explorer-dual/**/results.json

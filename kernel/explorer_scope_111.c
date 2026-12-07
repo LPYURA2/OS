@@ -20,12 +20,12 @@ static bool separated(const void *a,size_t n,const void *b,size_t m){
 void ex111_close(struct ex111_scope *s){if(s)*s=(struct ex111_scope){0};}
 bool ex111_authorized(const struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root){
  uint32_t session=0;
- return s&&s->active&&s->fs&&s->depth&&s->depth<=EX111_DEPTH&&
+ return s&&s->active&&s->fs&&s->depth&&s->directory_root&&s->current&&
   identity(s->users,pid,handle,root,&session)&&profile_bound(s->fs,s->users,session)&&pid==s->owner.pid&&
   handle==s->owner.handle&&root==s->owner.root&&session==s->owner.session;
 }
 static enum po64_status check(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root){
- if(!s||!s->active||!s->fs||!s->users||!s->depth||s->depth>EX111_DEPTH)return PO64_INVALID;
+ if(!s||!s->active||!s->fs||!s->users||!s->depth||!s->directory_root||!s->current)return PO64_INVALID;
  uint32_t session=0;
  if(!identity(s->users,pid,handle,root,&session)||pid!=s->owner.pid||
     handle!=s->owner.handle||root!=s->owner.root||session!=s->owner.session||!profile_bound(s->fs,s->users,session))return PO64_DENIED;
@@ -48,7 +48,7 @@ enum po64_status ex111_open(struct ex111_scope *s,struct po64_service *fs,const 
  rc=po64_child_at(fs,snap,approved_directory,0,&row);
  if(rc!=PO64_OK&&rc!=PO64_END)return rc;
  *s=(struct ex111_scope){.fs=fs,.users=u,.owner={pid,session,handle,root},
-  .snapshot=snap,.dirs={approved_directory},.depth=1,.active=true};
+  .snapshot=snap,.directory_root=approved_directory,.current=approved_directory,.depth=1,.active=true};
  return PO64_OK;
 }
 enum po64_status ex111_row(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,uint64_t ordinal,struct po64_row *out){
@@ -57,22 +57,49 @@ enum po64_status ex111_row(struct ex111_scope *s,uint32_t pid,uint64_t handle,ui
  if(!separated(out,sizeof *out,s,sizeof *s)||!separated(out,sizeof *out,s->fs,sizeof *s->fs)||
     !separated(out,sizeof *out,s->users,sizeof *s->users)||
     !separated(out,sizeof *out,s->users->processes,sizeof *s->users->processes)||!usr_storage_separate(s->users,out,sizeof *out))return PO64_INVALID;
- return po134_visible_child(s->fs,s->snapshot,s->dirs[s->depth-1],ordinal,out);
+ return po134_visible_child(s->fs,s->snapshot,s->current,ordinal,out);
 }
 enum po64_status ex111_enter(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,uint64_t ordinal){
  struct po64_row row;
  enum po64_status rc=ex111_row(s,pid,handle,root,ordinal,&row);
  if(rc!=PO64_OK)return rc;
  if(row.entry.kind!=SD64_DIRECTORY)return PO64_DENIED;
- if(s->depth==EX111_DEPTH)return PO64_FULL;
- for(unsigned i=0;i<s->depth;++i)if(s->dirs[i]==row.entry.target)return PO64_CORRUPT;
- s->dirs[s->depth++]=row.entry.target;return PO64_OK;
+ if(s->depth==UINT64_MAX||row.entry.key.parent!=s->current||row.entry.target==s->current||row.entry.target==s->directory_root)return PO64_CORRUPT;
+ s->current=row.entry.target;++s->depth;return PO64_OK;
 }
 enum po64_status ex111_up(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root){
  enum po64_status rc=check(s,pid,handle,root);
  if(rc!=PO64_OK)return rc;
  if(s->depth==1)return PO64_DENIED;
- s->dirs[--s->depth]=0;return PO64_OK;
+ struct po132_route route;
+ rc=po132_directory_route(s->fs,s->snapshot,s->directory_root,s->current,1,&route);
+ if(rc!=PO64_OK)return rc;
+ if(route.depth!=s->depth)return PO64_STALE;
+ s->current=route.ancestor;--s->depth;return PO64_OK;
+}
+
+enum po64_status ex111_capture_path(struct ex111_scope *s,struct ex111_path *out){
+ if(!s||!out||!separated(s,sizeof *s,out,sizeof *out))return PO64_INVALID;
+ const struct nf85_owner o=s->owner;enum po64_status rc=check(s,o.pid,o.handle,o.root);if(rc!=PO64_OK)return rc;
+ if(!separated(out,sizeof *out,s->fs,sizeof *s->fs)||!separated(out,sizeof *out,s->users,sizeof *s->users)||
+    !separated(out,sizeof *out,s->users->processes,sizeof *s->users->processes)||!usr_storage_separate(s->users,out,sizeof *out))return PO64_INVALID;
+ struct po132_route route;rc=po132_directory_route(s->fs,s->snapshot,s->directory_root,s->current,0,&route);
+ if(rc!=PO64_OK)return rc;
+ if(route.depth!=s->depth)return PO64_STALE;
+ struct ex111_path p={.root=s->directory_root,.current=s->current,.depth=s->depth};
+ for(unsigned i=0;i<32;i++)p.proof[i]=route.proof[i];
+ *out=p;return PO64_OK;
+}
+enum po64_status ex111_restore_path(struct ex111_scope *s,const struct ex111_path *p){
+ if(!s||!p||!p->root||!p->current||!p->depth)return PO64_INVALID;
+ const struct nf85_owner o=s->owner;enum po64_status rc=check(s,o.pid,o.handle,o.root);if(rc!=PO64_OK)return rc;
+ if(s->depth!=1||s->current!=s->directory_root||s->directory_root!=p->root)return PO64_DENIED;
+ struct po132_route route;rc=po132_directory_route(s->fs,s->snapshot,p->root,p->current,0,&route);
+ if(rc==PO64_DENIED||rc==PO64_INVALID)return PO64_STALE;
+ if(rc!=PO64_OK)return rc;
+ if(route.depth!=p->depth)return PO64_STALE;
+ for(unsigned i=0;i<32;i++)if(route.proof[i]!=p->proof[i])return PO64_STALE;
+ s->current=p->current;s->depth=p->depth;return PO64_OK;
 }
 
 enum po64_status ex119_allow_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root){
@@ -88,11 +115,10 @@ enum po64_status ex119_refresh(struct ex111_scope *s,uint32_t pid,uint64_t handl
  if(rc!=PO64_OK)return rc;
  if(now.mount!=s->snapshot.mount||!s->fs->pair.id_floor||now.sequence<s->snapshot.sequence)return PO64_STALE;
  struct po64_row row;
- rc=po64_child_at(s->fs,now,s->dirs[0],0,&row);
+ rc=po64_child_at(s->fs,now,s->directory_root,0,&row);
  if(rc!=PO64_OK&&rc!=PO64_END)return rc;
  s->snapshot=now;s->clip_op=0;s->clip=(struct po64_row){0};
- for(unsigned i=1;i<EX111_DEPTH;++i)s->dirs[i]=0;
- s->depth=1;return PO64_OK;
+ s->current=s->directory_root;s->depth=1;return PO64_OK;
 }
 enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
@@ -110,7 +136,12 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
  if(create?(ordinal||expected_id||expected_revision):expected_id<2)return PO64_INVALID;
  if(move?(ancestor>=s->depth-1):ancestor!=0)return PO64_INVALID;
  if(remove?(name||name_bytes):(!name||!name_bytes||name_bytes>SD64_NAME))return PO64_INVALID;
- struct sd64_key dest={.parent=s->dirs[move?ancestor:s->depth-1]};
+ struct sd64_key dest={.parent=s->current};
+ if(move){struct po132_route route;rc=po132_directory_route(s->fs,s->snapshot,s->directory_root,s->current,s->depth-1-ancestor,&route);
+  if(rc!=PO64_OK)return rc;
+  if(route.depth!=s->depth)return PO64_STALE;
+  dest.parent=route.ancestor;}
+
  if(!remove){
   dest.length=(uint8_t)name_bytes;
   for(size_t i=0;i<name_bytes;++i)dest.name[i]=name[i];

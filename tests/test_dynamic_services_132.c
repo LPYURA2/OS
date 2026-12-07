@@ -46,8 +46,8 @@ int main(void){
   if(i==parks.capacity)assert(kr132_grow(&parks,sizeof(struct ex132_park)));
   struct ex132_park *p=parks.data;
   p[i]=(struct ex132_park){.owner={.pid=i+1,.session=i+1,.handle=i+2,.root=(i+2)*P},.profile=i+10,.account=i+20,.depth=1};
-  p[i].dirs[0]=p[i].profile;
-  for(unsigned j=0;j<=i;j++)assert(p[j].owner.pid==j+1&&p[j].dirs[0]==j+10);
+  p[i].path.root=p[i].profile;
+  for(unsigned j=0;j<=i;j++)assert(p[j].owner.pid==j+1&&p[j].path.root==j+10);
  }
  verify(&pool,store,tables,widths);
  for(unsigned i=N;i>0;--i){struct ex132_park *p=parks.data;kr132_zero(&p[i-1],sizeof *p);kr132_reclaim(&parks,sizeof *p);}

@@ -126,7 +126,7 @@ static void save_park_queue(uint32_t pid,uint64_t handle,uint64_t root,uint64_t 
  assert(ex111_enter(&q->scope,pid,handle,root,at)==PO64_OK);
  q->search_poll=true;assert(ex132_capture(q,park)==PO64_BUSY&&!park->owner.pid);q->search_poll=false;
  unsigned before=writes;assert(ex132_capture(q,park)==PO64_OK&&writes==before);
- assert(park->owner.pid==pid&&park->profile==profile&&park->depth==2&&park->dirs[1]==doc&&park->state_loaded&&park->state_id);
+ assert(park->owner.pid==pid&&park->profile==profile&&park->path.depth==2&&park->path.current==doc&&park->state_loaded&&park->state_id);
  ex112_discard(q);
 }
 /* Separate media, exact identity and path, new generation after retirement.
@@ -164,6 +164,14 @@ static void shared_park_test(uint32_t pid,uint64_t handle,uint64_t root,uint64_t
  struct po64_snapshot snap;struct po64_service *fs=&shared_volume.objects;
  struct sd64_key dir=key(1,"Shared");struct po64_row row;
  assert(po64_snapshot(fs,&snap)==PO64_OK&&po64_mkdir(fs,snap,&dir,0)==PO64_OK);
+ assert(po64_snapshot(fs,&snap)==PO64_OK&&po159_lookup(fs,snap,&dir,&row)==PO64_OK);
+ uint64_t parent=row.entry.target;
+ for(unsigned i=1;i<70;i++){
+  struct sd64_key child=key(parent,"n");
+  assert(po64_snapshot(fs,&snap)==PO64_OK&&po64_mkdir(fs,snap,&child,0)==PO64_OK);
+  assert(po64_snapshot(fs,&snap)==PO64_OK&&po159_lookup(fs,snap,&child,&row)==PO64_OK);
+  parent=row.entry.target;
+ }
  open_park_queue(pid,handle,root,profile);
  assert(ex153_submit_state(q,pid,handle,root,false,0,0,&id)==PO64_OK&&ex112_pump(q));
  assert(ex112_take(q,pid,handle,root,id,readback,sizeof readback)==PO64_OK);
@@ -174,10 +182,12 @@ static void shared_park_test(uint32_t pid,uint64_t handle,uint64_t root,uint64_t
  assert(q->scope.fs==fs&&q->volume_selected==1);
  uint64_t ordinal=visible_row(&q->scope,"Shared",&row),directory=row.entry.target;
  assert(ex111_enter(&q->scope,pid,handle,root,ordinal)==PO64_OK);
+ for(unsigned i=1;i<70;i++)assert(ex111_enter(&q->scope,pid,handle,root,0)==PO64_OK);
+ directory=q->scope.current;assert(directory==parent&&q->scope.depth==71);
  struct ex132_park park={0};
  q->cross_clip.active=true;assert(ex132_capture(q,&park)==PO64_BUSY);q->cross_clip.active=false;
  unsigned before=writes;assert(ex132_capture(q,&park)==PO64_OK&&writes==before);
- assert(park.profile==profile&&park.volume_slot==1&&park.volume_identity==2&&park.dirs[0]==1&&park.dirs[1]==directory&&park.state_loaded);
+ assert(park.profile==profile&&park.volume_slot==1&&park.volume_identity==2&&park.path.root==1&&park.path.current==directory&&park.path.depth==71&&park.state_loaded);
  uint64_t old_mount=q->scope.snapshot.mount;
  ex112_discard(q);shared_close(g);
  open_park_queue(pid,handle,root,profile);
@@ -189,12 +199,32 @@ static void shared_park_test(uint32_t pid,uint64_t handle,uint64_t root,uint64_t
  assert(ex131_admit_volume(q,&shared_volume,0,1,true)==PO64_OK);
  struct ex132_park wrong=park;wrong.account++;
  assert(ex132_restore(q,&wrong)==PO64_DENIED&&q->volume_selected==0);
- wrong=park;wrong.dirs[1]=UINT64_MAX;
+ wrong=park;wrong.path.current=UINT64_MAX;
  assert(ex132_restore(q,&wrong)==PO64_STALE&&q->volume_selected==0);
- assert(ex132_restore(q,&park)==PO64_OK&&q->volume_selected==1&&q->scope.snapshot.mount!=old_mount&&q->scope.dirs[1]==directory&&q->state_loaded&&writes==before);
+ wrong=park;wrong.path.proof[0]^=1;
+ assert(ex132_restore(q,&wrong)==PO64_STALE&&q->volume_selected==0);
+ wrong=park;wrong.path.depth--;
+ assert(ex132_restore(q,&wrong)==PO64_STALE&&q->volume_selected==0);
+ assert(ex132_restore(q,&park)==PO64_OK&&q->volume_selected==1&&q->scope.snapshot.mount!=old_mount&&q->scope.current==directory&&q->state_loaded&&writes==before);
  struct ex132_park again;assert(ex132_capture(q,&again)==PO64_OK&&again.volume_identity==2&&again.profile==profile);
+ for(unsigned i=0;i<70;i++)assert(ex111_up(&q->scope,pid,handle,root)==PO64_OK);
+ assert(q->scope.current==1&&q->scope.depth==1&&ex111_up(&q->scope,pid,handle,root)==PO64_DENIED);
+ ex112_discard(q);
+ /* Same-depth reparenting cannot reuse the former parked chain. The
+  * stable leaf ID is unchanged, so checking only ID/depth is insufficient. */
+ uint64_t previous_parent=0,grandparent=0;
+ assert(po64_snapshot(fs,&snap)==PO64_OK&&po132_directory_parent(fs,snap,directory,&previous_parent)==PO64_OK);
+ assert(po132_directory_parent(fs,snap,previous_parent,&grandparent)==PO64_OK);
+ struct sd64_key alternative=key(grandparent,"alt"),leaf=key(previous_parent,"n");
+ assert(po64_mkdir(fs,snap,&alternative,0)==PO64_OK&&po64_snapshot(fs,&snap)==PO64_OK);
+ assert(po159_lookup(fs,snap,&alternative,&row)==PO64_OK);uint64_t alternate=row.entry.target;
+ assert(po159_lookup(fs,snap,&leaf,&row)==PO64_OK&&row.entry.target==directory);
+ leaf.parent=alternate;assert(po64_change_directory(fs,snap,&row,&leaf)==PO64_OK);
+ shared_close(g);g=shared_attach(2,false);open_park_queue(pid,handle,root,profile);
+ assert(ex131_admit_volume(q,&shared_volume,0,1,true)==PO64_OK);
+ assert(ex132_restore(q,&park)==PO64_STALE&&q->volume_selected==0);
  ex112_discard(q);shared_close(g);
- puts("PROFILE132 shared-volume park: exact identity, remount, same path, foreign account/missing media/stale path and clipboard refusal PASS");
+ puts("PROFILE132 shared-volume park: 70 nested directories, same-depth reparent/digest/depth refusal, exact identity, remount, same path, foreign account/missing media/stale path and clipboard refusal PASS");
 }
 static void personal_workflow(struct po64_service *fs,uint32_t pid,uint64_t handle,uint64_t root,uint64_t profile,uint64_t doc,const char *payload,size_t length){
  struct ex111_scope scope={0};struct po64_row row;
@@ -324,9 +354,9 @@ int main(void){
  open_park_queue(pa,10,40960,a.profile_id);
  struct ex132_park stale=saved;stale.state_revision++;
  before=writes;assert(ex132_restore(&profile_queue,&stale)==PO64_STALE&&profile_queue.scope.depth==1&&!profile_queue.state_loaded&&writes==before);
- stale=saved;stale.dirs[1]=bd;
+ stale=saved;stale.path.current=bd;
  assert(ex132_restore(&profile_queue,&stale)==PO64_STALE&&profile_queue.scope.depth==1&&!profile_queue.state_loaded&&writes==before);
- assert(ex132_restore(&profile_queue,&saved)==PO64_OK&&profile_queue.scope.depth==2&&profile_queue.scope.dirs[1]==ad&&profile_queue.state_loaded&&writes==before);
+ assert(ex132_restore(&profile_queue,&saved)==PO64_OK&&profile_queue.scope.depth==2&&profile_queue.scope.current==ad&&profile_queue.state_loaded&&writes==before);
  assert(visible_row(&profile_queue.scope,"Saved",&tmp)<UINT64_MAX&&tmp.bytes==5);
  ex112_discard(&profile_queue);
  puts("PROFILE132 parked Explorer exact identity, path and state revision, foreign/stale refusal PASS");
