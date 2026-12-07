@@ -56,6 +56,21 @@ jobs:
           else
             make system SYSTEM_OUT=build/users-guest-kernel
           fi
+      - name: Independently verify direct installed binary evidence
+        run: |
+          set -euo pipefail
+          python3 - <<'PYCODE'
+          import hashlib, json
+          from pathlib import Path
+          from tools.paging_site import describe_paging
+          d = Path("build/users-guest-kernel/x86_64")
+          expected = describe_paging("x86_64", d/"BOOTX64.EFI", d/"kernel.map", direct_installed=True)
+          expected["disk_sha256"] = hashlib.sha256((d/"styleos.img").read_bytes()).hexdigest()
+          actual = json.loads((d/"paging-site.json").read_text())
+          assert actual == expected and actual["profile"] == "direct-installed"
+          assert actual["table_pages"] == 0 and set(actual["objects"]) == {"control", "data"}
+          print("DIRECT INSTALLED BINARY PROOF PASS (static evidence; runtime tests still required)")
+          PYCODE
       - name: Package exact source and boot build
         if: matrix.scenario == 'passwordless'
         run: |
@@ -67,7 +82,8 @@ jobs:
           cp build/users-guest-kernel/x86_64/StyleOS-owned-shell-865.iso build/checkpoint-132/
           cp build/users-guest-kernel/x86_64/styleos.img build/checkpoint-132/StyleOS-bootstrap.img
           cp build/users-guest-kernel/x86_64/owned-shell-compiler.json build/checkpoint-132/
-          (cd build/checkpoint-132 && sha256sum COMMIT.txt StyleOS-source.zip BOOTX64.EFI StyleOS-owned-shell-865.iso StyleOS-bootstrap.img owned-shell-compiler.json > SHA256SUMS.txt)
+          cp build/users-guest-kernel/x86_64/paging-site.json build/users-guest-kernel/x86_64/kernel.map build/checkpoint-132/
+          (cd build/checkpoint-132 && sha256sum COMMIT.txt StyleOS-source.zip BOOTX64.EFI StyleOS-owned-shell-865.iso StyleOS-bootstrap.img owned-shell-compiler.json paging-site.json kernel.map > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         if: matrix.scenario == 'passwordless'
         with:
@@ -91,3 +107,4 @@ jobs:
             build/users-guest-132/*/*.ppm
             build/users-guest-kernel/x86_64/owned-shell-compiler.json
             build/users-guest-kernel/x86_64/kernel.map
+            build/users-guest-kernel/x86_64/paging-site.json

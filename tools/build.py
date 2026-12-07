@@ -925,6 +925,7 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
         extra = ['-std=c11'] if source.suffix == '.c' else []
         run([cc, *flags, *extra, '-c', source, '-o', obj])
         objects.append(obj)
+    pending_iso = None
     if arch == 'x86_64':
         linker = tool('LLD_LINK', ['lld-link', 'lld-link-19', 'lld-link-18'])
         binary = folder / 'BOOTX64.EFI'
@@ -939,8 +940,7 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
         artifacts = [binary, folder / 'styleos.img']
         if desktop_owned_root_preview or integrated_runtime_864:
             iso = folder / ('StyleOS-owned-shell-865.iso' if owned_shell_865 else 'StyleOS-integrated-864.iso' if integrated_runtime_864 else 'StyleOS-owned-root-preview.iso')
-            run([sys.executable, ROOT / 'tools/make_desktop_iso.py', '--efi', binary, '--output', iso])
-            artifacts.append(iso)
+            pending_iso = iso
     else:
         linker = tool('LD_LLD', ['ld.lld', 'ld.lld-19', 'ld.lld-18'])
         base = [linker, '-T', ROOT / 'boot/aarch64/linker.ld', '--build-id=none']
@@ -1009,7 +1009,8 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
         site = describe_paging(arch, artifacts[0],
             folder / 'kernel.map' if arch == 'x86_64' else None,
             folder / 'styleos.bin' if arch == 'aarch64' else None,
-            fault=test_paging_fault)
+            fault=test_paging_fault,
+            direct_installed=clean_installed_stylefs)
         if arch == 'x86_64':
             site['disk_sha256'] = hashlib.sha256(
                 (folder / 'styleos.img').read_bytes()).hexdigest()
@@ -1028,6 +1029,11 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
         else:
             site['disk_sha256'] = hashlib.sha256((folder / 'styleos.img').read_bytes()).hexdigest()
         (folder / 'fault-site.json').write_text(json.dumps(site, indent=2) + '\n')
+    # Finish binary evidence before packaging. A failed ISO build remains a
+    # build failure; it must not hide a stale binary verification contract.
+    if pending_iso is not None:
+        run([sys.executable, ROOT / 'tools/make_desktop_iso.py', '--efi', artifacts[0], '--output', pending_iso])
+        artifacts.append(pending_iso)
     return [{'path': str(p.relative_to(output)), 'size': p.stat().st_size,
              'sha256': hashlib.sha256(p.read_bytes()).hexdigest()} for p in artifacts]
 

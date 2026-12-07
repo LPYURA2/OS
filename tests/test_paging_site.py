@@ -112,12 +112,13 @@ class PagingSiteTests(unittest.TestCase):
         image.write_bytes(defaults[1] if raw is None else raw)
         return describe_paging('aarch64', elf, raw_path=image, fault=fault)
 
-    def pe(self, data=None, text=None, fault=False):
+    def pe(self, data=None, text=None, fault=False, *, direct_installed=False):
         defaults = pe_fixture(fault)
         binary, map_path = self.folder / 'BOOTX64.EFI', self.folder / 'kernel.map'
         binary.write_bytes(defaults[0] if data is None else data)
         map_path.write_text(defaults[1] if text is None else text)
-        return describe_paging('x86_64', binary, map_path, fault=fault)
+        return describe_paging('x86_64', binary, map_path, fault=fault,
+                               direct_installed=direct_installed)
 
     def test_arm_complete_nobits_and_image_size(self):
         result = self.arm()
@@ -221,6 +222,43 @@ class PagingSiteTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.pe(p, text + '\0')
         a, raw = arm_fixture()
         with self.assertRaises(ValueError): self.arm(a[:0x700], raw)
+
+    def test_explicit_direct_installed_proof(self):
+        data, legacy = pe_fixture()
+        direct = ''.join(line for line in legacy.splitlines(keepends=True)
+                         if 'styleos_paging_tables' not in line)
+        result = self.pe(data, direct, direct_installed=True)
+        self.assertEqual(result['profile'], 'direct-installed')
+        self.assertEqual(result['table_pages'], 0)
+        self.assertEqual(set(result['objects']), {'control', 'data'})
+        self.assertEqual(set(result['boot_pool']), set(POOL))
+        self.assertEqual(result['binary_sha256'], hashlib.sha256(data).hexdigest())
+        self.assertEqual(result['map_sha256'], hashlib.sha256(direct.encode()).hexdigest())
+        # A missing reserve still fails the legacy proof, and a remaining
+        # old reserve fails the explicit new proof.
+        with self.assertRaises(ValueError): self.pe(data, direct)
+        with self.assertRaises(ValueError): self.pe(data, legacy, direct_installed=True)
+        with self.assertRaises(ValueError):
+            self.pe(data, direct + ' owned_low_tables\n', direct_installed=True)
+        with self.assertRaises(ValueError): self.pe(data, direct, fault=True, direct_installed=True)
+
+    def test_direct_installed_still_checks_control_data_and_pool(self):
+        data, text = pe_fixture()
+        direct = ''.join(line for line in text.splitlines(keepends=True)
+                         if 'styleos_paging_tables' not in line)
+        for name in ('styleos_paging_control', 'styleos_paging_data',
+                     'styleos_bootpool_storage', 'styleos_bootpool_metadata'):
+            row = next(line for line in direct.splitlines() if name in line)
+            with self.assertRaises(ValueError):
+                self.pe(data, direct.replace(row, ''), direct_installed=True)
+            with self.assertRaises(ValueError):
+                self.pe(data, direct + row + '\n', direct_installed=True)
+        data[0x408] ^= 1
+        with self.assertRaises(ValueError): self.pe(data, direct, direct_installed=True)
+        data, _ = pe_fixture()
+        overlap = direct.replace('0000000140023000', '0000000140024000').replace(
+            '0002:00021000 styleos_paging_control', '0002:00022000 styleos_paging_control')
+        with self.assertRaises(ValueError): self.pe(data, overlap, direct_installed=True)
 
     def test_required_sidecars_and_arch(self):
         empty = self.folder / 'empty'; empty.write_bytes(b'')

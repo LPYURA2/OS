@@ -50,7 +50,7 @@ def _overlap(a, b):
     return a[0] < b[1] and b[0] < a[1]
 
 
-def _finish(objects, pool):
+def _finish(objects, pool, direct_installed=False):
     all_objects = list(objects.items()) + list(pool.items())
     for name, item in all_objects:
         if (item['start'] | item['end']) & (PAGE - 1):
@@ -61,7 +61,7 @@ def _finish(objects, pool):
                         (previous['start'], previous['end'])):
                 raise ValueError(f'{name} overlaps {other}')
     return {'objects': objects, 'boot_pool': pool, 'page_size': PAGE,
-            'table_pages': 32, 'alias': ALIAS, 'probe': PROBE}
+            'table_pages': 0 if direct_installed else 32, 'alias': ALIAS, 'probe': PROBE}
 
 
 def _elf(data, raw, fault):
@@ -200,7 +200,7 @@ def _elf(data, raw, fault):
     return result
 
 
-def _pe(data, map_bytes, fault):
+def _pe(data, map_bytes, fault, direct_installed=False):
     if _range(data, 0, 64, 'DOS header')[:2] != b'MZ':
         raise ValueError('expected PE DOS header')
     pe = _unpack('<I', data, 60, 'PE header offset')[0]
@@ -246,6 +246,11 @@ def _pe(data, map_bytes, fault):
 
     if not fault and rows(FAULT):
         raise ValueError('fault injection present in positive paging image')
+    # Explicit build profile, never infer permission from a missing symbol.
+    if direct_installed and any(rows(name) for name in ('styleos_paging_tables', 'owned_low_tables')):
+        raise ValueError('obsolete fixed table reserve present in direct installed image')
+    expected = {key: obj for key, obj in OBJECTS.items()
+                if not direct_installed or key != 'tables'}
 
     def resolve(name, size, executable=False):
         matches = rows(name)
@@ -276,7 +281,7 @@ def _pe(data, map_bytes, fault):
         return bounds, s, relative
 
     objects, pool = {}, {}
-    for key, (name, size) in {**OBJECTS, **POOL}.items():
+    for key, (name, size) in {**expected, **POOL}.items():
         bounds, section, relative = resolve(name, size)
         present = max(0, min(size, section[3] - relative))
         if key == 'data':
@@ -286,8 +291,10 @@ def _pe(data, map_bytes, fault):
             raise ValueError('paging BSS reserve has nonzero initial bytes')
         item = dict(symbol=name, start=bounds[0], end=bounds[1], bytes=size,
                     section=section[0].split(b'\0', 1)[0].decode('ascii'))
-        (objects if key in OBJECTS else pool)[key] = item
-    result = _finish(objects, pool)
+        (objects if key in expected else pool)[key] = item
+    result = _finish(objects, pool, direct_installed)
+    if direct_installed:
+        result['profile'] = 'direct-installed'
     if fault:
         instruction = INSTRUCTION['x86_64']
         bounds, section, relative = resolve(FAULT, len(instruction), True)
@@ -304,9 +311,11 @@ def _pe(data, map_bytes, fault):
     return result
 
 
-def describe_paging(arch, binary, map_path=None, raw_path=None, fault=False):
+def describe_paging(arch, binary, map_path=None, raw_path=None, fault=False, *, direct_installed=False):
     """Return whole-span static proof, requiring runtime corroboration by caller."""
-    if arch not in INSTRUCTION or type(fault) is not bool:
+    if (arch not in INSTRUCTION or type(fault) is not bool or
+            type(direct_installed) is not bool or
+            (direct_installed and (arch != 'x86_64' or fault))):
         raise ValueError('unsupported paging architecture or fault mode')
     try:
         data = _read_file(binary, 'binary')
@@ -320,7 +329,7 @@ def describe_paging(arch, binary, map_path=None, raw_path=None, fault=False):
             if map_path is None:
                 raise ValueError('PE paging proof requires linker map')
             map_bytes = _read_file(map_path, 'linker map')
-            result = _pe(data, map_bytes, fault)
+            result = _pe(data, map_bytes, fault, direct_installed)
             result['map_sha256'] = hashlib.sha256(map_bytes).hexdigest()
         result['binary_sha256'] = hashlib.sha256(data).hexdigest()
         return result
@@ -335,9 +344,12 @@ def main():
     parser.add_argument('--map', dest='map_path', type=Path)
     parser.add_argument('--raw', dest='raw_path', type=Path)
     parser.add_argument('--fault', action='store_true')
+    parser.add_argument('--direct-installed', action='store_true',
+                        help='Require installed control/data without obsolete fixed table reserves')
     args = parser.parse_args()
     try:
-        result = describe_paging(args.arch, args.binary, args.map_path, args.raw_path, args.fault)
+        result = describe_paging(args.arch, args.binary, args.map_path, args.raw_path, args.fault,
+                                 direct_installed=args.direct_installed)
     except ValueError as error:
         parser.exit(1, f'paging-site error: {error}\n')
     print(json.dumps(result, indent=2, sort_keys=True))
