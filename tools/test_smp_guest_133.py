@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Run actual post-EBS AP bring-up; never uses an installed or host data disk."""
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import time
+from test import firmware_path
+
+PREFIX = b'STYLEOS SMP133 '
+ITERATIONS = 4096
+
+
+def fields(line, prefix, keys):
+    if not line.startswith(prefix):
+        raise ValueError('wrong receipt')
+    out = {}
+    for token in line[len(prefix):].split():
+        m = re.fullmatch(rb'([a-z0-9-]+)=0x([0-9a-f]{16})', token)
+        if not m or m[1].decode() in out:
+            raise ValueError('invalid or duplicate field')
+        out[m[1].decode()] = int(m[2], 16)
+    if set(out) != set(keys):
+        raise ValueError('missing or extra fields')
+    return out
+
+
+def verify(raw, count):
+    lines = [line.rstrip(b'\r') for line in raw.split(b'\n')[:-1] if line.startswith(PREFIX)]
+    expected = [PREFIX+b'isolated post-EBS bring-up', PREFIX+b'EBS PASS']
+    if len(lines) != count+4 or lines[:2] != expected:
+        raise ValueError('incomplete or repeated boot/EBS receipts')
+    root = fields(lines[2], PREFIX+b'OWNED-ROOT ', ('cr3','cpus'))
+    if root['cpus'] != count or not root['cr3'] or root['cr3'] % 4096:
+        raise ValueError('invalid owned root')
+    cpus = [fields(line, PREFIX+b'CPU ', ('id','bsp','rsp','stack-start','stack-end','cr3','work')) for line in lines[3:-1]]
+    if len({c['id'] for c in cpus}) != count or sum(c['bsp'] for c in cpus) != 1:
+        raise ValueError('invalid CPU identities')
+    for c in cpus:
+        if (c['bsp'] not in (0,1) or c['id'] >= 255 or c['cr3'] != root['cr3'] or c['work'] != ITERATIONS
+                or c['stack-start'] % 4096 or c['stack-end']-c['stack-start'] != 32768
+                or not c['stack-start'] <= c['rsp'] < c['stack-end']):
+            raise ValueError('invalid CPU context')
+    ordered = sorted(cpus, key=lambda c:c['stack-start'])
+    if any(a['stack-end']+4096 > b['stack-start'] for a,b in zip(ordered,ordered[1:])):
+        raise ValueError('shared stack or missing guard')
+    summary = fields(lines[-1], PREFIX+b'PASS ', ('cpus','total'))
+    if summary != {'cpus':count,'total':count*ITERATIONS}:
+        raise ValueError('inexact shared work')
+    return {'root':root['cr3'],'cpus':cpus,'total':summary['total']}
+
+
+def selftest():
+    def line(name, **kv):
+        return PREFIX+name.encode()+b' '+b' '.join(k.encode()+b'=0x%016x'%v for k,v in kv.items())+b'\n'
+    a = line('CPU', id=0,bsp=1,rsp=0x2008,cr3=0x1000,work=4096,**{'stack-start':0x2000,'stack-end':0xa000})
+    b = line('CPU', id=3,bsp=0,rsp=0xb008,cr3=0x1000,work=4096,**{'stack-start':0xb000,'stack-end':0x13000})
+    raw=PREFIX+b'isolated post-EBS bring-up\n'+PREFIX+b'EBS PASS\n'+line('OWNED-ROOT',cr3=0x1000,cpus=2)+a+b+line('PASS',cpus=2,total=8192)
+    verify(raw,2)
+    for bad in (raw.replace(b'EBS PASS',b'EBS FAIL'), raw.replace(b, a), raw.replace(b'rsp=0x000000000000b008',b'rsp=0x0000000000002008'),raw.replace(b'total=0x0000000000002000',b'total=0x0000000000002001'),raw[:-1],raw+a):
+        try: verify(bad,2)
+        except ValueError: continue
+        raise AssertionError('malformed receipt accepted')
+    print('SMP133 verifier valid and six invalid receipts PASS')
+
+
+def qmp_registers(path, result, count):
+    # Independent hypervisor observation after the guest's complete receipt.
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(10)
+        s.connect(str(path))
+        with s.makefile('rwb') as f:
+            hello=json.loads(f.readline()); assert 'QMP' in hello
+            def command(name, args=None):
+                f.write((json.dumps({'execute':name, 'arguments':args or {}})+'\n').encode());f.flush()
+                while True:
+                    line=f.readline()
+                    if not line: raise RuntimeError('QMP disconnected')
+                    msg=json.loads(line)
+                    if 'error' in msg: raise RuntimeError(msg['error'])
+                    if 'return' in msg: return msg['return']
+            command('qmp_capabilities')
+            cpus=command('query-cpus-fast')
+            if len(cpus)!=count: raise ValueError('QMP CPU count')
+            reports=[];seen=set()
+            for cpu in cpus:
+                index=cpu['cpu-index']
+                regs=command('human-monitor-command',{'command-line':'info registers','cpu-index':index})
+                rsp=re.search(r'\bRSP=([0-9a-fA-F]+)',regs);cr3=re.search(r'\bCR3=([0-9a-fA-F]+)',regs)
+                if not rsp or not cr3 or int(cr3[1],16)!=result['root']: raise ValueError('QMP register root')
+                match=[c['id'] for c in result['cpus'] if c['stack-start']<=int(rsp[1],16)<c['stack-end']]
+                if len(match)!=1 or match[0] in seen: raise ValueError('QMP per-CPU stack')
+                seen.add(match[0]);reports.append({'index':index,'id':match[0],'registers':regs})
+            return reports
+
+
+def run(disk, output):
+    q=shutil.which('qemu-system-x86_64'); code=firmware_path('OVMF_CODE','OVMF_CODE'); var=firmware_path('OVMF_VARS','OVMF_VARS')
+    if not q or not code or not var: raise RuntimeError('QEMU and OVMF are mandatory')
+    output.mkdir(parents=True,exist_ok=False)
+    version=subprocess.check_output([q,'--version'],text=True)
+    (output/'qemu-version.txt').write_text(version)
+    if not re.match(r'QEMU emulator version 8\.2\.2(?:\s|$)',version): raise RuntimeError('QEMU 8.2.2 required')
+    for packages, cores, threads in ((1,1,1),(1,2,1),(1,4,1),(2,2,2)):
+        count=packages*cores*threads;d=output/f'p{packages}-c{cores}-t{threads}';d.mkdir()
+        nvram,uart,monitor=d/'vars.fd',d/'serial.log',d/'qmp.sock';shutil.copyfile(var,nvram)
+        cmd=[q,'-machine','q35','-accel','tcg,thread=multi','-cpu','max,vendor=GenuineIntel',
+             '-smp',f'{count},sockets={packages},cores={cores},threads={threads}', '-m','512M','-display','none','-vga','std','-net','none',
+             '-serial',f'file:{uart}','-qmp',f'unix:{monitor},server=on,wait=off','-monitor','none','-no-reboot',
+             '-drive',f'if=pflash,format=raw,readonly=on,file={code}','-drive',f'if=pflash,format=raw,file={nvram}',
+             '-drive',f'if=none,id=boot,format=raw,readonly=on,file={disk}','-device','virtio-blk-pci,drive=boot,bootindex=1']
+        (d/'command.json').write_text(json.dumps(cmd,indent=2))
+        with (d/'qemu.log').open('wb') as log, subprocess.Popen(cmd,stdout=log,stderr=log) as vm:
+            try:
+                deadline=time.monotonic()+120
+                while time.monotonic()<deadline:
+                    raw=uart.read_bytes() if uart.exists() else b''
+                    if re.search(rb'^STYLEOS SMP133 PASS [^\n]*\n',raw,re.M):
+                        result=verify(raw,count)
+                        # Give the already completed workers time to enter their terminal halt.
+                        time.sleep(.2)
+                        result['qmp']=qmp_registers(monitor,result,count)
+                        (d/'result.json').write_text(json.dumps(result,indent=2)+'\n')
+                        print(f'SMP133 post-EBS actual {count} CPUs, independent QMP stacks/root and exact atomic work PASS',flush=True)
+                        break
+                    if vm.poll() is not None or PREFIX+b'FAIL ' in raw: raise RuntimeError(f'guest failure: {raw[-4000:]!r}')
+                    time.sleep(.05)
+                else: raise RuntimeError(f'no complete post-EBS SMP evidence: {d}')
+            finally:
+                if vm.poll() is None:
+                    vm.terminate()
+                    try: vm.wait(timeout=5)
+                    except subprocess.TimeoutExpired: vm.kill();vm.wait()
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--selftest',action='store_true');p.add_argument('--raw',type=Path);p.add_argument('--output',type=Path)
+    a=p.parse_args();selftest()
+    if not a.selftest:
+        if not a.raw or not a.output:p.error('--raw and --output required')
+        run(a.raw.resolve(),a.output.resolve())
