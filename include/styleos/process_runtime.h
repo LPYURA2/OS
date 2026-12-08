@@ -54,7 +54,13 @@ enum pr_status pr_account(struct pr_table *table, uint32_t pid,
                           uint64_t resident_bytes);
 enum pr_status pr_reap(struct pr_table *table, uint32_t pid,
                        uint64_t scheduler_handle);
+/* Legacy borrow: only with external serialization, never across relocation. */
 const struct pr_entry *pr_find(const struct pr_table *table, uint32_t pid);
+/* Copy under the registry gate. Output unchanged on failure. Not a process
+ * lifetime pin or authorization across subsequent calls. Init/configuration
+ * and raw record access still require external quiescence. */
+bool pr_copy(const struct pr_table *,uint32_t,struct pr_entry *);
+enum pr_status pr_transition_from(struct pr_table *,uint32_t,uint64_t,enum pr_state,enum pr_state);
 bool pr_is_live(const struct pr_table *table, uint32_t pid);
 size_t pr_snapshot(const struct pr_table *table, struct pr_entry *output,
                    size_t capacity, bool include_terminated);

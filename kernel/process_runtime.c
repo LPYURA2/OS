@@ -1,14 +1,47 @@
 #include <styleos/process_runtime.h>
+#include <stdatomic.h>
+
+/* Registry gate precedes PM132 (dynamic table callbacks). No callbacks may
+ * reenter the registry. Never hold this gate across a dispatch or an NMI.
+ * Borrowed pr_find/record access is still a serialized supervisor API. */
+static atomic_flag pr_gate=ATOMIC_FLAG_INIT;
+static uintptr_t pr_enter(void){
+    uintptr_t flags=0;
+#if defined(__x86_64__) && !__STDC_HOSTED__
+    __asm__ volatile("pushfq; pop %0; cli":"=r"(flags)::"memory");
+#elif defined(__aarch64__) && !__STDC_HOSTED__
+    __asm__ volatile("mrs %0, daif; msr daifset, #2":"=r"(flags)::"memory");
+#endif
+    while(atomic_flag_test_and_set_explicit(&pr_gate,memory_order_acquire)){
+#if defined(__x86_64__) || defined(__i386__)
+        __asm__ volatile("pause":::"memory");
+#elif defined(__aarch64__)
+        __asm__ volatile("yield":::"memory");
+#endif
+    }
+    return flags;
+}
+static void pr_leave(uintptr_t flags){
+    atomic_flag_clear_explicit(&pr_gate,memory_order_release);
+#if defined(__x86_64__) && !__STDC_HOSTED__
+    if(flags&0x200u)__asm__ volatile("sti":::"memory");
+#elif defined(__aarch64__) && !__STDC_HOSTED__
+    __asm__ volatile("msr daif, %0"::"r"(flags):"memory");
+#else
+    (void)flags;
+#endif
+}
 
 static struct pr_table global_processes;
 static bool process_global_ready;
 struct pr_table *pr_global(void)
 {
+    uintptr_t flags=pr_enter();
     if (!process_global_ready) {
         pr_init(&global_processes);
         process_global_ready = true;
     }
-    return &global_processes;
+    pr_leave(flags);return &global_processes;
 }
 static void zero(void *ptr, size_t count)
 {
@@ -49,12 +82,12 @@ const struct pr_entry *pr_find(const struct pr_table *t, uint32_t pid)
             return &pr_records_const(t)[i];
     return 0;
 }
-bool pr_is_live(const struct pr_table *t, uint32_t pid)
+static bool pr_is_live_locked(const struct pr_table *t, uint32_t pid)
 {
     const struct pr_entry *p = pr_find(t, pid);
     return p && live(p->state);
 }
-enum pr_status pr_admit(struct pr_table *t, const struct pr_admission *s,
+static enum pr_status pr_admit_locked(struct pr_table *t, const struct pr_admission *s,
                         uint32_t *pid)
 {
     if (!t || !s || !pid || !valid_label(s->label)) return PR_BAD_ARGUMENT;
@@ -65,7 +98,7 @@ enum pr_status pr_admit(struct pr_table *t, const struct pr_admission *s,
         (s->type == PR_NATIVE_USER &&
          (!s->page_root || (s->page_root & 4095u))) ||
         (s->type == PR_KERNEL_TASK && s->page_root)) return PR_BAD_EVIDENCE;
-    if (s->parent_pid && !pr_is_live(t, s->parent_pid)) return PR_BAD_EVIDENCE;
+    if (s->parent_pid && !pr_is_live_locked(t, s->parent_pid)) return PR_BAD_EVIDENCE;
     if (!t->next_pid || t->next_pid == UINT32_MAX) return PR_EXHAUSTED;
     struct pr_entry *free_slot = 0;
     for (unsigned i = 0; i < pr_capacity(t); ++i) {
@@ -97,7 +130,7 @@ enum pr_status pr_admit(struct pr_table *t, const struct pr_admission *s,
     ++t->change_serial;
     return PR_OK;
 }
-enum pr_status pr_transition(struct pr_table *t, uint32_t pid,
+static enum pr_status pr_transition_locked(struct pr_table *t, uint32_t pid,
                              uint64_t handle, enum pr_state next)
 {
     struct pr_entry *e = find_mutable(t, pid);
@@ -112,7 +145,7 @@ enum pr_status pr_transition(struct pr_table *t, uint32_t pid,
     ++t->change_serial;
     return PR_OK;
 }
-enum pr_status pr_account(struct pr_table *t, uint32_t pid,
+static enum pr_status pr_account_locked(struct pr_table *t, uint32_t pid,
                           uint64_t handle, uint64_t ticks, uint64_t memory)
 {
     struct pr_entry *e = find_mutable(t, pid);
@@ -126,7 +159,7 @@ enum pr_status pr_account(struct pr_table *t, uint32_t pid,
     ++t->change_serial;
     return PR_OK;
 }
-enum pr_status pr_reap(struct pr_table *t, uint32_t pid,
+static enum pr_status pr_reap_locked(struct pr_table *t, uint32_t pid,
                        uint64_t handle)
 {
     struct pr_entry *e = find_mutable(t, pid);
@@ -143,7 +176,7 @@ enum pr_status pr_reap(struct pr_table *t, uint32_t pid,
     ++t->change_serial;
     return PR_OK;
 }
-size_t pr_snapshot(const struct pr_table *t, struct pr_entry *out,
+static size_t pr_snapshot_locked(const struct pr_table *t, struct pr_entry *out,
                    size_t capacity, bool include_terminated)
 {
     if (!t || (capacity && !out)) return 0;
@@ -160,7 +193,7 @@ size_t pr_snapshot(const struct pr_table *t, struct pr_entry *out,
 
 #if (defined(STYLEOS_TEST_RUNTIME_TICK_860) || defined(STYLEOS_OWNED_SHELL_865))
 #include <styleos/runtime_tick_860.h>
-enum pr_status pr_tick_860(struct pr_table *t,uint32_t pid,uint64_t handle,uint64_t root)
+static enum pr_status pr_tick_860_locked(struct pr_table *t,uint32_t pid,uint64_t handle,uint64_t root)
 {
     struct pr_entry *e=find_mutable(t,pid);
     if(!e)return PR_NOT_FOUND;
@@ -172,5 +205,69 @@ enum pr_status pr_tick_860(struct pr_table *t,uint32_t pid,uint64_t handle,uint6
     e->state=PR_READY;
     ++t->change_serial;
     return PR_OK;
+}
+#endif
+
+/* Snapshot output must be outside registry/control and relocatable storage. */
+static bool pr_output(const struct pr_table *t,const void *out,size_t bytes){
+    if(!t||!out||bytes>UINTPTR_MAX-(uintptr_t)out)return false;
+    uintptr_t a=(uintptr_t)out,b=(uintptr_t)t;
+    return (a+bytes<=b||b+sizeof *t<=a)&&kr132_separate(&t->dynamic_processes,sizeof(struct pr_entry),out,bytes);
+}
+bool pr_copy(const struct pr_table *t,uint32_t pid,struct pr_entry *out){
+    uintptr_t flags=pr_enter();
+    const struct pr_entry *e=pr_output(t,out,sizeof *out)?pr_find(t,pid):0;
+    if(e)*out=*e;
+    bool found=e!=0;pr_leave(flags);return found;
+}
+/* Compare and transition in one transaction. A competing CPU cannot claim a
+ * READY process twice or overwrite a state that changed since inspection. */
+enum pr_status pr_transition_from(struct pr_table *t,uint32_t pid,uint64_t handle,enum pr_state expected,enum pr_state next){
+    uintptr_t flags=pr_enter();
+    const struct pr_entry *e=pr_find(t,pid);
+    enum pr_status rc=!e?PR_NOT_FOUND:(!handle||e->scheduler_handle!=handle)?PR_BAD_EVIDENCE:
+        e->state!=expected?PR_INVALID_STATE:pr_transition_locked(t,pid,handle,next);
+    pr_leave(flags);return rc;
+}
+bool pr_is_live(const struct pr_table *t, uint32_t pid){
+    uintptr_t flags=pr_enter();
+    bool rc=pr_is_live_locked(t,pid);
+    pr_leave(flags);return rc;
+}
+enum pr_status pr_admit(struct pr_table *t, const struct pr_admission *s,
+                        uint32_t *pid){
+    uintptr_t flags=pr_enter();
+    enum pr_status rc=!pr_output(t,pid,sizeof *pid)?PR_BAD_ARGUMENT:pr_admit_locked(t,s,pid);
+    pr_leave(flags);return rc;
+}
+enum pr_status pr_transition(struct pr_table *t, uint32_t pid,
+                             uint64_t handle, enum pr_state next){
+    uintptr_t flags=pr_enter();
+    enum pr_status rc=pr_transition_locked(t,pid,handle,next);
+    pr_leave(flags);return rc;
+}
+enum pr_status pr_account(struct pr_table *t, uint32_t pid,
+                          uint64_t handle, uint64_t ticks, uint64_t memory){
+    uintptr_t flags=pr_enter();
+    enum pr_status rc=pr_account_locked(t,pid,handle,ticks,memory);
+    pr_leave(flags);return rc;
+}
+enum pr_status pr_reap(struct pr_table *t, uint32_t pid,
+                       uint64_t handle){
+    uintptr_t flags=pr_enter();
+    enum pr_status rc=pr_reap_locked(t,pid,handle);
+    pr_leave(flags);return rc;
+}
+size_t pr_snapshot(const struct pr_table *t, struct pr_entry *out,
+                   size_t capacity, bool include_terminated){
+    uintptr_t flags=pr_enter();
+    size_t rc=(capacity&&(capacity>SIZE_MAX/sizeof *out||!pr_output(t,out,capacity*sizeof *out)))?0:pr_snapshot_locked(t,out,capacity,include_terminated);
+    pr_leave(flags);return rc;
+}
+#if (defined(STYLEOS_TEST_RUNTIME_TICK_860) || defined(STYLEOS_OWNED_SHELL_865))
+enum pr_status pr_tick_860(struct pr_table *t,uint32_t pid,uint64_t handle,uint64_t root){
+    uintptr_t flags=pr_enter();
+    enum pr_status rc=pr_tick_860_locked(t,pid,handle,root);
+    pr_leave(flags);return rc;
 }
 #endif

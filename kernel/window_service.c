@@ -81,8 +81,9 @@ enum ws_status ws_open_app(struct ws_service *ws,const struct pr_table *p,
                            uint32_t owner,const char *title,
                            struct ws_bounds b,uint32_t *id)
 {
-    const struct pr_entry *entry=pr_find(p,owner);
-    if(!entry||entry->type!=PR_NATIVE_USER||!pr_is_live(p,owner))return WS_DENIED;
+    struct pr_entry entry_copy;
+    const struct pr_entry *entry=pr_copy(p,owner,&entry_copy)?&entry_copy:0;
+    if(!entry||entry->type!=PR_NATIVE_USER||(entry->state!=PR_READY&&entry->state!=PR_RUNNING&&entry->state!=PR_WAITING))return WS_DENIED;
     return create(ws,title,b,owner,WS_APP_WINDOW,0,id);
 }
 enum ws_status ws_open_package_dialog(struct ws_service *ws,const char *title,

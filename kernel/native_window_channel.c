@@ -38,7 +38,8 @@ static struct nwc_port *mut_port(struct nwc_service *s,uint32_t win)
 static bool valid_port(const struct nwc_service *s,const struct nwc_port *p)
 {
     if(!consistent(s) || !p || !p->window_id)return false;
-    const struct pr_entry *proc=pr_find(s->registry,p->owner_pid);
+    struct pr_entry proc_copy;
+    const struct pr_entry *proc=pr_copy(s->registry,p->owner_pid,&proc_copy)?&proc_copy:0;
     const struct usr_owner *own=binding(s->sessions,p->owner_pid);
     const struct ws_window *win=ws_find(s->windows,p->window_id);
     const struct usr_session *session=usr_find(s->sessions,p->session_id);
@@ -136,7 +137,8 @@ enum nwc_status nwc_claim(struct nwc_service *s,uint32_t pid,uint64_t handle,
     if(!pid || !handle || !root || (root&UINT64_C(4095)) || !win)
         return NWC_INVALID;
     if(find_port(s,win))return NWC_STALE;
-    const struct pr_entry *proc=pr_find(s->registry,pid);
+    struct pr_entry proc_copy;
+    const struct pr_entry *proc=pr_copy(s->registry,pid,&proc_copy)?&proc_copy:0;
     const struct usr_owner *own=binding(s->sessions,pid);
     const struct ws_window *window=ws_find(s->windows,win);
     if(!live(proc) || proc->scheduler_handle!=handle ||

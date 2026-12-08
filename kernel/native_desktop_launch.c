@@ -76,7 +76,8 @@ enum ndl_status ndl_reap(struct ndl_stage *s,unsigned slot,
        s->launch->entries[slot].pid!=r->pid ||
        s->launch->entries[slot].window_id!=r->window_id)
         return NDL_STALE;
-    const struct pr_entry *p=pr_find(s->channel->registry,r->pid);
+    struct pr_entry p_copy;
+    const struct pr_entry *p=pr_copy(s->channel->registry,r->pid,&p_copy)?&p_copy:0;
     if(!p || (p->state!=PR_EXITED && p->state!=PR_FAULTED))
         return NDL_NOT_TERMINATED;
     if(nla_finalize(s->launch,slot,hardware_context,observed_safe_root)!=NLA_OK)

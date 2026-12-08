@@ -5,9 +5,9 @@ static int valid_root(uint64_t root)
 { return root && !(root & UINT64_C(4095)); }
 
 static const struct pr_entry *verified(const struct ps_dispatcher *d,
-                                       const struct ps_slot *s)
+                                       const struct ps_slot *s,struct pr_entry *copy)
 {
-    const struct pr_entry *p = pr_find(d->registry, s->pid);
+    const struct pr_entry *p = pr_copy(d->registry,s->pid,copy)?copy:0;
     return p && p->type == PR_NATIVE_USER &&
            p->scheduler_handle == s->handle && p->page_root == s->user_root
            ? p : 0;
@@ -95,11 +95,12 @@ enum ps_status ps_next(struct ps_dispatcher *d, unsigned *slot, uint32_t *pid)
         const unsigned i = (d->next + offset) % cap;
         const struct ps_slot *s = &ps_records_const(d)[i];
         if (!s->pid) continue;
-        const struct pr_entry *p = verified(d, s);
+        struct pr_entry copy;
+        const struct pr_entry *p=verified(d,s,&copy);
         if (!p) return PS_EVIDENCE;
         if (p->state != PR_READY) continue;
         if (d->dispatches == UINT_MAX) return PS_EXHAUSTED;
-        if (pr_transition(d->registry, s->pid, s->handle, PR_RUNNING) != PR_OK)
+        if (pr_transition_from(d->registry, s->pid, s->handle, PR_READY, PR_RUNNING) != PR_OK)
             return PS_REGISTRY_ERROR;
         d->current = (int)i;
         d->next = (i + 1u) % cap;
@@ -120,13 +121,14 @@ enum ps_status ps_accept(struct ps_dispatcher *d, unsigned slot,
         return PS_ARGUMENT;
     if (d->current != (int)slot) return PS_STATE;
     const struct ps_slot *s = &ps_records_const(d)[slot];
-    const struct pr_entry *p = verified(d, s);
+    struct pr_entry copy;
+    const struct pr_entry *p=verified(d,s,&copy);
     if (!p || p->state != PR_RUNNING || handle != s->handle ||
         observed_user_root != s->user_root ||
         observed_safe_root != d->safe_root) return PS_EVIDENCE;
     const enum pr_state target = event == PS_YIELD ? PR_READY :
                                  event == PS_EXIT ? PR_EXITED : PR_FAULTED;
-    if (pr_transition(d->registry, s->pid, s->handle, target) != PR_OK)
+    if (pr_transition_from(d->registry, s->pid, s->handle, PR_RUNNING, target) != PR_OK)
         return PS_REGISTRY_ERROR;
     d->current = -1;
     return PS_OK;
@@ -137,7 +139,8 @@ enum ps_status ps_reap(struct ps_dispatcher *d, unsigned slot, uint64_t handle)
     if (!shape(d) || slot >= ps_capacity(d)) return PS_ARGUMENT;
     if (d->current != -1 || !ps_records_const(d)[slot].pid) return PS_STATE;
     struct ps_slot *s = &ps_records(d)[slot];
-    const struct pr_entry *p = verified(d, s);
+    struct pr_entry copy;
+    const struct pr_entry *p=verified(d,s,&copy);
     if (!p || handle != s->handle ||
         (p->state != PR_FAULTED && p->state != PR_EXITED)) return PS_EVIDENCE;
     if (pr_reap(d->registry, s->pid, s->handle) != PR_OK)
@@ -154,7 +157,8 @@ enum ps_status ps_tick_860(struct ps_dispatcher *d,const struct rt860_tick *t)
     if(!shape(d)||!t||t->slot>=ps_capacity(d))return PS_ARGUMENT;
     if(d->current!=(int)t->slot)return PS_STATE;
     const struct ps_slot *s=&ps_records_const(d)[t->slot];
-    const struct pr_entry *p=verified(d,s);
+    struct pr_entry copy;
+    const struct pr_entry *p=verified(d,s,&copy);
     if(!p||p->state!=PR_RUNNING||!d->dispatches||t->dispatch!=d->dispatches||
        t->pid!=s->pid||t->handle!=s->handle||t->child_root!=s->user_root||
        !valid_root(t->safe_root)||t->safe_root!=d->safe_root||

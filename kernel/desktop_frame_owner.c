@@ -101,7 +101,8 @@ enum dfo_status dfo_bind(struct dfo_owner *o, const struct pr_table *registry,
     if (!o->ready) return DFO_NOT_READY;
     if (o->lease[slot].bound || o->lease[slot].revoked ||
         (o->registry && o->registry != registry)) return DFO_BUSY;
-    const struct pr_entry *entry = pr_find(registry, pid);
+    struct pr_entry entry_copy;
+    const struct pr_entry *entry=pr_copy(registry, pid,&entry_copy)?&entry_copy:0;
     if (!entry || entry->type != PR_NATIVE_USER ||
         entry->state != PR_READY || entry->page_root != o->roots.root[slot + 1u] ||
         entry->scheduler_handle != handle) return DFO_EVIDENCE;
@@ -126,7 +127,8 @@ enum dfo_status dfo_revoke(struct dfo_owner *o, struct dfo_ticket ticket,
         lease->generation != ticket.generation || lease->pid != ticket.pid)
         return DFO_STALE;
     if (observed_cr3 == o->roots.root[ticket.slot + 1u]) return DFO_ACTIVE_ROOT;
-    const struct pr_entry *entry = pr_find(o->registry, ticket.pid);
+    struct pr_entry entry_copy;
+    const struct pr_entry *entry=pr_copy(o->registry, ticket.pid,&entry_copy)?&entry_copy:0;
     if (!entry || entry->scheduler_handle != lease->hardware_context ||
         entry->type != PR_NATIVE_USER ||
         entry->page_root != o->roots.root[ticket.slot + 1u] ||

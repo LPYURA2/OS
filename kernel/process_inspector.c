@@ -73,7 +73,8 @@ enum pi_status pi_collect(const struct pr_table *processes,
 enum pi_status pi_can_request_end(const struct pr_table *processes,
                                   uint32_t target_pid)
 {
-    const struct pr_entry *target = pr_find(processes, target_pid);
+    struct pr_entry target_copy;
+    const struct pr_entry *target=pr_copy(processes, target_pid,&target_copy)?&target_copy:0;
     if (!target || !live(target->state)) return PI_TARGET_MISSING;
     if (target->type != PR_NATIVE_USER) return PI_TARGET_PROTECTED;
     return PI_TARGET_ELIGIBLE;

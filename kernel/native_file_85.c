@@ -20,8 +20,9 @@ static bool external_span(const struct nf85_service *s,const void *p,size_t n){
 static bool owner(const struct nf85_service *s,uint32_t pid,uint64_t handle,uint64_t root,
                   bool selected,struct nf85_owner *out){
  if(!ready(s)||!pid||!handle||!root||(root&4095u))return false;
- const struct pr_entry *p=pr_find(s->sessions->processes,pid);
- if(!p||p->type!=PR_NATIVE_USER||!pr_is_live(s->sessions->processes,pid)||
+ struct pr_entry p_copy;
+ const struct pr_entry *p=pr_copy(s->sessions->processes,pid,&p_copy)?&p_copy:0;
+ if(!p||p->type!=PR_NATIVE_USER||(p->state!=PR_READY&&p->state!=PR_RUNNING&&p->state!=PR_WAITING)||
     p->scheduler_handle!=handle||p->page_root!=root)return false;
  struct usr_principal u;
  if(usr_resolve_principal(s->sessions,pid,handle,selected,&u)!=USR_OK)return false;

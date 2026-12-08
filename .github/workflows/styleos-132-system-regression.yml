@@ -1,7 +1,7 @@
 name: StyleOS 132 comprehensive regression
 on:
   push:
-    branches: [feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82, feature/styleos-dynamic-runtime-132-83, feature/styleos-dynamic-runtime-132-84, feature/styleos-dynamic-runtime-132-85, feature/styleos-dynamic-runtime-132-86, feature/styleos-dynamic-runtime-132-87, feature/styleos-dynamic-runtime-132-88, feature/styleos-dynamic-runtime-132-89, feature/styleos-dynamic-runtime-132-90, feature/styleos-dynamic-runtime-132-91, feature/styleos-dynamic-runtime-132-92, feature/styleos-dynamic-runtime-132-93, feature/styleos-dynamic-runtime-132-94, feature/styleos-dynamic-runtime-132-95, feature/styleos-dynamic-runtime-132-96, feature/styleos-dynamic-runtime-132-97, feature/styleos-dynamic-runtime-132-98, feature/styleos-dynamic-runtime-132-99, feature/styleos-dynamic-runtime-132-100, feature/styleos-dynamic-runtime-132-101, feature/styleos-dynamic-runtime-132-102, feature/styleos-dynamic-runtime-132-103, feature/styleos-dynamic-runtime-132-104]
+    branches: [feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82, feature/styleos-dynamic-runtime-132-83, feature/styleos-dynamic-runtime-132-84, feature/styleos-dynamic-runtime-132-85, feature/styleos-dynamic-runtime-132-86, feature/styleos-dynamic-runtime-132-87, feature/styleos-dynamic-runtime-132-88, feature/styleos-dynamic-runtime-132-89, feature/styleos-dynamic-runtime-132-90, feature/styleos-dynamic-runtime-132-91, feature/styleos-dynamic-runtime-132-92, feature/styleos-dynamic-runtime-132-93, feature/styleos-dynamic-runtime-132-94, feature/styleos-dynamic-runtime-132-95, feature/styleos-dynamic-runtime-132-96, feature/styleos-dynamic-runtime-132-97, feature/styleos-dynamic-runtime-132-98, feature/styleos-dynamic-runtime-132-99, feature/styleos-dynamic-runtime-132-100, feature/styleos-dynamic-runtime-132-101, feature/styleos-dynamic-runtime-132-102, feature/styleos-dynamic-runtime-132-103, feature/styleos-dynamic-runtime-132-104, feature/styleos-dynamic-runtime-132-105]
   workflow_dispatch:
 permissions:
   contents: read
@@ -72,6 +72,8 @@ jobs:
             build/133-host/"$cc"-work | tee build/133-host/"$cc"-work.log
             "$cc" -std=c11 -O2 -Wall -Wextra -Werror -mgeneral-regs-only -mno-red-zone -fsanitize=undefined -fno-sanitize-recover=all -Iinclude -pthread tests/test_smp_threads_133.c arch/x86_64/smp_start_133.S -o build/133-host/"$cc"-threads
             build/133-host/"$cc"-threads | tee build/133-host/"$cc"-threads.log
+            "$cc" -std=c11 -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -DSTYLEOS_DYNAMIC_RUNTIME_132 -pthread -Iinclude tests/test_process_runtime_smp_133.c kernel/process_runtime.c -o build/133-host/"$cc"-registry
+            build/133-host/"$cc"-registry | tee build/133-host/"$cc"-registry.log
           done
           python3 tools/test_smp_guest_133.py --selftest | tee build/133-host/verifier.log
       - name: Isolated post-EBS SMP image and reproducibility

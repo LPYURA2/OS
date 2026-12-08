@@ -34,7 +34,8 @@ enum usr_status usr_resolve_principal(const struct usr_runtime *s,uint32_t pid,
 {
     if(!s || !s->ready || !pid || !handle || !out) return USR_INVALID;
     const struct usr_owner *o=owner(s,pid);
-    const struct pr_entry *p=pr_find(s->processes,pid);
+    struct pr_entry p_copy;
+    const struct pr_entry *p=pr_copy(s->processes,pid,&p_copy)?&p_copy:0;
     if(!o || !live(p) || p->type!=PR_NATIVE_USER ||
        p->scheduler_handle!=handle || o->scheduler_handle!=handle)
         return USR_DENIED;
@@ -185,7 +186,8 @@ enum usr_status usr_bind(struct usr_runtime *s,uint32_t sid,
     const struct usr_session *sess=usr_find(s,sid);
     if(!sess || sess->state!=USR_ACTIVE || s->selected_session!=sid)
         return USR_DENIED;
-    const struct pr_entry *p=pr_find(s->processes,pid);
+    struct pr_entry p_copy;
+    const struct pr_entry *p=pr_copy(s->processes,pid,&p_copy)?&p_copy:0;
     if(!live(p) || p->type!=PR_NATIVE_USER || p->scheduler_handle!=handle)
         return USR_DENIED;
     if(owner(s,pid)) return USR_BUSY;
@@ -217,7 +219,8 @@ size_t usr_reconcile(struct usr_runtime *s)
     for(unsigned i=0;i<usr_owner_capacity(s);++i){
         struct usr_owner *o=&usr_owner_records(s)[i];
         if(!o->pid) continue;
-        const struct pr_entry *p=pr_find(s->processes,o->pid);
+        struct pr_entry p_copy;
+        const struct pr_entry *p=pr_copy(s->processes,o->pid,&p_copy)?&p_copy:0;
         if(!live(p) || p->type!=PR_NATIVE_USER || p->scheduler_handle!=o->scheduler_handle){
             clear(o,sizeof(*o)); ++removed;
         }
@@ -258,7 +261,9 @@ enum usr_status usr_processes(const struct usr_runtime *s,uint32_t caller,
         struct usr_principal member;
         if(!o->pid || usr_resolve_principal(s,o->pid,o->scheduler_handle,false,
            &member)!=USR_OK || member.session_id!=principal.session_id) continue;
-        const struct pr_entry *p=pr_find(s->processes,o->pid);
+        struct pr_entry p_copy;
+        const struct pr_entry *p=pr_copy(s->processes,o->pid,&p_copy)?&p_copy:0;
+        if(!live(p)||p->scheduler_handle!=o->scheduler_handle)continue;
         if(count<cap){
             struct usr_process_row *r=&out[count];
             clear(r,sizeof(*r));

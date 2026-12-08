@@ -120,7 +120,8 @@ enum nla_status nla_finalize(struct nla_stage *s, unsigned slot,
     struct nla_record *r = &s->entries[slot];
     if (!r->committed || handle != r->handle) return NLA_STALE;
     if (!idle_root(s, observed_kernel_root)) return NLA_CONTEXT;
-    const struct pr_entry *p = pr_find(s->sessions->processes, r->pid);
+    struct pr_entry p_copy;
+    const struct pr_entry *p=pr_copy(s->sessions->processes, r->pid,&p_copy)?&p_copy:0;
     if (!p || p->scheduler_handle != r->handle ||
         (p->state != PR_EXITED && p->state != PR_FAULTED))
         return NLA_NOT_TERMINATED;
