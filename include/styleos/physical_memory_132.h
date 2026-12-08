@@ -41,6 +41,10 @@ bool pm132_acquire_region(struct pm132 *,size_t,uint32_t owner,uint32_t pages,st
 bool pm132_acquire(struct pm132 *,uint32_t owner,uint32_t pages,struct pm132_lease *);
 bool pm132_live(const struct pm132 *,struct pm132_lease);
 bool pm132_release(struct pm132 *,uint32_t owner,struct pm132_lease);
+/* Atomically validate and scrub a nonempty distinct set of live leases.
+ * Caller must first retire every hardware mapping and pin. No partial
+ * release on invalid input; receipt storage remains caller-owned. */
+bool pm132_release_many(struct pm132 *,uint32_t,const struct pm132_lease *,size_t);
 bool pm132_stats(const struct pm132 *,struct pm132_stats *);
 /* Full inventory proof for one owner with arbitrarily many live leases.
  * Vacant receipts must be completely zero; no duplicate, stale, foreign or

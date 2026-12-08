@@ -229,8 +229,23 @@ static bool ticket_equal(struct ps_ticket a,struct ps_ticket b){
 static bool lane_storage(const struct ps_dispatcher *d,const void *p,size_t n){
     return p&&n<=UINTPTR_MAX-(uintptr_t)p&&output_safe(d,p,n);
 }
+/* CR3 writes on every hardware return invalidate non-global translations
+ * when PCID/PGE are off. Do not silently use this exclusive-root contract
+ * on another architecture or with a different TLB mode. */
+static bool smp_safe(const struct ps_dispatcher *d){
+    if(!d)return false;
+#if defined(__x86_64__) && !__STDC_HOSTED__
+    uint64_t cr3,cr4;
+    __asm__ volatile("mov %%cr3,%0;mov %%cr4,%1":"=r"(cr3),"=r"(cr4)::"memory");
+    return ps_smp_root_state_ok(d->safe_root,cr3,cr4);
+#elif __STDC_HOSTED__
+    return true; /* host models cannot attest hardware */
+#else
+    return false;
+#endif
+}
 static bool smp_shape(const struct ps_dispatcher *d){
-    return shape(d)&&d->current==-1&&d->lanes&&d->lane_count&&
+    return shape(d)&&smp_safe(d)&&d->current==-1&&d->lanes&&d->lane_count&&
         d->lane_count<=SIZE_MAX/sizeof *d->lanes&&lane_storage(d,d->lanes,d->lane_count*sizeof *d->lanes);
 }
 /* Roster is pinned; the slot table may move while no raw pointer escapes
@@ -247,7 +262,7 @@ static struct ps_lane *find_lane(struct ps_dispatcher *d,uint32_t cpu){
 static enum ps_status bind_locked(struct ps_dispatcher *d,struct ps_lane *lanes,size_t n){
     if(!shape(d)||!n||n>SIZE_MAX/sizeof *lanes||!lane_storage(d,lanes,n*sizeof *lanes)||
        (uintptr_t)lanes%_Alignof(struct ps_lane))return PS_ARGUMENT;
-    if(parallel(d)||d->lane_count||d->current!=-1)return PS_STATE;
+    if(!smp_safe(d)||parallel(d)||d->lane_count||d->current!=-1)return PS_STATE;
     for(size_t i=0;i<n;i++){
         if(!ticket_empty(&lanes[i].active))return PS_STATE;
         for(size_t j=0;j<i;j++)if(lanes[i].cpu_id==lanes[j].cpu_id)return PS_EVIDENCE;
@@ -316,13 +331,13 @@ enum ps_status ps_smp_register(struct ps_dispatcher *d,uint64_t handle,uint64_t 
 /* Retire only the exact terminal record, not another process that reused
  * its index. An active lane must never refer to it. This retires metadata,
  * not user mappings; root/FP/context reclamation remains an arch obligation. */
-enum ps_status ps_smp_reap(struct ps_dispatcher *d,struct ps_admitted a,uint64_t handle){
+static enum ps_status reap_smp(struct ps_dispatcher *d,struct ps_admitted a,uint64_t handle,uint64_t root){
     uintptr_t flags=ps_enter();enum ps_status rc=PS_STATE;
     if(smp_shape(d)){
         rc=PS_EVIDENCE;
         if(a.pid&&a.slot<ps_capacity(d)){
             const struct ps_slot *s=ps_slot_const(d,a.slot);
-            if(s->pid==a.pid&&s->handle==handle){
+            if(s->pid==a.pid&&s->handle==handle&&(!root||s->user_root==root)){
                 bool busy=false;
                 for(size_t i=0;i<d->lane_count;i++)if(d->lanes[i].active.serial&&
                     (d->lanes[i].active.slot==a.slot||d->lanes[i].active.pid==a.pid))busy=true;
@@ -333,6 +348,11 @@ enum ps_status ps_smp_reap(struct ps_dispatcher *d,struct ps_admitted a,uint64_t
     ps_leave(flags);return rc;
 }
 
+enum ps_status ps_smp_reap(struct ps_dispatcher *d,struct ps_admitted a,uint64_t handle){return reap_smp(d,a,handle,0);}
+enum ps_status ps_smp_reap_root(struct ps_dispatcher *d,struct ps_admitted a,uint64_t handle,uint64_t root){
+    if(!valid_root(root))return PS_ARGUMENT;
+    return reap_smp(d,a,handle,root);
+}
 static enum ps_status accept_locked(struct ps_dispatcher *d,uint32_t cpu,struct ps_ticket t,uint64_t child,uint64_t safe,enum ps_event event){
     if(!smp_shape(d))return PS_STATE;
     if(event!=PS_YIELD&&event!=PS_EXIT&&event!=PS_FAULT)return PS_ARGUMENT;

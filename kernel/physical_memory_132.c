@@ -193,12 +193,35 @@ static bool pm132_acquire_locked(struct pm132 *p,uint32_t owner,uint32_t pages,s
 static bool pm132_acquire_region_locked(struct pm132 *p,size_t index,uint32_t owner,uint32_t pages,struct pm132_lease *out){
  return ready(p)&&index<p->count&&acquire(p,p->regions+index,owner,pages,out);
 }
+static void release_located(struct pm132 *p,const struct pm132_region *r,uint64_t at,struct pm132_lease l){
+ wipe((unsigned char*)r->mapping+(size_t)(at*P),(size_t)l.pages*P);
+ for(uint32_t k=0;k<l.pages;k++)r->ledger[at+k]=(struct pm132_page){0};
+ p->used-=l.pages;
+}
 static bool pm132_release_locked(struct pm132 *p,uint32_t owner,struct pm132_lease l){
  const struct pm132_region *r;uint64_t at;struct pm132_stats s;
  if(owner!=l.owner||!locate(p,l,&r,&at)||!inventory(p,&s))return false;
- wipe((unsigned char*)r->mapping+(size_t)(at*P),(size_t)l.pages*P);
- for(uint32_t k=0;k<l.pages;k++)r->ledger[at+k]=(struct pm132_page){0};
- p->used-=l.pages;return true;
+ release_located(p,r,at,l);return true;
+}
+static bool pm132_release_many_locked(struct pm132 *p,uint32_t owner,const struct pm132_lease *v,size_t n){
+ struct pm132_stats s;
+ if(!ready(p)||!owner||!n||n>SIZE_MAX/sizeof *v||!output_ok(p,v,n*sizeof *v,_Alignof(struct pm132_lease))||!inventory(p,&s))return false;
+ uint64_t pages=0;
+ for(size_t i=0;i<n;i++){
+  const struct pm132_region *r;uint64_t at;
+  if(v[i].owner!=owner||!locate(p,v[i],&r,&at)||v[i].pages>s.used-pages)return false;
+  for(size_t j=0;j<i;j++)if(v[i].generation==v[j].generation||v[i].pa==v[j].pa)return false;
+  pages+=v[i].pages;
+ }
+ /* All receipts and the complete ledger were validated under the gate.
+  * Distinct live runs cannot overlap; no callback or relocation intervenes. */
+ for(size_t i=0;i<n;i++){
+  for(size_t j=0;j<p->count;j++){
+   const struct pm132_region *r=&p->regions[j];
+   if(v[i].pa>=r->pa&&(v[i].pa-r->pa)/P<r->pages){release_located(p,r,(v[i].pa-r->pa)/P,v[i]);break;}
+  }
+ }
+ return true;
 }
 
 static bool pm132_resize_locked(struct pm132 *p,uint32_t owner,struct pm132_lease *l,uint32_t pages){
@@ -465,7 +488,8 @@ static void * nb132_image_alias_locked(const struct nb132_bank *b,size_t slot,st
 static bool nb132_retire_locked(struct nb132_bank *b,size_t slot,struct nb132_pair v){
  if(!nb132_audit_locked(b)||slot>=b->capacity||!v.image.generation||
     !nb_same(v.image,b->leases[2*slot])||!nb_same(v.tables,b->leases[2*slot+1]))return false;
- if(!pm132_release_locked(b->backing,b->owner,v.tables)||!pm132_release_locked(b->backing,b->owner,v.image))return false;
+ const struct pm132_lease release[]={v.tables,v.image};
+ if(!pm132_release_many_locked(b->backing,b->owner,release,2))return false;
  b->leases[2*slot]=(struct pm132_lease){0};b->leases[2*slot+1]=(struct pm132_lease){0};
  size_t n=b->capacity;while(n&&!b->leases[2*(n-1)].generation)--n;
  const size_t width=2*sizeof(*b->leases);
@@ -521,6 +545,11 @@ bool pm132_acquire_region(struct pm132 *p,size_t index,uint32_t owner,uint32_t p
 bool pm132_release(struct pm132 *p,uint32_t owner,struct pm132_lease l){
  uintptr_t flags=pm132_enter();
  bool result=pm132_release_locked(p,owner,l);
+ pm132_leave(flags);return result;
+}
+bool pm132_release_many(struct pm132 *p,uint32_t owner,const struct pm132_lease *v,size_t n){
+ uintptr_t flags=pm132_enter();
+ bool result=pm132_release_many_locked(p,owner,v,n);
  pm132_leave(flags);return result;
 }
 bool pm132_resize(struct pm132 *p,uint32_t owner,struct pm132_lease *l,uint32_t pages){

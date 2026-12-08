@@ -250,4 +250,20 @@ static void lazy_multi_tests(void){
  }
  puts("PM132 fragmented lazy pool: three independent high-water marks, untouched ledger protection, exact placement, cross-region corruption refusal and reclaim PASS");
 }
-int main(void){small_tests();large_tests();resize_tests();owner_tests();group_tests();receipt_tests();lazy_tests();lazy_multi_tests();return 0;}
+static void batch_release_tests(void){
+ struct pm132 p={0};struct pm132_region r[]={{0x100000,16,small,meta,sizeof meta},{0x200000,8,other,meta2,sizeof meta2}};
+ struct pm132_lease v[2],bad[2],fresh;struct pm132_stats st;
+ assert(pm132_init(&p,r,2)&&pm132_acquire_region(&p,0,9,4,v)&&pm132_acquire_region(&p,1,9,1,v+1));
+ memset(small,0x55,4*4096);memset(other,0x66,4096);bad[0]=v[0];bad[1]=v[1];++bad[1].generation;
+ assert(!pm132_release_many(&p,9,bad,2)&&small[0]==0x55&&other[0]==0x66&&pm132_live(&p,v[0])&&pm132_live(&p,v[1]));
+ bad[1]=bad[0];assert(!pm132_release_many(&p,9,bad,2));
+ assert(!pm132_release_many(&p,10,v,2)&&!pm132_release_many(&p,9,v,0)&&!pm132_release_many(&p,9,(void*)small,2));
+ meta2[7].owner=9;assert(!pm132_release_many(&p,9,v,2)&&small[0]==0x55&&other[0]==0x66);meta2[7].owner=0;
+ assert(pm132_release_many(&p,9,v,2)&&!pm132_live(&p,v[0])&&!pm132_live(&p,v[1])&&pm132_stats(&p,&st)&&!st.used);
+ for(size_t i=0;i<4*4096;i++)assert(!small[i]);
+ for(size_t i=0;i<4096;i++)assert(!other[i]);
+ assert(pm132_acquire_region(&p,0,10,4,&fresh)&&fresh.pa==v[0].pa&&fresh.generation>v[0].generation);
+ assert(!pm132_release_many(&p,9,v,2)&&pm132_live(&p,fresh)&&pm132_release(&p,10,fresh));
+ puts("PM132 batch retire: all-or-none validation, two regions, scrub, stale generation and reuse PASS");
+}
+int main(void){batch_release_tests();small_tests();large_tests();resize_tests();owner_tests();group_tests();receipt_tests();lazy_tests();lazy_multi_tests();return 0;}

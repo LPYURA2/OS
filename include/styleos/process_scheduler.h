@@ -79,6 +79,13 @@ enum ps_status ps_smp_unbind(struct ps_dispatcher *);
  * No global drain required; output remains unchanged on refusal. */
 enum ps_status ps_smp_register(struct ps_dispatcher *,uint64_t handle,uint64_t user_root,
                                uint32_t parent,const char *name,struct ps_admitted *);
+/* Exact terminal root retirement. In bare x86 the dispatcher requires live
+ * safe CR3 and PCID/PGE disabled for every SMP transaction. Caller still
+ * owns all page mappings and must exclude shared mutable user roots. */
+enum ps_status ps_smp_reap_root(struct ps_dispatcher *,struct ps_admitted,uint64_t handle,uint64_t root);
+static inline bool ps_smp_root_state_ok(uint64_t safe,uint64_t live,uint64_t cr4){
+    return safe&&!(safe&4095u)&&live==safe&&!(cr4&((1u<<7)|(1u<<17)));
+}
 enum ps_status ps_smp_reap(struct ps_dispatcher *,struct ps_admitted,uint64_t handle);
 enum ps_status ps_smp_next(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket *);
 enum ps_status ps_smp_accept(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket,

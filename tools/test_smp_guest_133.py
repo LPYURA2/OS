@@ -40,7 +40,7 @@ def fields(line, prefix, keys):
 def verify(raw, count, site, user):
     lines = [line.rstrip(b'\r') for line in raw.split(b'\n')[:-1] if line.startswith(PREFIX)]
     expected = [PREFIX+b'isolated post-EBS bring-up', PREFIX+b'EBS PASS']
-    if len(lines) != 4*count+count*THREADS_PER_CPU+7 or lines[:2] != expected:
+    if len(lines) != 5*count+count*THREADS_PER_CPU+7 or lines[:2] != expected:
         raise ValueError('incomplete or repeated boot/EBS receipts')
     root = fields(lines[2], PREFIX+b'OWNED-ROOT ', ('cr3','cpus','image-base','image-size'))
     if root['cpus'] != count or not root['cr3'] or root['cr3'] % 4096:
@@ -95,14 +95,14 @@ def verify(raw, count, site, user):
     if [c['id'] for c in ucpus]!=[c['id'] for c in cpus] or len({c['gdt'] for c in ucpus})!=count or len({c['tss'] for c in ucpus})!=count:
         raise ValueError('CPU-local TSS/GDT identity')
     for c in ucpus:
-        if not c['gdt'] or c['gdt']%8 or c['tss']!=c['gdt']+64 or c['rsp0']%PAGE or c['rsp0']<=32768 or c['fx-switches']!=4 or c['fx-mask']&~0xffff or c['fx-mask']&0x3f80!=0x3f80:
+        if not c['gdt'] or c['gdt']%8 or c['tss']!=c['gdt']+64 or c['rsp0']%PAGE or c['rsp0']<=32768 or c['fx-switches']!=5 or c['fx-mask']&~0xffff or c['fx-mask']&0x3f80!=0x3f80:
             raise ValueError('TSS extent')
     if len({c['fx-mask'] for c in ucpus})!=1:
         raise ValueError('incompatible CPU FP masks')
     all_stacks=sorted(cpus+threads+[{'stack-start':c['rsp0']-32768,'stack-end':c['rsp0']} for c in ucpus],key=lambda t:t['stack-start'])
     if any(a['stack-end']+PAGE>b['stack-start'] for a,b in zip(all_stacks,all_stacks[1:])):
         raise ValueError('overlapping privileged stacks')
-    jobs=[fields(line,PREFIX+b'USER ',('id','cpu','pid','serial','root','vector','error','rip','frame','forbidden','stack','cookie','cr2','cs','ss','flags','pre-serial','pre-cpu','pre-rip','pre-frame','pre-flags','pre-vector','ready-rip','ready-frame','ready-flags','ready-vector','fx-clean','fx-xmm0','fx-xmm15','fx-x87','fx-mxcsr','fx-pre')) for line in lines[tail+2+count:-2]]
+    jobs=[fields(line,PREFIX+b'USER ',('id','cpu','pid','serial','root','vector','error','rip','frame','forbidden','stack','cookie','cr2','cs','ss','flags','pre-serial','pre-cpu','pre-rip','pre-frame','pre-flags','pre-vector','ready-rip','ready-frame','ready-flags','ready-vector','fx-clean','fx-xmm0','fx-xmm15','fx-x87','fx-mxcsr','fx-pre')) for line in lines[tail+2+count:-2-count]]
     if len(jobs)!=2*count or {j['serial'] for j in jobs}!=set(range(count+1,3*count+1)) or {j['pre-serial'] for j in jobs[:count]}!=set(range(1,count+1)) or len({j['pid'] for j in jobs})!=2*count or len({j['root'] for j in jobs})!=2*count:
         raise ValueError('user identity or ticket count')
     if {j['pre-cpu'] for j in jobs[:count]}!={c['id'] for c in ucpus}:
@@ -137,13 +137,27 @@ def verify(raw, count, site, user):
                     or j['ready-rip']!=USER_VA+user['ready_offset'] or j['ready-frame']!=j['pre-frame']
                     or j['ready-vector']!=129 or j['ready-flags']&0x202!=2 or j['ready-flags']&~0x10ad7):
                 raise ValueError('invalid user timer interrupt evidence')
-    us=fields(lines[-2],PREFIX+b'USERS ',('count','pages','free','arrivals','preemptions','migrations'))
-    if us['count']!=2*count or us['pages']!=us['free'] or not us['pages'] or us['arrivals']!=6*count or us['preemptions']!=count or us['migrations']!=(count if count>1 else 0):
+    reused=[fields(line,PREFIX+b'REUSE ',('id','old-pid','pid','cpu','serial','root','stack','old-root-gen','root-gen','old-stack-gen','stack-gen','cookie','vector','error','cr2','rip','frame','fx-clean')) for line in lines[-2-count:-2]]
+    if len(reused)!=count or {j['cpu'] for j in reused}!={c['id'] for c in ucpus} or {j['serial'] for j in reused}!=set(range(3*count+1,4*count+1)) or len({j['pid'] for j in jobs+reused})!=3*count:
+        raise ValueError('reused identity or ticket count')
+    generations=[]
+    for i,j in enumerate(reused):
+        old=jobs[i];cpu=next(c for c in ucpus if c['id']==j['cpu'])
+        if (j['id']!=i or not j['pid'] or j['old-pid']!=old['pid'] or j['root']!=old['root'] or j['stack']!=old['stack']
+                or j['cookie']!=0x13310900+i or j['vector']!=14 or j['error']!=5 or j['cr2']!=jobs[count+i]['stack']
+                or j['rip']!=USER_VA+user['fault_offset'] or j['frame']!=cpu['rsp0']-56 or j['fx-clean']!=1
+                or not 0<j['old-root-gen']<j['root-gen'] or not 0<j['old-stack-gen']<j['stack-gen']):
+            raise ValueError('invalid reallocated root or new hardware execution')
+        generations.extend(j[k] for k in ('old-root-gen','root-gen','old-stack-gen','stack-gen'))
+    if set(generations)!=set(range(1,4*count+1)):
+        raise ValueError('inexact distinct physical lease generations')
+    us=fields(lines[-2],PREFIX+b'USERS ',('count','pages','free','arrivals','preemptions','migrations','reused','audit-pages'))
+    if us['count']!=2*count or us['pages']!=us['free'] or not us['pages'] or us['arrivals']!=8*count or us['reused']!=count or us['audit-pages']!=5*count or us['preemptions']!=count or us['migrations']!=(count if count>1 else 0):
         raise ValueError('inexact user process retirement')
     summary = fields(lines[-1], PREFIX+b'PASS ', ('cpus','total'))
     if summary != {'cpus':count,'total':count*ITERATIONS}:
         raise ValueError('inexact shared work')
-    return {'root':root['cr3'],'cpus':cpus,'total':summary['total'],'threads':threads,'thread_total':thread_summary['total'],'irq_total':thread_summary['irq-total'],'memory':memory,'ucpus':ucpus,'users':jobs,'user_summary':us,'spin_start':thread_summary['spin-start'],'spin_end':thread_summary['spin-end']}
+    return {'root':root['cr3'],'cpus':cpus,'total':summary['total'],'threads':threads,'thread_total':thread_summary['total'],'irq_total':thread_summary['irq-total'],'memory':memory,'ucpus':ucpus,'users':jobs,'reused':reused,'user_summary':us,'spin_start':thread_summary['spin-start'],'spin_end':thread_summary['spin-end']}
 
 
 def selftest():
@@ -157,12 +171,14 @@ def selftest():
         jobs+=line('THREAD',id=i,cpu=0 if i<THREADS_PER_CPU else 3,rsp=lo+8,yields=16,dispatches=17,result=0x13300000+i+16,mode=mode,irq=16*mode,**{'stack-start':lo,'stack-end':lo+32768,'irq-rip':0x900000*mode,'irq-rsp':(lo+16)*mode})
     jobs+=line('THREADS',count=12,total=192,**{'irq-total':96,'spin-start':0x900000,'spin-end':0x90002b})
     ucpus=b''
-    ucpus+=line('UCPU',id=0,gdt=0x200000,tss=0x200040,rsp0=0x100000,**{'fx-mask':0xffff,'fx-switches':4})
-    ucpus+=line('UCPU',id=3,gdt=0x200100,tss=0x200140,rsp0=0x109000,**{'fx-mask':0xffff,'fx-switches':4})
+    ucpus+=line('UCPU',id=0,gdt=0x200000,tss=0x200040,rsp0=0x100000,**{'fx-mask':0xffff,'fx-switches':5})
+    ucpus+=line('UCPU',id=3,gdt=0x200100,tss=0x200140,rsp0=0x109000,**{'fx-mask':0xffff,'fx-switches':5})
     for i in range(4):
         fault=i>=2; target=0x305000+(i-2)*6*PAGE if fault else 0
         ucpus+=line('USER',id=i,cpu=3 if (i%2 if fault else not i%2) else 0,pid=i+1,serial=i+1 if fault else i+5,root=0x300000+i*6*PAGE,vector=14 if fault else 128,error=5 if fault else 0,rip=USER_VA+(110 if fault else 106),frame=(0x109000 if (i%2 if fault else not i%2) else 0x100000)-56,forbidden=target,stack=0x305000+i*6*PAGE,cookie=0x13310800+i,cr2=target,cs=35,ss=43,flags=2 if fault else 0x202,**{'pre-serial':0 if fault else i+1,'pre-cpu':0 if fault or i==0 else 3,'pre-rip':0 if fault else USER_VA+78,'pre-frame':0 if fault else (0x109000 if i%2 else 0x100000)-56,'pre-flags':0 if fault else 0x202,'pre-vector':0 if fault else 224,'ready-rip':0 if fault else USER_VA+78,'ready-frame':0 if fault else (0x109000 if i%2 else 0x100000)-56,'ready-flags':0 if fault else 2,'ready-vector':0 if fault else 129,'fx-clean':1,'fx-xmm0':0x13310800+i,'fx-xmm15':((1<<64)-1)^(0x13310800+i),'fx-x87':1<<63,'fx-mxcsr':0x3f80,'fx-pre':0 if fault else 0x13310800+i})
-    ucpus+=line('USERS',count=4,pages=16,free=16,arrivals=12,preemptions=2,migrations=2)
+    for i in range(2):
+        ucpus+=line('REUSE',id=i,pid=5+i,cpu=3 if i else 0,serial=7+i,root=0x300000+i*6*PAGE,stack=0x305000+i*6*PAGE,cookie=0x13310900+i,vector=14,error=5,cr2=0x305000+(i+2)*6*PAGE,rip=USER_VA+110,frame=(0x109000 if i else 0x100000)-56,**{'old-pid':i+1,'old-root-gen':2*i+1,'old-stack-gen':2*i+2,'root-gen':5+2*i,'stack-gen':6+2*i,'fx-clean':1})
+    ucpus+=line('USERS',count=4,pages=16,free=16,arrivals=16,preemptions=2,migrations=2,reused=2,**{'audit-pages':10})
     raw=PREFIX+b'isolated post-EBS bring-up\n'+PREFIX+b'EBS PASS\n'+line('OWNED-ROOT',cr3=0x1000,cpus=2,**{'image-base':0x8ff000,'image-size':0x3000})+a+b+jobs+line('MEMORY',rounds=64,pages=6,free=6,arrivals=256)+ucpus+line('PASS',cpus=2,total=8192)
     site={'image_size':0x3000,'spin_begin_rva':0x1000,'spin_end_rva':0x102b}
     user={'exit_offset':106,'fault_offset':110,'spin_begin_offset':78,'spin_end_offset':104,'ready_offset':78}
@@ -200,13 +216,19 @@ def selftest():
                 raw.replace(b'fx-x87=0x8000000000000000',b'fx-x87=0x0000000000000000',1),
                 raw.replace(b'fx-mxcsr=0x0000000000003f80',b'fx-mxcsr=0x0000000000001f80',1),
                 raw.replace(b'fx-pre=0x0000000013310800',b'fx-pre=0x0000000000000000',1),
-                raw.replace(b'fx-switches=0x0000000000000004',b'fx-switches=0x0000000000000003',1),
-                raw.replace(b'fx-mask=0x000000000000ffff',b'fx-mask=0x000000000000ffbf',1)):
+                raw.replace(b'fx-switches=0x0000000000000005',b'fx-switches=0x0000000000000003',1),
+                raw.replace(b'fx-mask=0x000000000000ffff',b'fx-mask=0x000000000000ffbf',1),
+                raw.replace(b'old-pid=0x0000000000000001',b'old-pid=0x0000000000000002',1),
+                raw.replace(b'root-gen=0x0000000000000005',b'root-gen=0x0000000000000001',1),
+                raw.replace(b'stack-gen=0x0000000000000006',b'stack-gen=0x0000000000000002',1),
+                raw.replace(b'cookie=0x0000000013310900',b'cookie=0x0000000013310800',1),
+                raw.replace(b'audit-pages=0x000000000000000a',b'audit-pages=0x0000000000000009',1),
+                raw.replace(b'reused=0x0000000000000002',b'reused=0x0000000000000001',1)):
 
         try: verify(bad,2,site,user)
         except ValueError: continue
         raise AssertionError('malformed receipt accepted')
-    print('SMP133 verifier valid and forty-three invalid receipts PASS')
+    print('SMP133 verifier valid and forty-nine invalid receipts PASS')
     page_walk_selftest()
 
 
@@ -261,6 +283,11 @@ def audit_user_pages(read64, result):
             if got!=want:
                 raise ValueError(f'physical page walk mismatch root={cr3:#x} va={va:#x}: {got!r} != {want!r}')
         checks.append({'root':root,'probes':len(probes),'user_rx':code,'user_rw_nx':stack})
+    # Rebuilt roots remain pinned for independent final inspection. The
+    # old receipt is historical; inspect the new stack's actual contents.
+    for j in result.get('reused',[]):
+        if walk4(read64,j['root'],j['cr2'])!=(j['cr2'],True,False,True) or read64(j['stack']+PAGE-8)!=j['cookie']:
+            raise ValueError('reused root isolation or physical stack signature')
     for cpu in result['ucpus']:
         at=cpu['rsp0']-32768
         if walk4(read64,safe,at-PAGE) is not None or walk4(read64,safe,at)!=(at,True,False,True):
@@ -310,7 +337,17 @@ def page_walk_selftest():
     else:
         raise AssertionError('mapped guard accepted')
     del words[guard]
-    print('SMP133 independent page-walk verifier: valid and six invalid cases PASS')
+    result['reused']=[{'root':child,'stack':stack,'cr2':at,'cookie':0x13310900}]
+    words[stack+PAGE-8]=0x13310900
+    assert len(audit_user_pages(read,result))==1
+    words[stack+PAGE-8]^=1
+    try:
+        audit_user_pages(read,result)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('stale physical stack signature accepted')
+    print('SMP133 independent page-walk verifier: valid and seven invalid cases PASS')
 
 
 def qmp_registers(path, result, count):
@@ -336,8 +373,8 @@ def qmp_registers(path, result, count):
                 index=cpu['cpu-index']
                 regs=command('human-monitor-command',{'command-line':'info registers','cpu-index':index})
                 rsp=re.search(r'\bRSP=([0-9a-fA-F]+)',regs);cr3=re.search(r'\bCR3=([0-9a-fA-F]+)',regs)
-                rfl=re.search(r'\bRFL=([0-9a-fA-F]+)',regs)
-                if not rsp or not cr3 or not rfl or int(cr3[1],16)!=result['root'] or int(rfl[1],16)&0x200:
+                rfl=re.search(r'\bRFL=([0-9a-fA-F]+)',regs);cr4=re.search(r'\bCR4=([0-9a-fA-F]+)',regs)
+                if not rsp or not cr3 or not rfl or not cr4 or int(cr4[1],16)&((1<<7)|(1<<17)) or int(cr3[1],16)!=result['root'] or int(rfl[1],16)&0x200:
                     raise ValueError('QMP register root or interrupts enabled after completion')
                 match=[c['id'] for c in result['cpus'] if c['stack-start']<=int(rsp[1],16)<c['stack-end']]
                 if len(match)!=1 or match[0] in seen: raise ValueError('QMP per-CPU stack')
@@ -397,7 +434,7 @@ def run(disk, output):
                         time.sleep(.2)
                         result['qmp']=qmp_registers(monitor,result,count)
                         (d/'result.json').write_text(json.dumps(result,indent=2)+'\n')
-                        print(f'SMP133 post-EBS actual {count} CPUs trial {trial}, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful threads, {result["irq_total"]} hardware timer preemptions, {result["memory"]["rounds"]} shared allocator cycles, {len(result["users"])} CPL3 processes (exit/fault), {result["user_summary"]["preemptions"]} CPL3 timer slices, {result["user_summary"]["migrations"]} cross-CPU resumptions, isolated x87/SSE and kernel FP restore PASS',flush=True)
+                        print(f'SMP133 post-EBS actual {count} CPUs trial {trial}, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful threads, {result["irq_total"]} hardware timer preemptions, {result["memory"]["rounds"]} shared allocator cycles, {len(result["users"])} CPL3 processes (exit/fault), {result["user_summary"]["preemptions"]} CPL3 timer slices, {result["user_summary"]["migrations"]} cross-CPU resumptions, isolated x87/SSE and kernel FP restore, {len(result["reused"])} reclaimed/reused roots PASS',flush=True)
                         break
                     if vm.poll() is not None or PREFIX+b'FAIL ' in raw: raise RuntimeError(f'guest failure: {raw[-4000:]!r}')
                     time.sleep(.05)

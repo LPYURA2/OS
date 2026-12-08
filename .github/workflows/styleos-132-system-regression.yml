@@ -1,7 +1,7 @@
 name: StyleOS 132 comprehensive regression
 on:
   push:
-    branches: [feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82, feature/styleos-dynamic-runtime-132-83, feature/styleos-dynamic-runtime-132-84, feature/styleos-dynamic-runtime-132-85, feature/styleos-dynamic-runtime-132-86, feature/styleos-dynamic-runtime-132-87, feature/styleos-dynamic-runtime-132-88, feature/styleos-dynamic-runtime-132-89, feature/styleos-dynamic-runtime-132-90, feature/styleos-dynamic-runtime-132-91, feature/styleos-dynamic-runtime-132-92, feature/styleos-dynamic-runtime-132-93, feature/styleos-dynamic-runtime-132-94, feature/styleos-dynamic-runtime-132-95, feature/styleos-dynamic-runtime-132-96, feature/styleos-dynamic-runtime-132-97, feature/styleos-dynamic-runtime-132-98, feature/styleos-dynamic-runtime-132-99, feature/styleos-dynamic-runtime-132-100, feature/styleos-dynamic-runtime-132-101, feature/styleos-dynamic-runtime-132-102, feature/styleos-dynamic-runtime-132-103, feature/styleos-dynamic-runtime-132-104, feature/styleos-dynamic-runtime-132-105, feature/styleos-dynamic-runtime-132-106, feature/styleos-dynamic-runtime-132-107, feature/styleos-dynamic-runtime-132-108-strict, feature/styleos-dynamic-runtime-132-109, feature/styleos-dynamic-runtime-132-110, feature/styleos-dynamic-runtime-132-111, feature/styleos-dynamic-runtime-132-112]
+    branches: [feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82, feature/styleos-dynamic-runtime-132-83, feature/styleos-dynamic-runtime-132-84, feature/styleos-dynamic-runtime-132-85, feature/styleos-dynamic-runtime-132-86, feature/styleos-dynamic-runtime-132-87, feature/styleos-dynamic-runtime-132-88, feature/styleos-dynamic-runtime-132-89, feature/styleos-dynamic-runtime-132-90, feature/styleos-dynamic-runtime-132-91, feature/styleos-dynamic-runtime-132-92, feature/styleos-dynamic-runtime-132-93, feature/styleos-dynamic-runtime-132-94, feature/styleos-dynamic-runtime-132-95, feature/styleos-dynamic-runtime-132-96, feature/styleos-dynamic-runtime-132-97, feature/styleos-dynamic-runtime-132-98, feature/styleos-dynamic-runtime-132-99, feature/styleos-dynamic-runtime-132-100, feature/styleos-dynamic-runtime-132-101, feature/styleos-dynamic-runtime-132-102, feature/styleos-dynamic-runtime-132-103, feature/styleos-dynamic-runtime-132-104, feature/styleos-dynamic-runtime-132-105, feature/styleos-dynamic-runtime-132-106, feature/styleos-dynamic-runtime-132-107, feature/styleos-dynamic-runtime-132-108-strict, feature/styleos-dynamic-runtime-132-109, feature/styleos-dynamic-runtime-132-110, feature/styleos-dynamic-runtime-132-111, feature/styleos-dynamic-runtime-132-112, feature/styleos-dynamic-runtime-132-113]
   workflow_dispatch:
 permissions:
   contents: read
@@ -86,7 +86,7 @@ jobs:
           python3 tools/build_smp_133.py --output build/133-repro
           cmp build/133-boot/BOOTX64.EFI build/133-repro/BOOTX64.EFI
           cmp build/133-boot/smp133.img build/133-repro/smp133.img
-      - name: Actual AP startup, CPL3 timer migration, x87/SSE isolation and physical page audit
+      - name: Actual AP startup, CPL3 migration, FP isolation, root reuse and physical page audit
         run: python3 tools/test_smp_guest_133.py --raw build/133-boot/smp133.img --output build/133-guests
       - uses: actions/upload-artifact@v4
         if: always()

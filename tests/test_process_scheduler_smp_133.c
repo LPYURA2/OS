@@ -105,7 +105,8 @@ static void *online_worker(void *opaque){
         assert(ps_smp_next(&dispatcher,cpu,&t)==PS_OK&&t.pid==a.pid&&t.pid!=old.pid);
         assert(ps_smp_accept(&dispatcher,cpu,t,t.user_root,0x1000,PS_EXIT)==PS_OK);
         assert(ps_smp_reap(&dispatcher,old,base.handle)==PS_EVIDENCE);
-        assert(ps_smp_reap(&dispatcher,a,base.handle)==PS_OK);
+        assert(ps_smp_reap_root(&dispatcher,a,base.handle,base.user_root+4096)==PS_EVIDENCE);
+        assert(ps_smp_reap_root(&dispatcher,a,base.handle,base.user_root)==PS_OK);
     }
     sync_workers();return 0;
 }
@@ -122,6 +123,8 @@ static void online_test(void){
     printf("PS133 online lifecycle: %u CPUs, %u admissions across live tickets, %u terminal reaps without global drain, stale/alias refusal PASS\n",N,N*LIVE_BATCH,atomic_load(&retired));
 }
 int main(void){
+    assert(ps_smp_root_state_ok(0x1000,0x1000,0));
+    assert(!ps_smp_root_state_ok(0x1000,0x2000,0)&&!ps_smp_root_state_ok(0x1000,0x1000,1u<<7)&&!ps_smp_root_state_ok(0x1000,0x1000,1u<<17));
     pr_init(&registry);assert(ps_init(&dispatcher,&registry,0x1000)==PS_OK);
     struct kr132_allocator a={0,allocate,release,0};
     assert(kr132_configure(&registry.dynamic_processes,a));assert(ps_configure(&dispatcher,a));
