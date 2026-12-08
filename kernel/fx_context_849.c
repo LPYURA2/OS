@@ -33,6 +33,10 @@ bool s849_arch_equal(const struct s849_image *a,const struct s849_image *b,uint3
  return true;
 }
 static void clean_image(struct s849_image *i,uint32_t mask){zero(i,sizeof *i);i->bytes[0]=0x7f;i->bytes[1]=3;put32(i->bytes+24,0x1f80);put32(i->bytes+28,mask);}
+bool s849_image_reset(struct s849_image *i,uint32_t mask){
+ if(!region(i,sizeof *i,_Alignof(struct s849_image))||!mask_ok(mask))return false;
+ clean_image(i,mask);return true;
+}
 static bool bank_ok(const struct s849_bank *b){
  if(!region(b,sizeof *b,_Alignof(struct s849_bank))||!b->admitted||!mask_ok(b->mxcsr_mask)||
     !kr132_shape(&b->dynamic,sizeof(struct s849_slot))||b->active< -1)return false;

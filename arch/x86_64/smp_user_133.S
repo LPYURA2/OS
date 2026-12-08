@@ -1,6 +1,6 @@
-/* CPU-local CPL3 bridge for the SMP acceptance image (MS x64, integer only).
+/* CPU-local CPL3 bridge for the SMP acceptance image (MS x64, legacy FP).
  * All offsets are asserted in smp_user_133.inc. GS base is kernel-owned;
- * FSGSBASE and PCID/PGE are refused. Integer user slices with an owned timer return. */
+ * FSGSBASE and PCID/PGE are refused. Legacy FP and integer user slices with an owned timer return. */
 .text
 .globl su133_enter,su133_call,su133_pf,su133_code,su133_exit_pc,su133_fault_pc,su133_code_end,su133_timer,su133_spin_begin,su133_spin_end,su133_ready,su133_ready_pc
 su133_enter:
@@ -15,8 +15,10 @@ su133_enter:
     mov %rsp,0(%rcx)
     mov %cr0,%rax
     mov %rax,24(%rcx)
-    or $8,%rax
-    mov %rax,%cr0
+    mov 264(%rcx),%rax
+    fxsave64 (%rax)
+    mov 272(%rcx),%rax
+    fxrstor64 (%rax)
     mov 16(%rcx),%rax
     mov %rax,%cr3
     cmpq $0,256(%rcx)
@@ -128,6 +130,10 @@ su133_pf:
     mov %rax,%gs:128
     mov %gs:8,%rax
     mov %rax,%cr3
+    mov %gs:272,%rax
+    fxsave64 (%rax)
+    mov %gs:264,%rax
+    fxrstor64 (%rax)
     mov %gs:24,%rax
     mov %rax,%cr0
     mov %gs:0,%rsp
@@ -148,6 +154,19 @@ su133_pf:
  * process's supervisor-only physical alias. No I/O or firmware access. */
 su133_code:
     mov %rax,-8(%rsp)
+    /* Observe the fresh context before writing a per-process signature. */
+    movdqu %xmm0,-48(%rsp)
+    movdqu %xmm15,-64(%rsp)
+    fnstcw -66(%rsp)
+    stmxcsr -72(%rsp)
+    fnstsw -74(%rsp)
+    movq %rax,%xmm0
+    mov %rax,%r11
+    not %r11
+    movq %r11,%xmm15
+    fld1
+    movl $0x3f80,-80(%rsp)
+    ldmxcsr -80(%rsp)
     test %rdx,%rdx
     jnz su133_fault_pc
     mov %rax,%r9

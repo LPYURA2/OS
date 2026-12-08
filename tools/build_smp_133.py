@@ -13,7 +13,7 @@ from make_disk import create_disk
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ('boot/x86_64/smp_boot_133.c', 'boot/x86_64/acpi_madt_806.c',
            'boot/x86_64/exit_boot.c', 'kernel/acpi_madt_806.c', 'kernel/owned_low_790.c',
-           'kernel/paging.c', 'kernel/physical_memory_132.c', 'kernel/process_runtime.c', 'kernel/process_scheduler.c', 'arch/x86_64/smp_user_133.S', 'arch/x86_64/serial.c', 'arch/x86_64/smp_irq_133.S', 'arch/x86_64/smp_start_133.S')
+           'kernel/paging.c', 'kernel/physical_memory_132.c', 'kernel/process_runtime.c', 'kernel/process_scheduler.c', 'kernel/fx_context_849.c', 'arch/x86_64/smp_user_133.S', 'arch/x86_64/serial.c', 'arch/x86_64/smp_irq_133.S', 'arch/x86_64/smp_start_133.S')
 
 
 def irq_site(efi, link_map):
@@ -66,8 +66,8 @@ def user_site(efi, link_map):
         if len(m)!=1: raise ValueError('missing or duplicate CPL3 symbol')
         offsets.append(int(m[0],16)-base)
     lo, ret, fault, hi, spin_lo, spin_hi, ready = offsets
-    expected = bytes.fromhex('48 89 44 24 f8 48 85 d2 75 2b 49 89 c1 49 89 c2 49 f7 d2 cd 81 f3 90 48 83 7c 24 f0 00 74 f6 4d 89 cb 49 f7 d3 4d 39 d3 75 09 49 39 c1 75 04 cd 80 0f 0b 0f 0b 48 8b 02 0f 0b')
-    if ret-lo!=49 or fault-lo!=53 or hi-lo!=len(expected) or spin_lo-lo!=21 or spin_hi-lo!=47 or ready!=spin_lo: raise ValueError('CPL3 site offsets')
+    expected = bytes.fromhex('48 89 44 24 f8 f3 0f 7f 44 24 d0 f3 44 0f 7f 7c 24 c0 d9 7c 24 be 0f ae 5c 24 b8 dd 7c 24 b6 66 48 0f 6e c0 49 89 c3 49 f7 d3 66 4d 0f 6e fb d9 e8 c7 44 24 b0 80 3f 00 00 0f ae 54 24 b0 48 85 d2 75 2b 49 89 c1 49 89 c2 49 f7 d2 cd 81 f3 90 48 83 7c 24 f0 00 74 f6 4d 89 cb 49 f7 d3 4d 39 d3 75 09 49 39 c1 75 04 cd 80 0f 0b 0f 0b 48 8b 02 0f 0b')
+    if ret-lo!=106 or fault-lo!=110 or hi-lo!=len(expected) or spin_lo-lo!=78 or spin_hi-lo!=104 or ready!=spin_lo: raise ValueError('CPL3 site offsets')
     for i in range(sections):
         at=opt+opt_len+i*40
         virtual,rva,raw_size,raw_at=struct.unpack_from('<IIII',data,at+8)
@@ -88,7 +88,7 @@ def build(output):
         raise RuntimeError('clang, lld-link and objdump are required')
     flags = ['--target=x86_64-pc-windows-msvc', '-ffreestanding', '-fno-stack-protector',
              '-fno-builtin', '-mgeneral-regs-only', '-mno-red-zone', '-O2', '-Wall', '-Wextra',
-             '-Werror', '-DSTYLEOS_CLEAN_INSTALLED_130', '-DSTYLEOS_DYNAMIC_RUNTIME_132', '-Iinclude', '-Iboot/x86_64']
+             '-Werror', '-DSTYLEOS_CLEAN_INSTALLED_130', '-DSTYLEOS_DYNAMIC_RUNTIME_132', '-DSTYLEOS_TEST_WIDE_FX_864', '-Iinclude', '-Iboot/x86_64']
     objects = []
     for source in SOURCES:
         obj = output / (source.replace('/', '_') + '.o')

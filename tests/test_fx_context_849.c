@@ -17,6 +17,9 @@ int main(void){
  for(unsigned j=9;j<=10;j++){bad=c;bad.cr4^=1u<<j;C(!s849_admit(&bad,&mask));}
  bad=c;bad.cr4|=1u<<18;C(!s849_admit(&bad,&mask));bad=c;bad.leaf1_ecx|=1u<<27;C(!s849_admit(&bad,&mask));bad=c;bad.mxcsr_mask=0x10000;C(!s849_admit(&bad,&mask));bad=c;bad.mxcsr_mask=0;C(s849_admit(&bad,&mask)&&mask==0xffbf);
  struct s849_bank b={0},before;struct s849_image a={0},z={0},out={0};
+ C(s849_image_reset(&out,mask)&&s849_image_valid(&out,mask));
+ C(!s849_image_reset(&out,0)&&!s849_image_reset(0,mask));
+ C(get32(&out,24)==0x1f80&&out.bytes[0]==0x7f&&out.bytes[1]==3);
  C(!s849_init(&b,&c,0x1000,0x1000));C(!s849_init(&b,&c,0x1001,0x2000));C(s849_init(&b,&c,0x1000,0x2000));before=b;C(!s849_init(&b,&c,0x3000,0x4000));C(!memcmp(&b,&before,sizeof b));
  C(!s849_dispatch(&b,0,0x2000,1,&a));C(!s849_dispatch(&b,0,0x1000,2,&a));C(!s849_dispatch(&b,0,0x1000,1,&b.slot[0].image));C(!memcmp(&b,&before,sizeof b));
  C(s849_dispatch(&b,0,0x1000,1,&a));C(get32(&a,24)==0x1f80&&a.bytes[0]==0x7f&&a.bytes[1]==3);C(!s849_dispatch(&b,1,0x2000,1,&z));C(!s849_retire(&b,0,0x1000,1));

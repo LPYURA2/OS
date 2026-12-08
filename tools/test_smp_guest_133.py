@@ -91,16 +91,18 @@ def verify(raw, count, site, user):
     memory=fields(lines[tail+1],PREFIX+b'MEMORY ',('rounds','pages','free','arrivals'))
     if memory!={'rounds':PM_ROUNDS*count,'pages':3*count,'free':3*count,'arrivals':4*PM_ROUNDS*count}:
         raise ValueError('inexact shared allocator receipts')
-    ucpus=[fields(line,PREFIX+b'UCPU ',('id','gdt','tss','rsp0')) for line in lines[tail+2:tail+2+count]]
+    ucpus=[fields(line,PREFIX+b'UCPU ',('id','gdt','tss','rsp0','fx-mask','fx-switches')) for line in lines[tail+2:tail+2+count]]
     if [c['id'] for c in ucpus]!=[c['id'] for c in cpus] or len({c['gdt'] for c in ucpus})!=count or len({c['tss'] for c in ucpus})!=count:
         raise ValueError('CPU-local TSS/GDT identity')
     for c in ucpus:
-        if not c['gdt'] or c['gdt']%8 or c['tss']!=c['gdt']+64 or c['rsp0']%PAGE or c['rsp0']<=32768:
+        if not c['gdt'] or c['gdt']%8 or c['tss']!=c['gdt']+64 or c['rsp0']%PAGE or c['rsp0']<=32768 or c['fx-switches']!=4 or c['fx-mask']&~0xffff or c['fx-mask']&0x3f80!=0x3f80:
             raise ValueError('TSS extent')
+    if len({c['fx-mask'] for c in ucpus})!=1:
+        raise ValueError('incompatible CPU FP masks')
     all_stacks=sorted(cpus+threads+[{'stack-start':c['rsp0']-32768,'stack-end':c['rsp0']} for c in ucpus],key=lambda t:t['stack-start'])
     if any(a['stack-end']+PAGE>b['stack-start'] for a,b in zip(all_stacks,all_stacks[1:])):
         raise ValueError('overlapping privileged stacks')
-    jobs=[fields(line,PREFIX+b'USER ',('id','cpu','pid','serial','root','vector','error','rip','frame','forbidden','stack','cookie','cr2','cs','ss','flags','pre-serial','pre-cpu','pre-rip','pre-frame','pre-flags','pre-vector','ready-rip','ready-frame','ready-flags','ready-vector')) for line in lines[tail+2+count:-2]]
+    jobs=[fields(line,PREFIX+b'USER ',('id','cpu','pid','serial','root','vector','error','rip','frame','forbidden','stack','cookie','cr2','cs','ss','flags','pre-serial','pre-cpu','pre-rip','pre-frame','pre-flags','pre-vector','ready-rip','ready-frame','ready-flags','ready-vector','fx-clean','fx-xmm0','fx-xmm15','fx-x87','fx-mxcsr','fx-pre')) for line in lines[tail+2+count:-2]]
     if len(jobs)!=2*count or {j['serial'] for j in jobs}!=set(range(count+1,3*count+1)) or {j['pre-serial'] for j in jobs[:count]}!=set(range(1,count+1)) or len({j['pid'] for j in jobs})!=2*count or len({j['root'] for j in jobs})!=2*count:
         raise ValueError('user identity or ticket count')
     if {j['pre-cpu'] for j in jobs[:count]}!={c['id'] for c in ucpus}:
@@ -121,6 +123,9 @@ def verify(raw, count, site, user):
                 or (not count<j['serial']<=2*count if fault else not 2*count<j['serial']<=3*count)
                 or cpu is None or j['frame']!=cpu['rsp0']-56):
             raise ValueError('invalid CPL3 hardware frame or process ownership')
+        if (j['fx-clean']!=1 or j['fx-xmm0']!=j['cookie'] or j['fx-xmm15']!=((1<<64)-1)^j['cookie']
+                or j['fx-x87']!=1<<63 or j['fx-mxcsr']!=0x3f80 or j['fx-pre']!=(0 if fault else j['cookie'])):
+            raise ValueError('invalid legacy FP state or isolation')
         if fault:
             if any(j[k] for k in ('pre-serial','pre-cpu','pre-rip','pre-frame','pre-flags','pre-vector','ready-rip','ready-frame','ready-flags','ready-vector')):
                 raise ValueError('unexpected preemption on fault job')
@@ -152,15 +157,15 @@ def selftest():
         jobs+=line('THREAD',id=i,cpu=0 if i<THREADS_PER_CPU else 3,rsp=lo+8,yields=16,dispatches=17,result=0x13300000+i+16,mode=mode,irq=16*mode,**{'stack-start':lo,'stack-end':lo+32768,'irq-rip':0x900000*mode,'irq-rsp':(lo+16)*mode})
     jobs+=line('THREADS',count=12,total=192,**{'irq-total':96,'spin-start':0x900000,'spin-end':0x90002b})
     ucpus=b''
-    ucpus+=line('UCPU',id=0,gdt=0x200000,tss=0x200040,rsp0=0x100000)
-    ucpus+=line('UCPU',id=3,gdt=0x200100,tss=0x200140,rsp0=0x109000)
+    ucpus+=line('UCPU',id=0,gdt=0x200000,tss=0x200040,rsp0=0x100000,**{'fx-mask':0xffff,'fx-switches':4})
+    ucpus+=line('UCPU',id=3,gdt=0x200100,tss=0x200140,rsp0=0x109000,**{'fx-mask':0xffff,'fx-switches':4})
     for i in range(4):
         fault=i>=2; target=0x305000+(i-2)*6*PAGE if fault else 0
-        ucpus+=line('USER',id=i,cpu=3 if (i%2 if fault else not i%2) else 0,pid=i+1,serial=i+1 if fault else i+5,root=0x300000+i*6*PAGE,vector=14 if fault else 128,error=5 if fault else 0,rip=USER_VA+(53 if fault else 49),frame=(0x109000 if (i%2 if fault else not i%2) else 0x100000)-56,forbidden=target,stack=0x305000+i*6*PAGE,cookie=0x13310800+i,cr2=target,cs=35,ss=43,flags=2 if fault else 0x202,**{'pre-serial':0 if fault else i+1,'pre-cpu':0 if fault or i==0 else 3,'pre-rip':0 if fault else USER_VA+21,'pre-frame':0 if fault else (0x109000 if i%2 else 0x100000)-56,'pre-flags':0 if fault else 0x202,'pre-vector':0 if fault else 224,'ready-rip':0 if fault else USER_VA+21,'ready-frame':0 if fault else (0x109000 if i%2 else 0x100000)-56,'ready-flags':0 if fault else 2,'ready-vector':0 if fault else 129})
+        ucpus+=line('USER',id=i,cpu=3 if (i%2 if fault else not i%2) else 0,pid=i+1,serial=i+1 if fault else i+5,root=0x300000+i*6*PAGE,vector=14 if fault else 128,error=5 if fault else 0,rip=USER_VA+(110 if fault else 106),frame=(0x109000 if (i%2 if fault else not i%2) else 0x100000)-56,forbidden=target,stack=0x305000+i*6*PAGE,cookie=0x13310800+i,cr2=target,cs=35,ss=43,flags=2 if fault else 0x202,**{'pre-serial':0 if fault else i+1,'pre-cpu':0 if fault or i==0 else 3,'pre-rip':0 if fault else USER_VA+78,'pre-frame':0 if fault else (0x109000 if i%2 else 0x100000)-56,'pre-flags':0 if fault else 0x202,'pre-vector':0 if fault else 224,'ready-rip':0 if fault else USER_VA+78,'ready-frame':0 if fault else (0x109000 if i%2 else 0x100000)-56,'ready-flags':0 if fault else 2,'ready-vector':0 if fault else 129,'fx-clean':1,'fx-xmm0':0x13310800+i,'fx-xmm15':((1<<64)-1)^(0x13310800+i),'fx-x87':1<<63,'fx-mxcsr':0x3f80,'fx-pre':0 if fault else 0x13310800+i})
     ucpus+=line('USERS',count=4,pages=16,free=16,arrivals=12,preemptions=2,migrations=2)
     raw=PREFIX+b'isolated post-EBS bring-up\n'+PREFIX+b'EBS PASS\n'+line('OWNED-ROOT',cr3=0x1000,cpus=2,**{'image-base':0x8ff000,'image-size':0x3000})+a+b+jobs+line('MEMORY',rounds=64,pages=6,free=6,arrivals=256)+ucpus+line('PASS',cpus=2,total=8192)
     site={'image_size':0x3000,'spin_begin_rva':0x1000,'spin_end_rva':0x102b}
-    user={'exit_offset':49,'fault_offset':53,'spin_begin_offset':21,'spin_end_offset':47,'ready_offset':21}
+    user={'exit_offset':106,'fault_offset':110,'spin_begin_offset':78,'spin_end_offset':104,'ready_offset':78}
     verify(raw,2,site,user)
     for bad in (raw.replace(b'EBS PASS',b'EBS FAIL'), raw.replace(b, a), raw.replace(b'rsp=0x000000000000b008',b'rsp=0x0000000000002008'),raw.replace(b'total=0x0000000000002000',b'total=0x0000000000002001'),raw[:-1],raw+a,raw.replace(b'yields=0x0000000000000010',b'yields=0x000000000000000f',1),raw.replace(b'cpu=0x0000000000000003',b'cpu=0x0000000000000000',1),raw.replace(b'rsp=0x0000000000014008',b'rsp=0x0000000000002008',1),
                 raw.replace(b'irq=0x0000000000000010',b'irq=0x0000000000000000',1),
@@ -176,24 +181,32 @@ def selftest():
                 raw.replace(b'error=0x0000000000000005',b'error=0x0000000000000004',1),
                 raw.replace(b'cr2=0x0000000000305000',b'cr2=0x0000000000305008',1),
                 raw.replace(b'tss=0x0000000000200140',b'tss=0x0000000000200040',1),
-                raw.replace(b'rip=0x0000200000000035',b'rip=0x0000200000000031',1),
+                raw.replace(b'rip=0x000020000000006e',b'rip=0x000020000000006a',1),
                 raw.replace(b'cookie=0x0000000013310800',b'cookie=0x0000000013310801',1),
                 raw.replace(b'free=0x0000000000000010',b'free=0x000000000000000f',1),
                 raw.replace(b'pre-vector=0x00000000000000e0',b'pre-vector=0x0000000000000080',1),
-                raw.replace(b'pre-rip=0x0000200000000015',b'pre-rip=0x0000200000000031',1),
+                raw.replace(b'pre-rip=0x000020000000004e',b'pre-rip=0x000020000000006a',1),
                 raw.replace(b'pre-flags=0x0000000000000202',b'pre-flags=0x0000000000000002',1),
                 raw.replace(b'pre-serial=0x0000000000000001',b'pre-serial=0x0000000000000002',1),
                 raw.replace(b'preemptions=0x0000000000000002',b'preemptions=0x0000000000000001',1),
                 raw.replace(b'migrations=0x0000000000000002',b'migrations=0x0000000000000001',1),
                 raw.replace(b'ready-vector=0x0000000000000081',b'ready-vector=0x0000000000000080',1),
-                raw.replace(b'ready-rip=0x0000200000000015',b'ready-rip=0x0000200000000031',1),
+                raw.replace(b'ready-rip=0x000020000000004e',b'ready-rip=0x000020000000006a',1),
                 raw.replace(b'ready-flags=0x0000000000000002',b'ready-flags=0x0000000000000202',1),
-                raw.replace(b'ready-frame=0x00000000000fffc8',b'ready-frame=0x0000000000108fc8',1)):
+                raw.replace(b'ready-frame=0x00000000000fffc8',b'ready-frame=0x0000000000108fc8',1),
+                raw.replace(b'fx-clean=0x0000000000000001',b'fx-clean=0x0000000000000000',1),
+                raw.replace(b'fx-xmm0=0x0000000013310800',b'fx-xmm0=0x0000000013310801',1),
+                raw.replace(b'fx-xmm15=0xffffffffeccef7ff',b'fx-xmm15=0xffffffffeccef7fe',1),
+                raw.replace(b'fx-x87=0x8000000000000000',b'fx-x87=0x0000000000000000',1),
+                raw.replace(b'fx-mxcsr=0x0000000000003f80',b'fx-mxcsr=0x0000000000001f80',1),
+                raw.replace(b'fx-pre=0x0000000013310800',b'fx-pre=0x0000000000000000',1),
+                raw.replace(b'fx-switches=0x0000000000000004',b'fx-switches=0x0000000000000003',1),
+                raw.replace(b'fx-mask=0x000000000000ffff',b'fx-mask=0x000000000000ffbf',1)):
 
         try: verify(bad,2,site,user)
         except ValueError: continue
         raise AssertionError('malformed receipt accepted')
-    print('SMP133 verifier valid and thirty-five invalid receipts PASS')
+    print('SMP133 verifier valid and forty-three invalid receipts PASS')
     page_walk_selftest()
 
 
@@ -384,7 +397,7 @@ def run(disk, output):
                         time.sleep(.2)
                         result['qmp']=qmp_registers(monitor,result,count)
                         (d/'result.json').write_text(json.dumps(result,indent=2)+'\n')
-                        print(f'SMP133 post-EBS actual {count} CPUs trial {trial}, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful threads, {result["irq_total"]} hardware timer preemptions, {result["memory"]["rounds"]} shared allocator cycles, {len(result["users"])} CPL3 processes (exit/fault), {result["user_summary"]["preemptions"]} CPL3 timer slices, {result["user_summary"]["migrations"]} cross-CPU resumptions PASS',flush=True)
+                        print(f'SMP133 post-EBS actual {count} CPUs trial {trial}, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful threads, {result["irq_total"]} hardware timer preemptions, {result["memory"]["rounds"]} shared allocator cycles, {len(result["users"])} CPL3 processes (exit/fault), {result["user_summary"]["preemptions"]} CPL3 timer slices, {result["user_summary"]["migrations"]} cross-CPU resumptions, isolated x87/SSE and kernel FP restore PASS',flush=True)
                         break
                     if vm.poll() is not None or PREFIX+b'FAIL ' in raw: raise RuntimeError(f'guest failure: {raw[-4000:]!r}')
                     time.sleep(.05)

@@ -39,6 +39,8 @@ bool s849_configure(struct s849_bank *,struct kr132_allocator);
 _Static_assert(sizeof(struct s849_image)==512,"FXSAVE extent");
 _Static_assert(_Alignof(struct s849_image)==16,"FXSAVE alignment");
 bool s849_admit(const struct s849_caps *,uint32_t *);
+/* Initialize caller-owned aligned legacy state; refuse invalid mask/extent. */
+bool s849_image_reset(struct s849_image *,uint32_t);
 bool s849_image_valid(const struct s849_image *,uint32_t);
 /* Compare defined architectural state, not reserved bytes or inactive x87 payloads. */
 bool s849_arch_equal(const struct s849_image *,const struct s849_image *,uint32_t);
