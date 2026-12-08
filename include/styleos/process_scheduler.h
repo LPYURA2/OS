@@ -22,6 +22,12 @@ enum ps_status {
 };
 enum ps_event { PS_YIELD = 1, PS_EXIT = 2, PS_FAULT = 3 };
 struct ps_slot { uint32_t pid; uint64_t handle, user_root; };
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+/* Caller-owned CPU roster. Architecture supplies the live CPU identity and
+ * validated trap/root evidence. A ticket is not a hardware attestation. */
+struct ps_ticket { uint64_t serial,handle,user_root; uint32_t cpu_id,pid; unsigned slot; };
+struct ps_lane { uint32_t cpu_id; struct ps_ticket active; };
+#endif
 struct ps_dispatcher {
     struct pr_table *registry;
     uint64_t safe_root;
@@ -29,6 +35,11 @@ struct ps_dispatcher {
     struct kr132_table dynamic_slots;
     int current; /* -1 means kernel dispatcher */
     unsigned next, dispatches;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+    struct ps_lane *lanes;
+    size_t lane_count;
+    uint64_t ticket_serial;
+#endif
 };
 /* Opt-in backing for the serialized supervisor scheduler. The installed
  * runtime must not enable this until its context/root banks share the same
@@ -55,4 +66,16 @@ enum ps_status ps_accept(struct ps_dispatcher *, unsigned slot,
                          enum ps_event event);
 enum ps_status ps_reap(struct ps_dispatcher *, unsigned slot,
                        uint64_t hardware_context_handle);
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+/* Bind/unbind only with external quiescence. Roster and slot storage remain
+ * owned/pinned until unbind, no legacy or direct registry transitions while
+ * bound. All dispatch/return transactions serialized; no lock held across
+ * execution. Registry records do not pin hardware mappings or TLB entries.
+ * Register/reap are allowed only after unbind (all lanes idle). */
+enum ps_status ps_smp_bind(struct ps_dispatcher *,struct ps_lane *,size_t);
+enum ps_status ps_smp_unbind(struct ps_dispatcher *);
+enum ps_status ps_smp_next(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket *);
+enum ps_status ps_smp_accept(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket,
+                             uint64_t observed_user_root,uint64_t observed_safe_root,enum ps_event);
+#endif
 #endif

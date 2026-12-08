@@ -214,6 +214,9 @@ static bool pr_output(const struct pr_table *t,const void *out,size_t bytes){
     uintptr_t a=(uintptr_t)out,b=(uintptr_t)t;
     return (a+bytes<=b||b+sizeof *t<=a)&&kr132_separate(&t->dynamic_processes,sizeof(struct pr_entry),out,bytes);
 }
+bool pr_output_separate(const struct pr_table *t,const void *out,size_t bytes){
+    uintptr_t flags=pr_enter();bool ok=pr_output(t,out,bytes);pr_leave(flags);return ok;
+}
 bool pr_copy(const struct pr_table *t,uint32_t pid,struct pr_entry *out){
     uintptr_t flags=pr_enter();
     const struct pr_entry *e=pr_output(t,out,sizeof *out)?pr_find(t,pid):0;

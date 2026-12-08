@@ -59,6 +59,7 @@ const struct pr_entry *pr_find(const struct pr_table *table, uint32_t pid);
 /* Copy under the registry gate. Output unchanged on failure. Not a process
  * lifetime pin or authorization across subsequent calls. Init/configuration
  * and raw record access still require external quiescence. */
+bool pr_output_separate(const struct pr_table *,const void *,size_t);
 bool pr_copy(const struct pr_table *,uint32_t,struct pr_entry *);
 enum pr_status pr_transition_from(struct pr_table *,uint32_t,uint64_t,enum pr_state,enum pr_state);
 bool pr_is_live(const struct pr_table *table, uint32_t pid);
