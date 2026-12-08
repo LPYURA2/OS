@@ -14,7 +14,7 @@ _Static_assert(sizeof(struct su_bridge)==264&&offsetof(struct su_bridge,gpr)==13
 struct __attribute__((packed)) su_tss {uint32_t reserved;uint64_t rsp[3],zero,ist[7],zero2;uint16_t zero3,iomap;};
 _Static_assert(sizeof(struct su_tss)==104&&offsetof(struct su_tss,rsp)==4&&offsetof(struct su_tss,iomap)==102,"TSS ABI");
 struct su_cpu {struct su_bridge bridge;uint64_t gdt[8];struct su_tss tss;_Atomic bool done;};
-struct su_job {struct ps_admitted admission;uint64_t root,stack,cookie,forbidden,cpu,serial,vector,error,rip,frame,cr2,cs,ss,flags;struct su_bridge interrupted;uint64_t pre_serial,pre_cpu;};
+struct su_job {struct ps_admitted admission;uint64_t root,stack,cookie,forbidden,cpu,serial,vector,error,rip,frame,cr2,cs,ss,flags;struct su_bridge interrupted;uint64_t pre_serial,pre_cpu,ready_rip,ready_frame,ready_flags,ready_vector;};
 static struct su_cpu *su_cpus;
 static struct su_job *su_jobs;
 static struct ps_lane *su_lanes;
@@ -25,8 +25,8 @@ static struct pm132_table_store su_registry_store,su_slot_store;
 static struct pr_table su_registry;
 static struct ps_dispatcher su_dispatcher;
 static _Atomic uint64_t su_arrivals,su_claims;
-extern void su133_enter(struct su_bridge *),su133_call(void),su133_pf(void);
-extern const uint8_t su133_code[],su133_exit_pc[],su133_fault_pc[],su133_code_end[],su133_spin_begin[],su133_spin_end[];
+extern void su133_enter(struct su_bridge *),su133_call(void),su133_pf(void),su133_ready(void);
+extern const uint8_t su133_code[],su133_exit_pc[],su133_fault_pc[],su133_code_end[],su133_spin_begin[],su133_spin_end[],su133_ready_pc[];
 static uint64_t su_stack(size_t i){return stacks+(work.count+thread_count+i)*STRIDE+P;}
 static void *su_allocate(void *p,size_t n){return pm132_table_allocate(p,n);}
 static void su_release(void *p,void *v,size_t n){if(!pm132_table_release(p,v,n))st133_trap();}
@@ -53,7 +53,7 @@ static void su_prepare(struct efi_boot_services *bs){
         if(i>=work.count)su_jobs[i].forbidden=data+(i-work.count)*SU_PAGES*P+5*P;
         memcpy((void *)(uintptr_t)(pa+4*P),su133_code,code);
     }
-    su_gate(128,su133_call,0xee);su_gate(14,su133_pf,0x8e);
+    su_gate(128,su133_call,0xee);su_gate(129,su133_ready,0xee);su_gate(14,su133_pf,0x8e);
 }
 /* Keep the supervisor physical alias of each user code page RO/NX.
  * This prevents a writable alias of executable user code after EBS. The
@@ -114,8 +114,24 @@ static bool su_load_cpu(size_t i){
     struct descriptor live;__asm__ volatile("sgdt %0":"=m"(live));
     return actual==48&&live.base==gd.base&&live.limit==gd.limit&&((c->gdt[6]>>40)&15)==11&&msr(0xc0000101)==(uintptr_t)&c->bridge;
 }
+/* First failure is terminal and independently attributable to the CPU and
+ * phase; no concurrent UART writes or optimistic completion. */
+static atomic_flag su_failed=ATOMIC_FLAG_INIT;
+static _Noreturn void su_reject(size_t i,size_t phase,const char *reason){
+    if(!atomic_flag_test_and_set_explicit(&su_failed,memory_order_acq_rel)){
+        struct su_bridge *b=&su_cpus[i].bridge;
+        arch_puts("STYLEOS SMP133 FAIL user-");arch_puts(reason);
+        field("cpu",work.workers[i].apic_id);field("phase",phase);field("vector",b->vector);field("rip",b->rip);field("flags",b->flags);field("frame",b->frame);field("error",b->error);field("timer",lapic[0x390/4]);field("lvt",lapic[0x320/4]);arch_putc('\n');
+    }
+    arch_halt();
+}
+static bool su_frame(const struct su_bridge *b,const struct su_job *job,size_t i){
+    uint64_t safe;__asm__ volatile("mov %%cr3,%0":"=r"(safe));
+    return !b->saved&&safe==root&&interrupts_off()&&b->seen_root==job->root&&b->result==job->cookie&&b->cs==35&&b->ss==43&&(b->flags&2)&&!(b->flags&~UINT64_C(0x10ad7))&&b->rsp==SU_VA+3*P&&
+        b->frame==su_stack(i)+STACK_PAGES*P-56&&*(uint64_t *)(uintptr_t)(job->stack+P-8)==job->cookie;
+}
 static bool su_work(size_t i){
-    if(!su_load_cpu(i))return false;
+    if(!su_load_cpu(i))su_reject(i,0,"cpu-load");
     struct su_bridge *b=&su_cpus[i].bridge;uint32_t cpu=live_id();
     /* Round-robin phases: initial normal slices yield, fault jobs retire,
      * then the original slices resume (possibly on a different CPU). */
@@ -124,35 +140,45 @@ static bool su_work(size_t i){
          * rotates CPUs so every resumed context migrates when count > 1. */
         size_t ordinal=phase==2?(i+work.count-1)%work.count:i;
         uint64_t turn=phase*work.count+ordinal,at=tsc();
-        while(atomic_load_explicit(&su_claims,memory_order_acquire)!=turn){if(expired(at,ticks_per_ms*10000))return false;pause_cpu();}
-        struct ps_ticket t={0};if(ps_smp_next(&su_dispatcher,cpu,&t)!=PS_OK||!t.handle||t.handle>work.count*2)return false;
+        while(atomic_load_explicit(&su_claims,memory_order_acquire)!=turn){if(expired(at,ticks_per_ms*10000))su_reject(i,phase,"claim-turn");pause_cpu();}
+        struct ps_ticket t={0};if(ps_smp_next(&su_dispatcher,cpu,&t)!=PS_OK||!t.handle||t.handle>work.count*2)su_reject(i,phase,"claim");
         atomic_fetch_add_explicit(&su_claims,1,memory_order_release);
         size_t j=(size_t)t.handle-1;struct su_job *job=&su_jobs[j];bool fault=phase==1,preempt=phase==0;
-        if(j!=ordinal+(fault?work.count:0)||t.pid!=job->admission.pid||t.user_root!=job->root||!su_barrier(phase*2+1))return false;
-        if(phase==2){if(!job->pre_serial||job->interrupted.vector!=TIMER_VECTOR||(work.count>1&&job->pre_cpu==cpu))return false;*b=job->interrupted;b->resume=1;}
+        if(j!=ordinal+(fault?work.count:0)||t.pid!=job->admission.pid||t.user_root!=job->root||!su_barrier(phase*2+1))su_reject(i,phase,"claim-order");
+        if(phase==2){if(!job->pre_serial||job->interrupted.vector!=TIMER_VECTOR||(work.count>1&&job->pre_cpu==cpu))su_reject(i,phase,"migration");*b=job->interrupted;b->resume=1;}
         else *b=(struct su_bridge){.safe=root,.child=job->root,.cookie=job->cookie,.forbidden=job->forbidden};
-        if(!interrupts_off()||timer_pending()||!(lapic[0x320/4]&TIMER_MASK)||lapic[0x390/4])return false;
-        if(preempt){lapic[0x320/4]=TIMER_VECTOR;lapic[0x380/4]=TIMER_COUNT;}
+        if(!interrupts_off()||timer_pending()||!(lapic[0x320/4]&TIMER_MASK)||lapic[0x390/4])su_reject(i,phase,"timer-idle");
+        if(preempt){
+            /* Enter at CPL3 with IF clear and timer masked. The user payload
+             * must initialize its registers and stack before its ready trap.
+             * No assumption about guest scheduling latency before IRETQ. */
+            su133_enter(b);
+            uint64_t ready=SU_VA+(uintptr_t)su133_ready_pc-(uintptr_t)su133_code;
+            if(!su_frame(b,job,i)||b->vector!=129||b->error||b->rip!=ready||(b->flags&0x200)||
+               b->gpr[8]!=job->cookie||b->gpr[9]!=~job->cookie||timer_pending()||lapic[0x390/4])su_reject(i,phase,"ready-frame");
+            job->ready_rip=b->rip;job->ready_frame=b->frame;job->ready_flags=b->flags;job->ready_vector=b->vector;
+            b->resume=1;b->flags|=0x200;
+            lapic[0x320/4]=TIMER_VECTOR;lapic[0x380/4]=TIMER_COUNT;
+        }
         su133_enter(b);
         uint64_t safe;__asm__ volatile("mov %%cr3,%0":"=r"(safe));
-        if(b->saved||safe!=root||!interrupts_off()||b->seen_root!=job->root||b->result!=job->cookie||b->cs!=35||b->ss!=43||!(b->flags&2)||(b->flags&~UINT64_C(0x10ad7))||b->rsp!=SU_VA+3*P||
-           b->frame!=su_stack(i)+STACK_PAGES*P-56||*(uint64_t *)(uintptr_t)(job->stack+P-8)!=job->cookie)return false;
+        if(!su_frame(b,job,i))su_reject(i,phase,"return-frame");
         if(preempt){
             uint64_t lo=SU_VA+(uintptr_t)su133_spin_begin-(uintptr_t)su133_code,hi=SU_VA+(uintptr_t)su133_spin_end-(uintptr_t)su133_code;
             if(b->vector!=TIMER_VECTOR||b->error||b->rip<lo||b->rip>=hi||!(b->flags&0x200)||!(lapic[0x170/4]&1u)||lapic[0x390/4]||
-               (lapic[0x320/4]&(TIMER_MASK|0x600ffu))!=TIMER_VECTOR||b->gpr[8]!=job->cookie||b->gpr[9]!=~job->cookie)return false;
-            lapic[0x320/4]=TIMER_MASK|TIMER_VECTOR;lapic[0xb0/4]=0;if(timer_pending())return false;
+               (lapic[0x320/4]&(TIMER_MASK|0x600ffu))!=TIMER_VECTOR||b->gpr[8]!=job->cookie||b->gpr[9]!=~job->cookie)su_reject(i,phase,"timer-frame");
+            lapic[0x320/4]=TIMER_MASK|TIMER_VECTOR;lapic[0xb0/4]=0;if(timer_pending())su_reject(i,phase,"timer-eoi");
             job->interrupted=*b;job->pre_serial=t.serial;job->pre_cpu=cpu;
             *(volatile uint64_t *)(uintptr_t)(job->stack+P-16)=1;
-            if(ps_smp_accept(&su_dispatcher,cpu,t,b->seen_root,safe,PS_YIELD)!=PS_OK)return false;
+            if(ps_smp_accept(&su_dispatcher,cpu,t,b->seen_root,safe,PS_YIELD)!=PS_OK)su_reject(i,phase,"yield-ticket");
         }else{
             uint64_t pc=SU_VA+(uintptr_t)(fault?su133_fault_pc:su133_exit_pc)-(uintptr_t)su133_code;
             if(timer_pending()||b->rip!=pc||b->vector!=(fault?14:128)||b->error!=(fault?5:0)||(fault&&b->cr2!=job->forbidden)||
-               !!(b->flags&0x200)==fault||(!fault&&(b->gpr[8]!=job->cookie||b->gpr[9]!=~job->cookie)))return false;
-            if(ps_smp_accept(&su_dispatcher,cpu,t,b->seen_root,safe,fault?PS_FAULT:PS_EXIT)!=PS_OK||ps_smp_reap(&su_dispatcher,job->admission,t.handle)!=PS_OK)return false;
+               !!(b->flags&0x200)==fault||(!fault&&(b->gpr[8]!=job->cookie||b->gpr[9]!=~job->cookie)))su_reject(i,phase,"terminal-frame");
+            if(ps_smp_accept(&su_dispatcher,cpu,t,b->seen_root,safe,fault?PS_FAULT:PS_EXIT)!=PS_OK||ps_smp_reap(&su_dispatcher,job->admission,t.handle)!=PS_OK)su_reject(i,phase,"terminal-ticket");
             job->cpu=cpu;job->serial=t.serial;job->vector=b->vector;job->error=b->error;job->rip=b->rip;job->frame=b->frame;job->cr2=fault?b->cr2:0;job->cs=b->cs;job->ss=b->ss;job->flags=b->flags;
         }
-        if(!su_barrier(phase*2+2))return false;
+        if(!su_barrier(phase*2+2))su_reject(i,phase,"finish-barrier");
     }
     atomic_store_explicit(&su_cpus[i].done,true,memory_order_release);return true;
 }
@@ -164,7 +190,7 @@ static void su_report(void){
         arch_puts("STYLEOS SMP133 UCPU");field("id",work.workers[i].apic_id);field("gdt",(uintptr_t)su_cpus[i].gdt);field("tss",(uintptr_t)&su_cpus[i].tss);field("rsp0",su_cpus[i].tss.rsp[0]);arch_putc('\n');
     }
     for(size_t i=0;i<work.count*2;i++){
-        const struct su_job *j=&su_jobs[i];arch_puts("STYLEOS SMP133 USER");field("id",i);field("cpu",j->cpu);field("pid",j->admission.pid);field("serial",j->serial);field("root",j->root);field("vector",j->vector);field("error",j->error);field("rip",j->rip);field("frame",j->frame);field("forbidden",j->forbidden);field("stack",j->stack);field("cookie",*(uint64_t *)(uintptr_t)(j->stack+P-8));field("cr2",j->cr2);field("cs",j->cs);field("ss",j->ss);field("flags",j->flags);field("pre-serial",j->pre_serial);field("pre-cpu",j->pre_cpu);field("pre-rip",j->interrupted.rip);field("pre-frame",j->interrupted.frame);field("pre-flags",j->interrupted.flags);field("pre-vector",j->interrupted.vector);arch_putc('\n');
+        const struct su_job *j=&su_jobs[i];arch_puts("STYLEOS SMP133 USER");field("id",i);field("cpu",j->cpu);field("pid",j->admission.pid);field("serial",j->serial);field("root",j->root);field("vector",j->vector);field("error",j->error);field("rip",j->rip);field("frame",j->frame);field("forbidden",j->forbidden);field("stack",j->stack);field("cookie",*(uint64_t *)(uintptr_t)(j->stack+P-8));field("cr2",j->cr2);field("cs",j->cs);field("ss",j->ss);field("flags",j->flags);field("pre-serial",j->pre_serial);field("pre-cpu",j->pre_cpu);field("pre-rip",j->interrupted.rip);field("pre-frame",j->interrupted.frame);field("pre-flags",j->interrupted.flags);field("pre-vector",j->interrupted.vector);field("ready-rip",j->ready_rip);field("ready-frame",j->ready_frame);field("ready-flags",j->ready_flags);field("ready-vector",j->ready_vector);arch_putc('\n');
     }
     arch_puts("STYLEOS SMP133 USERS");field("count",work.count*2);field("free",st.free);field("pages",st.total);field("arrivals",atomic_load(&su_arrivals));field("preemptions",work.count);field("migrations",work.count>1?work.count:0);arch_putc('\n');
 }

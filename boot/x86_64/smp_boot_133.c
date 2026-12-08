@@ -265,7 +265,11 @@ static _Noreturn void bsp_entry(void){
         if(expired(rendezvous,ticks_per_ms*5000))fail("rendezvous-timeout");
         pause_cpu();
     }
-    if(!smp133_release(&work)||!smp133_execute(&work,bsp,ITERATIONS)||!pm_work(bsp)||!run_threads(bsp)||!su_work(bsp))fail("work-release");
+    if(!smp133_release(&work))fail("work-release");
+    if(!smp133_execute(&work,bsp,ITERATIONS))fail("bsp-atomic-work");
+    if(!pm_work(bsp))fail("bsp-allocator-work");
+    if(!run_threads(bsp))fail("bsp-thread-work");
+    if(!su_work(bsp))fail("bsp-user-work");
     uint64_t start=tsc();while(!smp133_done(&work,ITERATIONS)||!threads_done()||!su_done()){if(expired(start,ticks_per_ms*10000))fail("work-timeout");pause_cpu();}
     struct pm132_stats pm_stats;
     if(!pm132_stats(&shared_pool,&pm_stats)||pm_stats.used||pm_stats.free!=shared_region.pages||

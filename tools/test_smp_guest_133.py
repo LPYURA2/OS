@@ -100,7 +100,7 @@ def verify(raw, count, site, user):
     all_stacks=sorted(cpus+threads+[{'stack-start':c['rsp0']-32768,'stack-end':c['rsp0']} for c in ucpus],key=lambda t:t['stack-start'])
     if any(a['stack-end']+PAGE>b['stack-start'] for a,b in zip(all_stacks,all_stacks[1:])):
         raise ValueError('overlapping privileged stacks')
-    jobs=[fields(line,PREFIX+b'USER ',('id','cpu','pid','serial','root','vector','error','rip','frame','forbidden','stack','cookie','cr2','cs','ss','flags','pre-serial','pre-cpu','pre-rip','pre-frame','pre-flags','pre-vector')) for line in lines[tail+2+count:-2]]
+    jobs=[fields(line,PREFIX+b'USER ',('id','cpu','pid','serial','root','vector','error','rip','frame','forbidden','stack','cookie','cr2','cs','ss','flags','pre-serial','pre-cpu','pre-rip','pre-frame','pre-flags','pre-vector','ready-rip','ready-frame','ready-flags','ready-vector')) for line in lines[tail+2+count:-2]]
     if len(jobs)!=2*count or {j['serial'] for j in jobs}!=set(range(count+1,3*count+1)) or {j['pre-serial'] for j in jobs[:count]}!=set(range(1,count+1)) or len({j['pid'] for j in jobs})!=2*count or len({j['root'] for j in jobs})!=2*count:
         raise ValueError('user identity or ticket count')
     if {j['pre-cpu'] for j in jobs[:count]}!={c['id'] for c in ucpus}:
@@ -122,13 +122,15 @@ def verify(raw, count, site, user):
                 or cpu is None or j['frame']!=cpu['rsp0']-56):
             raise ValueError('invalid CPL3 hardware frame or process ownership')
         if fault:
-            if any(j[k] for k in ('pre-serial','pre-cpu','pre-rip','pre-frame','pre-flags','pre-vector')):
+            if any(j[k] for k in ('pre-serial','pre-cpu','pre-rip','pre-frame','pre-flags','pre-vector','ready-rip','ready-frame','ready-flags','ready-vector')):
                 raise ValueError('unexpected preemption on fault job')
         else:
             old=next((c for c in ucpus if c['id']==j['pre-cpu']),None)
             if (old is None or (count>1 and j['pre-cpu']==j['cpu']) or j['pre-frame']!=old['rsp0']-56 or j['pre-vector']!=224
                     or not USER_VA+user['spin_begin_offset']<=j['pre-rip']<USER_VA+user['spin_end_offset']
-                    or j['pre-flags']&0x202!=0x202 or j['pre-flags']&~0x10ad7):
+                    or j['pre-flags']&0x202!=0x202 or j['pre-flags']&~0x10ad7
+                    or j['ready-rip']!=USER_VA+user['ready_offset'] or j['ready-frame']!=j['pre-frame']
+                    or j['ready-vector']!=129 or j['ready-flags']&0x202!=2 or j['ready-flags']&~0x10ad7):
                 raise ValueError('invalid user timer interrupt evidence')
     us=fields(lines[-2],PREFIX+b'USERS ',('count','pages','free','arrivals','preemptions','migrations'))
     if us['count']!=2*count or us['pages']!=us['free'] or not us['pages'] or us['arrivals']!=6*count or us['preemptions']!=count or us['migrations']!=(count if count>1 else 0):
@@ -154,11 +156,11 @@ def selftest():
     ucpus+=line('UCPU',id=3,gdt=0x200100,tss=0x200140,rsp0=0x109000)
     for i in range(4):
         fault=i>=2; target=0x305000+(i-2)*6*PAGE if fault else 0
-        ucpus+=line('USER',id=i,cpu=3 if (i%2 if fault else not i%2) else 0,pid=i+1,serial=i+1 if fault else i+5,root=0x300000+i*6*PAGE,vector=14 if fault else 128,error=5 if fault else 0,rip=USER_VA+(51 if fault else 47),frame=(0x109000 if (i%2 if fault else not i%2) else 0x100000)-56,forbidden=target,stack=0x305000+i*6*PAGE,cookie=0x13310800+i,cr2=target,cs=35,ss=43,flags=2 if fault else 0x202,**{'pre-serial':0 if fault else i+1,'pre-cpu':0 if fault or i==0 else 3,'pre-rip':0 if fault else USER_VA+19,'pre-frame':0 if fault else (0x109000 if i%2 else 0x100000)-56,'pre-flags':0 if fault else 0x202,'pre-vector':0 if fault else 224})
+        ucpus+=line('USER',id=i,cpu=3 if (i%2 if fault else not i%2) else 0,pid=i+1,serial=i+1 if fault else i+5,root=0x300000+i*6*PAGE,vector=14 if fault else 128,error=5 if fault else 0,rip=USER_VA+(53 if fault else 49),frame=(0x109000 if (i%2 if fault else not i%2) else 0x100000)-56,forbidden=target,stack=0x305000+i*6*PAGE,cookie=0x13310800+i,cr2=target,cs=35,ss=43,flags=2 if fault else 0x202,**{'pre-serial':0 if fault else i+1,'pre-cpu':0 if fault or i==0 else 3,'pre-rip':0 if fault else USER_VA+21,'pre-frame':0 if fault else (0x109000 if i%2 else 0x100000)-56,'pre-flags':0 if fault else 0x202,'pre-vector':0 if fault else 224,'ready-rip':0 if fault else USER_VA+21,'ready-frame':0 if fault else (0x109000 if i%2 else 0x100000)-56,'ready-flags':0 if fault else 2,'ready-vector':0 if fault else 129})
     ucpus+=line('USERS',count=4,pages=16,free=16,arrivals=12,preemptions=2,migrations=2)
     raw=PREFIX+b'isolated post-EBS bring-up\n'+PREFIX+b'EBS PASS\n'+line('OWNED-ROOT',cr3=0x1000,cpus=2,**{'image-base':0x8ff000,'image-size':0x3000})+a+b+jobs+line('MEMORY',rounds=64,pages=6,free=6,arrivals=256)+ucpus+line('PASS',cpus=2,total=8192)
     site={'image_size':0x3000,'spin_begin_rva':0x1000,'spin_end_rva':0x102b}
-    user={'exit_offset':47,'fault_offset':51,'spin_begin_offset':19,'spin_end_offset':45}
+    user={'exit_offset':49,'fault_offset':53,'spin_begin_offset':21,'spin_end_offset':47,'ready_offset':21}
     verify(raw,2,site,user)
     for bad in (raw.replace(b'EBS PASS',b'EBS FAIL'), raw.replace(b, a), raw.replace(b'rsp=0x000000000000b008',b'rsp=0x0000000000002008'),raw.replace(b'total=0x0000000000002000',b'total=0x0000000000002001'),raw[:-1],raw+a,raw.replace(b'yields=0x0000000000000010',b'yields=0x000000000000000f',1),raw.replace(b'cpu=0x0000000000000003',b'cpu=0x0000000000000000',1),raw.replace(b'rsp=0x0000000000014008',b'rsp=0x0000000000002008',1),
                 raw.replace(b'irq=0x0000000000000010',b'irq=0x0000000000000000',1),
@@ -174,19 +176,24 @@ def selftest():
                 raw.replace(b'error=0x0000000000000005',b'error=0x0000000000000004',1),
                 raw.replace(b'cr2=0x0000000000305000',b'cr2=0x0000000000305008',1),
                 raw.replace(b'tss=0x0000000000200140',b'tss=0x0000000000200040',1),
-                raw.replace(b'rip=0x0000200000000033',b'rip=0x000020000000002f',1),
+                raw.replace(b'rip=0x0000200000000035',b'rip=0x0000200000000031',1),
                 raw.replace(b'cookie=0x0000000013310800',b'cookie=0x0000000013310801',1),
                 raw.replace(b'free=0x0000000000000010',b'free=0x000000000000000f',1),
                 raw.replace(b'pre-vector=0x00000000000000e0',b'pre-vector=0x0000000000000080',1),
-                raw.replace(b'pre-rip=0x0000200000000013',b'pre-rip=0x000020000000002f',1),
+                raw.replace(b'pre-rip=0x0000200000000015',b'pre-rip=0x0000200000000031',1),
                 raw.replace(b'pre-flags=0x0000000000000202',b'pre-flags=0x0000000000000002',1),
                 raw.replace(b'pre-serial=0x0000000000000001',b'pre-serial=0x0000000000000002',1),
                 raw.replace(b'preemptions=0x0000000000000002',b'preemptions=0x0000000000000001',1),
-                raw.replace(b'migrations=0x0000000000000002',b'migrations=0x0000000000000001',1)):
+                raw.replace(b'migrations=0x0000000000000002',b'migrations=0x0000000000000001',1),
+                raw.replace(b'ready-vector=0x0000000000000081',b'ready-vector=0x0000000000000080',1),
+                raw.replace(b'ready-rip=0x0000200000000015',b'ready-rip=0x0000200000000031',1),
+                raw.replace(b'ready-flags=0x0000000000000002',b'ready-flags=0x0000000000000202',1),
+                raw.replace(b'ready-frame=0x00000000000fffc8',b'ready-frame=0x0000000000108fc8',1)):
+
         try: verify(bad,2,site,user)
         except ValueError: continue
         raise AssertionError('malformed receipt accepted')
-    print('SMP133 verifier valid and thirty-one invalid receipts PASS')
+    print('SMP133 verifier valid and thirty-five invalid receipts PASS')
     page_walk_selftest()
 
 
@@ -355,8 +362,10 @@ def run(disk, output):
     version=subprocess.check_output([q,'--version'],text=True)
     (output/'qemu-version.txt').write_text(version)
     if not re.match(r'QEMU emulator version 8\.2\.2(?:\s|$)',version): raise RuntimeError('QEMU 8.2.2 required')
-    for packages, cores, threads in ((1,1,1),(1,2,1),(1,4,1),(2,2,2)):
-        count=packages*cores*threads;d=output/f'p{packages}-c{cores}-t{threads}';d.mkdir()
+    # Every run must pass; repeat the eight-CPU case on independent cold
+    # boots. These are additional acceptance trials, not retries of failures.
+    for packages, cores, threads, trial in ((1,1,1,1),(1,2,1,1),(1,4,1,1),(2,2,2,1),(2,2,2,2),(2,2,2,3)):
+        count=packages*cores*threads;d=output/f'p{packages}-c{cores}-t{threads}-r{trial}';d.mkdir()
         nvram,uart,monitor=d/'vars.fd',d/'serial.log',d/'qmp.sock';shutil.copyfile(var,nvram)
         cmd=[q,'-machine','q35','-accel','tcg,thread=multi','-cpu','max,vendor=GenuineIntel',
              '-smp',f'{count},sockets={packages},cores={cores},threads={threads}', '-m','512M','-display','none','-vga','std','-net','none',
@@ -375,7 +384,7 @@ def run(disk, output):
                         time.sleep(.2)
                         result['qmp']=qmp_registers(monitor,result,count)
                         (d/'result.json').write_text(json.dumps(result,indent=2)+'\n')
-                        print(f'SMP133 post-EBS actual {count} CPUs, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful threads, {result["irq_total"]} hardware timer preemptions, {result["memory"]["rounds"]} shared allocator cycles, {len(result["users"])} CPL3 processes (exit/fault), {result["user_summary"]["preemptions"]} CPL3 timer slices, {result["user_summary"]["migrations"]} cross-CPU resumptions PASS',flush=True)
+                        print(f'SMP133 post-EBS actual {count} CPUs trial {trial}, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful threads, {result["irq_total"]} hardware timer preemptions, {result["memory"]["rounds"]} shared allocator cycles, {len(result["users"])} CPL3 processes (exit/fault), {result["user_summary"]["preemptions"]} CPL3 timer slices, {result["user_summary"]["migrations"]} cross-CPU resumptions PASS',flush=True)
                         break
                     if vm.poll() is not None or PREFIX+b'FAIL ' in raw: raise RuntimeError(f'guest failure: {raw[-4000:]!r}')
                     time.sleep(.05)

@@ -61,13 +61,13 @@ def user_site(efi, link_map):
     opt = pe+24
     base, = struct.unpack_from('<Q', data, opt+24)
     offsets = []
-    for name in ('su133_code','su133_exit_pc','su133_fault_pc','su133_code_end','su133_spin_begin','su133_spin_end'):
+    for name in ('su133_code','su133_exit_pc','su133_fault_pc','su133_code_end','su133_spin_begin','su133_spin_end','su133_ready_pc'):
         m = re.findall(r'^\s+0001:[0-9a-fA-F]+\s+'+name+r'\s+([0-9a-fA-F]+)\s+arch_x86_64_smp_user_133.S.o$', link_map.read_text(), re.M)
         if len(m)!=1: raise ValueError('missing or duplicate CPL3 symbol')
         offsets.append(int(m[0],16)-base)
-    lo, ret, fault, hi, spin_lo, spin_hi = offsets
-    expected = bytes.fromhex('48 89 44 24 f8 48 85 d2 75 29 49 89 c1 49 89 c2 49 f7 d2 f3 90 48 83 7c 24 f0 00 74 f6 4d 89 cb 49 f7 d3 4d 39 d3 75 09 49 39 c1 75 04 cd 80 0f 0b 0f 0b 48 8b 02 0f 0b')
-    if ret-lo!=47 or fault-lo!=51 or hi-lo!=len(expected) or spin_lo-lo!=19 or spin_hi-lo!=45: raise ValueError('CPL3 site offsets')
+    lo, ret, fault, hi, spin_lo, spin_hi, ready = offsets
+    expected = bytes.fromhex('48 89 44 24 f8 48 85 d2 75 2b 49 89 c1 49 89 c2 49 f7 d2 cd 81 f3 90 48 83 7c 24 f0 00 74 f6 4d 89 cb 49 f7 d3 4d 39 d3 75 09 49 39 c1 75 04 cd 80 0f 0b 0f 0b 48 8b 02 0f 0b')
+    if ret-lo!=49 or fault-lo!=53 or hi-lo!=len(expected) or spin_lo-lo!=21 or spin_hi-lo!=47 or ready!=spin_lo: raise ValueError('CPL3 site offsets')
     for i in range(sections):
         at=opt+opt_len+i*40
         virtual,rva,raw_size,raw_at=struct.unpack_from('<IIII',data,at+8)
@@ -75,7 +75,7 @@ def user_site(efi, link_map):
         if rva<=lo<hi<=rva+min(virtual,raw_size):
             code=data[raw_at+lo-rva:raw_at+hi-rva]
             if code==expected and flags&0x20000000 and not flags&0x80000000:
-                return {'exit_offset':ret-lo,'fault_offset':fault-lo,'spin_begin_offset':spin_lo-lo,'spin_end_offset':spin_hi-lo,'sha256':hashlib.sha256(code).hexdigest()}
+                return {'exit_offset':ret-lo,'fault_offset':fault-lo,'spin_begin_offset':spin_lo-lo,'spin_end_offset':spin_hi-lo,'ready_offset':ready-lo,'sha256':hashlib.sha256(code).hexdigest()}
             break
     raise ValueError('CPL3 payload not in verified RX section')
 

@@ -2,7 +2,7 @@
  * All offsets are asserted in smp_user_133.inc. GS base is kernel-owned;
  * FSGSBASE and PCID/PGE are refused. Integer user slices with an owned timer return. */
 .text
-.globl su133_enter,su133_call,su133_pf,su133_code,su133_exit_pc,su133_fault_pc,su133_code_end,su133_timer,su133_spin_begin,su133_spin_end
+.globl su133_enter,su133_call,su133_pf,su133_code,su133_exit_pc,su133_fault_pc,su133_code_end,su133_timer,su133_spin_begin,su133_spin_end,su133_ready,su133_ready_pc
 su133_enter:
     push %rbx
     push %rbp
@@ -24,11 +24,9 @@ su133_enter:
     pushq $0x2b
     movabs $0x200000003000,%rax
     push %rax
-    mov $2,%eax
-    cmpq $0,40(%rcx)
-    jne 4f
-    or $0x200,%eax
-4:  push %rax
+    /* Initial entry has IF clear. The ready trap proves the register setup
+     * before the local timer is armed and the resumed frame enables IF. */
+    pushq $2
     pushq $0x23
     movabs $0x200000000000,%rax
     push %rax
@@ -74,6 +72,10 @@ su133_enter:
 su133_timer:
     pushq $0
     pushq $224
+    jmp 1f
+su133_ready:
+    pushq $0
+    pushq $129
     jmp 1f
 su133_call:
     pushq $0
@@ -151,6 +153,8 @@ su133_code:
     mov %rax,%r9
     mov %rax,%r10
     not %r10
+    int $0x81
+su133_ready_pc:
 su133_spin_begin:
 5:  pause
     cmpq $0,-16(%rsp)
