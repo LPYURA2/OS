@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import json
+import re
+import struct
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,7 +13,43 @@ from make_disk import create_disk
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ('boot/x86_64/smp_boot_133.c', 'boot/x86_64/acpi_madt_806.c',
            'boot/x86_64/exit_boot.c', 'kernel/acpi_madt_806.c', 'kernel/owned_low_790.c',
-           'kernel/paging.c', 'arch/x86_64/serial.c', 'arch/x86_64/smp_start_133.S')
+           'kernel/paging.c', 'arch/x86_64/serial.c', 'arch/x86_64/smp_irq_133.S', 'arch/x86_64/smp_start_133.S')
+
+
+def irq_site(efi, link_map):
+    """Bind the guest RIP interval to the linked executable, not an arbitrary
+    UART address. Refuse non-executable or writable spin code."""
+    data = efi.read_bytes()
+    pe, = struct.unpack_from('<I', data, 0x3c)
+    if data[:2] != b'MZ' or data[pe:pe+4] != b'PE\0\0':
+        raise ValueError('PE header')
+    machine, sections = struct.unpack_from('<HH', data, pe+4)
+    opt_len, = struct.unpack_from('<H', data, pe+20)
+    opt = pe+24
+    if machine != 0x8664 or struct.unpack_from('<H', data, opt)[0] != 0x20b:
+        raise ValueError('PE x86-64 required')
+    base, = struct.unpack_from('<Q', data, opt+24)
+    size, = struct.unpack_from('<I', data, opt+56)
+    map_text = link_map.read_text()
+    rvas = []
+    for name in ('smp133_spin_begin', 'smp133_spin_end'):
+        matches = re.findall(r'^\s+0001:[0-9a-fA-F]+\s+'+name+r'\s+([0-9a-fA-F]+)\s+arch_x86_64_smp_irq_133.S.o$', map_text, re.M)
+        if len(matches) != 1:
+            raise ValueError('missing or duplicate linked IRQ symbol')
+        rvas.append(int(matches[0], 16)-base)
+    lo, hi = rvas
+    if not 0 < lo < hi <= size or hi-lo > 256:
+        raise ValueError('invalid linked IRQ bounds')
+    for i in range(sections):
+        at = opt+opt_len+i*40
+        virtual, rva, raw_size, raw_at = struct.unpack_from('<IIII', data, at+8)
+        flags, = struct.unpack_from('<I', data, at+36)
+        if rva <= lo < hi <= rva+min(virtual,raw_size):
+            code = data[raw_at+lo-rva:raw_at+hi-rva]
+            if flags & 0x20000000 and not flags & 0x80000000 and len(code)==hi-lo and code[0]==0xfb and code[-1]==0xfa:
+                return {'image_size':size,'spin_begin_rva':lo,'spin_end_rva':hi,'spin_sha256':hashlib.sha256(code).hexdigest()}
+            break
+    raise ValueError('IRQ spin not in linked RX section')
 
 
 def build(output):
@@ -41,6 +79,7 @@ def build(output):
     files = ['BOOTX64.EFI', 'smp133.img']
     (output / 'build.json').write_text(json.dumps({
         'profile': 'isolated-smp133-not-installed', 'flags': flags,
+        'irq_site': irq_site(efi, output / 'kernel.map'),
         'source_sha256': {s: hashlib.sha256((ROOT / s).read_bytes()).hexdigest() for s in SOURCES},
         'artifact_sha256': {s: hashlib.sha256((output / s).read_bytes()).hexdigest() for s in files}}, indent=2) + '\n')
     print('SMP133 separate EFI/RAW build and relocation-free trampoline PASS (not guest execution)')

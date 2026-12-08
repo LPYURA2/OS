@@ -13,7 +13,12 @@
 #define STACK_PAGES 8u
 #define STRIDE ((STACK_PAGES+1u)*P)
 #define ITERATIONS UINT64_C(4096)
-#define THREADS_PER_CPU 3u /* acceptance workload, not scheduler capacity */
+#define COOP_PER_CPU 3u /* acceptance workload, not scheduler capacity */
+#define IRQ_PER_CPU 3u
+#define THREADS_PER_CPU (COOP_PER_CPU+IRQ_PER_CPU)
+#define TIMER_VECTOR 0xe0u
+#define TIMER_MASK (1u<<16)
+#define TIMER_COUNT 100000u
 #define THREAD_ROUNDS 16u
 struct __attribute__((packed)) descriptor {uint16_t limit;uint64_t base;};
 struct __attribute__((packed)) mailbox {
@@ -25,19 +30,27 @@ _Static_assert(offsetof(struct mailbox,gdt)==24&&offsetof(struct mailbox,idt)==4
 struct __attribute__((packed)) gate {uint16_t lo,cs;uint8_t ist,type;uint16_t mid;uint32_t hi,zero;};
 _Static_assert(sizeof(struct gate)==16,"IDT gate");
 struct observed {uint64_t rsp,root;};
+struct irq_observed {_Atomic uint64_t ticks;uint64_t rip,rsp;};
+struct irq_frame {uint64_t gpr[15],rip,cs,flags,rsp,ss;};
+_Static_assert(offsetof(struct irq_frame,rip)==120&&sizeof(struct irq_frame)==160,"timer frame ABI");
 extern const uint8_t smp133_trampoline[],smp133_trampoline_end[],smp133_pm[],smp133_lm[],smp133_gdt[],smp133_gdt_end[];
 extern _Noreturn void smp133_enter(uint64_t,uint64_t,struct mailbox *,void (*)(void));
 extern void smp133_trap(void);
+extern void smp133_timer_irq(void),smp133_spurious_irq(void);
+extern const uint8_t smp133_spin_begin[],smp133_spin_end[];
+extern uint64_t smp133_irq_spin(_Atomic uint64_t *,uint64_t,uint64_t,uint64_t);
 extern void acpi806_capture_source(const struct efi_system_table *,const uint8_t **,size_t *);
 static struct gate idt[256];
 static struct smp133_work work;
 static struct observed *observed;
 static struct mailbox *mail;
 static uint64_t low,stacks,stack_bytes,meta,meta_bytes,root,lapic_pa,ticks_per_ms,boot_pat;
+static uint64_t image_base,image_bytes;
 static size_t bsp,thread_count;
 static struct st133_cpu *dispatchers;
 static struct st133_thread *threads;
-static _Atomic uint64_t thread_total;
+static struct irq_observed *irq_evidence;
+static _Atomic uint64_t thread_total,irq_total;
 static struct boot_info handoff;
 static struct styleos_map_scratch scratch;
 static volatile uint32_t *lapic;
@@ -67,7 +80,59 @@ static void thread_job(struct st133_thread *t){
     }
     t->result=local;
 }
-static bool run_threads(size_t i){return st133_run(&dispatchers[i],THREADS_PER_CPU*(THREAD_ROUNDS+1u));}
+static bool irq_thread(size_t i){return i%THREADS_PER_CPU>=COOP_PER_CPU;}
+static bool interrupts_off(void){uint64_t f;__asm__ volatile("pushfq; pop %0":"=r"(f));return !(f&0x200u);}
+static bool timer_pending(void){return ((lapic[0x170/4]|lapic[0x270/4])&1u)!=0;}
+static void timer_init(void){
+    if(!interrupts_off()||(msr(0x1b)&0xc00)!=0x800||((lapic[0x30/4]>>16)&255u)<5)st133_trap();
+    lapic[0x320/4]=TIMER_MASK|TIMER_VECTOR;lapic[0x380/4]=0;
+    for(unsigned reg=0x330;reg<=0x370;reg+=16)lapic[reg/4]|=TIMER_MASK;
+    if(((lapic[0x30/4]>>16)&255u)>=6)lapic[0x2f0/4]|=TIMER_MASK;
+    lapic[0x80/4]=0;lapic[0xf0/4]=(lapic[0xf0/4]&~255u)|0x1ffu;
+    lapic[0x3e0/4]=3; /* divide by 16, one-shot */
+    if(timer_pending()||(lapic[0x3e0/4]&11u)!=3)st133_trap();
+}
+static void arm_thread(struct st133_thread *t){
+    size_t i=(size_t)(t-threads);
+    if(!interrupts_off()||timer_pending()||!(lapic[0x320/4]&TIMER_MASK)||lapic[0x390/4])st133_trap();
+    if(irq_thread(i)&&atomic_load_explicit(&irq_evidence[i].ticks,memory_order_relaxed)<THREAD_ROUNDS){
+        lapic[0x320/4]=TIMER_VECTOR;lapic[0x380/4]=TIMER_COUNT;
+    }
+}
+static void finish_dispatch(struct st133_thread *t){
+    (void)t;
+    if(!interrupts_off()||timer_pending()||!(lapic[0x320/4]&TIMER_MASK)||lapic[0x390/4])st133_trap();
+}
+/* Interrupt gate already cleared IF. EOI before switching; the complete
+ * hardware + integer frame lives on this thread's owned stack until resumed. */
+void smp133_timer_dispatch(const struct irq_frame *f){
+    uint32_t id=live_id();size_t cpu=0;
+    while(cpu<work.count&&work.workers[cpu].apic_id!=id)++cpu;
+    if(cpu==work.count||!interrupts_off()||!(lapic[0x170/4]&1u)||lapic[0x390/4]||
+       (lapic[0x320/4]&(TIMER_MASK|0x600ffu))!=TIMER_VECTOR)st133_trap();
+    struct st133_thread *t=dispatchers[cpu].current;
+    if(!t||t->owner!=&dispatchers[cpu]||t->state!=ST133_RUNNING||!st133_on_stack(t))st133_trap();
+    size_t i=(size_t)(t-threads);uintptr_t frame=(uintptr_t)f;
+    if(i>=thread_count||!irq_thread(i)||frame<t->low||frame>t->high-sizeof *f||
+       f->rip<(uintptr_t)smp133_spin_begin||f->rip>=(uintptr_t)smp133_spin_end||
+       f->cs!=24||f->ss!=16||!(f->flags&0x200)||f->rsp<t->low||f->rsp>=t->high)st133_trap();
+    uint64_t prior=atomic_load_explicit(&irq_evidence[i].ticks,memory_order_relaxed);
+    if(prior>=THREAD_ROUNDS||t->yields!=prior||t->dispatches!=prior+1)st133_trap();
+    lapic[0x320/4]=TIMER_MASK|TIMER_VECTOR;lapic[0xb0/4]=0;
+    if(timer_pending())st133_trap();
+    irq_evidence[i].rip=f->rip;irq_evidence[i].rsp=f->rsp;
+    atomic_store_explicit(&irq_evidence[i].ticks,prior+1,memory_order_relaxed);
+    atomic_fetch_add_explicit(&irq_total,1,memory_order_relaxed);
+    atomic_fetch_add_explicit(&thread_total,1,memory_order_relaxed);
+    if(!st133_yield(t)||!interrupts_off())st133_trap();
+}
+static void timer_job(struct st133_thread *t){
+    size_t i=(size_t)(t-threads);uint64_t cookie=UINT64_C(0x13300000)+i;
+    if(!irq_thread(i)||!interrupts_off()||smp133_irq_spin(&irq_evidence[i].ticks,THREAD_ROUNDS,tsc()+ticks_per_ms*10000,cookie)!=cookie||
+       !interrupts_off()||atomic_load_explicit(&irq_evidence[i].ticks,memory_order_relaxed)!=THREAD_ROUNDS||t->yields!=THREAD_ROUNDS)st133_trap();
+    t->result=cookie+THREAD_ROUNDS;
+}
+static bool run_threads(size_t i){timer_init();return st133_run_hooked(&dispatchers[i],THREADS_PER_CPU*(THREAD_ROUNDS+1u),arm_thread,finish_dispatch);}
 static bool threads_done(void){
     for(size_t i=0;i<work.count;i++)if(!atomic_load_explicit(&dispatchers[i].done,memory_order_acquire))return false;
     return true;
@@ -147,7 +212,10 @@ static void start_ap(size_t i){
 }
 static _Noreturn void bsp_entry(void){
     if(!observe(bsp))fail("bsp-context");
-    arch_puts("STYLEOS SMP133 OWNED-ROOT");field("cr3",root);field("cpus",work.count);arch_putc('\n');
+    arch_puts("STYLEOS SMP133 OWNED-ROOT");field("cr3",root);field("cpus",work.count);field("image-base",image_base);field("image-size",image_bytes);arch_putc('\n');
+    /* No inherited external PIC interrupt may enter the isolated timer gate. */
+    __asm__ volatile("outb %0,%1"::"a"((uint8_t)255),"Nd"((uint16_t)0x21));
+    __asm__ volatile("outb %0,%1"::"a"((uint8_t)255),"Nd"((uint16_t)0xa1));
     lapic[0xf0/4]=(lapic[0xf0/4]&~255u)|0x1ffu;
     for(size_t i=0;i<work.count;i++)if(i!=bsp)start_ap(i);
     uint64_t rendezvous=tsc();
@@ -163,10 +231,10 @@ static _Noreturn void bsp_entry(void){
     for(size_t i=0;i<thread_count;i++){
         const struct st133_thread *t=&threads[i];
         if(t->state!=ST133_DONE||t->owner!=&dispatchers[i/THREADS_PER_CPU]||t->yields!=THREAD_ROUNDS||t->dispatches!=THREAD_ROUNDS+1||t->result!=UINT64_C(0x13300000)+i+THREAD_ROUNDS||t->observed_sp<t->low||t->observed_sp>=t->high)fail("thread-result");
-        arch_puts("STYLEOS SMP133 THREAD");field("id",i);field("cpu",work.workers[i/THREADS_PER_CPU].apic_id);field("rsp",t->observed_sp);field("stack-start",t->low);field("stack-end",t->high);field("yields",t->yields);field("dispatches",t->dispatches);field("result",t->result);arch_putc('\n');
+        arch_puts("STYLEOS SMP133 THREAD");field("id",i);field("cpu",work.workers[i/THREADS_PER_CPU].apic_id);field("rsp",t->observed_sp);field("stack-start",t->low);field("stack-end",t->high);field("yields",t->yields);field("dispatches",t->dispatches);field("result",t->result);field("mode",irq_thread(i));field("irq",atomic_load(&irq_evidence[i].ticks));field("irq-rip",irq_evidence[i].rip);field("irq-rsp",irq_evidence[i].rsp);arch_putc('\n');
     }
-    if(atomic_load(&thread_total)!=thread_count*THREAD_ROUNDS)fail("thread-total");
-    arch_puts("STYLEOS SMP133 THREADS");field("count",thread_count);field("total",atomic_load(&thread_total));arch_putc('\n');
+    if(atomic_load(&thread_total)!=thread_count*THREAD_ROUNDS||atomic_load(&irq_total)!=work.count*IRQ_PER_CPU*THREAD_ROUNDS)fail("thread-total");
+    arch_puts("STYLEOS SMP133 THREADS");field("count",thread_count);field("total",atomic_load(&thread_total));field("irq-total",atomic_load(&irq_total));field("spin-start",(uintptr_t)smp133_spin_begin);field("spin-end",(uintptr_t)smp133_spin_end);arch_putc('\n');
     arch_puts("STYLEOS SMP133 PASS");field("cpus",work.count);field("total",atomic_load(&work.total));arch_putc('\n');
     arch_halt();
 }
@@ -191,10 +259,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *st){
     thread_count=work.count*THREADS_PER_CPU;
     size_t cpu_off=(obs_off+work.count*sizeof(struct observed)+7)&~(size_t)7;
     size_t thread_off=(cpu_off+work.count*sizeof(struct st133_cpu)+7)&~(size_t)7;
-    meta_bytes=(thread_off+thread_count*sizeof(struct st133_thread)+P-1)&~(P-1);
+    size_t irq_off=(thread_off+thread_count*sizeof(struct st133_thread)+7)&~(size_t)7;
+    meta_bytes=(irq_off+thread_count*sizeof(struct irq_observed)+P-1)&~(P-1);
     meta=alloc(bs,UINT32_MAX,meta_bytes/P);memset((void *)(uintptr_t)meta,0,meta_bytes);
     work.workers=(void *)(uintptr_t)meta;observed=(void *)(uintptr_t)(meta+obs_off);
-    dispatchers=(void *)(uintptr_t)(meta+cpu_off);threads=(void *)(uintptr_t)(meta+thread_off);
+    dispatchers=(void *)(uintptr_t)(meta+cpu_off);threads=(void *)(uintptr_t)(meta+thread_off);irq_evidence=(void *)(uintptr_t)(meta+irq_off);
     struct roster r={0};if(!acpi806_madt_cpu_ids(madt,madt_bytes,add_id,&r)||r.n!=work.count)fail("roster");
     bsp=work.count;for(size_t i=0;i<work.count;i++){atomic_init(&work.workers[i].state,0);if(work.workers[i].apic_id==cpu.bsp_id)bsp=i;}if(bsp==work.count)fail("bsp-roster");
     stack_bytes=(work.count+thread_count)*STRIDE;stacks=alloc(bs,UINT32_MAX,stack_bytes/P);low=alloc(bs,0x9ffff,2);
@@ -202,7 +271,8 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *st){
         dispatchers[i].threads=threads+i*THREADS_PER_CPU;dispatchers[i].count=THREADS_PER_CPU;atomic_init(&dispatchers[i].done,false);
         for(size_t j=0;j<THREADS_PER_CPU;j++){
             uint64_t at=thread_stack(i*THREADS_PER_CPU+j);
-            if(!st133_init(&dispatchers[i],j,at,at+STACK_PAGES*P,thread_job))fail("thread-init");
+            atomic_init(&irq_evidence[i*THREADS_PER_CPU+j].ticks,0);
+            if(!st133_init(&dispatchers[i],j,at,at+STACK_PAGES*P,j<COOP_PER_CPU?thread_job:timer_job))fail("thread-init");
         }
     }
     uintptr_t blob_start=(uintptr_t)smp133_trampoline,blob_end=(uintptr_t)smp133_trampoline_end;
@@ -215,10 +285,13 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *st){
     mail->lm=(uint32_t)(low+((uintptr_t)smp133_lm-blob_start));mail->lm_cs=24;
     mail->gdt=(struct descriptor){(uint16_t)((uintptr_t)smp133_gdt_end-(uintptr_t)smp133_gdt-1),low+((uintptr_t)smp133_gdt-blob_start)};
     uint64_t trap=(uintptr_t)smp133_trap;for(size_t i=0;i<256;i++)idt[i]=(struct gate){(uint16_t)trap,24,0,0x8e,(uint16_t)(trap>>16),(uint32_t)(trap>>32),0};
+    uint64_t irq=(uintptr_t)smp133_timer_irq,spurious=(uintptr_t)smp133_spurious_irq;
+    idt[TIMER_VECTOR]=(struct gate){(uint16_t)irq,24,0,0x8e,(uint16_t)(irq>>16),(uint32_t)(irq>>32),0};
+    idt[255]=(struct gate){(uint16_t)spurious,24,0,0x8e,(uint16_t)(spurious>>16),(uint32_t)(spurious>>32),0};
     mail->idt=(struct descriptor){sizeof idt-1,(uintptr_t)idt};mail->entry=(uintptr_t)ap_entry;
     struct efi_guid loaded_guid={0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0x00,0xa0,0xc9,0x69,0x72,0x3b}};
     void *iface=0;if(bs->handle_protocol(image,&loaded_guid,&iface)!=EFI_SUCCESS||!iface)fail("loaded-image");struct efi_loaded_image *li=iface;
-    uint64_t base=(uintptr_t)li->image_base,bytes=li->image_size;if(!bytes||bytes>UINT64_MAX-base)fail("image-extent");
+    uint64_t base=(uintptr_t)li->image_base,bytes=li->image_size;if(!bytes||bytes>UINT64_MAX-base)fail("image-extent");image_base=base;image_bytes=bytes;
     struct s790_low_request req={.image={base,base+bytes},.boot_stack={stack_start(bsp),stack_top(bsp)},.loaded_image=li->image_base,.required_exec=(uintptr_t)bsp_entry,.required_write=(uintptr_t)&work,.required_rsp=stack_top(bsp)-8};
     struct pg_plan plan;if(!s790_plan_owned_low(&req,&plan))fail("pe-rights");
     size_t count=plan.count+work.count-1+4+thread_count;struct pg_mapping *maps=0;

@@ -18,9 +18,18 @@ static void job(struct st133_thread *t){
     }
     t->result=cookie;
 }
+static void before(struct st133_thread *t){
+    assert(t->owner->current==t&&t->state==ST133_RUNNING&&!st133_on_stack(t));
+    assert(t->dispatches==t->yields+1);
+}
+static void after(struct st133_thread *t){
+    assert(t->owner->current==t&&!st133_on_stack(t));
+    assert((t->state==ST133_READY&&t->dispatches==t->yields)||
+           (t->state==ST133_DONE&&t->dispatches==t->yields+1));
+}
 static void *worker(void *opaque){
     struct st133_cpu *c=opaque;
-    assert(st133_run(c,c->count*(ROUNDS+1)));
+    assert(st133_run_hooked(c,c->count*(ROUNDS+1),before,after));
     assert(!st133_run(c,1));return 0;
 }
 int main(void){

@@ -4,8 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdatomic.h>
-/* CPU-local cooperative integer contexts. No FP/SIMD, interrupts, migration,
- * user entry, heap or stack reclamation. Caller owns all storage until join. */
+/* CPU-local integer contexts. Interrupt adapter must save the full interrupted
+ * register frame and enter/leave dispatch with interrupts disabled. No FP/SIMD,
+ * migration, user entry, heap or stack reclamation. Storage lives until join. */
 struct st133_context { uint64_t sp,bx,bp,di,si,r12,r13,r14,r15; };
 _Static_assert(sizeof(struct st133_context)==72&&offsetof(struct st133_context,r12)==40,"integer context ABI");
 struct st133_thread;
@@ -53,7 +54,10 @@ static inline bool st133_init(struct st133_cpu *c,size_t i,uintptr_t low,uintptr
 }
 /* Round robin, one running context per CPU. Finite dispatch budget is supplied
  * by the caller, not a thread-count limit. Terminal contexts are never resumed. */
-static inline bool st133_run(struct st133_cpu *c,uint64_t budget){
+/* Hooks run on the dispatcher stack, before/after each switch. For an IRQ
+ * adapter, the hooks must not enable interrupts on the dispatcher. */
+typedef void (*st133_dispatch_hook)(struct st133_thread *);
+static inline bool st133_run_hooked(struct st133_cpu *c,uint64_t budget,st133_dispatch_hook before,st133_dispatch_hook after){
     if(!c||!c->threads||!c->count||c->current||c->cursor>=c->count||c->completed||atomic_load_explicit(&c->done,memory_order_relaxed))return false;
     for(size_t j=0;j<c->count;j++)if(c->threads[j].owner!=c||c->threads[j].state!=ST133_READY)return false;
     while(c->completed<c->count){
@@ -62,10 +66,14 @@ static inline bool st133_run(struct st133_cpu *c,uint64_t budget){
         if(t->state==ST133_DONE)continue;
         if(t->state!=ST133_READY||t->ctx.sp<t->low||t->ctx.sp>t->high-8||t->dispatches==UINT64_MAX)return false;
         c->current=t;t->state=ST133_RUNNING;t->dispatches++;
-        st133_switch(&c->dispatcher,&t->ctx);c->current=0;
+        if(before)before(t);
+        st133_switch(&c->dispatcher,&t->ctx);
+        if(after)after(t);
+        c->current=0;
         if(t->state==ST133_DONE)c->completed++;
         else if(t->state!=ST133_READY)return false;
     }
     atomic_store_explicit(&c->done,true,memory_order_release);return true;
 }
+static inline bool st133_run(struct st133_cpu *c,uint64_t budget){return st133_run_hooked(c,budget,0,0);}
 #endif

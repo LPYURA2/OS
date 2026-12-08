@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run actual post-EBS AP bring-up; never uses an installed or host data disk."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -9,10 +10,13 @@ import socket
 import subprocess
 import time
 from test import firmware_path
+from build_smp_133 import irq_site
 
 PREFIX = b'STYLEOS SMP133 '
 ITERATIONS = 4096
-THREADS_PER_CPU = 3
+COOP_PER_CPU = 3
+IRQ_PER_CPU = 3
+THREADS_PER_CPU = COOP_PER_CPU + IRQ_PER_CPU
 THREAD_ROUNDS = 16
 
 
@@ -30,14 +34,17 @@ def fields(line, prefix, keys):
     return out
 
 
-def verify(raw, count):
+def verify(raw, count, site):
     lines = [line.rstrip(b'\r') for line in raw.split(b'\n')[:-1] if line.startswith(PREFIX)]
     expected = [PREFIX+b'isolated post-EBS bring-up', PREFIX+b'EBS PASS']
     if len(lines) != count+count*THREADS_PER_CPU+5 or lines[:2] != expected:
         raise ValueError('incomplete or repeated boot/EBS receipts')
-    root = fields(lines[2], PREFIX+b'OWNED-ROOT ', ('cr3','cpus'))
+    root = fields(lines[2], PREFIX+b'OWNED-ROOT ', ('cr3','cpus','image-base','image-size'))
     if root['cpus'] != count or not root['cr3'] or root['cr3'] % 4096:
         raise ValueError('invalid owned root')
+    if (not root['image-base'] or root['image-base']%4096 or root['image-size']!=site['image_size']
+            or root['image-base']+root['image-size']>2**47):
+        raise ValueError('invalid loaded PE extent')
     cpus = [fields(line, PREFIX+b'CPU ', ('id','bsp','rsp','stack-start','stack-end','cr3','work')) for line in lines[3:3+count]]
     if len({c['id'] for c in cpus}) != count or sum(c['bsp'] for c in cpus) != 1:
         raise ValueError('invalid CPU identities')
@@ -49,25 +56,38 @@ def verify(raw, count):
     ordered = sorted(cpus, key=lambda c:c['stack-start'])
     if any(a['stack-end']+4096 > b['stack-start'] for a,b in zip(ordered,ordered[1:])):
         raise ValueError('shared stack or missing guard')
-    threads = [fields(line, PREFIX+b'THREAD ', ('id','cpu','rsp','stack-start','stack-end','yields','dispatches','result')) for line in lines[3+count:-2]]
+    threads = [fields(line, PREFIX+b'THREAD ', ('id','cpu','rsp','stack-start','stack-end','yields','dispatches','result','mode','irq','irq-rip','irq-rsp')) for line in lines[3+count:-2]]
     if len(threads)!=count*THREADS_PER_CPU:
         raise ValueError('thread count')
+    thread_summary=fields(lines[-2],PREFIX+b'THREADS ',('count','total','irq-total','spin-start','spin-end'))
+    if (thread_summary['count']!=len(threads) or thread_summary['total']!=len(threads)*THREAD_ROUNDS
+            or thread_summary['irq-total']!=count*IRQ_PER_CPU*THREAD_ROUNDS
+            or not 0<thread_summary['spin-start']<thread_summary['spin-end']<2**47
+            or thread_summary['spin-start']!=root['image-base']+site['spin_begin_rva']
+            or thread_summary['spin-end']!=root['image-base']+site['spin_end_rva']):
+        raise ValueError('inexact thread/IRQ summary')
     for i,t in enumerate(threads):
         if (t['id']!=i or t['cpu']!=cpus[i//THREADS_PER_CPU]['id'] or t['stack-start']%4096
                 or t['stack-end']-t['stack-start']!=32768 or not t['stack-start']<=t['rsp']<t['stack-end']
                 or t['yields']!=THREAD_ROUNDS or t['dispatches']!=THREAD_ROUNDS+1
                 or t['result']!=0x13300000+i+THREAD_ROUNDS):
             raise ValueError('invalid thread context or completion')
+        mode=int(i%THREADS_PER_CPU>=COOP_PER_CPU)
+        if t['mode']!=mode or t['irq']!=mode*THREAD_ROUNDS:
+            raise ValueError('invalid IRQ count or thread mode')
+        if mode:
+            if not (thread_summary['spin-start']<=t['irq-rip']<thread_summary['spin-end']
+                    and t['stack-start']<=t['irq-rsp']<t['stack-end']):
+                raise ValueError('invalid interrupted instruction or stack')
+        elif t['irq-rip'] or t['irq-rsp']:
+            raise ValueError('IRQ attributed to cooperative thread')
     ordered=sorted(cpus+threads,key=lambda t:t['stack-start'])
     if any(a['stack-end']+4096>b['stack-start'] for a,b in zip(ordered,ordered[1:])):
         raise ValueError('overlapping CPU/thread stack or missing guard')
-    thread_summary=fields(lines[-2],PREFIX+b'THREADS ',('count','total'))
-    if thread_summary!={'count':len(threads),'total':len(threads)*THREAD_ROUNDS}:
-        raise ValueError('inexact thread total')
     summary = fields(lines[-1], PREFIX+b'PASS ', ('cpus','total'))
     if summary != {'cpus':count,'total':count*ITERATIONS}:
         raise ValueError('inexact shared work')
-    return {'root':root['cr3'],'cpus':cpus,'total':summary['total'],'threads':threads,'thread_total':thread_summary['total']}
+    return {'root':root['cr3'],'cpus':cpus,'total':summary['total'],'threads':threads,'thread_total':thread_summary['total'],'irq_total':thread_summary['irq-total'],'spin_start':thread_summary['spin-start'],'spin_end':thread_summary['spin-end']}
 
 
 def selftest():
@@ -76,17 +96,24 @@ def selftest():
     a = line('CPU', id=0,bsp=1,rsp=0x2008,cr3=0x1000,work=4096,**{'stack-start':0x2000,'stack-end':0xa000})
     b = line('CPU', id=3,bsp=0,rsp=0xb008,cr3=0x1000,work=4096,**{'stack-start':0xb000,'stack-end':0x13000})
     jobs=b''
-    for i in range(6):
-        lo=0x14000+i*0x9000
-        jobs+=line('THREAD',id=i,cpu=0 if i<3 else 3,rsp=lo+8,yields=16,dispatches=17,result=0x13300000+i+16,**{'stack-start':lo,'stack-end':lo+32768})
-    jobs+=line('THREADS',count=6,total=96)
-    raw=PREFIX+b'isolated post-EBS bring-up\n'+PREFIX+b'EBS PASS\n'+line('OWNED-ROOT',cr3=0x1000,cpus=2)+a+b+jobs+line('PASS',cpus=2,total=8192)
-    verify(raw,2)
-    for bad in (raw.replace(b'EBS PASS',b'EBS FAIL'), raw.replace(b, a), raw.replace(b'rsp=0x000000000000b008',b'rsp=0x0000000000002008'),raw.replace(b'total=0x0000000000002000',b'total=0x0000000000002001'),raw[:-1],raw+a,raw.replace(b'yields=0x0000000000000010',b'yields=0x000000000000000f',1),raw.replace(b'cpu=0x0000000000000003',b'cpu=0x0000000000000000',1),raw.replace(b'rsp=0x0000000000014008',b'rsp=0x0000000000002008',1)):
-        try: verify(bad,2)
+    for i in range(2*THREADS_PER_CPU):
+        lo=0x14000+i*0x9000; mode=int(i%THREADS_PER_CPU>=COOP_PER_CPU)
+        jobs+=line('THREAD',id=i,cpu=0 if i<THREADS_PER_CPU else 3,rsp=lo+8,yields=16,dispatches=17,result=0x13300000+i+16,mode=mode,irq=16*mode,**{'stack-start':lo,'stack-end':lo+32768,'irq-rip':0x900000*mode,'irq-rsp':(lo+16)*mode})
+    jobs+=line('THREADS',count=12,total=192,**{'irq-total':96,'spin-start':0x900000,'spin-end':0x90002b})
+    raw=PREFIX+b'isolated post-EBS bring-up\n'+PREFIX+b'EBS PASS\n'+line('OWNED-ROOT',cr3=0x1000,cpus=2,**{'image-base':0x8ff000,'image-size':0x3000})+a+b+jobs+line('PASS',cpus=2,total=8192)
+    site={'image_size':0x3000,'spin_begin_rva':0x1000,'spin_end_rva':0x102b}
+    verify(raw,2,site)
+    for bad in (raw.replace(b'EBS PASS',b'EBS FAIL'), raw.replace(b, a), raw.replace(b'rsp=0x000000000000b008',b'rsp=0x0000000000002008'),raw.replace(b'total=0x0000000000002000',b'total=0x0000000000002001'),raw[:-1],raw+a,raw.replace(b'yields=0x0000000000000010',b'yields=0x000000000000000f',1),raw.replace(b'cpu=0x0000000000000003',b'cpu=0x0000000000000000',1),raw.replace(b'rsp=0x0000000000014008',b'rsp=0x0000000000002008',1),
+                raw.replace(b'irq=0x0000000000000010',b'irq=0x0000000000000000',1),
+                raw.replace(b'irq-rip=0x0000000000900000',b'irq-rip=0x000000000090002b',1),
+                raw.replace(b'irq-rsp=0x000000000002f010',b'irq-rsp=0x0000000000002008',1),
+                raw.replace(b'irq-total=0x0000000000000060',b'irq-total=0x000000000000005f',1),
+                raw.replace(b'mode=0x0000000000000001',b'mode=0x0000000000000000',1),
+                raw.replace(b'spin-start=0x0000000000900000',b'spin-start=0x00000000008fffff',1)):
+        try: verify(bad,2,site)
         except ValueError: continue
         raise AssertionError('malformed receipt accepted')
-    print('SMP133 verifier valid and nine invalid receipts PASS')
+    print('SMP133 verifier valid and fifteen invalid receipts PASS')
 
 
 def qmp_registers(path, result, count):
@@ -112,7 +139,9 @@ def qmp_registers(path, result, count):
                 index=cpu['cpu-index']
                 regs=command('human-monitor-command',{'command-line':'info registers','cpu-index':index})
                 rsp=re.search(r'\bRSP=([0-9a-fA-F]+)',regs);cr3=re.search(r'\bCR3=([0-9a-fA-F]+)',regs)
-                if not rsp or not cr3 or int(cr3[1],16)!=result['root']: raise ValueError('QMP register root')
+                rfl=re.search(r'\bRFL=([0-9a-fA-F]+)',regs)
+                if not rsp or not cr3 or not rfl or int(cr3[1],16)!=result['root'] or int(rfl[1],16)&0x200:
+                    raise ValueError('QMP register root or interrupts enabled after completion')
                 match=[c['id'] for c in result['cpus'] if c['stack-start']<=int(rsp[1],16)<c['stack-end']]
                 if len(match)!=1 or match[0] in seen: raise ValueError('QMP per-CPU stack')
                 seen.add(match[0]);reports.append({'index':index,'id':match[0],'registers':regs})
@@ -120,6 +149,12 @@ def qmp_registers(path, result, count):
 
 
 def run(disk, output):
+    manifest=json.loads((disk.parent/'build.json').read_text())
+    efi=disk.parent/'BOOTX64.EFI'
+    site=irq_site(efi,disk.parent/'kernel.map')
+    if (site!=manifest['irq_site'] or hashlib.sha256(disk.read_bytes()).hexdigest()!=manifest['artifact_sha256']['smp133.img']
+            or hashlib.sha256(efi.read_bytes()).hexdigest()!=manifest['artifact_sha256']['BOOTX64.EFI']):
+        raise ValueError('build evidence does not match guest image')
     q=shutil.which('qemu-system-x86_64'); code=firmware_path('OVMF_CODE','OVMF_CODE'); var=firmware_path('OVMF_VARS','OVMF_VARS')
     if not q or not code or not var: raise RuntimeError('QEMU and OVMF are mandatory')
     output.mkdir(parents=True,exist_ok=False)
@@ -141,12 +176,12 @@ def run(disk, output):
                 while time.monotonic()<deadline:
                     raw=uart.read_bytes() if uart.exists() else b''
                     if re.search(rb'^STYLEOS SMP133 PASS [^\n]*\n',raw,re.M):
-                        result=verify(raw,count)
+                        result=verify(raw,count,site)
                         # Give the already completed workers time to enter their terminal halt.
                         time.sleep(.2)
                         result['qmp']=qmp_registers(monitor,result,count)
                         (d/'result.json').write_text(json.dumps(result,indent=2)+'\n')
-                        print(f'SMP133 post-EBS actual {count} CPUs, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful cooperative threads PASS',flush=True)
+                        print(f'SMP133 post-EBS actual {count} CPUs, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful threads, {result["irq_total"]} hardware timer preemptions PASS',flush=True)
                         break
                     if vm.poll() is not None or PREFIX+b'FAIL ' in raw: raise RuntimeError(f'guest failure: {raw[-4000:]!r}')
                     time.sleep(.05)
