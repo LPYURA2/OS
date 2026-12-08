@@ -5,6 +5,8 @@ out=${1:-build/supervisor-pool-132}
 mkdir -p "$out"
 for cc in gcc clang; do
  flags=(-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude)
+ "$cc" "${flags[@]}" -Iboot/x86_64 tests/test_cpu_inventory_132.c -o "$out/$cc-cpu-inventory"
+ "$out/$cc-cpu-inventory" | tee "$out/$cc-cpu-inventory.log"
  "$cc" "${flags[@]}" -Iboot/x86_64 tests/test_uefi.c boot/x86_64/exit_boot.c -o "$out/$cc-uefi-index"
  "$out/$cc-uefi-index" | tee "$out/$cc-uefi-index.log"
  "$cc" "${flags[@]}" tests/test_boot_memory.c kernel/boot_memory.c boot/x86_64/memory_map.c boot/aarch64/fdt_memory.c -o "$out/$cc-raw-map"

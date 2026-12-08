@@ -71,6 +71,9 @@ jobs:
           assert actual["table_pages"] == 0 and set(actual["objects"]) == {"control", "data"}
           print("DIRECT INSTALLED BINARY PROOF PASS (static evidence; runtime tests still required)")
           PYCODE
+      - name: Hardware inventory from actual firmware (not SMP execution)
+        if: matrix.scenario == 'passwordless'
+        run: python3 tools/test_cpu_inventory_guest_132.py --raw build/users-guest-kernel/x86_64/styleos.img --output build/cpu-inventory-132
       - name: Package exact source and boot build
         if: matrix.scenario == 'passwordless'
         run: |
@@ -100,6 +103,10 @@ jobs:
           name: installed-users-132-evidence-${{ matrix.scenario }}
           path: |
             build/users-guest-132.log
+            build/cpu-inventory-132/*/serial.log
+            build/cpu-inventory-132/*/qemu.log
+            build/cpu-inventory-132/*/command.json
+            build/cpu-inventory-132/*/result.json
             build/users-guest-132/qemu-version.txt
             build/users-guest-132/*/serial.log
             build/users-guest-132/*/qemu.log

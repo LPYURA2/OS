@@ -1,3 +1,6 @@
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#include <styleos/cpu_inventory_132.h>
+#endif
 /* StyleOS 790: terminal, owned slot-0 4KiB hierarchy with PE WX separation.
  * Nested hardware #DF is repeated with NO inherited low-level page tables.
  * No firmware return, no production Desktop, no stack exhaustion claim. */
@@ -345,6 +348,11 @@ __attribute__((noreturn)) void s790_terminal_trial(struct pg_experiment *p) {
      * by the APIC-root builder. Explain unsupported topology before it
      * can reach that builder; never relax its single-LAPIC contract. */
     if(!acpi806_copy_capture(&topo842))fail("s842-acpi-capture");
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    const struct cpu132_inventory *cpu=cpu132_boot_inventory();
+    if(cpu->captured&&cpu->mp_status==0&&cpu->mp.enabled!=topo842.enabled_lapics)
+        fail("132-cpu-firmware-inconsistent");
+#endif
     if(topo842.enabled_lapics!=1){
         arch_puts("STYLEOS S790 CPU-SCOPE");
         field(" enabled=",topo842.enabled_lapics);

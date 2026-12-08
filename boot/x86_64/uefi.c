@@ -1,6 +1,8 @@
 #include "exit_boot.h"
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include "physical_pool_132.h"
+#include "cpu_inventory_132.h"
+#include <styleos/acpi_madt_806.h>
 #endif
 #include <styleos/arch.h>
 #include <styleos/boot_memory.h>
@@ -45,6 +47,35 @@ const struct iu_boot_ticket *installed_trial_ticket(void){
 #include "desktop_display.h"
 #endif
 
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static struct cpu132_inventory cpu132_snapshot;
+const struct cpu132_inventory *cpu132_boot_inventory(void){return &cpu132_snapshot;}
+static void cpu132_field(const char *name,uint64_t value){
+    arch_putc(' ');arch_puts(name);arch_puts("=0x");
+    for(int k=60;k>=0;k-=4)arch_putc("0123456789abcdef"[(value>>(unsigned)k)&15u]);
+}
+static void cpu132_report(struct efi_boot_services *bs){
+    struct cpu132_summary cpu={0};struct acpi806_topology madt={0};
+    EFI_STATUS rc=cpu132_read(bs,&cpu);
+    bool acpi=acpi806_copy_capture(&madt)!=0;
+    uint32_t a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"0"(1),"2"(0));
+    cpu132_snapshot=(struct cpu132_inventory){.mp=cpu,.mp_status=rc,.madt_enabled=madt.enabled_lapics,
+        .captured=true,.madt_known=acpi,.hypervisor_bit=(c>>31)!=0};
+    arch_puts("STYLEOS HW132 CPU");cpu132_field("hypervisor-bit",c>>31);
+    cpu132_field("mp-status",rc);cpu132_field("madt-known",acpi);
+    if(acpi)cpu132_field("madt-enabled",madt.enabled_lapics);
+    if(rc==EFI_SUCCESS){
+        cpu132_field("present",cpu.present);cpu132_field("enabled",cpu.enabled);
+        cpu132_field("healthy-enabled",cpu.healthy_enabled);cpu132_field("packages",cpu.packages);
+        cpu132_field("cores",cpu.cores);cpu132_field("bsp-id",cpu.bsp_id);
+        cpu132_field("madt-count-agrees",acpi&&cpu.enabled==madt.enabled_lapics);
+    }
+    /* Observation only: this never changes AP startup/admission or assumes
+     * absence of the hypervisor bit proves native hardware. */
+    arch_puts(" smp=disabled\n");
+}
+#endif
 #if defined(STYLEOS_TEST_DMAR_808) || defined(STYLEOS_TEST_VTD_809)
 void dmar808_capture(const struct efi_system_table *);
 _Noreturn void dmar808_terminal(const struct boot_info *);
@@ -227,6 +258,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
 #endif
 #if defined(STYLEOS_TEST_ACPI_MADT_806) || defined(STYLEOS_TEST_IRQ_DELIVERY_807) || (defined(STYLEOS_TEST_APIC_ROOT_842) || defined(STYLEOS_OWNED_SHELL_865))
     acpi806_capture(table);
+#endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    cpu132_report(table->boot_services);
 #endif
 #if defined(STYLEOS_TEST_DMAR_808) || defined(STYLEOS_TEST_VTD_809)
     dmar808_capture(table);
