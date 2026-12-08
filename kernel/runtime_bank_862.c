@@ -341,7 +341,7 @@ enum ps_status rt865_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
     !slot_admissible(b,d,slot)||slot>=S846_ROOT_COUNT||slot>=PS_MAX_SLOTS||!child->ready||child->built.error!=PG_OK||
     !root(child->built.root)||child->built.root==live||child->built.root!=child->plan.tables_pa||
     !child->built.used||child->built.used>child->plan.capacity||!root_table_capacity(child)||
-    child->plan.arch!=PG_X86||child->plan.count<3||child->plan.count>PG_MAX_MAPS||
+    child->plan.arch!=PG_X86||child->plan.count<3||child->plan.count>PG_MAX_MAPS||pg_plan_count(&child->plan)!=child->plan.count||
     !root(lease->pa)||lease->pa>(UINT64_C(1)<<47)-3*PAGE||lease->pages!=3||
     lease->owner!=S846_OWNER_A+slot||!lease->generation||
     child->lease.pa!=lease->pa||child->lease.owner!=lease->owner||
@@ -373,7 +373,7 @@ enum ps_status rt875_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
     !slot_admissible(b,d,slot)||slot>=S846_ROOT_COUNT||slot>=PS_MAX_SLOTS||!child->ready||child->built.error!=PG_OK||
     !root(child->built.root)||child->built.root==live||child->built.root!=child->plan.tables_pa||
     !child->built.used||child->built.used>child->plan.capacity||!root_table_capacity(child)||
-    child->plan.arch!=PG_X86||child->plan.count<3||child->plan.count>PG_MAX_MAPS||
+    child->plan.arch!=PG_X86||child->plan.count<3||child->plan.count>PG_MAX_MAPS||pg_plan_count(&child->plan)!=child->plan.count||
     !root(lease->pa)||lease->owner!=S846_OWNER_A+slot||!lease->generation||
     child->lease.pa!=lease->pa||child->lease.owner!=lease->owner||
     child->lease.pages!=lease->pages||child->lease.generation!=lease->generation)return PS_EVIDENCE;

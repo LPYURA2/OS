@@ -9,21 +9,25 @@ static uint64_t cache_flags(unsigned i){return ((i&1)?8u:0u)|((i&2)?16u:0u)|((i&
 /* Preserve the exact source mapping list. New table storage must already be
  * covered by an admitted writable identity extent, not device pages. */
 static bool shape(const struct s842_root *base,const struct s850_gop_plan *g,const struct s846_guard *guard,const struct boot_memory_evidence *e,const struct pg_plan *p){
- if(!base||!g||!g->ready||!p||base->plan.count>=PG_MAX_MAPS||p->count!=base->plan.count+1+(guard?3:0)||p->count>PG_MAX_MAPS||p->arch!=PG_X86||p->arch!=base->plan.arch||p->pa_bits!=base->plan.pa_bits||p->probe!=base->plan.probe||!p->capacity||p->capacity>SIZE_MAX/P||!p->tables)return false;
+ if(!base||!g||!g->ready||!p||!pg_plan_count(p)||!pg_plan_count(&base->plan)||base->plan.count>=PG_MAX_MAPS||p->count!=base->plan.count+1+(guard?3:0)||p->count>PG_MAX_MAPS||p->arch!=PG_X86||p->arch!=base->plan.arch||p->pa_bits!=base->plan.pa_bits||p->probe!=base->plan.probe||!p->capacity||p->capacity>SIZE_MAX/P||!p->tables)return false;
+ #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(p->large_prefix!=base->plan.large_prefix||p->large_count!=base->plan.large_count)return false;
+#endif
+ size_t base_count=pg_plan_count(&base->plan);
  uint64_t a=p->tables_pa,ptr=(uintptr_t)p->tables,old=(uintptr_t)base->plan.tables,oldbytes=base->plan.capacity*P,bytes=p->capacity*P;
  if(((a|ptr)&(P-1))||!extent(a,bytes)||!extent(ptr,bytes)||ptr+bytes>UINTPTR_MAX||a+bytes>(UINT64_C(1)<<p->pa_bits)||overlaps(a,bytes,base->plan.tables_pa,oldbytes)||overlaps(ptr,bytes,old,oldbytes))return false;
  bool covered=false;
  const struct pg_mapping *fb=&g->mapping;
- if(!same_map(fb,&p->maps[base->plan.count])||g->pat_index>7||g->cache_bits!=cache_flags(g->pat_index)||fb->va!=fb->pa||fb->flags!=PG_WRITE||!extent(fb->pa,fb->bytes)||fb->bytes/P!=g->pages||fb->pa+fb->bytes>(UINT64_C(1)<<p->pa_bits))return false;
+ if(!same_map(fb,pg_plan_map(p,base_count))||g->pat_index>7||g->cache_bits!=cache_flags(g->pat_index)||fb->va!=fb->pa||fb->flags!=PG_WRITE||!extent(fb->pa,fb->bytes)||fb->bytes/P!=g->pages||fb->pa+fb->bytes>(UINT64_C(1)<<p->pa_bits))return false;
  if(fb->va<=p->probe&&p->probe-fb->va<fb->bytes)return false;
  uint64_t pages=g->pages;if(pages>p->capacity*UINT64_C(512))return false;
- for(size_t i=0;i<base->plan.count;i++){
-  const struct pg_mapping *m=&p->maps[i];
-  if(!same_map(m,&base->plan.maps[i])||overlaps(m->pa,m->bytes,fb->pa,fb->bytes))return false;
+ for(size_t i=0;i<base_count;i++){
+  const struct pg_mapping *m=pg_plan_map(p,i);
+  if(!same_map(m,pg_plan_map(&base->plan,i))||overlaps(m->pa,m->bytes,fb->pa,fb->bytes))return false;
   if(!(m->flags&PG_KERNEL_LARGE)){if(m->bytes/P>p->capacity*UINT64_C(512)-pages)return false;pages+=m->bytes/P;}
   bool owned=m->flags==PG_WRITE||(base->pool_tables&&m->flags==(PG_WRITE|PG_KERNEL_LARGE)&&
       base->plan.tables_pa>=m->pa&&base->plan.tables_pa-m->pa<m->bytes&&oldbytes<=m->bytes-(base->plan.tables_pa-m->pa));
-  if(i<base->plan.count-2&&owned&&a>=m->pa&&a-m->pa<=m->bytes&&bytes<=m->bytes-(a-m->pa))covered=true;
+  if(i<base_count-2&&owned&&a>=m->pa&&a-m->pa<=m->bytes&&bytes<=m->bytes-(a-m->pa))covered=true;
  }
  if(!covered)return false;
  if(!guard)return true;
@@ -35,26 +39,26 @@ static bool shape(const struct s842_root *base,const struct s850_gop_plan *g,con
   for(unsigned j=0;j<i;j++)if(x==guard->pa[j])return false;
   for(unsigned j=0;j<sizeof forbidden/sizeof forbidden[0];j++)if(forbidden[j].start>=forbidden[j].end||overlaps(x,P,forbidden[j].start,forbidden[j].end-forbidden[j].start))return false;
   for(size_t j=0;j<e->map->nr_candidates;j++){struct boot_range q=BM_CANDIDATES(e->map)[j];if(q.start>=q.end||overlaps(x,P,q.start,q.end-q.start))return false;}
-  for(size_t j=0;j<=base->plan.count;j++){
-   const struct pg_mapping *m=&p->maps[j];
-   if(j<base->plan.count-2&&m->va==m->pa&&m->flags==PG_WRITE&&x>=m->pa&&x-m->pa<m->bytes&&P<=m->bytes-(x-m->pa))rw=true;
+  for(size_t j=0;j<=base_count;j++){
+   const struct pg_mapping *m=pg_plan_map(p,j);
+   if(j<base_count-2&&m->va==m->pa&&m->flags==PG_WRITE&&x>=m->pa&&x-m->pa<m->bytes&&P<=m->bytes-(x-m->pa))rw=true;
    if(overlaps(va-P,3*P,m->va,m->bytes))return false;
   }
   struct pg_mapping want={va,x,P,PG_WRITE};
-  if(!rw||!same_map(&want,&p->maps[base->plan.count+1+i])||pages>=p->capacity*UINT64_C(512))return false;
+  if(!rw||!same_map(&want,pg_plan_map(p,base_count+1+i))||pages>=p->capacity*UINT64_C(512))return false;
   pages++;
   if(p->probe>=va-P&&p->probe<va+2*P)return false;
  }
  return true;
 }
 static bool expected(const struct s842_root *base,const struct s850_desktop_root *r,uint64_t va,uint64_t *out,bool large){
- for(size_t i=0;i<r->plan.count;i++){
-  const struct pg_mapping *m=&r->plan.maps[i];
+ for(size_t i=0;i<pg_plan_count(&r->plan);i++){
+  const struct pg_mapping *m=pg_plan_map(&r->plan,i);
   if(va>=m->va&&va-m->va<m->bytes){
    if(large!=((m->flags&PG_KERNEL_LARGE)!=0))return false;
    uint64_t pa=m->pa+(va-m->va),bits=(m->flags&PG_WRITE?2u:0u)|(m->flags&PG_EXEC?0:NX);
    if(large)bits|=128u;
-   if(i==base->plan.count)bits|=r->gop.cache_bits;
+   if(i==pg_plan_count(&base->plan))bits|=r->gop.cache_bits;
    else if(pa==base->lapic||pa==base->ioapic)bits|=cache_flags(base->uc_index);
    *out=pa|1u|bits;return true;
   }
@@ -76,7 +80,7 @@ static bool walk(const struct s842_root *base,const struct s850_desktop_root *r,
 static bool audit(const struct s842_root *base,const struct s850_gop_plan *g,const struct s846_guard *guard,const struct boot_memory_evidence *e,const struct s850_desktop_root *r){
  if(!r||!r->ready||!same_gop(g,&r->gop)||!shape(base,g,guard,e,&r->plan)||r->built.error!=PG_OK||r->built.root!=r->plan.tables_pa||!r->built.used||r->built.used>r->plan.capacity)return false;
  uint64_t leaves=0,want=0;size_t seen=0;
- for(size_t i=0;i<r->plan.count;i++)want+=r->plan.maps[i].bytes/P;
+ for(size_t i=0;i<pg_plan_count(&r->plan);i++)want+=pg_plan_map(&r->plan,i)->bytes/P;
  if(!pg_x64_table_order(&r->plan,r->built.used)||!walk(base,r,0,4,0,&seen,&leaves)||seen!=r->built.used||leaves!=want)return false;
  /* No unexpected data in unused table storage. */
  for(size_t i=r->built.used;i<r->plan.capacity;i++)for(size_t j=0;j<512;j++)if(r->plan.tables[i][j])return false;
@@ -100,6 +104,13 @@ bool s850_desktop_build_guarded_sized(const struct s842_root *base,const struct 
  if(!extent(op,sizeof *out)||(tables&&(!extent(tp,bytes)||overlaps(op,sizeof *out,tp,bytes)))||(base&&(!extent(bp,sizeof *base)||overlaps(op,sizeof *out,bp,sizeof *base)))||(req&&(!extent(rp,sizeof *req)||overlaps(op,sizeof *out,rp,sizeof *req))))return false;
  if(base&&base->plan.tables&&base->plan.capacity<=SIZE_MAX/P&&overlaps(op,sizeof *out,(uintptr_t)base->plan.tables,base->plan.capacity*P))return false;
  if(guard&&(!extent((uintptr_t)guard,sizeof *guard)||overlaps(op,sizeof *out,(uintptr_t)guard,sizeof *guard)||(tables&&overlaps(tp,bytes,(uintptr_t)guard,sizeof *guard))))return false;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(base&&base->plan.large_count){
+  if(!pg_plan_count(&base->plan))return false;
+  uintptr_t a=(uintptr_t)base->plan.large_prefix;size_t n=base->plan.large_count*sizeof *base->plan.large_prefix;
+  if(overlaps(op,sizeof *out,a,n)||(tables&&overlaps(tp,bytes,a,n)))return false;
+ }
+#endif
  *out=(struct s850_desktop_root){0};
  if(!req||!s842_audit(base,req->cache)||base->plan.count>PG_MAX_MAPS-1-(guard?3:0)||!tables||overlaps(tp,bytes,bp,sizeof *base)||overlaps(tp,bytes,rp,sizeof *req))return false;
  struct s850_desktop_root r={.plan=base->plan};

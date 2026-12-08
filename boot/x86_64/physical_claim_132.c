@@ -97,7 +97,7 @@ bool pm132_efi_regions(const struct boot_memory_evidence *e,const struct boot_in
  * the exact allocation path. No assumption that the largest physical address
  * is usable RAM. Caller owns the scratch map; no data pages touched here. */
 static EFI_STATUS claim_aligned(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t bytes,uint64_t alignment,
- uint64_t keep,bool adaptive,void *map,UINTN *capacity,struct bm_efi_index_entry *index,size_t index_count){
+ uint64_t keep,bool adaptive,bool global,void *map,UINTN *capacity,struct bm_efi_index_entry *index,size_t index_count){
  struct boot_range control,buffer,len,services,scratch={0};
  if(!bs||!bs->get_memory_map||!claim||!capacity||(uintptr_t)claim%_Alignof(struct pm132_claim)||
     (uintptr_t)capacity%_Alignof(UINTN)||(uintptr_t)map%_Alignof(struct efi_memory_descriptor)||
@@ -114,6 +114,25 @@ static EFI_STATUS claim_aligned(struct efi_boot_services *bs,struct pm132_claim 
  if(!n||n>*capacity||version!=1||stride<40||stride>4096||(stride&7)||n%stride)return EFI_INVALID_PARAMETER;
  const unsigned char *raw=map;struct boot_range best={0};uint64_t best_span=0;
  if((index?bm_efi_index_build(raw,n,stride,version,index,index_count):bm_efi_validate(raw,n,stride,version,0))!=BM_OK)return EFI_INVALID_PARAMETER;
+ /* One firmware reserve across all aligned conventional WB spans, not a
+  * separate keep charge in each fragment. Prefer the lowest contiguous
+  * reserve when possible; otherwise preserve aggregate headroom. */
+ uint64_t available=0,keep_at=UINT64_MAX;
+ if(global){
+  for(size_t i=0;i<n;i+=stride){
+   struct boot_range v;if(!desc(raw+i,&v))return EFI_INVALID_PARAMETER;
+   uint64_t attr=le(raw+i+32,8);if(le(raw+i,4)!=7||!(attr&WB)||(attr&~ALLOWED))continue;
+   uint64_t lo=v.start<0x100000u?0x100000u:v.start,hi=v.end>PG_ALIAS?PG_ALIAS:v.end;
+   if(lo>=hi||lo>UINT64_MAX-(alignment-1))continue;
+   lo=(lo+alignment-1)&~(alignment-1);hi&=~(alignment-1);
+   if(hi<=lo)continue;
+   uint64_t span=hi-lo;
+   if(span>UINT64_MAX-available)return EFI_INVALID_PARAMETER;
+   available+=span;
+   if(span>=keep&&lo<keep_at)keep_at=lo;
+  }
+  if(available<=keep||bytes>available-keep)return EFI_OUT_OF_RESOURCES;
+ }
  for(size_t i=0;i<n;i+=stride){
   struct boot_range v;if(!desc(raw+i,&v))return EFI_INVALID_PARAMETER;
   uint64_t attr=le(raw+i+32,8);if(le(raw+i,4)!=7||!(attr&WB)||(attr&~ALLOWED))continue;
@@ -126,8 +145,17 @@ static EFI_STATUS claim_aligned(struct efi_boot_services *bs,struct pm132_claim 
    /* The detached identity mapper reserves its probe at PG_ALIAS. Leave
     * a separate firmware budget; never claim MMIO or RuntimeServices. */
    if(hi>PG_ALIAS)hi=PG_ALIAS;
-   if(hi<=lo||keep>=hi-lo)continue;
-   wanted=(hi-lo-keep)&~(alignment-1);
+   if(global){
+    if(lo>=hi||lo>UINT64_MAX-(alignment-1))continue;
+    lo=(lo+alignment-1)&~(alignment-1);hi&=~(alignment-1);
+    if(hi<=lo)continue;
+    wanted=hi-lo;
+    if(lo==keep_at)wanted-=keep;
+    if(wanted>available-keep)wanted=(available-keep)&~(alignment-1);
+   }else{
+    if(hi<=lo||keep>=hi-lo)continue;
+    wanted=(hi-lo-keep)&~(alignment-1);
+   }
    if(wanted<bytes)continue;
   }
   uint64_t base=(hi-wanted)&~(alignment-1);
@@ -144,13 +172,18 @@ static EFI_STATUS claim_aligned(struct efi_boot_services *bs,struct pm132_claim 
 }
 
 EFI_STATUS pm132_efi_claim_aligned(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t bytes,uint64_t alignment,void *map,UINTN *capacity){
- return claim_aligned(bs,claim,bytes,alignment,0,false,map,capacity,0,0);
+ return claim_aligned(bs,claim,bytes,alignment,0,false,false,map,capacity,0,0);
 }
 EFI_STATUS pm132_efi_claim_largest(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t minimum,uint64_t alignment,uint64_t keep,void *map,UINTN *capacity){
- return claim_aligned(bs,claim,minimum,alignment,keep,true,map,capacity,0,0);
+ return claim_aligned(bs,claim,minimum,alignment,keep,true,false,map,capacity,0,0);
 }
 
 EFI_STATUS pm132_efi_claim_with_index(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t minimum,uint64_t alignment,uint64_t keep,void *map,UINTN *capacity,struct bm_efi_index_entry *index,size_t index_count){
  if(!index||!index_count)return EFI_INVALID_PARAMETER;
- return claim_aligned(bs,claim,minimum,alignment,keep,keep!=0,map,capacity,index,index_count);
+ return claim_aligned(bs,claim,minimum,alignment,keep,keep!=0,false,map,capacity,index,index_count);
+}
+
+EFI_STATUS pm132_efi_claim_global_with_index(struct efi_boot_services *bs,struct pm132_claim *claim,uint64_t minimum,uint64_t alignment,uint64_t keep,void *map,UINTN *capacity,struct bm_efi_index_entry *index,size_t index_count){
+ if(!index||!index_count||!keep)return EFI_INVALID_PARAMETER;
+ return claim_aligned(bs,claim,minimum,alignment,keep,true,true,map,capacity,index,index_count);
 }

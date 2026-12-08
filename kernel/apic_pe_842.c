@@ -11,7 +11,8 @@ bool s844_admit_efi(const struct boot_memory_evidence *,const struct boot_info *
 #include <styleos/desktop_display.h>
 #include <styleos/user_root_846.h>
 #include <styleos/boot_root_storage_132.h>
-bool s132_pool_admit_more(const struct boot_memory_evidence *,const struct boot_info *,const struct boot_range **,size_t *);
+bool s132_pool_admit_more(const struct boot_memory_evidence *,const struct boot_info *,struct pg_experiment *,const struct boot_range **,size_t *);
+struct pg_mapping *s132_pool_large_maps(void);
 static bool root_demand(const struct pg_plan *base,uint64_t lapic,uint64_t io,size_t *apic,size_t *desktop){
  const struct desktop_surface *s=desktop_platform_surface();
  if(!desktop_surface_valid(s)||s->base&(P-1)||base->count>PG_MAX_MAPS-6)return false;
@@ -95,12 +96,16 @@ static bool build_pe(const struct s790_low_request *pe,
   * The final build re-establishes the exact geometry and commits its slices. */
  if(experiment){
   if(!runtime_root(&plan,map,cache,lapic,io,experiment,out,false))return false;
+  struct pg_mapping *v=s132_pool_large_maps();
+  if(count&&!v)return false;
   for(size_t i=0;i<count;i++){
-   if(plan.count>=PG_MAX_MAPS-6)break;
    struct boot_range r=more[i];
    if(!r.start||r.start>=r.end)return false;
-   plan.maps[plan.count++]=(struct pg_mapping){r.start,r.start,r.end-r.start,PG_WRITE|PG_KERNEL_LARGE};
-   if(!runtime_root(&plan,map,cache,lapic,io,experiment,out,false))--plan.count;
+   v[plan.large_count++]=(struct pg_mapping){r.start,r.start,r.end-r.start,PG_WRITE|PG_KERNEL_LARGE};
+   plan.large_prefix=v;
+   if(!runtime_root(&plan,map,cache,lapic,io,experiment,out,false)){
+    if(!--plan.large_count)plan.large_prefix=0;
+   }
   }
   return runtime_root(&plan,map,cache,lapic,io,experiment,out,true);
  }
@@ -175,7 +180,7 @@ static bool build_pe_efi(const struct s790_low_request *pe,
 #endif
  const struct boot_range *more=0;size_t count=0;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(!s132_pool_admit_more(e,b,&more,&count))return false;
+ if(!s132_pool_admit_more(e,b,experiment,&more,&count))return false;
 #endif
  return build_pe(pe,e->map,cache,t,msr,out,true,extra,large,more,count,experiment);
 }

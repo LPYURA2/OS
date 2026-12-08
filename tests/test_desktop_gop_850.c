@@ -198,6 +198,51 @@ static void sized_roots(void){
  free(storage);free(p.tables);
 }
 
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+static void fragmented_roots(void){
+ struct s850_gop_request r=reset();
+ struct pg_mapping v[129];
+ for(size_t i=0;i<129;i++){
+  uint64_t pa=UINT64_C(0x100000000)+i*UINT64_C(0x40000000);
+  v[i]=(struct pg_mapping){pa,pa,PG_LARGE_PAGE,PG_WRITE|PG_KERNEL_LARGE};
+ }
+ struct pg_plan p={.arch=PG_X86,.pa_bits=48,.count=2,.probe=PG_PROBE,.large_prefix=v,.large_count=129,
+   .maps={{0x200000,0x200000,0x200000,PG_WRITE},{0x400000,0x400000,PG_PAGE,PG_EXEC}}};
+ struct pg_plan shape=p;
+ shape.maps[shape.count++]=(struct pg_mapping){LAPIC,LAPIC,PG_PAGE,PG_WRITE};
+ shape.maps[shape.count++]=(struct pg_mapping){IOAPIC,IOAPIC,PG_PAGE,PG_WRITE};
+ size_t n=pg_x64_table_demand(&shape);CHECK(n>129);
+ p.capacity=n;p.tables_pa=0x200000;p.tables=aligned_alloc(PG_PAGE,n*PG_PAGE);assert(p.tables);
+ CHECK(s842_build_sized(&p,&m,&c,LAPIC,IOAPIC,&source)&&source.built.used==n&&s842_audit(&source,&c));
+ struct s850_gop_plan gp;CHECK(s850_gop_prepare(&r,&gp));
+ shape=source.plan;shape.maps[shape.count++]=gp.mapping;
+ struct s846_guard g={{0x2d0000,0x2d1000,0x2d2000}};
+ for(unsigned i=0;i<3;i++)shape.maps[shape.count++]=(struct pg_mapping){S846_IST+3*i*PG_PAGE,g.pa[i],PG_PAGE,PG_WRITE};
+ size_t d=pg_x64_table_demand(&shape);CHECK(d>n);
+ uint64_t (*storage)[512]=aligned_alloc(PG_PAGE,d*PG_PAGE);assert(storage);
+ /* Use disjoint slices of one supervisor-only claim. The first large range
+  * is exactly 2 MiB and has room for both roots. */
+ p.tables_pa=v[0].pa;
+ CHECK(s842_build_sized(&p,&m,&c,LAPIC,IOAPIC,&source)&&source.pool_tables&&source.built.used==n);
+ uint64_t dest=v[0].pa+n*PG_PAGE;
+ CHECK(s850_desktop_build_guarded_sized(&source,&r,&g,storage,dest,d,&child)&&child.built.used==d);
+ CHECK(pg_plan_count(&child.plan)==129+8&&s850_desktop_audit_guarded(&source,&r,&g,&child));
+ for(size_t i=0;i<129;i++){
+  struct pg_lookup at;CHECK(pg_lookup_sized(&child.plan,v[i].va,&at)==PG_OK&&at.pa==v[i].pa&&at.flags==v[i].flags);
+  CHECK(pg_lookup_sized(&child.plan,v[i].va+v[i].bytes,&at)==PG_RANGE);
+ }
+ /* Mutating the borrowed list cannot silently grant access, or drop one
+  * mapping. Both audits must disagree with the actual detached tree. */
+ struct pg_mapping saved=v[128];v[128].flags=PG_WRITE;
+ CHECK(!s842_audit(&source,&c)&&!s850_desktop_audit_guarded(&source,&r,&g,&child));v[128]=saved;
+ v[128]=v[127];CHECK(!s842_audit(&source,&c));v[128]=saved;
+ --child.plan.large_count;CHECK(!s850_desktop_audit_guarded(&source,&r,&g,&child));++child.plan.large_count;
+ CHECK(s850_desktop_audit_guarded(&source,&r,&g,&child));
+ free(storage);free(p.tables);
+ printf("S842/S850 fragmented supervisor roots: 129 large regions, exact %zu/%zu table pages, mutation/overlap/omission refusal PASS\n",n,d);
+}
+#endif
+
 int main(void){struct s850_gop_request r=reset();struct s850_gop_plan o;
  CHECK(s850_gop_prepare(&r,&o)&&o.ready&&o.pages==1000&&o.mapping.va==BASE&&o.mapping.pa==BASE&&o.mapping.bytes==4096000&&o.mapping.flags==PG_WRITE&&o.cache_bits==24&&o.pat_index==3&&o.bar_bytes==16777216);
  r=reset();b.memory_map_size=40;e.live.source.end=e.live.source.start+40;CHECK(s850_gop_prepare(&r,&o));
@@ -222,4 +267,8 @@ int main(void){struct s850_gop_request r=reset();struct s850_gop_plan o;
  CHECK(s850_gop_prepare(&r,&o)&&o.ready);
  setle(large+40,7,4);setle(large+48,BASE,8);CHECK(!s850_gop_prepare(&r,&o)&&!o.ready);free(large);
  CHECK(!s850_gop_prepare(NULL,&o)&&!o.ready);CHECK(!s850_gop_prepare(&r,NULL));
- printf("S850 GOP detached mapping proposal: %u PASS (host only)\n",count);root_tests();guarded_tests();sized_roots();printf("S850 combined: %u PASS\n",count);return 0;}
+ printf("S850 GOP detached mapping proposal: %u PASS (host only)\n",count);root_tests();guarded_tests();sized_roots();
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ fragmented_roots();
+#endif
+ printf("S850 combined: %u PASS\n",count);return 0;}

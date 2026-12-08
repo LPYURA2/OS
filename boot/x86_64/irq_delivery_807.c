@@ -130,8 +130,8 @@ static struct {
 static uint64_t root843(void){uint64_t n;__asm__ volatile("mov %%cr3,%0":"=r"(n));return n;}
 static bool rights843(const struct s842_root *r,struct boot_range a,unsigned flags){
  if(a.start>=a.end)return false;
- for(size_t i=0;i<r->plan.count;i++){
-  const struct pg_mapping *m=&r->plan.maps[i];
+ for(size_t i=0;i<pg_plan_count(&r->plan);i++){
+  const struct pg_mapping *m=pg_plan_map(&r->plan,i);
   if(m->va==m->pa&&m->flags==flags&&m->va<=a.start&&a.end-m->va<=m->bytes)return true;
  }
  return false;

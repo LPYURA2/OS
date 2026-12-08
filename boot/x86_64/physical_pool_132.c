@@ -13,14 +13,15 @@
 #define P BOOT_MEMORY_PAGE
 static struct pm132_claim receipt;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-/* Storage bounded only by the existing root plan representation. The first
- * claim retains KDF backing; remaining reservations are optional mappings. */
-static struct pm132_claim extra_receipts[PG_MAX_MAPS-1];
-static struct boot_range extra_ranges[PG_MAX_MAPS-1];
-static size_t extra_count;
+/* Exact-count control storage at the start of the already held primary
+ * claim. It is never allocator payload or child-root mapped memory. */
+static struct boot_range *extra_ranges;
+static struct pg_mapping *extra_maps;
+static struct pm132_region *session_regions;
+static uint64_t *session_marks;
+static bool *selected;
+static size_t extra_count,control_pages;
 static bool more_admitted;
-static struct pm132_region session_regions[PG_MAX_MAPS];
-static uint64_t session_marks[PG_MAX_MAPS];
 static struct pm132_boot_layout boot_layout;
 static bool boot_layout_committed;
 #endif
@@ -68,58 +69,119 @@ static uint64_t minimum_reserve_bytes(void){
  * quota. Fragmented small machines may use the exact minimum fallback. */
 #define FIRMWARE_KEEP (UINT64_C(64)*1024*1024)
 static uint64_t reserved_bytes(void){return receipt.range.end-receipt.range.start;}
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Firmware identity contract before EBS: AllocateAddress owns this primary
+ * LoaderData range. Pack exact-count metadata, then independently re-attest
+ * its final descriptor and inherited writable identity before post-EBS use. */
+static bool pack_claims(const struct pm132_claim *v,size_t n){
+ _Static_assert(sizeof(struct boot_range)==16&&sizeof(struct pg_mapping)==32&&sizeof(struct pm132_region)==40&&sizeof(uint64_t)==8&&sizeof(bool)==1,"PM132 control receipt ABI");
+ size_t each=sizeof(struct boot_range)+sizeof(struct pg_mapping)+sizeof(struct pm132_region)+sizeof(uint64_t)+sizeof(bool);
+ size_t fixed=sizeof(struct pm132_region)+sizeof(uint64_t);
+ if(n>(SIZE_MAX-fixed-(P-1))/each)return false;
+ size_t bytes=(fixed+n*each+P-1)&~(size_t)(P-1);
+ if(!receipt.held||reserved_bytes()<minimum_reserve_bytes()||bytes>reserved_bytes()-minimum_reserve_bytes())return false;
+ /* The primary reservation includes explicit control headroom. */
+ control_pages=bytes/P;
+ uint8_t *at=(void*)(uintptr_t)receipt.range.start;
+ for(size_t i=0;i<bytes;i++)at[i]=0;
+ extra_ranges=(void*)at;at+=n*sizeof *extra_ranges;
+ extra_maps=(void*)at;at+=n*sizeof *extra_maps;
+ session_regions=(void*)at;at+=(n+1)*sizeof *session_regions;
+ session_marks=(void*)at;at+=(n+1)*sizeof *session_marks;
+ selected=(void*)at;
+ for(size_t i=0;i<n;i++){
+  if(!v[i].held)return false;
+  extra_ranges[i]=v[i].range;
+ }
+ return true;
+}
+#endif
 EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
  if(!bs||!bs->allocate_pool||!bs->free_pool||!bs->get_memory_map||receipt.held)return EFI_INVALID_PARAMETER;
  UINTN size=0,key=0,stride=0;uint32_t version=0;
  EFI_STATUS rc=bs->get_memory_map(&size,0,&key,&stride,&version);
  if(rc!=EFI_BUFFER_TOO_SMALL)return rc==EFI_SUCCESS?EFI_INVALID_PARAMETER:rc;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ void *previous=0;struct pm132_claim *held=0;
+#endif
  for(unsigned attempt=0;attempt<STYLEOS_EBS_MAX_ATTEMPTS;attempt++){
   UINTN capacity=0,extra=8;void *map=0;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-  extra+=2*PG_MAX_MAPS;
+  if(stride<40||stride>4096||size/stride>(SIZE_MAX-8)/2){rc=EFI_INVALID_PARAMETER;break;}
+  extra+=2*(size/stride);
 #endif
   rc=styleos_map_capacity(size,stride,extra,&capacity);
-  if(rc!=EFI_SUCCESS)return receipt.held?EFI_ABORTED:rc;
+  if(rc!=EFI_SUCCESS)break;
   UINTN offset=0,total=0;
   rc=styleos_map_allocation(capacity,&offset,&total);
-  if(rc!=EFI_SUCCESS)return receipt.held?EFI_ABORTED:rc;
+  if(rc!=EFI_SUCCESS)break;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  size_t claim_capacity=capacity/stride;
+  if(claim_capacity<=extra_count||claim_capacity>(SIZE_MAX-total)/sizeof(struct pm132_claim)){rc=EFI_OUT_OF_RESOURCES;break;}
+  size_t claim_offset=total;
+  total+=claim_capacity*sizeof(struct pm132_claim);
+#endif
   rc=bs->allocate_pool(EFI_LOADER_DATA,total,&map);
-  if(rc!=EFI_SUCCESS||!map)return receipt.held?EFI_ABORTED:rc==EFI_SUCCESS?EFI_OUT_OF_RESOURCES:rc;
+  if(rc!=EFI_SUCCESS||!map){if(rc==EFI_SUCCESS)rc=EFI_OUT_OF_RESOURCES;break;}
   if((uintptr_t)map%8u||total>UINTPTR_MAX-(uintptr_t)map){
-   EFI_STATUS freed=bs->free_pool(map);return receipt.held||freed!=EFI_SUCCESS?EFI_ABORTED:EFI_INVALID_PARAMETER;
+   EFI_STATUS freed=bs->free_pool(map);rc=freed==EFI_SUCCESS?EFI_INVALID_PARAMETER:EFI_ABORTED;break;
   }
   struct bm_efi_index_entry *index=(struct bm_efi_index_entry*)((uint8_t*)map+offset);
   size_t index_count=capacity/40u;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  struct pm132_claim *v=(void*)((uint8_t*)map+claim_offset);
+  for(size_t i=0;i<extra_count;i++)v[i]=held[i];
+  if(previous&&bs->free_pool(previous)!=EFI_SUCCESS){(void)bs->free_pool(map);return EFI_ABORTED;}
+  previous=map;held=v;
+#endif
   size=capacity;
-  /* A later optional claim may need a larger descriptor buffer. Retain the
-   * exact already-held receipts and resume selection on a fresh map. */
   rc=EFI_SUCCESS;
   if(!receipt.held){
-   rc=pm132_efi_claim_with_index(bs,&receipt,minimum_reserve_bytes(),PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size,index,index_count);
+   uint64_t minimum=minimum_reserve_bytes();
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+   /* Keep at least one control page in the minimum fallback, rounded to
+    * the actual large-page allocation granularity. */
+   minimum+=PG_LARGE_PAGE;
+#endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+   rc=pm132_efi_claim_global_with_index(bs,&receipt,minimum,PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size,index,index_count);
+#else
+   rc=pm132_efi_claim_with_index(bs,&receipt,minimum,PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size,index,index_count);
+#endif
    if(rc==EFI_OUT_OF_RESOURCES&&!receipt.held){size=capacity;
-    rc=pm132_efi_claim_with_index(bs,&receipt,minimum_reserve_bytes(),PG_LARGE_PAGE,0,map,&size,index,index_count);
+    rc=pm132_efi_claim_with_index(bs,&receipt,minimum,PG_LARGE_PAGE,0,map,&size,index,index_count);
    }
   }
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
   if(rc==EFI_SUCCESS){
-   while(extra_count<PG_MAX_MAPS-1){
-    size=capacity;
-    EFI_STATUS more=pm132_efi_claim_with_index(bs,&extra_receipts[extra_count],PG_LARGE_PAGE,PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size,index,index_count);
+   for(;;){
+    if(extra_count==claim_capacity){
+     if(capacity>SIZE_MAX/2){rc=EFI_OUT_OF_RESOURCES;break;}
+     size=capacity*2;rc=EFI_BUFFER_TOO_SMALL;break;
+    }
+    size=capacity;held[extra_count]=(struct pm132_claim){0};
+    EFI_STATUS more=pm132_efi_claim_global_with_index(bs,&held[extra_count],PG_LARGE_PAGE,PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size,index,index_count);
     if(more==EFI_SUCCESS){++extra_count;continue;}
-    /* Stop on known resource exhaustion; unknown/partial ownership is fatal. */
-    if(extra_receipts[extra_count].held||more==EFI_ABORTED){rc=EFI_ABORTED;break;}
+    if(held[extra_count].held||more==EFI_ABORTED){rc=EFI_ABORTED;break;}
     if(more==EFI_BUFFER_TOO_SMALL){rc=more;break;}
     if(more!=EFI_OUT_OF_RESOURCES){rc=more;break;}
     break;
    }
   }
-#endif
+  if(rc==EFI_SUCCESS&&!pack_claims(held,extra_count))rc=EFI_ABORTED;
+  if(rc!=EFI_BUFFER_TOO_SMALL)break;
+#else
   EFI_STATUS freed=bs->free_pool(map);
   if(freed!=EFI_SUCCESS)return EFI_ABORTED;
   if(rc!=EFI_BUFFER_TOO_SMALL)return rc;
-  if(size<=capacity)return receipt.held?EFI_ABORTED:EFI_INVALID_PARAMETER;
+#endif
+  if(size<=capacity){rc=EFI_INVALID_PARAMETER;break;}
  }
- return receipt.held?EFI_ABORTED:EFI_OUT_OF_RESOURCES;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(previous&&bs->free_pool(previous)!=EFI_SUCCESS)return EFI_ABORTED;
+ if(rc==EFI_SUCCESS)return EFI_SUCCESS;
+#endif
+ return receipt.held?EFI_ABORTED:rc==EFI_BUFFER_TOO_SMALL?EFI_OUT_OF_RESOURCES:rc;
 }
 bool s132_pool_admit(const struct boot_memory_evidence *e,const struct boot_info *b,struct boot_range *out){
  if(!out||admitted||started)return false;
@@ -130,24 +192,25 @@ bool s132_pool_admit(const struct boot_memory_evidence *e,const struct boot_info
  admitted=true;*out=receipt.range;return true;
 }
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-bool s132_pool_admit_more(const struct boot_memory_evidence *e,const struct boot_info *b,const struct boot_range **ranges,size_t *count){
- if(!ranges||!count||more_admitted||started||(!admitted&&extra_count))return false;
+bool s132_pool_admit_more(const struct boot_memory_evidence *e,const struct boot_info *b,struct pg_experiment *p,const struct boot_range **ranges,size_t *count){
+ if(!ranges||!count||!p||p->evidence!=e||more_admitted||started||!admitted||!control_pages||
+    arch_paging_attest_reserved_writable(p,(struct boot_range){receipt.range.start,receipt.range.start+control_pages*P})!=PG_OK)return false;
  for(size_t i=0;i<extra_count;i++){
-  struct boot_range v=extra_receipts[i].range,d;uint64_t attr;
-  if(!extra_receipts[i].held||v.start>=v.end||((v.start|v.end)&(PG_LARGE_PAGE-1))||
+  struct boot_range v=extra_ranges[i],d;uint64_t attr;
+  if(v.start>=v.end||((v.start|v.end)&(PG_LARGE_PAGE-1))||
      !pm132_efi_reserved_proof(e,b,v,&d,&attr)||(attr&~UINT64_C(0x401f)))return false;
   if(v.start<receipt.range.end&&receipt.range.start<v.end)return false;
   for(size_t j=0;j<i;j++)if(v.start<extra_ranges[j].end&&extra_ranges[j].start<v.end)return false;
-  extra_ranges[i]=v;
  }
  more_admitted=true;*ranges=extra_ranges;*count=extra_count;return true;
 }
+struct pg_mapping *s132_pool_large_maps(void){return more_admitted&&!started?extra_maps:0;}
 bool s132_pool_boot_layout(struct pg_experiment *p,size_t apic,size_t desktop,bool commit,struct pm132_boot_layout *out){
  struct pm132_boot_layout v;
  /* At least the exclusive KDF and its ledger, plus room for a session page.
   * The exact table slices consume RAM from the existing firmware receipt. */
  uint64_t auth=AC132_WORK_BYTES/P,per=P/sizeof(struct pm132_page);
- uint64_t minimum=auth+1+(auth+1+per-1)/per;
+ uint64_t minimum=control_pages+auth+1+(auth+1+per-1)/per;
  if(!out||!p||!admitted||!more_admitted||started||boot_layout_committed||
     !pm132_boot_layout(receipt.range,apic,desktop,minimum,&v)||
     arch_paging_attest_reserved_writable(p,(struct boot_range){v.apic.start,v.desktop.end})!=PG_OK)return false;
@@ -170,19 +233,18 @@ static bool same_range(struct boot_range r,const struct pg_mapping *m){return m-
 /* Every held claim is accounted for, including inaccessible optional claims.
  * These are physical page counts, not a claim that the entire firmware RAM
  * map has been reclaimed. The ledger/KDF/table pages never enter PM132. */
-static void claim_receipt(struct boot_range r,uint64_t ledger,uint64_t auth,uint64_t tables,uint64_t managed,uint64_t unmapped){
+static void claim_receipt(struct boot_range r,uint64_t control,uint64_t ledger,uint64_t auth,uint64_t tables,uint64_t managed,uint64_t unmapped){
  arch_puts("STYLEOS PM132 CLAIM pa=");paging_hex(r.start);
  arch_puts(" pages=");paging_hex((r.end-r.start)/P);
- arch_puts(" ledger=");paging_hex(ledger);arch_puts(" auth=");paging_hex(auth);
+ arch_puts(" control=");paging_hex(control);arch_puts(" ledger=");paging_hex(ledger);arch_puts(" auth=");paging_hex(auth);
  arch_puts(" tables=");paging_hex(tables);arch_puts(" managed=");paging_hex(managed);
  arch_puts(" unmapped=");paging_hex(unmapped);arch_putc('\n');
 }
 #endif
 /* Caller has just activated the exact audited S850 supervisor root with WB
  * MTRR/PAT and IRQs disabled; children omit PG_KERNEL_LARGE mappings. */
-bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
- uint64_t live,flags;__asm__ volatile("mov %%cr3,%0;pushfq;popq %1":"=r"(live),"=r"(flags));
- if(!plan||!root||live!=root||plan->tables_pa!=root||(flags&0x200)||started)return false;
+static bool start_owned(const struct pg_plan *plan,uint64_t root){
+ if(!plan||!root||plan->tables_pa!=root||started)return false;
  if(!receipt.held)return !admitted;
  if(!admitted)return false;
  unsigned found=0;
@@ -192,9 +254,11 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
     boot_layout.desktop.end!=receipt.range.end||root!=boot_layout.desktop.start||
     (boot_layout.desktop.end-boot_layout.desktop.start)/P!=plan->capacity||
     plan->tables!=(uint64_t(*)[512])(uintptr_t)root)return false;
- size_t nregions=1;bool selected[PG_MAX_MAPS-1]={0};
- for(size_t i=0;i<plan->count;i++){
-  const struct pg_mapping *m=&plan->maps[i];
+ size_t nregions=1;
+ if(!pg_plan_count(plan)||plan->large_count>extra_count||(plan->large_count&&plan->large_prefix!=extra_maps))return false;
+ for(size_t i=0;i<extra_count;i++)selected[i]=false;
+ for(size_t i=0;i<pg_plan_count(plan);i++){
+  const struct pg_mapping *m=pg_plan_map(plan,i);
   if(m->flags!=(PG_WRITE|PG_KERNEL_LARGE))continue;
   if(same_range(receipt.range,m)){++found;continue;}
   size_t j=0;while(j<extra_count&&!same_range(extra_ranges[j],m))++j;
@@ -218,16 +282,20 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
 #endif
  const uint64_t pages=
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-  (boot_layout.usable.end-boot_layout.usable.start)/P,
+  (boot_layout.usable.end-boot_layout.usable.start)/P-control_pages,
 #else
   reserved_bytes()/P,
 #endif
   per=P/sizeof(struct pm132_page);
  const uint64_t meta=pages/(per+1)+(pages%(per+1)!=0);
- uint64_t base=receipt.range.start+meta*P;
+ uint64_t ledger_base=receipt.range.start;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ ledger_base+=control_pages*P;
+#endif
+ uint64_t base=ledger_base+meta*P;
  const uint64_t auth_pages=AC132_WORK_BYTES/P;
  if(pages-meta<=auth_pages||pages-meta>SIZE_MAX/sizeof(struct pm132_page))return false;
- struct pm132_page *ledger=(void*)(uintptr_t)receipt.range.start;
+ struct pm132_page *ledger=(void*)(uintptr_t)ledger_base;
  region=(struct pm132_region){base,auth_pages,(void*)(uintptr_t)base,ledger,(size_t)auth_pages*sizeof *ledger};
  const uint64_t tail=base+auth_pages*P,tail_pages=pages-meta-auth_pages;
  session_region=(struct pm132_region){tail,tail_pages,(void*)(uintptr_t)tail,ledger+auth_pages,(size_t)tail_pages*sizeof *ledger};
@@ -277,11 +345,11 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  arch_puts(" desktop=");paging_hex(boot_layout.desktop.start);
  arch_puts(" desktop-pages=");paging_hex((boot_layout.desktop.end-boot_layout.desktop.start)/P);
  arch_puts(" pool-end=");paging_hex(boot_layout.usable.end);arch_putc('\n');
- claim_receipt(receipt.range,meta,auth_pages,(receipt.range.end-boot_layout.usable.end)/P,tail_pages,0);
+ claim_receipt(receipt.range,control_pages,meta,auth_pages,(receipt.range.end-boot_layout.usable.end)/P,tail_pages,0);
  for(size_t i=0;i<extra_count;i++){
   struct boot_range r=extra_ranges[i];uint64_t count=(r.end-r.start)/P;
   uint64_t ledger_pages=count/(per+1)+(count%(per+1)!=0);
-  claim_receipt(r,selected[i]?ledger_pages:0,0,0,selected[i]?count-ledger_pages:0,selected[i]?0:count);
+  claim_receipt(r,0,selected[i]?ledger_pages:0,0,0,selected[i]?count-ledger_pages:0,selected[i]?0:count);
  }
  arch_puts("STYLEOS PM132 LAZY LEDGER READY\n");
  arch_puts("STYLEOS PM132 REGIONS count=");paging_hex(nregions);arch_puts(" unmapped-pages=");paging_hex(unmapped);arch_putc('\n');
@@ -292,6 +360,17 @@ bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
  return true;
 }
 
+bool s132_pool_start(const struct pg_plan *plan,uint64_t root){
+ uint64_t live,flags;__asm__ volatile("mov %%cr3,%0;pushfq;popq %1":"=r"(live),"=r"(flags));
+ return live==root&&!(flags&0x200)&&start_owned(plan,root);
+}
+#if defined(STYLEOS_TEST_SUPERVISOR_REGIONS_132) && __STDC_HOSTED__
+/* Hosted model only: exercise the exact owned-layout/allocator path without
+ * executing privileged CR3 instructions. Never linked into an EFI image. */
+struct pm132 *s132_pool_start_model(const struct pg_plan *plan,uint64_t root){
+ return start_owned(plan,root)?&session_pool:0;
+}
+#endif
 static bool auth_context(void){
  uint64_t live,flags;__asm__ volatile("mov %%cr3,%0;pushfq;popq %1":"=r"(live),"=r"(flags));
  return started&&active_root&&live==active_root&&!(flags&0x200);

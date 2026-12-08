@@ -38,8 +38,8 @@ static uint64_t cache_flags(unsigned i){return ((i&1)?8u:0u)|((i&2)?16u:0u)|((i&
 static bool device(const struct s842_root *r,uint64_t p){return p==r->lapic||p==r->ioapic;}
 static bool expected(const struct s842_root *r,uint64_t va,uint64_t *value,bool large){
     const struct pg_plan *p=&r->plan;
-    for(size_t i=0;i<p->count;i++){
-        const struct pg_mapping *m=&p->maps[i];
+    for(size_t i=0;i<pg_plan_count(p);i++){
+        const struct pg_mapping *m=pg_plan_map(p,i);
         if(va>=m->va&&va-m->va<m->bytes){
             if(large!=((m->flags&PG_KERNEL_LARGE)!=0))return false;
             uint64_t pa=m->pa+(va-m->va);
@@ -67,19 +67,19 @@ static bool audit_table(const struct s842_root *r,size_t table,unsigned level,ui
     return true;
 }
 static bool shape(const struct s842_root *r,const struct s842_cache *c){
-    if(!r||!valid_cache(c)||r->plan.arch!=PG_X86||r->plan.pa_bits!=c->bits||!r->plan.tables||!r->plan.tables_pa||!r->plan.capacity||r->plan.capacity>SIZE_MAX/PAGE||r->plan.count<3||r->plan.count>PG_MAX_MAPS||r->uc_index>7||((c->pat>>(8*r->uc_index))&255u)!=0)return false;
+    if(!r||!valid_cache(c)||r->plan.arch!=PG_X86||r->plan.pa_bits!=c->bits||!r->plan.tables||!r->plan.tables_pa||!r->plan.capacity||r->plan.capacity>SIZE_MAX/PAGE||r->plan.count<3||!pg_plan_count(&r->plan)||r->uc_index>7||((c->pat>>(8*r->uc_index))&255u)!=0)return false;
     if(!r->lapic||!r->ioapic||r->lapic==r->ioapic||(r->lapic|r->ioapic)&(PAGE-1)||r->lapic>=UINT64_C(1)<<32||r->ioapic>=UINT64_C(1)<<32||!physical_type(c,r->lapic,0)||!physical_type(c,r->ioapic,0))return false;
     const uint64_t limit=UINT64_C(1)<<c->bits,table_bytes=r->plan.capacity*PAGE;
     if(((uintptr_t)r->plan.tables|r->plan.tables_pa)&(PAGE-1)||r->plan.tables_pa>=limit||table_bytes>limit-r->plan.tables_pa||table_bytes>UINTPTR_MAX-(uintptr_t)r->plan.tables)return false;
     if(overlap(r->plan.tables_pa,r->plan.tables_pa+table_bytes,r->lapic,r->lapic+PAGE)||overlap(r->plan.tables_pa,r->plan.tables_pa+table_bytes,r->ioapic,r->ioapic+PAGE))return false;
     uint64_t pages=0;bool tables_covered=false,covered_large=false;
-    for(size_t i=0;i<r->plan.count;i++){
-        const struct pg_mapping *m=&r->plan.maps[i];
+    for(size_t i=0;i<pg_plan_count(&r->plan);i++){
+        const struct pg_mapping *m=pg_plan_map(&r->plan,i);
         if(!m->bytes||(m->va|m->pa|m->bytes)&(PAGE-1)||m->va!=m->pa||m->pa>=limit||m->bytes>limit-m->pa||m->va>=(UINT64_C(1)<<47)||m->bytes>(UINT64_C(1)<<47)-m->va||(m->flags!=0&&m->flags!=PG_WRITE&&m->flags!=PG_EXEC&&m->flags!=(PG_WRITE|PG_KERNEL_LARGE)))return false;
         bool large=(m->flags&PG_KERNEL_LARGE)!=0;
         if(large&&(m->pa<PG_LARGE_PAGE||((m->pa|m->bytes)&(PG_LARGE_PAGE-1))))return false;
         if(!large){if(m->bytes/PAGE>r->plan.capacity*UINT64_C(512)-pages)return false;pages+=m->bytes/PAGE;}
-        if(i<r->plan.count-2){
+        if(i<pg_plan_count(&r->plan)-2){
             if(overlap(m->pa,m->pa+m->bytes,r->lapic,r->lapic+PAGE)||overlap(m->pa,m->pa+m->bytes,r->ioapic,r->ioapic+PAGE))return false;
             if(large){if(!large_wb(c,m->pa,m->bytes))return false;}
             else for(uint64_t off=0;off<m->bytes;off+=PAGE)if(!physical_type(c,m->pa+off,6))return false;
@@ -87,15 +87,15 @@ static bool shape(const struct s842_root *r,const struct s842_cache *c){
                 tables_covered=true;covered_large=large;
             }
         }
-        else if(m->pa!=(i==r->plan.count-2?r->lapic:r->ioapic)||m->bytes!=PAGE||m->flags!=PG_WRITE)return false;
-        for(size_t j=0;j<i;j++){const struct pg_mapping *n=&r->plan.maps[j];if(overlap(m->pa,m->pa+m->bytes,n->pa,n->pa+n->bytes))return false;}
+        else if(m->pa!=(i==pg_plan_count(&r->plan)-2?r->lapic:r->ioapic)||m->bytes!=PAGE||m->flags!=PG_WRITE)return false;
+        for(size_t j=0;j<i;j++){const struct pg_mapping *n=pg_plan_map(&r->plan,j);if(overlap(m->pa,m->pa+m->bytes,n->pa,n->pa+n->bytes))return false;}
     }
     return tables_covered&&covered_large==r->pool_tables;
 }
 bool s842_audit(const struct s842_root *r,const struct s842_cache *c){
     if(!shape(r,c)||!r->ready||r->built.error!=PG_OK||r->built.root!=r->plan.tables_pa||!r->built.used||r->built.used>r->plan.capacity)return false;
     size_t seen=0;uint64_t leaves=0,want=0;
-    for(size_t i=0;i<r->plan.count;i++)want+=r->plan.maps[i].bytes/PAGE;
+    for(size_t i=0;i<pg_plan_count(&r->plan);i++)want+=pg_plan_map(&r->plan,i)->bytes/PAGE;
     return pg_x64_table_order(&r->plan,r->built.used)&&audit_table(r,0,4,0,&seen,&leaves)&&seen==r->built.used&&leaves==want;
 }
 static bool safe_device(const struct boot_memory_map *m,uint64_t pa){
@@ -114,13 +114,20 @@ static bool patch(struct s842_root *r,uint64_t va){
 }
 static bool build(const struct pg_plan *ram,const struct boot_memory_map *memory,const struct s842_cache *cache,uint64_t lapic,uint64_t ioapic,struct s842_root *out,bool sized){
     if(!out)return false;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    if(ram&&ram->large_count){
+        if(!pg_plan_count(ram)||sizeof *out>UINTPTR_MAX-(uintptr_t)out)return false;
+        uintptr_t a=(uintptr_t)ram->large_prefix,b=(uintptr_t)out;
+        if(overlap(a,a+ram->large_count*sizeof *ram->large_prefix,b,b+sizeof *out))return false;
+    }
+#endif
     *out=(struct s842_root){0};
-    if(!ram||(!sized&&ram->capacity>PG_TABLE_PAGES)||!valid_cache(cache)||!ram->count||ram->count>PG_MAX_MAPS-2)return false;
+    if(!ram||(!sized&&ram->capacity>PG_TABLE_PAGES)||!valid_cache(cache)||!ram->count||!pg_plan_count(ram)||ram->count>PG_MAX_MAPS-2)return false;
     struct s842_root r={.plan=*ram,.lapic=lapic,.ioapic=ioapic,.uc_index=8};
     if(sized&&ram->capacity&&ram->capacity<=SIZE_MAX/PAGE){
         uint64_t bytes=ram->capacity*PAGE;
-        for(size_t i=0;i<ram->count;i++){
-            const struct pg_mapping *m=&ram->maps[i];
+        for(size_t i=0;i<pg_plan_count(ram);i++){
+            const struct pg_mapping *m=pg_plan_map(ram,i);
             if(m->flags==(PG_WRITE|PG_KERNEL_LARGE)&&ram->tables_pa>=m->pa&&ram->tables_pa-m->pa<m->bytes&&bytes<=m->bytes-(ram->tables_pa-m->pa))r.pool_tables=true;
         }
     }

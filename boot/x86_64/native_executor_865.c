@@ -479,7 +479,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
 }
 
 static bool child_writable(const struct s846_root *r,uint64_t x,uint64_t n){
- if(!r||!r->ready||r->plan.count>PG_MAX_MAPS)return false;
+ if(!r||!r->ready||r->plan.count>PG_MAX_MAPS||pg_plan_count(&r->plan)!=r->plan.count)return false;
  for(size_t i=0;i<r->plan.count;i++){
   const struct pg_mapping *m=&r->plan.maps[i];
   if(m->va==m->pa&&m->flags==PG_WRITE&&x>=m->va&&x-m->va<m->bytes&&n<=m->bytes-(x-m->va))return true;

@@ -32,7 +32,36 @@ struct pg_plan {
     struct pg_mapping maps[PG_MAX_MAPS];
     size_t count;
     uint64_t probe;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    /* Borrowed immutable supervisor-only large mappings; copied plans share
+     * this owned boot metadata, never mutate it through a copied plan. */
+    const struct pg_mapping *large_prefix;
+    size_t large_count;
+#endif
 };
+/* Logical order: optional large supervisor prefix, then ordinary inline
+ * image/device/guard mappings. The latter retains its historic small ABI. */
+static inline size_t pg_plan_count(const struct pg_plan *p){
+    if(!p||p->count>PG_MAX_MAPS)return 0;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    if(p->large_count){
+        if(!p->large_prefix||(uintptr_t)p->large_prefix%_Alignof(struct pg_mapping)||
+           p->large_count>SIZE_MAX/sizeof(struct pg_mapping)||
+           p->large_count*sizeof(struct pg_mapping)>UINTPTR_MAX-(uintptr_t)p->large_prefix||
+           p->large_count>SIZE_MAX-p->count)return 0;
+    }else if(p->large_prefix)return 0;
+    return p->count+p->large_count;
+#else
+    return p->count;
+#endif
+}
+static inline const struct pg_mapping *pg_plan_map(const struct pg_plan *p,size_t i){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    if(i<p->large_count)return &p->large_prefix[i];
+    i-=p->large_count;
+#endif
+    return &p->maps[i];
+}
 struct pg_result { uint64_t root; size_t used; enum pg_error error; };
 struct pg_lookup { uint64_t pa; unsigned flags; };
 /* Detached x64 geometry only: exact number of occupied table prefixes,

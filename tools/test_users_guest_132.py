@@ -615,31 +615,32 @@ def verify_regions(lines, require_multiple=False, memory_mib=None):
 
 def verify_claim_accounting(lines, spans, excluded, apic, table_pages, memory_mib):
     prefix=b"STYLEOS PM132 CLAIM "
-    rows=[re.fullmatch(rb"pa=0x([0-9a-f]+) pages=0x([0-9a-f]+) ledger=0x([0-9a-f]+) auth=0x([0-9a-f]+) tables=0x([0-9a-f]+) managed=0x([0-9a-f]+) unmapped=0x([0-9a-f]+)",x[len(prefix):])
+    rows=[re.fullmatch(rb"pa=0x([0-9a-f]+) pages=0x([0-9a-f]+) control=0x([0-9a-f]+) ledger=0x([0-9a-f]+) auth=0x([0-9a-f]+) tables=0x([0-9a-f]+) managed=0x([0-9a-f]+) unmapped=0x([0-9a-f]+)",x[len(prefix):])
           for x in lines if x.startswith(prefix)]
     require(rows and all(rows),"missing or malformed physical claim accounting")
     claims=[tuple(int(x,16) for x in row.groups()) for row in rows]
-    managed=[];claimed=ledgers=auths=tables=lost=0
-    for i,(pa,pages,ledger,auth,table,usable,unmapped) in enumerate(claims):
+    managed=[];claimed=controls=ledgers=auths=tables=lost=0
+    expected_control=(48+97*(len(claims)-1)+PAGE-1)//PAGE
+    for i,(pa,pages,control,ledger,auth,table,usable,unmapped) in enumerate(claims):
         require(pa and pa%(2*MIB)==0 and pages and pages*PAGE%(2*MIB)==0 and pa+pages*PAGE<=2**64-1,
                 "invalid firmware claim geometry")
-        require(ledger+auth+table+usable+unmapped==pages,"unaccounted claim pages")
+        require(control+ledger+auth+table+usable+unmapped==pages,"unaccounted claim pages")
         if i==0:
-            require(auth==64*MIB//PAGE and table==table_pages and usable and not unmapped and
+            require(control==expected_control and auth==64*MIB//PAGE and table==table_pages and usable and not unmapped and
                     pa+(pages-table)*PAGE==apic,"primary claim does not contain exact KDF and boot tables")
         else:
-            require(not auth and not table,"unexpected secondary KDF or tables")
+            require(not control and not auth and not table,"unexpected secondary KDF or tables")
         if unmapped:
             require(i and unmapped==pages and not (ledger or auth or table or usable),"partially lost claim")
         else:
-            require(usable and ledger==(pages-table+256)//257,"incorrect physical ledger reservation")
-            managed.append((pa+(ledger+auth)*PAGE,usable))
-        claimed+=pages;ledgers+=ledger;auths+=auth;tables+=table;lost+=unmapped
+            require(usable and ledger==(pages-control-table+256)//257,"incorrect physical ledger reservation")
+            managed.append((pa+(control+ledger+auth)*PAGE,usable))
+        claimed+=pages;controls+=control;ledgers+=ledger;auths+=auth;tables+=table;lost+=unmapped
     ordered=sorted((pa,pa+pages*PAGE) for pa,pages,*_ in claims)
     require(all(end<=start for (_,end),(start,_) in zip(ordered,ordered[1:])),"overlapping firmware claims")
     require(sorted(managed)==sorted(spans) and lost==excluded,"claim/allocator inventory mismatch")
     require(claimed*PAGE<=memory_mib*MIB,"claimed more than configured RAM")
-    print(f"GUEST132 exact claims pages={claimed} ledger={ledgers} auth={auths} tables={tables} managed={sum(n for _,n in spans)} unmapped={lost} outside-claims={memory_mib*MIB//PAGE-claimed} PASS",flush=True)
+    print(f"GUEST132 exact claims pages={claimed} control={controls} ledger={ledgers} auth={auths} tables={tables} managed={sum(n for _,n in spans)} unmapped={lost} outside-claims={memory_mib*MIB//PAGE-claimed} PASS",flush=True)
 
 
 def verify_memory_budget(spans, excluded, memory_mib):

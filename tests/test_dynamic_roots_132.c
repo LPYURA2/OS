@@ -267,6 +267,27 @@ int main(void){
  assert(!same_pool.capacity&&!shared.capacity&&pm132_stats(&p,&st)&&!st.used);
  printf("PM132 exact child above legacy table capacity: %zu pages, alias denial and full reclaim PASS (host model)\n",table_count);
  free(plan.tables);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ struct pg_mapping prefix[129];
+ for(size_t i=0;i<3;i++)prefix[i]=plan.maps[2+i];
+ for(size_t i=3;i<129;i++){
+  uint64_t pa=UINT64_C(0x140000000)+i*2*PG_LARGE_PAGE;
+  prefix[i]=(struct pg_mapping){pa,pa,PG_LARGE_PAGE,PG_WRITE|PG_KERNEL_LARGE};
+ }
+ plan.tables=safe_tables;plan.capacity=PG_TABLE_PAGES;plan.count=3;
+ plan.maps[2]=plan.maps[5];plan.large_prefix=prefix;plan.large_count=129;
+ assert(s842_build_sized(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
+ assert(nr132_bank_create(&same_pool,&safe,&c,0,extent,&g));
+ assert(nr132_bank_read(&same_pool,&safe,&c,0,&g,&copy));
+ assert(!copy.root.plan.large_prefix&&!copy.root.plan.large_count);
+ for(size_t i=0;i<129;i++)assert(absent(&copy,prefix[i].va));
+ same_pool.records[0].root.plan.large_prefix=prefix;same_pool.records[0].root.plan.large_count=129;
+ assert(!nr132_bank_audit(&same_pool,&safe,&c,&g));
+ same_pool.records[0].root.plan.large_prefix=0;same_pool.records[0].root.plan.large_count=0;
+ assert(nr132_bank_retire(&same_pool,&safe,&c,0,&g,copy.backing,copy.root.built.root));
+ assert(!same_pool.capacity&&!shared.capacity&&pm132_stats(&p,&st)&&!st.used);
+ puts("PM132 child root excludes all 129 supervisor prefix mappings, injected prefix refused, full reclaim PASS (host model)");
+#endif
  clean(r[0]);clean(r[1]);clean(m);
  printf("PM132 detached roots: %u exact roots, %u with backing above 4 GiB, cross-root and stale denial, W^X, guards, full reclaim PASS (host model)\n",N,high);
 }

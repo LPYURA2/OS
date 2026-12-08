@@ -60,8 +60,8 @@ static bool plan(const struct s842_root *safe,const struct s842_cache *c,const s
  }
  *p=(struct pg_plan){.arch=PG_X86,.pa_bits=c->bits,.tables=tables,.tables_pa=pa,.capacity=table_pages,.probe=safe->plan.probe};
  unsigned removed=0;bool covered=false;
- for(size_t i=0;i<safe->plan.count;i++){
-  struct pg_mapping m=safe->plan.maps[i];
+ for(size_t i=0;i<pg_plan_count(&safe->plan);i++){
+  struct pg_mapping m=*pg_plan_map(&safe->plan,i);
   if(overlap(m.pa,m.bytes,a->base,S844_BYTES)){
    if(m.pa!=a->base||m.va!=a->base||m.bytes!=S844_BYTES||m.flags!=PG_WRITE)return false;
    removed++;continue;
@@ -154,7 +154,7 @@ static bool walk(const struct pg_plan *p,const struct s842_root *safe,size_t use
  return true;
 }
 static bool same_plan(const struct pg_plan *a,const struct pg_plan *b){
- if(a->arch!=b->arch||a->pa_bits!=b->pa_bits||a->tables!=b->tables||a->tables_pa!=b->tables_pa||a->capacity!=b->capacity||a->count!=b->count||a->probe!=b->probe)return false;
+ if(pg_plan_count(a)!=a->count||pg_plan_count(b)!=b->count||a->arch!=b->arch||a->pa_bits!=b->pa_bits||a->tables!=b->tables||a->tables_pa!=b->tables_pa||a->capacity!=b->capacity||a->count!=b->count||a->probe!=b->probe)return false;
  for(size_t i=0;i<a->count;i++)if(a->maps[i].va!=b->maps[i].va||a->maps[i].pa!=b->maps[i].pa||a->maps[i].bytes!=b->maps[i].bytes||a->maps[i].flags!=b->maps[i].flags)return false;
  return true;
 }
@@ -282,8 +282,8 @@ bool s846_audit_set(const struct s842_root *safe,const struct s842_cache *c,
 static bool nr132_hidden(const struct s842_root *safe,const struct pm132 *pool){
  for(size_t i=0;i<pool->count;i++){
   const struct pm132_region *r=&pool->regions[i];bool covered=false;
-  for(size_t j=0;j<safe->plan.count;j++){
-   const struct pg_mapping *m=&safe->plan.maps[j];
+  for(size_t j=0;j<pg_plan_count(&safe->plan);j++){
+   const struct pg_mapping *m=pg_plan_map(&safe->plan,j);
    if(m->flags==(PG_WRITE|PG_KERNEL_LARGE)&&m->va==m->pa&&r->pa>=m->pa&&
       r->pa-m->pa<m->bytes&&r->pages*P<=m->bytes-(r->pa-m->pa))covered=true;
   }
@@ -314,8 +314,8 @@ static bool nr132_plan(const struct s842_root *safe,const struct s842_cache *c,c
  }
  *p=(struct pg_plan){.arch=PG_X86,.pa_bits=c->bits,.tables=tables,.tables_pa=pa,.capacity=pages,.probe=safe->plan.probe};
  unsigned removed=0;
- for(size_t i=0;i<safe->plan.count;i++){
-  struct pg_mapping m=safe->plan.maps[i];
+ for(size_t i=0;i<pg_plan_count(&safe->plan);i++){
+  struct pg_mapping m=*pg_plan_map(&safe->plan,i);
   if(m.flags&PG_KERNEL_LARGE)continue;
   if(b->excluded.start&&overlap(m.pa,m.bytes,b->excluded.start,b->excluded.end-b->excluded.start)){
    if(m.pa!=b->excluded.start||m.va!=m.pa||m.bytes!=b->excluded.end-b->excluded.start||m.flags!=PG_WRITE)return false;

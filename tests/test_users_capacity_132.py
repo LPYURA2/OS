@@ -79,22 +79,22 @@ class CapacityReceiptTests(unittest.TestCase):
 
     def test_claim_accounting(self):
         start=0x200000;pages=32768;tables=30;auth=16384
-        ledger=(pages-tables+256)//257;managed=pages-ledger-auth-tables
+        control=1;ledger=(pages-control-tables+256)//257;managed=pages-control-ledger-auth-tables
         extra=0x100000000;epages=16384;el=(epages+256)//257;em=epages-el
-        spans=[(start+(ledger+auth)*PAGE,managed),(extra+el*PAGE,em)]
+        spans=[(start+(control+ledger+auth)*PAGE,managed),(extra+el*PAGE,em)]
         def row(values):
             return b"STYLEOS PM132 CLAIM "+b" ".join(f"{k}=0x{v:x}".encode() for k,v in zip(
-                ("pa","pages","ledger","auth","tables","managed","unmapped"),values))
-        a=[start,pages,ledger,auth,tables,managed,0];b=[extra,epages,el,0,0,em,0]
+                ("pa","pages","control","ledger","auth","tables","managed","unmapped"),values))
+        a=[start,pages,control,ledger,auth,tables,managed,0];b=[extra,epages,0,el,0,0,em,0]
         apic=start+(pages-tables)*PAGE
         verify_claim_accounting([row(a),row(b)],spans,0,apic,tables,4096)
-        for index,value in ((0,start+PAGE),(1,pages+512),(2,ledger+1),(3,0),(4,tables-1),(5,managed-1),(6,1)):
+        for index,value in ((0,start+PAGE),(1,pages+512),(2,control+1),(3,ledger+1),(4,0),(5,tables-1),(6,managed-1),(7,1)):
             bad=a.copy();bad[index]=value
             with self.assertRaises(RuntimeError):verify_claim_accounting([row(bad),row(b)],spans,0,apic,tables,4096)
         with self.assertRaises(RuntimeError):verify_claim_accounting([row(a),row(b),row(b)],spans,0,apic,tables,4096)
         with self.assertRaises(RuntimeError):verify_claim_accounting([row(a)],spans,0,apic,tables,4096)
         with self.assertRaises(RuntimeError):verify_claim_accounting([row(a),row(b)],spans,0,apic,tables,64)
-        lost=[extra,epages,0,0,0,0,epages]
+        lost=[extra,epages,0,0,0,0,0,epages]
         verify_claim_accounting([row(a),row(lost)],spans[:1],epages,apic,tables,4096)
         with self.assertRaises(RuntimeError):verify_claim_accounting([row(a),row(lost)],spans[:1],0,apic,tables,4096)
 

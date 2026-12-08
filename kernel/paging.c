@@ -30,6 +30,7 @@ static enum pg_error vector_check(const struct pg_mapping *maps,size_t count)
         return PG_OVERFLOW;
     return PG_OK;
 }
+static const struct pg_mapping *at(const struct pg_plan *p,const struct pg_mapping *maps,size_t i){return p?pg_plan_map(p,i):&maps[i];}
 static enum pg_error validate(const struct pg_plan *p,bool sized,
                               const struct pg_mapping *maps,size_t count,bool vector)
 {
@@ -52,19 +53,31 @@ static enum pg_error validate(const struct pg_plan *p,bool sized,
     if (p->tables_pa + table_bytes > pa_limit) return PG_WIDTH;
     if (vector) {
         if (!sized || p->arch != PG_X86 || p->count) return PG_ARGUMENT;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+        if(p->large_count||p->large_prefix)return PG_ARGUMENT;
+#endif
         enum pg_error error=vector_check(maps,count);
         if(error!=PG_OK)return error;
         if ((uintptr_t)maps < (uintptr_t)p->tables + table_bytes &&
             (uintptr_t)p->tables < (uintptr_t)maps + count * sizeof *maps) return PG_CONTEXT;
     } else {
-        if (!p->count || p->count > PG_MAX_MAPS) return PG_CAPACITY;
-        maps=p->maps;count=p->count;
+        count=pg_plan_count(p);
+        if (!p->count || !count) return PG_CAPACITY;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+        if(p->large_count){
+            if(!sized||p->arch!=PG_X86)return PG_ARGUMENT;
+            const uintptr_t a=(uintptr_t)p->large_prefix,b=(uintptr_t)p->tables;
+            size_t bytes=p->large_count*sizeof *p->large_prefix;
+            if((a<b+table_bytes&&b<a+bytes)||overlap(a,bytes,(uintptr_t)p,sizeof *p))return PG_CONTEXT;
+            for(size_t i=0;i<p->large_count;i++)if(p->large_prefix[i].flags!=(PG_WRITE|PG_KERNEL_LARGE))return PG_RIGHTS;
+        }
+#endif
     }
     if (p->probe & (PG_PAGE - 1u)) return PG_ALIGNMENT;
     if (p->probe >= PG_VA_LIMIT) return PG_RANGE;
 
     for (size_t i = 0; i < count; ++i) {
-        const struct pg_mapping *m = &maps[i];
+        const struct pg_mapping *m = at(vector?0:p,maps,i);
         if (!m->bytes) return PG_RANGE;
         if ((m->va | m->pa | m->bytes) & (PG_PAGE - 1u))
             return PG_ALIGNMENT;
@@ -86,7 +99,7 @@ static enum pg_error validate(const struct pg_plan *p,bool sized,
         if (m->va <= p->probe && p->probe < m->va + m->bytes)
             return PG_PROBE_MAPPED;
         for (size_t n = 0; n < i; ++n) {
-            const struct pg_mapping *owner = &maps[n];
+            const struct pg_mapping *owner = at(vector?0:p,maps,n);
             if (overlap(m->va, m->bytes, owner->va, owner->bytes))
                 return PG_CONFLICT;
             if (overlap(m->pa, m->bytes, owner->pa, owner->bytes) &&
@@ -119,13 +132,13 @@ static struct pg_result refused(enum pg_error error)
     return (struct pg_result){0, 0, error};
 }
 
-static size_t demand(const struct pg_mapping *maps,size_t count){
-    if(vector_check(maps,count)!=PG_OK)return 0;
+static size_t demand(const struct pg_plan *p,const struct pg_mapping *maps,size_t count){
+    if(p){if(!count)return 0;}else if(vector_check(maps,count)!=PG_OK)return 0;
     for(size_t i=0;i<count;i++){
-        const struct pg_mapping *m=&maps[i];
+        const struct pg_mapping *m=at(p,maps,i);
         if(!m->bytes||m->va>=PG_VA_LIMIT||m->bytes>PG_VA_LIMIT-m->va||((m->va|m->bytes)&(PG_PAGE-1))||
            ((m->flags&PG_KERNEL_LARGE)&&((m->va|m->bytes)&(PG_LARGE_PAGE-1))))return 0;
-        for(size_t j=0;j<i;j++)if(overlap(m->va,m->bytes,maps[j].va,maps[j].bytes))return 0;
+        for(size_t j=0;j<i;j++)if(overlap(m->va,m->bytes,at(p,maps,j)->va,at(p,maps,j)->bytes))return 0;
     }
     /* Disjoint VA ranges can share only the first or last prefix of a
      * given range. Count each prefix once in input order without allocating
@@ -133,12 +146,12 @@ static size_t demand(const struct pg_mapping *maps,size_t count){
     size_t total=1;
     for(unsigned shift=39;shift>=21;shift-=9){
         for(size_t i=0;i<count;i++){
-            const struct pg_mapping *m=&maps[i];
+            const struct pg_mapping *m=at(p,maps,i);
             if(shift==21&&(m->flags&PG_KERNEL_LARGE))continue;
             uint64_t lo=m->va>>shift,hi=(m->va+m->bytes-1)>>shift;
             bool first=false,last=false;
             for(size_t j=0;j<i;j++){
-                const struct pg_mapping *old=&maps[j];
+                const struct pg_mapping *old=at(p,maps,j);
                 if(shift==21&&(old->flags&PG_KERNEL_LARGE))continue;
                 uint64_t a=old->va>>shift,b=(old->va+old->bytes-1)>>shift;
                 if(a<=lo&&lo<=b)first=true;
@@ -151,10 +164,10 @@ static size_t demand(const struct pg_mapping *maps,size_t count){
     }
     return total;
 }
-size_t pg_x64_table_demand_vector(const struct pg_mapping *maps,size_t count){return demand(maps,count);}
+size_t pg_x64_table_demand_vector(const struct pg_mapping *maps,size_t count){return demand(0,maps,count);}
 size_t pg_x64_table_demand(const struct pg_plan *p){
-    if(!p||p->arch!=PG_X86||!p->count||p->count>PG_MAX_MAPS)return 0;
-    return demand(p->maps,p->count);
+    if(!p||p->arch!=PG_X86||!p->count)return 0;
+    return demand(p,0,pg_plan_count(p));
 }
 
 /* For each occupied prefix, its first touch in mapping order must link to
@@ -163,12 +176,12 @@ size_t pg_x64_table_demand(const struct pg_plan *p){
  * The complete leaf walk separately rejects extra links. */
 static bool table_order(const struct pg_plan *p,size_t used,const struct pg_mapping *maps,size_t count,bool vector){
     if(validate(p,true,maps,count,vector)!=PG_OK||p->arch!=PG_X86||!used||used>p->capacity)return false;
-    if(!vector){maps=p->maps;count=p->count;}
-    if(demand(maps,count)!=used)return false;
+    if(!vector)count=pg_plan_count(p);
+    if(demand(vector?0:p,maps,count)!=used)return false;
     const uint64_t mask=address_mask(p);
     size_t next=1;
     for(size_t i=0;i<count;i++){
-        const struct pg_mapping *m=&maps[i];
+        const struct pg_mapping *m=at(vector?0:p,maps,i);
         const unsigned levels=(m->flags&PG_KERNEL_LARGE)?2u:3u;
         const uint64_t end=m->va+m->bytes,span=UINT64_C(1)<<(levels==2?30:21);
         uint64_t prev=m->va;
@@ -179,7 +192,7 @@ static bool table_order(const struct pg_plan *p,size_t used,const struct pg_mapp
                 uint64_t prefix=va>>shift;
                 bool fresh=va==m->va||(prev>>shift)!=prefix;
                 for(size_t j=0;fresh&&j<i;j++){
-                    const struct pg_mapping *old=&maps[j];
+                    const struct pg_mapping *old=at(vector?0:p,maps,j);
                     if(shift==21&&(old->flags&PG_KERNEL_LARGE))continue;
                     if((old->va>>shift)<=prefix&&prefix<=((old->va+old->bytes-1)>>shift))fresh=false;
                 }
@@ -202,13 +215,13 @@ static struct pg_result build(const struct pg_plan *p,bool sized,const struct pg
 {
     enum pg_error error = validate(p,sized,maps,count,vector);
     if (error != PG_OK) return refused(error);
-    if(!vector){maps=p->maps;count=p->count;}
+    if(!vector)count=pg_plan_count(p);
     for (size_t i = 0; i < p->capacity; ++i)
         for (size_t n = 0; n < 512; ++n) p->tables[i][n] = 0;
     size_t used = 1;
     const uint64_t mask = address_mask(p);
     for (size_t i = 0; i < count; ++i) {
-        const struct pg_mapping *m = &maps[i];
+        const struct pg_mapping *m = at(vector?0:p,maps,i);
         const bool large = (m->flags & PG_KERNEL_LARGE) != 0;
         const uint64_t step = large ? PG_LARGE_PAGE : PG_PAGE;
         for (uint64_t offset = 0; offset < m->bytes; offset += step) {
@@ -252,7 +265,7 @@ static enum pg_error lookup(const struct pg_plan *p, uint64_t va,
     if (!out) return PG_ARGUMENT;
     enum pg_error error = validate(p,sized,maps,count,vector);
     if (error != PG_OK) return error;
-    if(!vector){maps=p->maps;count=p->count;}
+    if(!vector)count=pg_plan_count(p);
     if (va >= PG_VA_LIMIT) return PG_RANGE;
     const uint64_t mask = address_mask(p);
     size_t table = 0, visited[4] = {0};
@@ -263,7 +276,7 @@ static enum pg_error lookup(const struct pg_plan *p, uint64_t va,
         if (p->arch == PG_X86 && level == 2 && (entry & 128u)) {
             const uint64_t base = entry & mask & ~(PG_LARGE_PAGE-1);
             for (size_t i=0;i<count;i++) {
-                const struct pg_mapping *m=&maps[i];
+                const struct pg_mapping *m=at(vector?0:p,maps,i);
                 if (m->flags!=(PG_WRITE|PG_KERNEL_LARGE) || va<m->va || va-m->va>=m->bytes) continue;
                 uint64_t expected=m->pa+((va-m->va)&~(PG_LARGE_PAGE-1));
                 if ((entry&~UINT64_C(96))!=(expected|PG_NX|UINT64_C(131)) || base!=expected) return PG_RIGHTS;

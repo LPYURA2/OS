@@ -39,4 +39,8 @@ EFI_STATUS pm132_efi_claim_largest(struct efi_boot_services *,struct pm132_claim
 struct bm_efi_index_entry;
 EFI_STATUS pm132_efi_claim_with_index(struct efi_boot_services *,struct pm132_claim *,uint64_t minimum,
  uint64_t alignment,uint64_t keep,void *,UINTN *,struct bm_efi_index_entry *,size_t);
+/* Installed policy: retain one global aligned firmware reserve. Prefer one
+ * contiguous low-address span; small eligible fragments remain claimable. */
+EFI_STATUS pm132_efi_claim_global_with_index(struct efi_boot_services *,struct pm132_claim *,uint64_t minimum,
+ uint64_t alignment,uint64_t keep,void *,UINTN *,struct bm_efi_index_entry *,size_t);
 #endif
