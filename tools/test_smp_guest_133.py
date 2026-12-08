@@ -10,7 +10,7 @@ import socket
 import subprocess
 import time
 from test import firmware_path
-from build_smp_133 import irq_site
+from build_smp_133 import irq_site, user_site
 
 PREFIX = b'STYLEOS SMP133 '
 ITERATIONS = 4096
@@ -19,6 +19,8 @@ IRQ_PER_CPU = 3
 THREADS_PER_CPU = COOP_PER_CPU + IRQ_PER_CPU
 THREAD_ROUNDS = 16
 PM_ROUNDS = 32
+USER_VA = 0x200000000000
+PAGE = 4096
 
 
 def fields(line, prefix, keys):
@@ -35,10 +37,10 @@ def fields(line, prefix, keys):
     return out
 
 
-def verify(raw, count, site):
+def verify(raw, count, site, user):
     lines = [line.rstrip(b'\r') for line in raw.split(b'\n')[:-1] if line.startswith(PREFIX)]
     expected = [PREFIX+b'isolated post-EBS bring-up', PREFIX+b'EBS PASS']
-    if len(lines) != count+count*THREADS_PER_CPU+6 or lines[:2] != expected:
+    if len(lines) != 4*count+count*THREADS_PER_CPU+7 or lines[:2] != expected:
         raise ValueError('incomplete or repeated boot/EBS receipts')
     root = fields(lines[2], PREFIX+b'OWNED-ROOT ', ('cr3','cpus','image-base','image-size'))
     if root['cpus'] != count or not root['cr3'] or root['cr3'] % 4096:
@@ -57,10 +59,11 @@ def verify(raw, count, site):
     ordered = sorted(cpus, key=lambda c:c['stack-start'])
     if any(a['stack-end']+4096 > b['stack-start'] for a,b in zip(ordered,ordered[1:])):
         raise ValueError('shared stack or missing guard')
-    threads = [fields(line, PREFIX+b'THREAD ', ('id','cpu','rsp','stack-start','stack-end','yields','dispatches','result','mode','irq','irq-rip','irq-rsp')) for line in lines[3+count:-3]]
+    threads = [fields(line, PREFIX+b'THREAD ', ('id','cpu','rsp','stack-start','stack-end','yields','dispatches','result','mode','irq','irq-rip','irq-rsp')) for line in lines[3+count:3+count+count*THREADS_PER_CPU]]
     if len(threads)!=count*THREADS_PER_CPU:
         raise ValueError('thread count')
-    thread_summary=fields(lines[-3],PREFIX+b'THREADS ',('count','total','irq-total','spin-start','spin-end'))
+    tail=3+count+count*THREADS_PER_CPU
+    thread_summary=fields(lines[tail],PREFIX+b'THREADS ',('count','total','irq-total','spin-start','spin-end'))
     if (thread_summary['count']!=len(threads) or thread_summary['total']!=len(threads)*THREAD_ROUNDS
             or thread_summary['irq-total']!=count*IRQ_PER_CPU*THREAD_ROUNDS
             or not 0<thread_summary['spin-start']<thread_summary['spin-end']<2**47
@@ -85,13 +88,43 @@ def verify(raw, count, site):
     ordered=sorted(cpus+threads,key=lambda t:t['stack-start'])
     if any(a['stack-end']+4096>b['stack-start'] for a,b in zip(ordered,ordered[1:])):
         raise ValueError('overlapping CPU/thread stack or missing guard')
-    memory=fields(lines[-2],PREFIX+b'MEMORY ',('rounds','pages','free','arrivals'))
+    memory=fields(lines[tail+1],PREFIX+b'MEMORY ',('rounds','pages','free','arrivals'))
     if memory!={'rounds':PM_ROUNDS*count,'pages':3*count,'free':3*count,'arrivals':4*PM_ROUNDS*count}:
         raise ValueError('inexact shared allocator receipts')
+    ucpus=[fields(line,PREFIX+b'UCPU ',('id','gdt','tss','rsp0')) for line in lines[tail+2:tail+2+count]]
+    if [c['id'] for c in ucpus]!=[c['id'] for c in cpus] or len({c['gdt'] for c in ucpus})!=count or len({c['tss'] for c in ucpus})!=count:
+        raise ValueError('CPU-local TSS/GDT identity')
+    for c in ucpus:
+        if not c['gdt'] or c['gdt']%8 or c['tss']!=c['gdt']+64 or c['rsp0']%PAGE or c['rsp0']<=32768:
+            raise ValueError('TSS extent')
+    all_stacks=sorted(cpus+threads+[{'stack-start':c['rsp0']-32768,'stack-end':c['rsp0']} for c in ucpus],key=lambda t:t['stack-start'])
+    if any(a['stack-end']+PAGE>b['stack-start'] for a,b in zip(all_stacks,all_stacks[1:])):
+        raise ValueError('overlapping privileged stacks')
+    jobs=[fields(line,PREFIX+b'USER ',('id','cpu','pid','serial','root','vector','error','rip','frame','forbidden','stack','cookie','cr2','cs','ss','flags')) for line in lines[tail+2+count:-2]]
+    if len(jobs)!=2*count or {j['serial'] for j in jobs}!=set(range(1,2*count+1)) or len({j['pid'] for j in jobs})!=2*count or len({j['root'] for j in jobs})!=2*count:
+        raise ValueError('user identity or ticket count')
+    for wave in range(2):
+        if {j['cpu'] for j in jobs[wave*count:(wave+1)*count]}!={c['id'] for c in ucpus}:
+            raise ValueError('user wave not executed on every CPU')
+    for i,j in enumerate(jobs):
+        fault=i>=count
+        expected_target=jobs[i-count]['stack'] if fault else 0
+        cpu=next((c for c in ucpus if c['id']==j['cpu']),None)
+        if (j['id']!=i or not j['pid'] or not j['root'] or j['root']%PAGE or j['root']==root['cr3']
+                or j['root']!=jobs[0]['root']+i*6*PAGE or j['stack']!=j['root']+5*PAGE
+                or j['vector']!=(14 if fault else 128) or j['error']!=(5 if fault else 0)
+                or j['rip']!=USER_VA+user['fault_offset' if fault else 'exit_offset']
+                or j['forbidden']!=expected_target or j['cr2']!=expected_target or j['cookie']!=0x13310800+i
+                or j['cs']!=35 or j['ss']!=43 or not j['flags']&2 or j['flags']&~0x108d7
+                or cpu is None or j['frame']!=cpu['rsp0']-56):
+            raise ValueError('invalid CPL3 hardware frame or process ownership')
+    us=fields(lines[-2],PREFIX+b'USERS ',('count','pages','free','arrivals'))
+    if us['count']!=2*count or us['pages']!=us['free'] or not us['pages'] or us['arrivals']!=4*count:
+        raise ValueError('inexact user process retirement')
     summary = fields(lines[-1], PREFIX+b'PASS ', ('cpus','total'))
     if summary != {'cpus':count,'total':count*ITERATIONS}:
         raise ValueError('inexact shared work')
-    return {'root':root['cr3'],'cpus':cpus,'total':summary['total'],'threads':threads,'thread_total':thread_summary['total'],'irq_total':thread_summary['irq-total'],'memory':memory,'spin_start':thread_summary['spin-start'],'spin_end':thread_summary['spin-end']}
+    return {'root':root['cr3'],'cpus':cpus,'total':summary['total'],'threads':threads,'thread_total':thread_summary['total'],'irq_total':thread_summary['irq-total'],'memory':memory,'ucpus':ucpus,'users':jobs,'user_summary':us,'spin_start':thread_summary['spin-start'],'spin_end':thread_summary['spin-end']}
 
 
 def selftest():
@@ -104,9 +137,17 @@ def selftest():
         lo=0x14000+i*0x9000; mode=int(i%THREADS_PER_CPU>=COOP_PER_CPU)
         jobs+=line('THREAD',id=i,cpu=0 if i<THREADS_PER_CPU else 3,rsp=lo+8,yields=16,dispatches=17,result=0x13300000+i+16,mode=mode,irq=16*mode,**{'stack-start':lo,'stack-end':lo+32768,'irq-rip':0x900000*mode,'irq-rsp':(lo+16)*mode})
     jobs+=line('THREADS',count=12,total=192,**{'irq-total':96,'spin-start':0x900000,'spin-end':0x90002b})
-    raw=PREFIX+b'isolated post-EBS bring-up\n'+PREFIX+b'EBS PASS\n'+line('OWNED-ROOT',cr3=0x1000,cpus=2,**{'image-base':0x8ff000,'image-size':0x3000})+a+b+jobs+line('MEMORY',rounds=64,pages=6,free=6,arrivals=256)+line('PASS',cpus=2,total=8192)
+    ucpus=b''
+    ucpus+=line('UCPU',id=0,gdt=0x200000,tss=0x200040,rsp0=0x100000)
+    ucpus+=line('UCPU',id=3,gdt=0x200100,tss=0x200140,rsp0=0x109000)
+    for i in range(4):
+        fault=i>=2; target=0x305000+(i-2)*6*PAGE if fault else 0
+        ucpus+=line('USER',id=i,cpu=3 if i%2 else 0,pid=i+1,serial=i+1,root=0x300000+i*6*PAGE,vector=14 if fault else 128,error=5 if fault else 0,rip=USER_VA+(14 if fault else 12),frame=(0x109000 if i%2 else 0x100000)-56,forbidden=target,stack=0x305000+i*6*PAGE,cookie=0x13310800+i,cr2=target,cs=35,ss=43,flags=2)
+    ucpus+=line('USERS',count=4,pages=16,free=16,arrivals=8)
+    raw=PREFIX+b'isolated post-EBS bring-up\n'+PREFIX+b'EBS PASS\n'+line('OWNED-ROOT',cr3=0x1000,cpus=2,**{'image-base':0x8ff000,'image-size':0x3000})+a+b+jobs+line('MEMORY',rounds=64,pages=6,free=6,arrivals=256)+ucpus+line('PASS',cpus=2,total=8192)
     site={'image_size':0x3000,'spin_begin_rva':0x1000,'spin_end_rva':0x102b}
-    verify(raw,2,site)
+    user={'exit_offset':12,'fault_offset':14}
+    verify(raw,2,site,user)
     for bad in (raw.replace(b'EBS PASS',b'EBS FAIL'), raw.replace(b, a), raw.replace(b'rsp=0x000000000000b008',b'rsp=0x0000000000002008'),raw.replace(b'total=0x0000000000002000',b'total=0x0000000000002001'),raw[:-1],raw+a,raw.replace(b'yields=0x0000000000000010',b'yields=0x000000000000000f',1),raw.replace(b'cpu=0x0000000000000003',b'cpu=0x0000000000000000',1),raw.replace(b'rsp=0x0000000000014008',b'rsp=0x0000000000002008',1),
                 raw.replace(b'irq=0x0000000000000010',b'irq=0x0000000000000000',1),
                 raw.replace(b'irq-rip=0x0000000000900000',b'irq-rip=0x000000000090002b',1),
@@ -116,11 +157,122 @@ def selftest():
                 raw.replace(b'spin-start=0x0000000000900000',b'spin-start=0x00000000008fffff',1),
                 raw.replace(b'pm-rounds=0x0000000000000020',b'pm-rounds=0x000000000000001f',1),
                 raw.replace(b'free=0x0000000000000006',b'free=0x0000000000000005',1),
-                raw.replace(b'arrivals=0x0000000000000100',b'arrivals=0x00000000000000ff',1)):
-        try: verify(bad,2,site)
+                raw.replace(b'arrivals=0x0000000000000100',b'arrivals=0x00000000000000ff',1),
+                raw.replace(b'cs=0x0000000000000023',b'cs=0x0000000000000018',1),
+                raw.replace(b'error=0x0000000000000005',b'error=0x0000000000000004',1),
+                raw.replace(b'cr2=0x0000000000305000',b'cr2=0x0000000000305008',1),
+                raw.replace(b'tss=0x0000000000200140',b'tss=0x0000000000200040',1),
+                raw.replace(b'rip=0x000020000000000e',b'rip=0x000020000000000c',1),
+                raw.replace(b'cookie=0x0000000013310800',b'cookie=0x0000000013310801',1),
+                raw.replace(b'free=0x0000000000000010',b'free=0x000000000000000f',1)):
+        try: verify(bad,2,site,user)
         except ValueError: continue
         raise AssertionError('malformed receipt accepted')
-    print('SMP133 verifier valid and eighteen invalid receipts PASS')
+    print('SMP133 verifier valid and twenty-five invalid receipts PASS')
+    page_walk_selftest()
+
+
+# Independent physical page-table walk. The UART only supplies the owned root
+# addresses; QMP reads actual guest RAM. Fail closed on large leaves or dirty
+# non-present entries rather than treating an incomplete walk as isolation.
+PA_MASK = 0x000ffffffffff000
+NX = 1 << 63
+
+
+def walk4(read64, root, va):
+    if not root or root % PAGE or not 0 <= va < 2**47:
+        raise ValueError('invalid page walk input')
+    table = root
+    write, user, nx = True, True, False
+    for shift in (39, 30, 21, 12):
+        entry = read64(table + 8*((va >> shift)&511))
+        if not entry&1:
+            if entry:
+                raise ValueError('nonzero absent page entry')
+            return None
+        if shift != 12 and entry&128:
+            raise ValueError('unexpected huge page or reserved bit')
+        write = write and bool(entry&2)
+        user = user and bool(entry&4)
+        nx = nx or bool(entry&NX)
+        table = entry&PA_MASK
+        if not table:
+            raise ValueError('zero page frame')
+    return (table, write, user, nx)
+
+
+def audit_user_pages(read64, result):
+    safe = result['root']
+    if walk4(read64, safe, USER_VA) is not None:
+        raise ValueError('safe root maps user VA')
+    checks = []
+    for j in result['users']:
+        root, stack = j['root'], j['stack']
+        code = root+4*PAGE
+        probes = [(root,USER_VA,(code,False,True,False)),
+                  (root,USER_VA+PAGE,None),
+                  (root,USER_VA+2*PAGE,(stack,True,True,True)),
+                  (root,code,(code,False,False,True)),
+                  (safe,code,(code,False,False,True)),
+                  (root,stack,(stack,True,False,True))]
+        if j['forbidden']:
+            at=j['forbidden']
+            probes.append((root,at,(at,True,False,True)))
+        for cr3,va,want in probes:
+            got=walk4(read64,cr3,va)
+            if got!=want:
+                raise ValueError(f'physical page walk mismatch root={cr3:#x} va={va:#x}: {got!r} != {want!r}')
+        checks.append({'root':root,'probes':len(probes),'user_rx':code,'user_rw_nx':stack})
+    for cpu in result['ucpus']:
+        at=cpu['rsp0']-32768
+        if walk4(read64,safe,at-PAGE) is not None or walk4(read64,safe,at)!=(at,True,False,True):
+            raise ValueError('privilege stack/guard physical page walk')
+    return checks
+
+
+def page_walk_selftest():
+    words={};next_table=0x100000
+    def map_page(root,va,pa,flags):
+        nonlocal next_table
+        table=root
+        for shift in (39,30,21):
+            key=table+8*((va>>shift)&511)
+            if key not in words:
+                words[key]=next_table|3|(flags&4);next_table+=PAGE
+            table=words[key]&PA_MASK
+        key=table+8*((va>>12)&511);words[key]=pa|flags|1
+        return key
+    safe,child=0x1000,0x5000
+    code,stack=child+4*PAGE,child+5*PAGE
+    at=0x900000
+    for r in (safe,child):
+        alias=map_page(r,code,code,NX)
+        map_page(r,stack,stack,2|NX)
+        map_page(r,at,at,2|NX)
+    code_leaf=map_page(child,USER_VA,code,4)
+    stack_leaf=map_page(child,USER_VA+2*PAGE,stack,6|NX)
+    result={'root':safe,'users':[{'root':child,'stack':stack,'forbidden':0}],'ucpus':[{'rsp0':at+32768}]}
+    read=lambda p: words.get(p,0)
+    assert len(audit_user_pages(read,result))==1
+    for key,mask in ((alias,2),(code_leaf,2),(code_leaf,4),(stack_leaf,NX),(stack_leaf,PAGE)):
+        words[key]^=mask
+        try:
+            audit_user_pages(read,result)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('bad physical permission/identity accepted')
+        finally:
+            words[key]^=mask
+    guard=map_page(child,USER_VA+PAGE,stack,6|NX)
+    try:
+        audit_user_pages(read,result)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('mapped guard accepted')
+    del words[guard]
+    print('SMP133 independent page-walk verifier: valid and six invalid cases PASS')
 
 
 def qmp_registers(path, result, count):
@@ -151,7 +303,23 @@ def qmp_registers(path, result, count):
                     raise ValueError('QMP register root or interrupts enabled after completion')
                 match=[c['id'] for c in result['cpus'] if c['stack-start']<=int(rsp[1],16)<c['stack-end']]
                 if len(match)!=1 or match[0] in seen: raise ValueError('QMP per-CPU stack')
+                local=next(c for c in result['ucpus'] if c['id']==match[0])
+                tr=re.search(r'\bTR\s*=\s*0030\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)',regs)
+                gd=re.search(r'\bGDT\s*=\s*([0-9a-fA-F]+)\s+([0-9a-fA-F]+)',regs)
+                if not tr or not gd or (int(tr[1],16),int(tr[2],16))!=(local['tss'],103) or (int(gd[1],16),int(gd[2],16))!=(local['gdt'],63):
+                    raise ValueError('QMP CPU-local GDT/TSS')
                 seen.add(match[0]);reports.append({'index':index,'id':match[0],'registers':regs})
+            cache={}
+            def read64(addr):
+                if addr not in cache:
+                    raw=command('human-monitor-command',{'command-line':f'xp /1gx 0x{addr:x}'})
+                    m=re.fullmatch(r'\s*(?:0x)?[0-9a-fA-F]+:\s*(?:0x)?([0-9a-fA-F]{16})\s*',raw)
+                    if not m:
+                        raise ValueError(f'invalid QMP physical read: {raw!r}')
+                    cache[addr]=int(m[1],16)
+                return cache[addr]
+            result['page_audit']=audit_user_pages(read64,result)
+            result['page_audit_read_count']=len(cache)
             return reports
 
 
@@ -159,7 +327,8 @@ def run(disk, output):
     manifest=json.loads((disk.parent/'build.json').read_text())
     efi=disk.parent/'BOOTX64.EFI'
     site=irq_site(efi,disk.parent/'kernel.map')
-    if (site!=manifest['irq_site'] or hashlib.sha256(disk.read_bytes()).hexdigest()!=manifest['artifact_sha256']['smp133.img']
+    user=user_site(efi,disk.parent/'kernel.map')
+    if (user!=manifest['user_site'] or site!=manifest['irq_site'] or hashlib.sha256(disk.read_bytes()).hexdigest()!=manifest['artifact_sha256']['smp133.img']
             or hashlib.sha256(efi.read_bytes()).hexdigest()!=manifest['artifact_sha256']['BOOTX64.EFI']):
         raise ValueError('build evidence does not match guest image')
     q=shutil.which('qemu-system-x86_64'); code=firmware_path('OVMF_CODE','OVMF_CODE'); var=firmware_path('OVMF_VARS','OVMF_VARS')
@@ -183,12 +352,12 @@ def run(disk, output):
                 while time.monotonic()<deadline:
                     raw=uart.read_bytes() if uart.exists() else b''
                     if re.search(rb'^STYLEOS SMP133 PASS [^\n]*\n',raw,re.M):
-                        result=verify(raw,count,site)
+                        result=verify(raw,count,site,user)
                         # Give the already completed workers time to enter their terminal halt.
                         time.sleep(.2)
                         result['qmp']=qmp_registers(monitor,result,count)
                         (d/'result.json').write_text(json.dumps(result,indent=2)+'\n')
-                        print(f'SMP133 post-EBS actual {count} CPUs, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful threads, {result["irq_total"]} hardware timer preemptions, {result["memory"]["rounds"]} shared allocator cycles PASS',flush=True)
+                        print(f'SMP133 post-EBS actual {count} CPUs, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful threads, {result["irq_total"]} hardware timer preemptions, {result["memory"]["rounds"]} shared allocator cycles, {len(result["users"])} CPL3 processes (exit/fault) PASS',flush=True)
                         break
                     if vm.poll() is not None or PREFIX+b'FAIL ' in raw: raise RuntimeError(f'guest failure: {raw[-4000:]!r}')
                     time.sleep(.05)

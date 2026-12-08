@@ -13,7 +13,7 @@ from make_disk import create_disk
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ('boot/x86_64/smp_boot_133.c', 'boot/x86_64/acpi_madt_806.c',
            'boot/x86_64/exit_boot.c', 'kernel/acpi_madt_806.c', 'kernel/owned_low_790.c',
-           'kernel/paging.c', 'kernel/physical_memory_132.c', 'arch/x86_64/serial.c', 'arch/x86_64/smp_irq_133.S', 'arch/x86_64/smp_start_133.S')
+           'kernel/paging.c', 'kernel/physical_memory_132.c', 'kernel/process_runtime.c', 'kernel/process_scheduler.c', 'arch/x86_64/smp_user_133.S', 'arch/x86_64/serial.c', 'arch/x86_64/smp_irq_133.S', 'arch/x86_64/smp_start_133.S')
 
 
 def irq_site(efi, link_map):
@@ -52,6 +52,34 @@ def irq_site(efi, link_map):
     raise ValueError('IRQ spin not in linked RX section')
 
 
+def user_site(efi, link_map):
+    """Verify exact position-independent CPL3 payload and trap PCs in RX PE."""
+    data = efi.read_bytes()
+    pe, = struct.unpack_from('<I', data, 0x3c)
+    sections, = struct.unpack_from('<H', data, pe+6)
+    opt_len, = struct.unpack_from('<H', data, pe+20)
+    opt = pe+24
+    base, = struct.unpack_from('<Q', data, opt+24)
+    offsets = []
+    for name in ('su133_code','su133_exit_pc','su133_fault_pc','su133_code_end'):
+        m = re.findall(r'^\s+0001:[0-9a-fA-F]+\s+'+name+r'\s+([0-9a-fA-F]+)\s+arch_x86_64_smp_user_133.S.o$', link_map.read_text(), re.M)
+        if len(m)!=1: raise ValueError('missing or duplicate CPL3 symbol')
+        offsets.append(int(m[0],16)-base)
+    lo, ret, fault, hi = offsets
+    expected = bytes.fromhex('48 89 44 24 f8 48 85 d2 75 04 cd 80 0f 0b 48 8b 02 0f 0b')
+    if ret-lo!=12 or fault-lo!=14 or hi-lo!=len(expected): raise ValueError('CPL3 site offsets')
+    for i in range(sections):
+        at=opt+opt_len+i*40
+        virtual,rva,raw_size,raw_at=struct.unpack_from('<IIII',data,at+8)
+        flags,=struct.unpack_from('<I',data,at+36)
+        if rva<=lo<hi<=rva+min(virtual,raw_size):
+            code=data[raw_at+lo-rva:raw_at+hi-rva]
+            if code==expected and flags&0x20000000 and not flags&0x80000000:
+                return {'exit_offset':ret-lo,'fault_offset':fault-lo,'sha256':hashlib.sha256(code).hexdigest()}
+            break
+    raise ValueError('CPL3 payload not in verified RX section')
+
+
 def build(output):
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -60,7 +88,7 @@ def build(output):
         raise RuntimeError('clang, lld-link and objdump are required')
     flags = ['--target=x86_64-pc-windows-msvc', '-ffreestanding', '-fno-stack-protector',
              '-fno-builtin', '-mgeneral-regs-only', '-mno-red-zone', '-O2', '-Wall', '-Wextra',
-             '-Werror', '-DSTYLEOS_CLEAN_INSTALLED_130', '-Iinclude', '-Iboot/x86_64']
+             '-Werror', '-DSTYLEOS_CLEAN_INSTALLED_130', '-DSTYLEOS_DYNAMIC_RUNTIME_132', '-Iinclude', '-Iboot/x86_64']
     objects = []
     for source in SOURCES:
         obj = output / (source.replace('/', '_') + '.o')
@@ -80,7 +108,8 @@ def build(output):
     (output / 'build.json').write_text(json.dumps({
         'profile': 'isolated-smp133-not-installed', 'flags': flags,
         'irq_site': irq_site(efi, output / 'kernel.map'),
-        'source_sha256': {s: hashlib.sha256((ROOT / s).read_bytes()).hexdigest() for s in SOURCES},
+        'user_site': user_site(efi, output / 'kernel.map'),
+        'source_sha256': {s: hashlib.sha256((ROOT / s).read_bytes()).hexdigest() for s in (*SOURCES, 'boot/x86_64/smp_user_133.inc')},
         'artifact_sha256': {s: hashlib.sha256((output / s).read_bytes()).hexdigest() for s in files}}, indent=2) + '\n')
     print('SMP133 separate EFI/RAW build and relocation-free trampoline PASS (not guest execution)')
 

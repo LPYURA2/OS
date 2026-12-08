@@ -220,6 +220,7 @@ static void mark_lapic_uc(struct pg_plan *p){
     /* PAT entry 3 verified UC; select PCD/PWT, no broad MMIO identity map. */
     *leaf|=24;
 }
+#include "smp_user_133.inc"
 static bool observe(size_t i){
     uint64_t sp,cr3,cr0,cr4,flags;uint16_t cs;struct descriptor gd,id;
     __asm__ volatile("mov %%rsp,%0; mov %%cr3,%1; mov %%cr0,%2; mov %%cr4,%3; pushfq; pop %4; mov %%cs,%5":"=r"(sp),"=r"(cr3),"=r"(cr0),"=r"(cr4),"=r"(flags),"=r"(cs));
@@ -233,7 +234,7 @@ static bool observe(size_t i){
 static _Noreturn void ap_entry(uint64_t i){
     if(msr(0x277)!=boot_pat||!observe((size_t)i))arch_halt();
     while(!atomic_load_explicit(&work.go,memory_order_acquire))pause_cpu();
-    if(!smp133_execute(&work,(size_t)i,ITERATIONS)||!pm_work((size_t)i)||!run_threads((size_t)i))arch_halt();
+    if(!smp133_execute(&work,(size_t)i,ITERATIONS)||!pm_work((size_t)i)||!run_threads((size_t)i)||!su_work((size_t)i))arch_halt();
     arch_halt();
 }
 static bool icr_ready(void){uint64_t start=tsc();while(lapic[0x300/4]&(1u<<12)){if(expired(start,ticks_per_ms*1000))return false;pause_cpu();}return true;}
@@ -257,15 +258,15 @@ static _Noreturn void bsp_entry(void){
     __asm__ volatile("outb %0,%1"::"a"((uint8_t)255),"Nd"((uint16_t)0x21));
     __asm__ volatile("outb %0,%1"::"a"((uint8_t)255),"Nd"((uint16_t)0xa1));
     lapic[0xf0/4]=(lapic[0xf0/4]&~255u)|0x1ffu;
-    if(!pm132_init(&shared_pool,&shared_region,1))fail("shared-pm-admission");
+    if(!su_init()||!pm132_init(&shared_pool,&shared_region,1))fail("shared-pm-admission");
     for(size_t i=0;i<work.count;i++)if(i!=bsp)start_ap(i);
     uint64_t rendezvous=tsc();
     while(atomic_load_explicit(&work.arrived,memory_order_acquire)!=work.count){
         if(expired(rendezvous,ticks_per_ms*5000))fail("rendezvous-timeout");
         pause_cpu();
     }
-    if(!smp133_release(&work)||!smp133_execute(&work,bsp,ITERATIONS)||!pm_work(bsp)||!run_threads(bsp))fail("work-release");
-    uint64_t start=tsc();while(!smp133_done(&work,ITERATIONS)||!threads_done()){if(expired(start,ticks_per_ms*10000))fail("work-timeout");pause_cpu();}
+    if(!smp133_release(&work)||!smp133_execute(&work,bsp,ITERATIONS)||!pm_work(bsp)||!run_threads(bsp)||!su_work(bsp))fail("work-release");
+    uint64_t start=tsc();while(!smp133_done(&work,ITERATIONS)||!threads_done()||!su_done()){if(expired(start,ticks_per_ms*10000))fail("work-timeout");pause_cpu();}
     struct pm132_stats pm_stats;
     if(!pm132_stats(&shared_pool,&pm_stats)||pm_stats.used||pm_stats.free!=shared_region.pages||
        atomic_load(&pm_arrivals)!=4*PM_ROUNDS*work.count)fail("shared-pm-inventory");
@@ -283,6 +284,7 @@ static _Noreturn void bsp_entry(void){
     if(atomic_load(&thread_total)!=thread_count*THREAD_ROUNDS||atomic_load(&irq_total)!=work.count*IRQ_PER_CPU*THREAD_ROUNDS)fail("thread-total");
     arch_puts("STYLEOS SMP133 THREADS");field("count",thread_count);field("total",atomic_load(&thread_total));field("irq-total",atomic_load(&irq_total));field("spin-start",(uintptr_t)smp133_spin_begin);field("spin-end",(uintptr_t)smp133_spin_end);arch_putc('\n');
     arch_puts("STYLEOS SMP133 MEMORY");field("rounds",PM_ROUNDS*work.count);field("pages",pm_stats.total);field("free",pm_stats.free);field("arrivals",atomic_load(&pm_arrivals));arch_putc('\n');
+    su_report();
     arch_puts("STYLEOS SMP133 PASS");field("cpus",work.count);field("total",atomic_load(&work.total));arch_putc('\n');
     arch_halt();
 }
@@ -319,7 +321,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *st){
     dispatchers=(void *)(uintptr_t)(meta+cpu_off);threads=(void *)(uintptr_t)(meta+thread_off);irq_evidence=(void *)(uintptr_t)(meta+irq_off);
     struct roster r={0};if(!acpi806_madt_cpu_ids(madt,madt_bytes,add_id,&r)||r.n!=work.count)fail("roster");
     bsp=work.count;for(size_t i=0;i<work.count;i++){atomic_init(&work.workers[i].state,0);if(work.workers[i].apic_id==cpu.bsp_id)bsp=i;}if(bsp==work.count)fail("bsp-roster");
-    stack_bytes=(work.count+thread_count)*STRIDE;stacks=alloc(bs,UINT32_MAX,stack_bytes/P);low=alloc(bs,0x9ffff,2);
+    stack_bytes=(2*work.count+thread_count)*STRIDE;stacks=alloc(bs,UINT32_MAX,stack_bytes/P);low=alloc(bs,0x9ffff,2);
     for(size_t i=0;i<work.count;i++){
         dispatchers[i].threads=threads+i*THREADS_PER_CPU;dispatchers[i].count=THREADS_PER_CPU;atomic_init(&dispatchers[i].done,false);
         for(size_t j=0;j<THREADS_PER_CPU;j++){
@@ -347,26 +349,30 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *st){
     uint64_t base=(uintptr_t)li->image_base,bytes=li->image_size;if(!bytes||bytes>UINT64_MAX-base)fail("image-extent");image_base=base;image_bytes=bytes;
     struct s790_low_request req={.image={base,base+bytes},.boot_stack={stack_start(bsp),stack_top(bsp)},.loaded_image=li->image_base,.required_exec=(uintptr_t)bsp_entry,.required_write=(uintptr_t)&work,.required_rsp=stack_top(bsp)-8};
     struct pg_plan plan;if(!s790_plan_owned_low(&req,&plan))fail("pe-rights");
-    size_t count=plan.count+work.count-1+4+thread_count;struct pg_mapping *maps=0;
+    su_prepare(bs);
+    size_t count=plan.count+2*work.count-1+4+thread_count+su_map_count();struct pg_mapping *maps=0;
     if(bs->allocate_pool(EFI_LOADER_DATA,count*sizeof *maps,(void **)&maps)!=EFI_SUCCESS||!maps)fail("map-vector");
     size_t n=0;for(size_t i=0;i<plan.count;i++)maps[n++]=plan.maps[i];
     for(size_t i=0;i<work.count;i++)if(i!=bsp)maps[n++]=(struct pg_mapping){stack_start(i),stack_start(i),STACK_PAGES*P,PG_WRITE};
     for(size_t i=0;i<thread_count;i++)maps[n++]=(struct pg_mapping){thread_stack(i),thread_stack(i),STACK_PAGES*P,PG_WRITE};
+    for(size_t i=0;i<work.count;i++)maps[n++]=(struct pg_mapping){su_stack(i),su_stack(i),STACK_PAGES*P,PG_WRITE};
+    n=su_maps(maps,n);
     maps[n++]=(struct pg_mapping){meta,meta,meta_bytes,PG_WRITE};maps[n++]=(struct pg_mapping){low,low,P,PG_EXEC};maps[n++]=(struct pg_mapping){low+P,low+P,P,PG_WRITE};maps[n++]=(struct pg_mapping){lapic_pa,lapic_pa,P,PG_WRITE};
     if(n!=count)fail("map-count");plan.count=0;plan.pa_bits=bits;
     plan.capacity=pg_x64_table_demand_vector(maps,n);if(!plan.capacity)fail("table-demand");root=alloc(bs,UINT32_MAX,plan.capacity);plan.tables=(void *)(uintptr_t)root;plan.tables_pa=root;mail->root=(uint32_t)root;
-    const struct boot_range allocations[]={{base,base+bytes},{stacks,stacks+stack_bytes},{meta,meta+meta_bytes},{low,low+2*P},{root,root+plan.capacity*P},{lapic_pa,lapic_pa+P}};
+    const struct boot_range allocations[]={{base,base+bytes},{stacks,stacks+stack_bytes},{meta,meta+meta_bytes},{low,low+2*P},{root,root+plan.capacity*P},{lapic_pa,lapic_pa+P},{su_base,su_base+su_bytes}};
     for(size_t i=0;i<sizeof allocations/sizeof *allocations;i++)for(size_t j=0;j<i;j++)
         if(allocations[i].start<allocations[j].end&&allocations[j].start<allocations[i].end)fail("allocation-overlap");
     struct pg_result built=pg_build_sized_vector(&plan,maps,n);if(built.error!=PG_OK||built.root!=root||built.used!=plan.capacity||!pg_x64_table_order_vector(&plan,maps,n,built.used))fail("table-build");
     for(size_t i=0;i<n;i++)for(uint64_t j=0;j<maps[i].bytes;j+=P){struct pg_lookup q;if(pg_lookup_sized_vector(&plan,maps,n,maps[i].va+j,&q)!=PG_OK||q.pa!=maps[i].pa+j||q.flags!=maps[i].flags)fail("table-audit");}
     for(size_t i=0;i<work.count;i++){struct pg_lookup q;if(pg_lookup_sized_vector(&plan,maps,n,stack_start(i)-P,&q)==PG_OK)fail("stack-guard");}
     for(size_t i=0;i<thread_count;i++){struct pg_lookup q;if(pg_lookup_sized_vector(&plan,maps,n,thread_stack(i)-P,&q)==PG_OK)fail("thread-guard");}
-    mark_lapic_uc(&plan);
+    for(size_t i=0;i<work.count;i++){struct pg_lookup q;if(pg_lookup_sized_vector(&plan,maps,n,su_stack(i)-P,&q)==PG_OK)fail("user-rsp0-guard");}
+    mark_lapic_uc(&plan);su_roots(&plan);
     typedef EFI_STATUS (EFIAPI *stall_fn)(UINTN);stall_fn stall=*(stall_fn *)((uint8_t *)bs+248);if(!stall)fail("stall-service");uint64_t before=tsc();if(stall(10000)!=EFI_SUCCESS)fail("stall");ticks_per_ms=(tsc()-before)/10;if(ticks_per_ms<1000||ticks_per_ms>UINT64_C(1000000000))fail("tsc-calibration");
     if(styleos_exit_boot_services_indexed(bs,image,&handoff,&scratch)!=EFI_SUCCESS)fail("exit-boot-services");
     __asm__ volatile("cli":::"memory");
-    if(bm_efi_index_build((void *)(uintptr_t)handoff.memory_map,handoff.memory_map_size,handoff.descriptor_size,handoff.descriptor_version,scratch.index,scratch.capacity)!=BM_OK||!covers(base,bytes,true)||!covers(meta,meta_bytes,false)||!covers(stacks,stack_bytes,false)||!covers(low,2*P,false)||!covers(root,plan.capacity*P,false)||!lapic_not_ram())fail("final-ownership");
+    if(bm_efi_index_build((void *)(uintptr_t)handoff.memory_map,handoff.memory_map_size,handoff.descriptor_size,handoff.descriptor_version,scratch.index,scratch.capacity)!=BM_OK||!covers(base,bytes,true)||!covers(meta,meta_bytes,false)||!covers(stacks,stack_bytes,false)||!covers(low,2*P,false)||!covers(root,plan.capacity*P,false)||!covers(su_base,su_bytes,false)||!lapic_not_ram())fail("final-ownership");
     arch_puts("STYLEOS SMP133 EBS PASS\n");wrmsr(0xc0000080,msr(0xc0000080)|UINT64_C(0x800));
     smp133_enter(root,stack_top(bsp),mail,bsp_entry);
 }
