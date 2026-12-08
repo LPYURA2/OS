@@ -1,7 +1,7 @@
 #ifndef STYLEOS_ACPI_MADT_SPAN_132_H
 #define STYLEOS_ACPI_MADT_SPAN_132_H
 #include "exit_boot.h"
-/* For a MADT larger than the historical 4 KiB input, prove the complete
+/* For an ACPI table larger than its historical input quota, prove the complete
  * extent using the current firmware map before reading its body. The
  * original trusted UEFI identity-pointer contract still applies to headers. */
 static inline bool acpi132_madt_span(struct efi_boot_services *bs,const uint8_t *table,size_t bytes){

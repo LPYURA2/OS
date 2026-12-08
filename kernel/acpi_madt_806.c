@@ -52,6 +52,36 @@ int acpi806_xsdt(const uint8_t *p,size_t n,uint64_t *entries,size_t *count){
  }
  *count=k;return 1;
 }
+/* Full XSDT inventory. Caller owns an exact-count scratch vector. Sorting
+ * avoids quadratic duplicate scans without a firmware-size-dependent stack.
+ * Order is immaterial to installed capture; the historical parser retains it. */
+static void root_sift(uint64_t *a,size_t n,size_t i){
+ while(i<n/2){
+  size_t child=i*2+1;
+  if(child+1<n&&a[child+1]>a[child])++child;
+  if(a[i]>=a[child])break;
+  uint64_t v=a[i];a[i]=a[child];a[child]=v;i=child;
+ }
+}
+int acpi806_xsdt_full(const uint8_t *p,size_t n,uint64_t *entries,size_t capacity,size_t *count){
+ if(!p||!entries||!count||n<44||n>UINT32_MAX||n>UINTPTR_MAX-(uintptr_t)p||(n-36)%8u)return 0;
+ size_t k=(n-36)/8u;
+ if(k>capacity||k>SIZE_MAX/sizeof *entries||(uintptr_t)entries%_Alignof(uint64_t)||
+    (uintptr_t)count%_Alignof(size_t)||k*sizeof *entries>UINTPTR_MAX-(uintptr_t)entries||
+    sizeof *count>UINTPTR_MAX-(uintptr_t)count)return 0;
+ uintptr_t a=(uintptr_t)p,b=(uintptr_t)entries,c=(uintptr_t)count;
+ size_t bytes=k*sizeof *entries;
+ if((a<b+bytes&&b<a+n)||(c<b+bytes&&b<c+sizeof *count)||(c<a+n&&a<c+sizeof *count)||!sdt(p,n,"XSDT",UINT32_MAX))return 0;
+ for(size_t i=0;i<k;i++){
+  uint64_t v=le64(p+36+8*i);
+  if(!v||(v&3u)||v>UINT64_C(0xfffffffffc))return 0;
+  entries[i]=v;
+ }
+ for(size_t i=k/2;i;i--)root_sift(entries,k,i-1);
+ for(size_t i=k;i>1;i--){uint64_t v=entries[0];entries[0]=entries[i-1];entries[i-1]=v;root_sift(entries,i-1,0);}
+ for(size_t i=1;i<k;i++)if(entries[i-1]==entries[i])return 0;
+ *count=k;return 1;
+}
 static int madt(const uint8_t *p,size_t n,struct acpi806_topology *out,int full){
  if(!out||!sdt(p,n,"APIC",full?UINT32_MAX:4096u)||n<44)return 0;
  struct acpi806_topology t={0};

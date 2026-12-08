@@ -4,6 +4,8 @@
 .text
 .globl smp133_timer_irq,smp133_spurious_irq,smp133_irq_spin,smp133_spin_begin,smp133_spin_end
 smp133_timer_irq:
+    testb $3,8(%rsp)
+    jnz su133_timer
     cld
     push %rax
     push %rcx

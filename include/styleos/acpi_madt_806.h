@@ -19,6 +19,9 @@ struct acpi806_topology {
 int acpi806_copy_capture(struct acpi806_topology *out); /* isolated UEFI diagnostics only */
 int acpi806_rsdp(const uint8_t *rsdp,size_t supplied,uint64_t *xsdt);
 int acpi806_xsdt(const uint8_t *root,size_t supplied,uint64_t *entries,size_t *count);
+/* Full XSDT, caller-proved extent and writable nonaliasing scratch vector.
+ * Output addresses sorted; count unchanged on refusal, scratch may change. */
+int acpi806_xsdt_full(const uint8_t *,size_t,uint64_t *,size_t,size_t *);
 int acpi806_madt(const uint8_t *madt,size_t supplied,struct acpi806_topology *out);
 /* Full caller-validated MADT extent, without the legacy byte/CPU quota.
  * Device routing limits are unchanged; no firmware memory is granted. */

@@ -1,8 +1,8 @@
 /* CPU-local CPL3 bridge for the SMP acceptance image (MS x64, integer only).
  * All offsets are asserted in smp_user_133.inc. GS base is kernel-owned;
- * FSGSBASE and PCID/PGE are refused. No interrupt-enabled user slices yet. */
+ * FSGSBASE and PCID/PGE are refused. Integer user slices with an owned timer return. */
 .text
-.globl su133_enter,su133_call,su133_pf,su133_code,su133_exit_pc,su133_fault_pc,su133_code_end
+.globl su133_enter,su133_call,su133_pf,su133_code,su133_exit_pc,su133_fault_pc,su133_code_end,su133_timer,su133_spin_begin,su133_spin_end
 su133_enter:
     push %rbx
     push %rbp
@@ -19,10 +19,16 @@ su133_enter:
     mov %rax,%cr0
     mov 16(%rcx),%rax
     mov %rax,%cr3
+    cmpq $0,256(%rcx)
+    jne 3f
     pushq $0x2b
     movabs $0x200000003000,%rax
     push %rax
-    pushq $2
+    mov $2,%eax
+    cmpq $0,40(%rcx)
+    jne 4f
+    or $0x200,%eax
+4:  push %rax
     pushq $0x23
     movabs $0x200000000000,%rax
     push %rax
@@ -43,6 +49,32 @@ su133_enter:
     xor %r15d,%r15d
     swapgs
     iretq
+3:  pushq 128(%rcx)
+    pushq 120(%rcx)
+    pushq 112(%rcx)
+    pushq 104(%rcx)
+    pushq 96(%rcx)
+    mov 136(%rcx),%rax
+    mov 152(%rcx),%rdx
+    mov 160(%rcx),%rbx
+    mov 168(%rcx),%rbp
+    mov 176(%rcx),%rsi
+    mov 184(%rcx),%rdi
+    mov 192(%rcx),%r8
+    mov 200(%rcx),%r9
+    mov 208(%rcx),%r10
+    mov 216(%rcx),%r11
+    mov 224(%rcx),%r12
+    mov 232(%rcx),%r13
+    mov 240(%rcx),%r14
+    mov 248(%rcx),%r15
+    mov 144(%rcx),%rcx
+    swapgs
+    iretq
+su133_timer:
+    pushq $0
+    pushq $224
+    jmp 1f
 su133_call:
     pushq $0
     pushq $128
@@ -56,6 +88,21 @@ su133_pf:
     jne 2f
     swapgs
     mov %rax,%gs:48
+    mov %rax,%gs:136
+    mov %rcx,%gs:144
+    mov %rdx,%gs:152
+    mov %rbx,%gs:160
+    mov %rbp,%gs:168
+    mov %rsi,%gs:176
+    mov %rdi,%gs:184
+    mov %r8,%gs:192
+    mov %r9,%gs:200
+    mov %r10,%gs:208
+    mov %r11,%gs:216
+    mov %r12,%gs:224
+    mov %r13,%gs:232
+    mov %r14,%gs:240
+    mov %r15,%gs:248
     mov %cr3,%rax
     cmp %gs:16,%rax
     jne 2f
@@ -101,9 +148,24 @@ su133_code:
     mov %rax,-8(%rsp)
     test %rdx,%rdx
     jnz su133_fault_pc
+    mov %rax,%r9
+    mov %rax,%r10
+    not %r10
+su133_spin_begin:
+5:  pause
+    cmpq $0,-16(%rsp)
+    je 5b
+    mov %r9,%r11
+    not %r11
+    cmp %r10,%r11
+    jne 6f
+    cmp %rax,%r9
+    jne 6f
+su133_spin_end:
     int $0x80
 su133_exit_pc:
     ud2
+6:  ud2
 su133_fault_pc:
     mov (%rdx),%rax
     ud2

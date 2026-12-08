@@ -7,6 +7,7 @@
 #include <styleos/boot_info.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 /* Read only OVMF configuration tables before EBS; post-EBS prints image-owned
  * summary only. Never program IOAPIC, PIT, IDT or local APIC in this profile. */
 static struct acpi806_topology captured;
@@ -27,7 +28,13 @@ static void capture(const struct efi_system_table *st,const uint8_t **source,siz
  if(source_size)*source_size=0;
  static const struct efi_guid v2={0x8868e871,0xe4f1,0x11d3,{0xbc,0x22,0x00,0x80,0xc7,0x3c,0x88,0x81}};
  ready=0;pm1_capture=0;
- if(!st||!st->configuration_table||st->number_of_table_entries==0||st->number_of_table_entries>256)return;
+ if(!st||!st->configuration_table||st->number_of_table_entries==0||
+    st->number_of_table_entries>(UINTPTR_MAX-(uintptr_t)st->configuration_table)/sizeof(struct config_entry806))return;
+ bool full=false;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ full=source&&source_size;
+#endif
+ if(!full&&st->number_of_table_entries>256)return;
  const struct config_entry806 *cfg=st->configuration_table;
  const uint8_t *rsdp=NULL;
  for(size_t i=0;i<st->number_of_table_entries;i++)if(guid_equal(&cfg[i].guid,&v2)){
@@ -37,8 +44,17 @@ static void capture(const struct efi_system_table *st,const uint8_t **source,siz
  uint64_t xsdt_address=0; if(!acpi806_rsdp(rsdp,36,&xsdt_address))return;
  const uint8_t *xsdt=(const uint8_t *)(uintptr_t)xsdt_address;
  uint32_t length=le32(xsdt+4);
- if(length<44||length>36+ACPI806_MAX_ROOT*8u)return;
- uint64_t entries[ACPI806_MAX_ROOT]={0};size_t count=0;
+ if(length<44||(length-36)%8u)return;
+ uint64_t local[ACPI806_MAX_ROOT]={0},*entries=local;size_t count=0;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(full&&length>36+ACPI806_MAX_ROOT*8u){
+  struct efi_boot_services *bs=st->boot_services;void *mem=0;
+  if(!acpi132_madt_span(bs,xsdt,length))return;
+  if(bs->allocate_pool(EFI_LOADER_DATA,length-36,&mem)!=EFI_SUCCESS||!mem)return;
+  entries=mem;
+  if(!acpi806_xsdt_full(xsdt,length,entries,(length-36)/8u,&count))goto done;
+ }else
+#endif
  if(!acpi806_xsdt(xsdt,length,entries,&count))return;
  struct acpi806_topology result={0};unsigned found=0,fadts=0;uint16_t pm1=0;
  const uint8_t *madt=0;size_t madt_size=0;
@@ -49,22 +65,31 @@ static void capture(const struct efi_system_table *st,const uint8_t **source,siz
    if(fadts!=1||n<116||n>4096||!acpi806_fadt_pm1(table,n,&pm1))pm1=0;
   }
   if(!sig4(table,"APIC"))continue;
-  if(++found!=1)return;
+  if(++found!=1)goto done;
   uint32_t n=le32(table+4);
-  if(n<44)return;
+  if(n<44)goto done;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
   if(source&&source_size){
-   if(n>4096&&!acpi132_madt_span(st->boot_services,table,n))return;
-   if(!acpi806_madt_full(table,n,&result))return;
+   if(n>4096&&!acpi132_madt_span(st->boot_services,table,n))goto done;
+   if(!acpi806_madt_full(table,n,&result))goto done;
   }else
 #endif
-  if(n>4096||!acpi806_madt(table,n,&result))return;
+  if(n>4096||!acpi806_madt(table,n,&result))goto done;
   madt=table;madt_size=n;
  }
- if(found!=1)return;
+ if(found!=1)goto done;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(entries!=local){if(st->boot_services->free_pool(entries)!=EFI_SUCCESS)return;entries=local;}
+#endif
  result.root_entries=(uint32_t)count; result.revision=(uint32_t)rsdp[15];
  captured=result;ready=1;if(fadts==1)pm1_capture=pm1;
  if(source&&source_size){*source=madt;*source_size=madt_size;}
+ return;
+done:
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(entries!=local)(void)st->boot_services->free_pool(entries);
+#endif
+ return;
 }
 void acpi806_capture(const struct efi_system_table *st){capture(st,0,0);}
 #ifdef STYLEOS_CLEAN_INSTALLED_130
