@@ -7,11 +7,14 @@
 #include <styleos/arch.h>
 #include <styleos/owned_low_790.h>
 #include <styleos/smp_work_133.h>
+#include <styleos/smp_threads_133.h>
 
 #define P UINT64_C(4096)
 #define STACK_PAGES 8u
 #define STRIDE ((STACK_PAGES+1u)*P)
 #define ITERATIONS UINT64_C(4096)
+#define THREADS_PER_CPU 3u /* acceptance workload, not scheduler capacity */
+#define THREAD_ROUNDS 16u
 struct __attribute__((packed)) descriptor {uint16_t limit;uint64_t base;};
 struct __attribute__((packed)) mailbox {
     uint32_t root,pm;uint16_t pm_cs,pad0;uint32_t lm;uint16_t lm_cs,pad1;uint32_t pad2;
@@ -31,7 +34,10 @@ static struct smp133_work work;
 static struct observed *observed;
 static struct mailbox *mail;
 static uint64_t low,stacks,stack_bytes,meta,meta_bytes,root,lapic_pa,ticks_per_ms,boot_pat;
-static size_t bsp;
+static size_t bsp,thread_count;
+static struct st133_cpu *dispatchers;
+static struct st133_thread *threads;
+static _Atomic uint64_t thread_total;
 static struct boot_info handoff;
 static struct styleos_map_scratch scratch;
 static volatile uint32_t *lapic;
@@ -51,6 +57,21 @@ static bool expired(uint64_t start,uint64_t ticks){return tsc()-start>=ticks;}
 static void delay_us(uint64_t us){uint64_t start=tsc(),ticks=ticks_per_ms*us/1000;while(!expired(start,ticks))pause_cpu();}
 static uint64_t stack_start(size_t i){return stacks+(uint64_t)i*STRIDE+P;}
 static uint64_t stack_top(size_t i){return stack_start(i)+STACK_PAGES*P;}
+static uint64_t thread_stack(size_t i){return stacks+(work.count+i)*STRIDE+P;}
+static void thread_job(struct st133_thread *t){
+    volatile uint64_t local=UINT64_C(0x13300000)+(size_t)(t-threads);
+    for(uint64_t j=0;j<THREAD_ROUNDS;j++){
+        if(live_id()!=work.workers[t->owner-dispatchers].apic_id||local!=UINT64_C(0x13300000)+(size_t)(t-threads)+j)st133_trap();
+        atomic_fetch_add_explicit(&thread_total,1,memory_order_relaxed);local++;
+        if(!st133_yield(t))st133_trap();
+    }
+    t->result=local;
+}
+static bool run_threads(size_t i){return st133_run(&dispatchers[i],THREADS_PER_CPU*(THREAD_ROUNDS+1u));}
+static bool threads_done(void){
+    for(size_t i=0;i<work.count;i++)if(!atomic_load_explicit(&dispatchers[i].done,memory_order_acquire))return false;
+    return true;
+}
 static uint64_t alloc(struct efi_boot_services *bs,uint64_t max,uint64_t pages){
     typedef EFI_STATUS (EFIAPI *fn)(uint32_t,uint32_t,UINTN,uint64_t *);
     uint64_t at=max;
@@ -107,7 +128,7 @@ static bool observe(size_t i){
 static _Noreturn void ap_entry(uint64_t i){
     if(msr(0x277)!=boot_pat||!observe((size_t)i))arch_halt();
     while(!atomic_load_explicit(&work.go,memory_order_acquire))pause_cpu();
-    if(!smp133_execute(&work,(size_t)i,ITERATIONS))arch_halt();
+    if(!smp133_execute(&work,(size_t)i,ITERATIONS)||!run_threads((size_t)i))arch_halt();
     arch_halt();
 }
 static bool icr_ready(void){uint64_t start=tsc();while(lapic[0x300/4]&(1u<<12)){if(expired(start,ticks_per_ms*1000))return false;pause_cpu();}return true;}
@@ -134,11 +155,18 @@ static _Noreturn void bsp_entry(void){
         if(expired(rendezvous,ticks_per_ms*5000))fail("rendezvous-timeout");
         pause_cpu();
     }
-    if(!smp133_release(&work)||!smp133_execute(&work,bsp,ITERATIONS))fail("work-release");
-    uint64_t start=tsc();while(!smp133_done(&work,ITERATIONS)){if(expired(start,ticks_per_ms*10000))fail("work-timeout");pause_cpu();}
+    if(!smp133_release(&work)||!smp133_execute(&work,bsp,ITERATIONS)||!run_threads(bsp))fail("work-release");
+    uint64_t start=tsc();while(!smp133_done(&work,ITERATIONS)||!threads_done()){if(expired(start,ticks_per_ms*10000))fail("work-timeout");pause_cpu();}
     for(size_t i=0;i<work.count;i++){
         arch_puts("STYLEOS SMP133 CPU");field("id",work.workers[i].apic_id);field("bsp",i==bsp);field("rsp",observed[i].rsp);field("stack-start",stack_start(i));field("stack-end",stack_top(i));field("cr3",observed[i].root);field("work",work.workers[i].result);arch_putc('\n');
     }
+    for(size_t i=0;i<thread_count;i++){
+        const struct st133_thread *t=&threads[i];
+        if(t->state!=ST133_DONE||t->owner!=&dispatchers[i/THREADS_PER_CPU]||t->yields!=THREAD_ROUNDS||t->dispatches!=THREAD_ROUNDS+1||t->result!=UINT64_C(0x13300000)+i+THREAD_ROUNDS||t->observed_sp<t->low||t->observed_sp>=t->high)fail("thread-result");
+        arch_puts("STYLEOS SMP133 THREAD");field("id",i);field("cpu",work.workers[i/THREADS_PER_CPU].apic_id);field("rsp",t->observed_sp);field("stack-start",t->low);field("stack-end",t->high);field("yields",t->yields);field("dispatches",t->dispatches);field("result",t->result);arch_putc('\n');
+    }
+    if(atomic_load(&thread_total)!=thread_count*THREAD_ROUNDS)fail("thread-total");
+    arch_puts("STYLEOS SMP133 THREADS");field("count",thread_count);field("total",atomic_load(&thread_total));arch_putc('\n');
     arch_puts("STYLEOS SMP133 PASS");field("cpus",work.count);field("total",atomic_load(&work.total));arch_putc('\n');
     arch_halt();
 }
@@ -160,12 +188,23 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *st){
     if(!acpi806_copy_capture(&topo)||topo.lapic_physical!=lapic_pa||cpu132_read_checked(bs,&cpu,madt,madt_bytes,&match)!=EFI_SUCCESS||match!=CPU132_EXACT||cpu.enabled!=topo.enabled_lapics||cpu.enabled!=cpu.healthy_enabled||cpu.bsp_id!=live_id()||!cpu.enabled||cpu.enabled>255)fail("cpu-topology");
     work.count=(size_t)cpu.enabled;
     size_t obs_off=work.count*sizeof(struct smp133_worker);obs_off=(obs_off+7)&~(size_t)7;
-    meta_bytes=(obs_off+work.count*sizeof(struct observed)+P-1)&~(P-1);
+    thread_count=work.count*THREADS_PER_CPU;
+    size_t cpu_off=(obs_off+work.count*sizeof(struct observed)+7)&~(size_t)7;
+    size_t thread_off=(cpu_off+work.count*sizeof(struct st133_cpu)+7)&~(size_t)7;
+    meta_bytes=(thread_off+thread_count*sizeof(struct st133_thread)+P-1)&~(P-1);
     meta=alloc(bs,UINT32_MAX,meta_bytes/P);memset((void *)(uintptr_t)meta,0,meta_bytes);
     work.workers=(void *)(uintptr_t)meta;observed=(void *)(uintptr_t)(meta+obs_off);
+    dispatchers=(void *)(uintptr_t)(meta+cpu_off);threads=(void *)(uintptr_t)(meta+thread_off);
     struct roster r={0};if(!acpi806_madt_cpu_ids(madt,madt_bytes,add_id,&r)||r.n!=work.count)fail("roster");
     bsp=work.count;for(size_t i=0;i<work.count;i++){atomic_init(&work.workers[i].state,0);if(work.workers[i].apic_id==cpu.bsp_id)bsp=i;}if(bsp==work.count)fail("bsp-roster");
-    stack_bytes=work.count*STRIDE;stacks=alloc(bs,UINT32_MAX,stack_bytes/P);low=alloc(bs,0x9ffff,2);
+    stack_bytes=(work.count+thread_count)*STRIDE;stacks=alloc(bs,UINT32_MAX,stack_bytes/P);low=alloc(bs,0x9ffff,2);
+    for(size_t i=0;i<work.count;i++){
+        dispatchers[i].threads=threads+i*THREADS_PER_CPU;dispatchers[i].count=THREADS_PER_CPU;atomic_init(&dispatchers[i].done,false);
+        for(size_t j=0;j<THREADS_PER_CPU;j++){
+            uint64_t at=thread_stack(i*THREADS_PER_CPU+j);
+            if(!st133_init(&dispatchers[i],j,at,at+STACK_PAGES*P,thread_job))fail("thread-init");
+        }
+    }
     uintptr_t blob_start=(uintptr_t)smp133_trampoline,blob_end=(uintptr_t)smp133_trampoline_end;
     if(blob_end<=blob_start||blob_end-blob_start>P||(uintptr_t)smp133_pm<blob_start||(uintptr_t)smp133_pm>=blob_end||
        (uintptr_t)smp133_lm<blob_start||(uintptr_t)smp133_lm>=blob_end||(uintptr_t)smp133_gdt<blob_start||
@@ -182,10 +221,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *st){
     uint64_t base=(uintptr_t)li->image_base,bytes=li->image_size;if(!bytes||bytes>UINT64_MAX-base)fail("image-extent");
     struct s790_low_request req={.image={base,base+bytes},.boot_stack={stack_start(bsp),stack_top(bsp)},.loaded_image=li->image_base,.required_exec=(uintptr_t)bsp_entry,.required_write=(uintptr_t)&work,.required_rsp=stack_top(bsp)-8};
     struct pg_plan plan;if(!s790_plan_owned_low(&req,&plan))fail("pe-rights");
-    size_t count=plan.count+work.count-1+4;struct pg_mapping *maps=0;
+    size_t count=plan.count+work.count-1+4+thread_count;struct pg_mapping *maps=0;
     if(bs->allocate_pool(EFI_LOADER_DATA,count*sizeof *maps,(void **)&maps)!=EFI_SUCCESS||!maps)fail("map-vector");
     size_t n=0;for(size_t i=0;i<plan.count;i++)maps[n++]=plan.maps[i];
     for(size_t i=0;i<work.count;i++)if(i!=bsp)maps[n++]=(struct pg_mapping){stack_start(i),stack_start(i),STACK_PAGES*P,PG_WRITE};
+    for(size_t i=0;i<thread_count;i++)maps[n++]=(struct pg_mapping){thread_stack(i),thread_stack(i),STACK_PAGES*P,PG_WRITE};
     maps[n++]=(struct pg_mapping){meta,meta,meta_bytes,PG_WRITE};maps[n++]=(struct pg_mapping){low,low,P,PG_EXEC};maps[n++]=(struct pg_mapping){low+P,low+P,P,PG_WRITE};maps[n++]=(struct pg_mapping){lapic_pa,lapic_pa,P,PG_WRITE};
     if(n!=count)fail("map-count");plan.count=0;plan.pa_bits=bits;
     plan.capacity=pg_x64_table_demand_vector(maps,n);if(!plan.capacity)fail("table-demand");root=alloc(bs,UINT32_MAX,plan.capacity);plan.tables=(void *)(uintptr_t)root;plan.tables_pa=root;mail->root=(uint32_t)root;
@@ -195,6 +235,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *st){
     struct pg_result built=pg_build_sized_vector(&plan,maps,n);if(built.error!=PG_OK||built.root!=root||built.used!=plan.capacity||!pg_x64_table_order_vector(&plan,maps,n,built.used))fail("table-build");
     for(size_t i=0;i<n;i++)for(uint64_t j=0;j<maps[i].bytes;j+=P){struct pg_lookup q;if(pg_lookup_sized_vector(&plan,maps,n,maps[i].va+j,&q)!=PG_OK||q.pa!=maps[i].pa+j||q.flags!=maps[i].flags)fail("table-audit");}
     for(size_t i=0;i<work.count;i++){struct pg_lookup q;if(pg_lookup_sized_vector(&plan,maps,n,stack_start(i)-P,&q)==PG_OK)fail("stack-guard");}
+    for(size_t i=0;i<thread_count;i++){struct pg_lookup q;if(pg_lookup_sized_vector(&plan,maps,n,thread_stack(i)-P,&q)==PG_OK)fail("thread-guard");}
     mark_lapic_uc(&plan);
     typedef EFI_STATUS (EFIAPI *stall_fn)(UINTN);stall_fn stall=*(stall_fn *)((uint8_t *)bs+248);if(!stall)fail("stall-service");uint64_t before=tsc();if(stall(10000)!=EFI_SUCCESS)fail("stall");ticks_per_ms=(tsc()-before)/10;if(ticks_per_ms<1000||ticks_per_ms>UINT64_C(1000000000))fail("tsc-calibration");
     if(styleos_exit_boot_services_indexed(bs,image,&handoff,&scratch)!=EFI_SUCCESS)fail("exit-boot-services");

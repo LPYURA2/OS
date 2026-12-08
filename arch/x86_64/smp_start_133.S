@@ -91,3 +91,49 @@ smp133_trap:
 3:  cli
     hlt
     jmp 3b
+
+/* Cooperative integer context switch. MS x64 for EFI; SysV for native host
+ * tests. The build prohibits SIMD/FP and red zone; no interrupt frames. */
+#ifdef _WIN32
+#define FROM %rcx
+#define TO %rdx
+#else
+#define FROM %rdi
+#define TO %rsi
+#endif
+.globl st133_switch,st133_bootstrap
+st133_switch:
+    mov FROM,%r8
+    mov TO,%r9
+    mov %rsp,0(%r8)
+    mov %rbx,8(%r8)
+    mov %rbp,16(%r8)
+    mov %rdi,24(%r8)
+    mov %rsi,32(%r8)
+    mov %r12,40(%r8)
+    mov %r13,48(%r8)
+    mov %r14,56(%r8)
+    mov %r15,64(%r8)
+    mov 8(%r9),%rbx
+    mov 16(%r9),%rbp
+    mov 24(%r9),%rdi
+    mov 32(%r9),%rsi
+    mov 40(%r9),%r12
+    mov 48(%r9),%r13
+    mov 56(%r9),%r14
+    mov 64(%r9),%r15
+    mov 0(%r9),%rsp
+    ret
+st133_bootstrap:
+#ifdef _WIN32
+    sub $40,%rsp
+    mov %r12,%rcx
+#else
+    sub $8,%rsp
+    mov %r12,%rdi
+#endif
+    call *%r13
+    ud2
+#ifndef _WIN32
+.section .note.GNU-stack,"",@progbits
+#endif

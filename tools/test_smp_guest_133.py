@@ -12,6 +12,8 @@ from test import firmware_path
 
 PREFIX = b'STYLEOS SMP133 '
 ITERATIONS = 4096
+THREADS_PER_CPU = 3
+THREAD_ROUNDS = 16
 
 
 def fields(line, prefix, keys):
@@ -31,12 +33,12 @@ def fields(line, prefix, keys):
 def verify(raw, count):
     lines = [line.rstrip(b'\r') for line in raw.split(b'\n')[:-1] if line.startswith(PREFIX)]
     expected = [PREFIX+b'isolated post-EBS bring-up', PREFIX+b'EBS PASS']
-    if len(lines) != count+4 or lines[:2] != expected:
+    if len(lines) != count+count*THREADS_PER_CPU+5 or lines[:2] != expected:
         raise ValueError('incomplete or repeated boot/EBS receipts')
     root = fields(lines[2], PREFIX+b'OWNED-ROOT ', ('cr3','cpus'))
     if root['cpus'] != count or not root['cr3'] or root['cr3'] % 4096:
         raise ValueError('invalid owned root')
-    cpus = [fields(line, PREFIX+b'CPU ', ('id','bsp','rsp','stack-start','stack-end','cr3','work')) for line in lines[3:-1]]
+    cpus = [fields(line, PREFIX+b'CPU ', ('id','bsp','rsp','stack-start','stack-end','cr3','work')) for line in lines[3:3+count]]
     if len({c['id'] for c in cpus}) != count or sum(c['bsp'] for c in cpus) != 1:
         raise ValueError('invalid CPU identities')
     for c in cpus:
@@ -47,10 +49,25 @@ def verify(raw, count):
     ordered = sorted(cpus, key=lambda c:c['stack-start'])
     if any(a['stack-end']+4096 > b['stack-start'] for a,b in zip(ordered,ordered[1:])):
         raise ValueError('shared stack or missing guard')
+    threads = [fields(line, PREFIX+b'THREAD ', ('id','cpu','rsp','stack-start','stack-end','yields','dispatches','result')) for line in lines[3+count:-2]]
+    if len(threads)!=count*THREADS_PER_CPU:
+        raise ValueError('thread count')
+    for i,t in enumerate(threads):
+        if (t['id']!=i or t['cpu']!=cpus[i//THREADS_PER_CPU]['id'] or t['stack-start']%4096
+                or t['stack-end']-t['stack-start']!=32768 or not t['stack-start']<=t['rsp']<t['stack-end']
+                or t['yields']!=THREAD_ROUNDS or t['dispatches']!=THREAD_ROUNDS+1
+                or t['result']!=0x13300000+i+THREAD_ROUNDS):
+            raise ValueError('invalid thread context or completion')
+    ordered=sorted(cpus+threads,key=lambda t:t['stack-start'])
+    if any(a['stack-end']+4096>b['stack-start'] for a,b in zip(ordered,ordered[1:])):
+        raise ValueError('overlapping CPU/thread stack or missing guard')
+    thread_summary=fields(lines[-2],PREFIX+b'THREADS ',('count','total'))
+    if thread_summary!={'count':len(threads),'total':len(threads)*THREAD_ROUNDS}:
+        raise ValueError('inexact thread total')
     summary = fields(lines[-1], PREFIX+b'PASS ', ('cpus','total'))
     if summary != {'cpus':count,'total':count*ITERATIONS}:
         raise ValueError('inexact shared work')
-    return {'root':root['cr3'],'cpus':cpus,'total':summary['total']}
+    return {'root':root['cr3'],'cpus':cpus,'total':summary['total'],'threads':threads,'thread_total':thread_summary['total']}
 
 
 def selftest():
@@ -58,13 +75,18 @@ def selftest():
         return PREFIX+name.encode()+b' '+b' '.join(k.encode()+b'=0x%016x'%v for k,v in kv.items())+b'\n'
     a = line('CPU', id=0,bsp=1,rsp=0x2008,cr3=0x1000,work=4096,**{'stack-start':0x2000,'stack-end':0xa000})
     b = line('CPU', id=3,bsp=0,rsp=0xb008,cr3=0x1000,work=4096,**{'stack-start':0xb000,'stack-end':0x13000})
-    raw=PREFIX+b'isolated post-EBS bring-up\n'+PREFIX+b'EBS PASS\n'+line('OWNED-ROOT',cr3=0x1000,cpus=2)+a+b+line('PASS',cpus=2,total=8192)
+    jobs=b''
+    for i in range(6):
+        lo=0x14000+i*0x9000
+        jobs+=line('THREAD',id=i,cpu=0 if i<3 else 3,rsp=lo+8,yields=16,dispatches=17,result=0x13300000+i+16,**{'stack-start':lo,'stack-end':lo+32768})
+    jobs+=line('THREADS',count=6,total=96)
+    raw=PREFIX+b'isolated post-EBS bring-up\n'+PREFIX+b'EBS PASS\n'+line('OWNED-ROOT',cr3=0x1000,cpus=2)+a+b+jobs+line('PASS',cpus=2,total=8192)
     verify(raw,2)
-    for bad in (raw.replace(b'EBS PASS',b'EBS FAIL'), raw.replace(b, a), raw.replace(b'rsp=0x000000000000b008',b'rsp=0x0000000000002008'),raw.replace(b'total=0x0000000000002000',b'total=0x0000000000002001'),raw[:-1],raw+a):
+    for bad in (raw.replace(b'EBS PASS',b'EBS FAIL'), raw.replace(b, a), raw.replace(b'rsp=0x000000000000b008',b'rsp=0x0000000000002008'),raw.replace(b'total=0x0000000000002000',b'total=0x0000000000002001'),raw[:-1],raw+a,raw.replace(b'yields=0x0000000000000010',b'yields=0x000000000000000f',1),raw.replace(b'cpu=0x0000000000000003',b'cpu=0x0000000000000000',1),raw.replace(b'rsp=0x0000000000014008',b'rsp=0x0000000000002008',1)):
         try: verify(bad,2)
         except ValueError: continue
         raise AssertionError('malformed receipt accepted')
-    print('SMP133 verifier valid and six invalid receipts PASS')
+    print('SMP133 verifier valid and nine invalid receipts PASS')
 
 
 def qmp_registers(path, result, count):
@@ -124,7 +146,7 @@ def run(disk, output):
                         time.sleep(.2)
                         result['qmp']=qmp_registers(monitor,result,count)
                         (d/'result.json').write_text(json.dumps(result,indent=2)+'\n')
-                        print(f'SMP133 post-EBS actual {count} CPUs, independent QMP stacks/root and exact atomic work PASS',flush=True)
+                        print(f'SMP133 post-EBS actual {count} CPUs, independent QMP stacks/root and exact atomic work and {len(result["threads"])} stackful cooperative threads PASS',flush=True)
                         break
                     if vm.poll() is not None or PREFIX+b'FAIL ' in raw: raise RuntimeError(f'guest failure: {raw[-4000:]!r}')
                     time.sleep(.05)
