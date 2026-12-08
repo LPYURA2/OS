@@ -25,7 +25,8 @@ def verify(line, cpus, packages, cores):
         fields[match[1]] = int(match[2], 16)
     expected = {b"mp-status": 0, b"madt-known": 1, b"madt-enabled": cpus,
                 b"present": cpus, b"enabled": cpus, b"healthy-enabled": cpus,
-                b"packages": packages, b"cores": cores, b"madt-count-agrees": 1}
+                b"packages": packages, b"cores": cores, b"madt-count-agrees": 1,
+                b"madt-ids": 1, b"live-bsp": 1}
     if (set(fields) != set(expected) | {b"hypervisor-bit", b"bsp-id"}
             or any(fields[key] != value for key, value in expected.items())
             or fields[b"hypervisor-bit"] not in (0, 1)):
@@ -33,7 +34,31 @@ def verify(line, cpus, packages, cores):
     return {key.decode(): value for key, value in fields.items()}
 
 
+def verify_contract():
+    fields = {b"hypervisor-bit": 1, b"mp-status": 0, b"madt-known": 1,
+              b"madt-enabled": 4, b"present": 4, b"enabled": 4,
+              b"healthy-enabled": 4, b"packages": 2, b"cores": 4,
+              b"bsp-id": 0, b"madt-count-agrees": 1,
+              b"madt-ids": 1, b"live-bsp": 1}
+
+    def receipt(values):
+        return MARKER + b" ".join(k + ("=0x%016x" % v).encode()
+                                  for k, v in values.items()) + b" smp=disabled"
+
+    verify(receipt(fields), 4, 2, 4)
+    for key in (b"madt-ids", b"live-bsp", b"madt-count-agrees", b"mp-status", b"present"):
+        bad = dict(fields)
+        bad[key] = 2
+        try:
+            verify(receipt(bad), 4, 2, 4)
+        except ValueError:
+            continue
+        raise AssertionError(f"invalid receipt accepted: {key!r}")
+    print("CPU132 guest verifier: valid and five invalid receipts PASS", flush=True)
+
+
 def run(disk, output):
+    verify_contract()
     q = shutil.which("qemu-system-x86_64")
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")

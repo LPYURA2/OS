@@ -350,7 +350,8 @@ __attribute__((noreturn)) void s790_terminal_trial(struct pg_experiment *p) {
     if(!acpi806_copy_capture(&topo842))fail("s842-acpi-capture");
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     const struct cpu132_inventory *cpu=cpu132_boot_inventory();
-    if(cpu->captured&&cpu->mp_status==0&&cpu->mp.enabled!=topo842.enabled_lapics)
+    if(cpu->captured&&cpu->mp_status==0&&(cpu->mp.enabled!=topo842.enabled_lapics||
+       cpu->madt_ids!=CPU132_EXACT||cpu->live_bsp!=CPU132_EXACT))
         fail("132-cpu-firmware-inconsistent");
 #endif
     if(topo842.enabled_lapics!=1){

@@ -20,6 +20,12 @@ int acpi806_copy_capture(struct acpi806_topology *out); /* isolated UEFI diagnos
 int acpi806_rsdp(const uint8_t *rsdp,size_t supplied,uint64_t *xsdt);
 int acpi806_xsdt(const uint8_t *root,size_t supplied,uint64_t *entries,size_t *count);
 int acpi806_madt(const uint8_t *madt,size_t supplied,struct acpi806_topology *out);
+/* Full caller-validated MADT extent, without the legacy byte/CPU quota.
+ * Device routing limits are unchanged; no firmware memory is granted. */
+int acpi806_madt_full(const uint8_t *,size_t,struct acpi806_topology *);
+/* Visit enabled Local APIC and x2APIC identities, not ordinal CPU numbers.
+ * Failure, including a rejected visitor, never constitutes a matching proof. */
+int acpi806_madt_cpu_ids(const uint8_t *,size_t,int (*visit)(void *,uint32_t),void *);
 /* Read-only FADT receipt for the explicitly admitted Q35 TCG board. */
 int acpi806_fadt_pm1(const uint8_t *,size_t,uint16_t *);
 uint16_t acpi806_pm1_capture(void);

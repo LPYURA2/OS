@@ -1,4 +1,7 @@
 #include "efi.h"
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#include "acpi_madt_span_132.h"
+#endif
 #include <styleos/acpi_madt_806.h>
 #include <styleos/arch.h>
 #include <styleos/boot_info.h>
@@ -19,7 +22,9 @@ static int guid_equal(const struct efi_guid *a,const struct efi_guid *b){
 static uint32_t le32(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
 static int sig4(const uint8_t *p,const char *sig){for(unsigned i=0;i<4;i++)if(p[i]!=(uint8_t)sig[i])return 0;return 1;}
 struct config_entry806 {struct efi_guid guid;void *address;};
-void acpi806_capture(const struct efi_system_table *st){
+static void capture(const struct efi_system_table *st,const uint8_t **source,size_t *source_size){
+ if(source)*source=0;
+ if(source_size)*source_size=0;
  static const struct efi_guid v2={0x8868e871,0xe4f1,0x11d3,{0xbc,0x22,0x00,0x80,0xc7,0x3c,0x88,0x81}};
  ready=0;pm1_capture=0;
  if(!st||!st->configuration_table||st->number_of_table_entries==0||st->number_of_table_entries>256)return;
@@ -36,6 +41,7 @@ void acpi806_capture(const struct efi_system_table *st){
  uint64_t entries[ACPI806_MAX_ROOT]={0};size_t count=0;
  if(!acpi806_xsdt(xsdt,length,entries,&count))return;
  struct acpi806_topology result={0};unsigned found=0,fadts=0;uint16_t pm1=0;
+ const uint8_t *madt=0;size_t madt_size=0;
  for(size_t i=0;i<count;i++){
   const uint8_t *table=(const uint8_t *)(uintptr_t)entries[i];
   if(sig4(table,"FACP")){
@@ -45,12 +51,26 @@ void acpi806_capture(const struct efi_system_table *st){
   if(!sig4(table,"APIC"))continue;
   if(++found!=1)return;
   uint32_t n=le32(table+4);
-  if(n<44||n>4096||!acpi806_madt(table,n,&result))return;
+  if(n<44)return;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+  if(source&&source_size){
+   if(n>4096&&!acpi132_madt_span(st->boot_services,table,n))return;
+   if(!acpi806_madt_full(table,n,&result))return;
+  }else
+#endif
+  if(n>4096||!acpi806_madt(table,n,&result))return;
+  madt=table;madt_size=n;
  }
  if(found!=1)return;
  result.root_entries=(uint32_t)count; result.revision=(uint32_t)rsdp[15];
  captured=result;ready=1;if(fadts==1)pm1_capture=pm1;
+ if(source&&source_size){*source=madt;*source_size=madt_size;}
 }
+void acpi806_capture(const struct efi_system_table *st){capture(st,0,0);}
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Borrowed source valid only before EBS. Never retained in captured state. */
+void acpi806_capture_source(const struct efi_system_table *st,const uint8_t **source,size_t *size){capture(st,source,size);}
+#endif
 uint16_t acpi806_pm1_capture(void){return ready?pm1_capture:0;}
 int acpi806_copy_capture(struct acpi806_topology *out){if(!ready||!out)return 0;*out=captured;return 1;}
 static _Noreturn void fail(const char *why){arch_puts("STYLEOS S806 FAIL ");arch_puts(why);arch_putc('\n');arch_halt();}

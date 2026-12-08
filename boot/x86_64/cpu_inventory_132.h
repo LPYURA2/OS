@@ -2,6 +2,7 @@
 #define STYLEOS_CPU_INVENTORY_132_H
 #include "efi.h"
 #include <styleos/cpu_inventory_132.h>
+#include <styleos/acpi_madt_806.h>
 /* Read-only PI MP Services observation before EBS. Only these first two
  * protocol functions are accessible; there is no AP startup operation here.
  * Legacy location fields describe firmware-reported package/core/thread IDs.
@@ -45,9 +46,29 @@ static inline void cpu132_sort(struct cpu132_info *v,size_t n,bool location){
     for(size_t i=n/2;i>0;--i)cpu132_sift(v,n,i-1,location);
     for(size_t i=n;i>1;--i){struct cpu132_info tmp=v[0];v[0]=v[i-1];v[i-1]=tmp;cpu132_sift(v,i-1,0,location);}
 }
-static inline EFI_STATUS cpu132_read(struct efi_boot_services *bs,struct cpu132_summary *out){
+struct cpu132_match_context {struct cpu132_info *v;size_t n,seen;};
+static inline int cpu132_match_id(void *opaque,uint32_t id){
+    struct cpu132_match_context *c=opaque;
+    size_t lo=0,hi=c->n;
+    while(lo<hi){size_t mid=lo+(hi-lo)/2;if(c->v[mid].id<id)lo=mid+1;else hi=mid;}
+    if(lo==c->n||c->v[lo].id!=id||!(c->v[lo].flags&2u)||c->v[lo].extended[0])return 0;
+    c->v[lo].extended[0]=1;++c->seen;return 1;
+}
+static inline enum cpu132_match cpu132_match_madt(struct cpu132_info *v,size_t n,size_t enabled,const uint8_t *madt,size_t length){
+    if(!madt&&!length)return CPU132_UNKNOWN;
+    for(size_t i=0;i<n;++i)v[i].extended[0]=0;
+    struct cpu132_match_context c={v,n,0};
+    return acpi806_madt_cpu_ids(madt,length,cpu132_match_id,&c)&&c.seen==enabled?CPU132_EXACT:CPU132_CONFLICT;
+}
+/* Caller supplies the already captured MADT only while boot services are live.
+ * On successful MP observation, compare complete enabled APIC identity sets,
+ * rather than accepting two equal counts with different processors. */
+static inline EFI_STATUS cpu132_read_checked(struct efi_boot_services *bs,struct cpu132_summary *out,
+    const uint8_t *madt,size_t length,enum cpu132_match *match){
     struct efi_guid guid={0x3fdda605,0xa76e,0x4f46,{0xad,0x29,0x12,0xf4,0x53,0x1b,0x3d,0x08}};
-    if(!out)return EFI_INVALID_PARAMETER;
+    if(!out||!match)return EFI_INVALID_PARAMETER;
+    *match=CPU132_UNKNOWN;
+    enum cpu132_match ids=CPU132_UNKNOWN;
     if(!bs||bs->hdr.header_size<sizeof(struct cpu132_services)||!bs->allocate_pool||!bs->free_pool)return EFI_UNSUPPORTED;
     const struct cpu132_services *ext=(const void*)bs;
     void *interface=0;
@@ -81,6 +102,7 @@ static inline EFI_STATUS cpu132_read(struct efi_boot_services *bs,struct cpu132_
     if(bsp!=1||enabled!=s.enabled){rc=EFI_INVALID_PARAMETER;goto done;}
     cpu132_sort(v,(size_t)s.present,false);
     for(size_t i=1;i<s.present;++i)if(v[i].id==v[i-1].id){rc=EFI_INVALID_PARAMETER;goto done;}
+    ids=cpu132_match_madt(v,(size_t)s.present,(size_t)s.enabled,madt,length);
     cpu132_sort(v,(size_t)s.present,true);
     /* Count enabled cores/packages only. Disabled entries are not schedulable.
      * Duplicate enabled coordinates are inconsistent, not additional threads. */
@@ -96,7 +118,10 @@ static inline EFI_STATUS cpu132_read(struct efi_boot_services *bs,struct cpu132_
 done:
     /* Do not retain boot-service pointers or the temporary allocation. */
     if(bs->free_pool(storage)!=EFI_SUCCESS)return EFI_ABORTED;
-    if(rc==EFI_SUCCESS)*out=s;
+    if(rc==EFI_SUCCESS){*out=s;*match=ids;}
     return rc;
+}
+static inline EFI_STATUS cpu132_read(struct efi_boot_services *bs,struct cpu132_summary *out){
+    enum cpu132_match match;return cpu132_read_checked(bs,out,0,0,&match);
 }
 #endif

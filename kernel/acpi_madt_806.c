@@ -52,8 +52,8 @@ int acpi806_xsdt(const uint8_t *p,size_t n,uint64_t *entries,size_t *count){
  }
  *count=k;return 1;
 }
-int acpi806_madt(const uint8_t *p,size_t n,struct acpi806_topology *out){
- if(!out||!sdt(p,n,"APIC",4096)||n<44)return 0;
+static int madt(const uint8_t *p,size_t n,struct acpi806_topology *out,int full){
+ if(!out||!sdt(p,n,"APIC",full?UINT32_MAX:4096u)||n<44)return 0;
  struct acpi806_topology t={0};
  t.madt_length=(uint32_t)n;t.lapic_physical=le32(p+36);t.madt_flags=le32(p+40);
  if(!t.lapic_physical || (t.lapic_physical&0xfffu))return 0;
@@ -65,7 +65,7 @@ int acpi806_madt(const uint8_t *p,size_t n,struct acpi806_topology *out){
   const uint8_t *e=p+i;
   if(type==0){
    if(len!=8)return 0;
-   if((le32(e+4)&1u)!=0){if(++t.enabled_lapics>256)return 0;}
+   if((le32(e+4)&1u)!=0){if(++t.enabled_lapics>256&&!full)return 0;}
   }else if(type==1){
    if(len!=12||t.ioapic_count>=ACPI806_MAX_IOAPIC)return 0;
    struct acpi806_ioapic v={(uint32_t)e[2],le32(e+4),le32(e+8)};
@@ -87,10 +87,25 @@ int acpi806_madt(const uint8_t *p,size_t n,struct acpi806_topology *out){
    t.lapic_physical=(uint32_t)addr;
   }else if(type==9){
    if(len!=16)return 0;
-   if(le32(e+8)&1u){if(++t.enabled_lapics>256)return 0;}
+   if(le32(e+8)&1u){if(++t.enabled_lapics>256&&!full)return 0;}
   }
   i+=len;
  }
  if(t.ioapic_count==0||t.enabled_lapics==0)return 0;
  *out=t;return 1;
+}
+
+int acpi806_madt(const uint8_t *p,size_t n,struct acpi806_topology *out){return madt(p,n,out,0);}
+int acpi806_madt_full(const uint8_t *p,size_t n,struct acpi806_topology *out){return madt(p,n,out,1);}
+int acpi806_madt_cpu_ids(const uint8_t *p,size_t n,int (*visit)(void *,uint32_t),void *ctx){
+ struct acpi806_topology t;
+ if(!visit||!acpi806_madt_full(p,n,&t))return 0;
+ /* The entire length/checksum and every entry were checked before calling
+  * the visitor. A disabled or merely online-capable CPU is not enabled. */
+ for(size_t i=44;i<n;i+=p[i+1]){
+  const uint8_t *e=p+i;
+  if(e[0]==0&&(le32(e+4)&1u)&&!visit(ctx,e[3]))return 0;
+  if(e[0]==9&&(le32(e+8)&1u)&&!visit(ctx,le32(e+4)))return 0;
+ }
+ return 1;
 }
