@@ -6,8 +6,10 @@
 /* Candidate for replacing S844: admitted physical memory and independently owned
  * supervisor metadata, in separate pools or a shared pool.
  * No firmware claim, mapping, CR3 activation or dispatch is performed here.
- * Safe-root, single-CPU serialized caller; retire only after unmapping and
- * quiescing the corresponding application/root. Slots remain stable. */
+ * Safe-root; allocator transactions are serialized by the PM132 gate.
+ * Caller must coordinate slot ownership and pin aliases across calls; retire
+ * only after unmapping and quiescing the corresponding application/root on
+ * all CPUs. Slots remain stable. This is not a TLB shootdown mechanism. */
 struct nb132_pair {struct pm132_lease image,tables;};
 struct nb132_bank {
  struct pm132 *backing;

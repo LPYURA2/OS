@@ -13,7 +13,7 @@ from make_disk import create_disk
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ('boot/x86_64/smp_boot_133.c', 'boot/x86_64/acpi_madt_806.c',
            'boot/x86_64/exit_boot.c', 'kernel/acpi_madt_806.c', 'kernel/owned_low_790.c',
-           'kernel/paging.c', 'arch/x86_64/serial.c', 'arch/x86_64/smp_irq_133.S', 'arch/x86_64/smp_start_133.S')
+           'kernel/paging.c', 'kernel/physical_memory_132.c', 'arch/x86_64/serial.c', 'arch/x86_64/smp_irq_133.S', 'arch/x86_64/smp_start_133.S')
 
 
 def irq_site(efi, link_map):

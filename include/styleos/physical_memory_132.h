@@ -5,7 +5,11 @@
 /* Trusted kernel-only allocator. Regions must already be exclusively owned,
  * mapped RW/NX WB and excluded from user roots; this API DOES NOT grant RAM
  * from diagnostic firmware candidates. Metadata is external, supervisor-only.
- * Single CPU / serialized caller, no relocation while leases are live. */
+ * Public PM132 and NB132 operations serialize ledger/store transactions.
+ * Callers must own/pin payloads and keep control, descriptors and receipt
+ * inputs stable; no direct concurrent access to mutable metadata.
+ * No NMI entry, no relocation while leases are live, and no active mapping
+ * retirement without cross-CPU quiescence. */
 struct pm132_page { uint64_t generation; uint32_t owner, pages; };
 struct pm132_region {
  uint64_t pa, pages;
@@ -48,7 +52,8 @@ bool pm132_owner_matches(const struct pm132 *,uint32_t,const struct pm132_lease 
 bool pm132_resize(struct pm132 *,uint32_t owner,struct pm132_lease *,uint32_t pages);
 /* One relocatable kernel table backed by a dedicated, already admitted pool.
  * Two live receipts are allowed only while moving the table; not a limit
- * on table records. Metadata is outside the pool. Serialized supervisor. */
+ * on table records. Metadata is outside the pool. Serialized transactions;
+ * the caller must pin the table across payload use and resize/release. */
 struct pm132_table_store {
  struct pm132 *pool;
  uint32_t owner;
@@ -66,7 +71,8 @@ bool pm132_table_resize(struct pm132_table_store *,void *,size_t,size_t);
 bool pm132_table_matches(const struct pm132_table_store *,const void *,size_t);
 /* Same-pool receipt table: exact separately owned storage is proved before
  * reading any entries. The table must be the sole live receipt of its owner.
- * No borrowed pointer survives a serialized resize or release. */
+ * No borrowed pointer survives a serialized resize or release. Callers must
+ * protect the table lifetime across separate API calls. */
 bool pm132_owner_matches_table(const struct pm132 *,uint32_t owner,const struct pm132_table_store *,const struct pm132_lease *,size_t);
 /* Verify a group of shared stores with one physical ledger inventory. */
 struct pm132_table_binding {const struct pm132_table_store *store;const void *data;size_t bytes;};

@@ -8,6 +8,7 @@
 #include <styleos/owned_low_790.h>
 #include <styleos/smp_work_133.h>
 #include <styleos/smp_threads_133.h>
+#include <styleos/physical_memory_132.h>
 
 #define P UINT64_C(4096)
 #define STACK_PAGES 8u
@@ -20,6 +21,7 @@
 #define TIMER_MASK (1u<<16)
 #define TIMER_COUNT 100000u
 #define THREAD_ROUNDS 16u
+#define PM_ROUNDS 32u /* bounded acceptance workload, not allocator limit */
 struct __attribute__((packed)) descriptor {uint16_t limit;uint64_t base;};
 struct __attribute__((packed)) mailbox {
     uint32_t root,pm;uint16_t pm_cs,pad0;uint32_t lm;uint16_t lm_cs,pad1;uint32_t pad2;
@@ -29,7 +31,7 @@ struct __attribute__((packed)) mailbox {
 _Static_assert(offsetof(struct mailbox,gdt)==24&&offsetof(struct mailbox,idt)==40&&offsetof(struct mailbox,stack)==56&&offsetof(struct mailbox,slot)==72,"SIPI mailbox ABI");
 struct __attribute__((packed)) gate {uint16_t lo,cs;uint8_t ist,type;uint16_t mid;uint32_t hi,zero;};
 _Static_assert(sizeof(struct gate)==16,"IDT gate");
-struct observed {uint64_t rsp,root;};
+struct observed {uint64_t rsp,root,pm_rounds;};
 struct irq_observed {_Atomic uint64_t ticks;uint64_t rip,rsp;};
 struct irq_frame {uint64_t gpr[15],rip,cs,flags,rsp,ss;};
 _Static_assert(offsetof(struct irq_frame,rip)==120&&sizeof(struct irq_frame)==160,"timer frame ABI");
@@ -54,6 +56,9 @@ static _Atomic uint64_t thread_total,irq_total;
 static struct boot_info handoff;
 static struct styleos_map_scratch scratch;
 static volatile uint32_t *lapic;
+static struct pm132 shared_pool;
+static struct pm132_region shared_region;
+static _Atomic uint64_t pm_arrivals;
 
 /* Freestanding MS x64 compiler helpers, used only by this isolated binary. */
 void *memset(void *p,int c,size_t n){volatile uint8_t *d=p;for(size_t i=0;i<n;i++)d[i]=(uint8_t)c;return p;}
@@ -82,6 +87,41 @@ static void thread_job(struct st133_thread *t){
 }
 static bool irq_thread(size_t i){return i%THREADS_PER_CPU>=COOP_PER_CPU;}
 static bool interrupts_off(void){uint64_t f;__asm__ volatile("pushfq; pop %0":"=r"(f));return !(f&0x200u);}
+/* Execute the same PM132 transactions linked into the installed kernel.
+ * All CPU workers hold their allocations together before reading or releasing
+ * them, using a separate bounded rendezvous outside the allocator gate. */
+static bool pm_barrier(uint64_t step){
+    const uint64_t target=step*work.count,start=tsc();
+    atomic_fetch_add_explicit(&pm_arrivals,1,memory_order_acq_rel);
+    while(atomic_load_explicit(&pm_arrivals,memory_order_acquire)<target){
+        if(expired(start,ticks_per_ms*10000))return false;
+        pause_cpu();
+    }
+    return true;
+}
+static bool pm_work(size_t i){
+    uint32_t owner=(uint32_t)(i+1);uint8_t cookie=(uint8_t)owner;
+    if(!interrupts_off())return false;
+    for(uint64_t k=0;k<PM_ROUNDS;k++){
+        struct pm132_lease l={0};struct pm132_stats st;
+        if(!pm132_acquire(&shared_pool,owner,3,&l)||l.pa<shared_region.pa||
+           l.pa-shared_region.pa>(shared_region.pages-3)*P)return false;
+        volatile uint8_t *v=(void *)(uintptr_t)l.pa;
+        for(size_t j=0;j<3*P;j++){if(v[j])return false;v[j]=cookie;}
+        if(!pm_barrier(k*4+1)||!pm132_stats(&shared_pool,&st)||st.used!=shared_region.pages||
+           !pm132_owner_matches(&shared_pool,owner,&l,1))return false;
+        for(size_t j=0;j<3*P;j++)if(v[j]!=cookie)return false;
+        if(!pm_barrier(k*4+2))return false;
+        struct pm132_lease old=l;
+        if(!pm132_resize(&shared_pool,owner,&l,1)||pm132_live(&shared_pool,old)||
+           !pm132_live(&shared_pool,l)||!pm132_release(&shared_pool,owner,l)||
+           pm132_release(&shared_pool,owner,l)||!pm_barrier(k*4+3))return false;
+        if(!pm132_stats(&shared_pool,&st)||st.used||st.free!=shared_region.pages||
+           !pm_barrier(k*4+4))return false;
+        observed[i].pm_rounds=k+1;
+    }
+    return interrupts_off();
+}
 static bool timer_pending(void){return ((lapic[0x170/4]|lapic[0x270/4])&1u)!=0;}
 static void timer_init(void){
     if(!interrupts_off()||(msr(0x1b)&0xc00)!=0x800||((lapic[0x30/4]>>16)&255u)<5)st133_trap();
@@ -188,12 +228,12 @@ static bool observe(size_t i){
        (flags&0x200)||cs!=24||(cr0&UINT64_C(0x80010001))!=UINT64_C(0x80010001)||!(cr4&32)||
        (msr(0xc0000080)&0xd00)!=0xd00||gd.limit!=mail->gdt.limit||gd.base!=mail->gdt.base||
        id.limit!=mail->idt.limit||id.base!=mail->idt.base)return false;
-    observed[i]=(struct observed){sp,cr3};return smp133_join(&work,i,live_id());
+    observed[i]=(struct observed){.rsp=sp,.root=cr3};return smp133_join(&work,i,live_id());
 }
 static _Noreturn void ap_entry(uint64_t i){
     if(msr(0x277)!=boot_pat||!observe((size_t)i))arch_halt();
     while(!atomic_load_explicit(&work.go,memory_order_acquire))pause_cpu();
-    if(!smp133_execute(&work,(size_t)i,ITERATIONS)||!run_threads((size_t)i))arch_halt();
+    if(!smp133_execute(&work,(size_t)i,ITERATIONS)||!pm_work((size_t)i)||!run_threads((size_t)i))arch_halt();
     arch_halt();
 }
 static bool icr_ready(void){uint64_t start=tsc();while(lapic[0x300/4]&(1u<<12)){if(expired(start,ticks_per_ms*1000))return false;pause_cpu();}return true;}
@@ -217,16 +257,23 @@ static _Noreturn void bsp_entry(void){
     __asm__ volatile("outb %0,%1"::"a"((uint8_t)255),"Nd"((uint16_t)0x21));
     __asm__ volatile("outb %0,%1"::"a"((uint8_t)255),"Nd"((uint16_t)0xa1));
     lapic[0xf0/4]=(lapic[0xf0/4]&~255u)|0x1ffu;
+    if(!pm132_init(&shared_pool,&shared_region,1))fail("shared-pm-admission");
     for(size_t i=0;i<work.count;i++)if(i!=bsp)start_ap(i);
     uint64_t rendezvous=tsc();
     while(atomic_load_explicit(&work.arrived,memory_order_acquire)!=work.count){
         if(expired(rendezvous,ticks_per_ms*5000))fail("rendezvous-timeout");
         pause_cpu();
     }
-    if(!smp133_release(&work)||!smp133_execute(&work,bsp,ITERATIONS)||!run_threads(bsp))fail("work-release");
+    if(!smp133_release(&work)||!smp133_execute(&work,bsp,ITERATIONS)||!pm_work(bsp)||!run_threads(bsp))fail("work-release");
     uint64_t start=tsc();while(!smp133_done(&work,ITERATIONS)||!threads_done()){if(expired(start,ticks_per_ms*10000))fail("work-timeout");pause_cpu();}
+    struct pm132_stats pm_stats;
+    if(!pm132_stats(&shared_pool,&pm_stats)||pm_stats.used||pm_stats.free!=shared_region.pages||
+       atomic_load(&pm_arrivals)!=4*PM_ROUNDS*work.count)fail("shared-pm-inventory");
+    const volatile uint8_t *data=shared_region.mapping;
+    for(size_t j=0;j<shared_region.pages*P;j++)if(data[j])fail("shared-pm-scrub");
     for(size_t i=0;i<work.count;i++){
-        arch_puts("STYLEOS SMP133 CPU");field("id",work.workers[i].apic_id);field("bsp",i==bsp);field("rsp",observed[i].rsp);field("stack-start",stack_start(i));field("stack-end",stack_top(i));field("cr3",observed[i].root);field("work",work.workers[i].result);arch_putc('\n');
+        if(observed[i].pm_rounds!=PM_ROUNDS)fail("shared-pm-rounds");
+        arch_puts("STYLEOS SMP133 CPU");field("id",work.workers[i].apic_id);field("bsp",i==bsp);field("rsp",observed[i].rsp);field("stack-start",stack_start(i));field("stack-end",stack_top(i));field("cr3",observed[i].root);field("work",work.workers[i].result);field("pm-rounds",observed[i].pm_rounds);arch_putc('\n');
     }
     for(size_t i=0;i<thread_count;i++){
         const struct st133_thread *t=&threads[i];
@@ -235,6 +282,7 @@ static _Noreturn void bsp_entry(void){
     }
     if(atomic_load(&thread_total)!=thread_count*THREAD_ROUNDS||atomic_load(&irq_total)!=work.count*IRQ_PER_CPU*THREAD_ROUNDS)fail("thread-total");
     arch_puts("STYLEOS SMP133 THREADS");field("count",thread_count);field("total",atomic_load(&thread_total));field("irq-total",atomic_load(&irq_total));field("spin-start",(uintptr_t)smp133_spin_begin);field("spin-end",(uintptr_t)smp133_spin_end);arch_putc('\n');
+    arch_puts("STYLEOS SMP133 MEMORY");field("rounds",PM_ROUNDS*work.count);field("pages",pm_stats.total);field("free",pm_stats.free);field("arrivals",atomic_load(&pm_arrivals));arch_putc('\n');
     arch_puts("STYLEOS SMP133 PASS");field("cpus",work.count);field("total",atomic_load(&work.total));arch_putc('\n');
     arch_halt();
 }
@@ -260,8 +308,13 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,struct efi_system_table *st){
     size_t cpu_off=(obs_off+work.count*sizeof(struct observed)+7)&~(size_t)7;
     size_t thread_off=(cpu_off+work.count*sizeof(struct st133_cpu)+7)&~(size_t)7;
     size_t irq_off=(thread_off+thread_count*sizeof(struct st133_thread)+7)&~(size_t)7;
-    meta_bytes=(irq_off+thread_count*sizeof(struct irq_observed)+P-1)&~(P-1);
+    size_t ledger_off=(irq_off+thread_count*sizeof(struct irq_observed)+P-1)&~(P-1);
+    size_t pages=work.count*3,ledger_bytes=pages*sizeof(struct pm132_page);
+    size_t data_off=(ledger_off+ledger_bytes+P-1)&~(P-1);
+    meta_bytes=data_off+pages*P;
     meta=alloc(bs,UINT32_MAX,meta_bytes/P);memset((void *)(uintptr_t)meta,0,meta_bytes);
+    shared_region=(struct pm132_region){.pa=meta+data_off,.pages=pages,.mapping=(void *)(uintptr_t)(meta+data_off),
+        .ledger=(void *)(uintptr_t)(meta+ledger_off),.ledger_bytes=ledger_bytes};
     work.workers=(void *)(uintptr_t)meta;observed=(void *)(uintptr_t)(meta+obs_off);
     dispatchers=(void *)(uintptr_t)(meta+cpu_off);threads=(void *)(uintptr_t)(meta+thread_off);irq_evidence=(void *)(uintptr_t)(meta+irq_off);
     struct roster r={0};if(!acpi806_madt_cpu_ids(madt,madt_bytes,add_id,&r)||r.n!=work.count)fail("roster");
