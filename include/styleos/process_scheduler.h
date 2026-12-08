@@ -27,6 +27,7 @@ struct ps_slot { uint32_t pid; uint64_t handle, user_root; };
  * validated trap/root evidence. A ticket is not a hardware attestation. */
 struct ps_ticket { uint64_t serial,handle,user_root; uint32_t cpu_id,pid; unsigned slot; };
 struct ps_lane { uint32_t cpu_id; struct ps_ticket active; };
+struct ps_admitted { unsigned slot; uint32_t pid; };
 #endif
 struct ps_dispatcher {
     struct pr_table *registry;
@@ -67,13 +68,18 @@ enum ps_status ps_accept(struct ps_dispatcher *, unsigned slot,
 enum ps_status ps_reap(struct ps_dispatcher *, unsigned slot,
                        uint64_t hardware_context_handle);
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
-/* Bind/unbind only with external quiescence. Roster and slot storage remain
- * owned/pinned until unbind, no legacy or direct registry transitions while
- * bound. All dispatch/return transactions serialized; no lock held across
- * execution. Registry records do not pin hardware mappings or TLB entries.
- * Register/reap are allowed only after unbind (all lanes idle). */
+/* Bind/unbind only with external quiescence. Roster is pinned until unbind;
+ * slot storage may relocate under the gate. No raw slot borrows, legacy or
+ * direct registry transitions while bound. No lock held across execution.
+ * Registry records do not pin hardware mappings or TLB entries. */
 enum ps_status ps_smp_bind(struct ps_dispatcher *,struct ps_lane *,size_t);
 enum ps_status ps_smp_unbind(struct ps_dispatcher *);
+/* Kernel-only online admission and metadata retirement. Caller owns valid,
+ * unique hardware contexts and roots until safe architecture reclamation.
+ * No global drain required; output remains unchanged on refusal. */
+enum ps_status ps_smp_register(struct ps_dispatcher *,uint64_t handle,uint64_t user_root,
+                               uint32_t parent,const char *name,struct ps_admitted *);
+enum ps_status ps_smp_reap(struct ps_dispatcher *,struct ps_admitted,uint64_t handle);
 enum ps_status ps_smp_next(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket *);
 enum ps_status ps_smp_accept(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket,
                              uint64_t observed_user_root,uint64_t observed_safe_root,enum ps_event);

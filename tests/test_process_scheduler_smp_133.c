@@ -15,7 +15,8 @@ static pthread_barrier_t barrier;
 static _Atomic unsigned owned[JOBS],runs[JOBS];
 static uint32_t pids[JOBS];
 static void sync_workers(void){int e=pthread_barrier_wait(&barrier);assert(!e||e==PTHREAD_BARRIER_SERIAL_THREAD);}
-static void *allocate(void *ctx,size_t n){(void)ctx;return malloc(n);}
+static _Atomic bool fail_alloc;
+static void *allocate(void *ctx,size_t n){(void)ctx;return atomic_load(&fail_alloc)?0:malloc(n);}
 static void release(void *ctx,void *p,size_t n){(void)ctx;(void)n;free(p);}
 static void *worker(void *opaque){
     unsigned lane=*(unsigned*)opaque;uint32_t cpu=lanes[lane].cpu_id;
@@ -39,6 +40,86 @@ static void *worker(void *opaque){
         previous=t;sync_workers();
     }
     return 0;
+}
+#define LIVE_BATCH 33u
+static _Atomic unsigned retired;
+static void *online_worker(void *opaque){
+    unsigned lane=*(unsigned*)opaque;uint32_t cpu=lanes[lane].cpu_id;
+    struct ps_ticket base={0},t={0};
+    assert(ps_smp_next(&dispatcher,cpu,&base)==PS_OK);
+    struct ps_admitted old={base.slot,base.pid},a={.slot=999,.pid=999};
+    assert(ps_smp_reap(&dispatcher,old,base.handle)==PS_STATE);
+    sync_workers(); /* all N original contexts are live across table growth */
+    if(!lane){
+        atomic_store(&fail_alloc,true);
+        assert(ps_smp_register(&dispatcher,1999,0xc00000,0,"oom",&a)==PS_FULL);
+        assert(a.slot==999&&a.pid==999);
+        atomic_store(&fail_alloc,false);
+        assert(ps_smp_register(&dispatcher,1999,0xc00000,UINT32_MAX,"bad-parent",&a)==PS_REGISTRY_ERROR);
+        assert(a.slot==999&&a.pid==999);
+        assert(pr_snapshot(&registry,0,0,true)==N);
+    }
+    sync_workers();
+    for(unsigned j=0;j<LIVE_BATCH;j++){
+        uint64_t h=2000+lane*LIVE_BATCH+j;
+        assert(ps_smp_register(&dispatcher,h,0x100000+h*4096,base.pid,"online",&a)==PS_OK);
+        assert(a.pid&&a.slot>=N);
+        assert(ps_smp_reap(&dispatcher,a,h)==PS_EVIDENCE);
+        struct ps_admitted refused={999,999};
+        assert(ps_smp_register(&dispatcher,h,0x100000+h*4096,0,"duplicate",&refused)==PS_EVIDENCE);
+        assert(refused.slot==999&&refused.pid==999);
+    }
+    sync_workers();
+    struct pr_entry *records=malloc((N+N*LIVE_BATCH)*sizeof *records);assert(records);
+    size_t n=pr_snapshot(&registry,records,N+N*LIVE_BATCH,true);assert(n==N+N*LIVE_BATCH);
+    unsigned active=0;for(size_t i=0;i<n;i++)active+=records[i].state==PR_RUNNING;
+    assert(active==N);free(records);
+    sync_workers();
+    /* Keep lane zero active while every other CPU retires its original
+     * context and dispatches/reaps the entire dynamically admitted batch. */
+    if(lane){
+        assert(ps_smp_accept(&dispatcher,cpu,base,base.user_root,0x1000,PS_EXIT)==PS_OK);
+        assert(ps_smp_reap(&dispatcher,old,base.handle)==PS_OK);
+        for(;;){
+            enum ps_status rc=ps_smp_next(&dispatcher,cpu,&t);
+            if(rc==PS_EMPTY)break;
+            assert(rc==PS_OK&&t.handle>=2000);
+            struct ps_admitted live={t.slot,t.pid};
+            assert(ps_smp_reap(&dispatcher,live,t.handle)==PS_STATE);
+            assert(ps_smp_accept(&dispatcher,cpu,t,t.user_root,0x1000,PS_EXIT)==PS_OK);
+            assert(ps_smp_reap(&dispatcher,live,t.handle)==PS_OK);
+            assert(ps_smp_reap(&dispatcher,live,t.handle)==PS_EVIDENCE);
+            atomic_fetch_add(&retired,1);
+        }
+    }
+    sync_workers();
+    if(!lane){
+        assert(atomic_load(&retired)==N*LIVE_BATCH);
+        assert(pr_snapshot(&registry,0,0,true)==1);
+        struct pr_entry copy;assert(pr_copy(&registry,base.pid,&copy)&&copy.state==PR_RUNNING);
+        assert(ps_smp_accept(&dispatcher,cpu,base,base.user_root,0x1000,PS_EXIT)==PS_OK);
+        assert(ps_smp_reap(&dispatcher,old,base.handle)==PS_OK);
+        /* Same handle/root and index, different PID: a stale reap cannot
+         * remove a new process even after all dynamic storage is freed. */
+        assert(ps_smp_register(&dispatcher,base.handle,base.user_root,0,"reuse",&a)==PS_OK);
+        assert(ps_smp_next(&dispatcher,cpu,&t)==PS_OK&&t.pid==a.pid&&t.pid!=old.pid);
+        assert(ps_smp_accept(&dispatcher,cpu,t,t.user_root,0x1000,PS_EXIT)==PS_OK);
+        assert(ps_smp_reap(&dispatcher,old,base.handle)==PS_EVIDENCE);
+        assert(ps_smp_reap(&dispatcher,a,base.handle)==PS_OK);
+    }
+    sync_workers();return 0;
+}
+static void online_test(void){
+    for(unsigned i=0;i<N;i++)assert(ps_register(&dispatcher,i,1500+i,0xa00000+i*4096,0,"anchor",pids+i)==PS_OK);
+    assert(ps_smp_bind(&dispatcher,lanes,N)==PS_OK);
+    assert(ps_smp_register(&dispatcher,1800,0xb00000,0,"alias",(struct ps_admitted*)&lanes[0].active)==PS_ARGUMENT);
+    pthread_t workers[N];unsigned ids[N];assert(!pthread_barrier_init(&barrier,0,N));
+    for(unsigned i=0;i<N;i++){ids[i]=i;assert(!pthread_create(&workers[i],0,online_worker,ids+i));}
+    for(unsigned i=0;i<N;i++)assert(!pthread_join(workers[i],0));
+    assert(!pthread_barrier_destroy(&barrier));
+    assert(ps_smp_unbind(&dispatcher)==PS_OK);
+    assert(!dispatcher.dynamic_slots.capacity&&!registry.dynamic_processes.capacity);
+    printf("PS133 online lifecycle: %u CPUs, %u admissions across live tickets, %u terminal reaps without global drain, stale/alias refusal PASS\n",N,N*LIVE_BATCH,atomic_load(&retired));
 }
 int main(void){
     pr_init(&registry);assert(ps_init(&dispatcher,&registry,0x1000)==PS_OK);
@@ -79,5 +160,6 @@ int main(void){
     assert(ps_smp_accept(&dispatcher,lanes[0].cpu_id,stale,stale.user_root,0x1000,PS_EXIT)==PS_EVIDENCE);
     assert(ps_smp_accept(&dispatcher,lanes[0].cpu_id,t,t.user_root,0x1000,PS_EXIT)==PS_OK);
     assert(ps_smp_unbind(&dispatcher)==PS_OK);assert(ps_reap(&dispatcher,0,1000)==PS_OK);
+    online_test();
     printf("PS133 shared dispatch: %u workers, %u ready contexts, %u concurrent dispatch/return cycles, stale/foreign/alias refusal, drain/reap PASS\n",N,JOBS,N*ROUNDS);
 }

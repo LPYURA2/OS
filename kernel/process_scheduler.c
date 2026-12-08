@@ -59,13 +59,12 @@ static bool output_safe(const struct ps_dispatcher *d,const void *p,size_t n)
            kr132_separate(&d->dynamic_slots,sizeof(struct ps_slot),p,n)&&
            pr_output_separate(d->registry,p,n);
 }
-enum ps_status ps_register(struct ps_dispatcher *d, unsigned slot,
+static enum ps_status register_slot(struct ps_dispatcher *d, unsigned slot,
                            uint64_t handle, uint64_t user_root,
                            uint32_t parent_pid, const char *name,
                            uint32_t *new_pid)
 {
     if (!shape(d) || !new_pid || !name || !output_safe(d,new_pid,sizeof *new_pid)) return PS_ARGUMENT;
-    if(parallel(d))return PS_STATE;
     unsigned cap=ps_capacity(d);
     if(slot>cap||(slot==cap&&!kr132_enabled(&d->dynamic_slots)))return PS_ARGUMENT;
     if (d->current != -1 || (slot<cap&&ps_records_const(d)[slot].pid) || !handle ||
@@ -90,6 +89,12 @@ enum ps_status ps_register(struct ps_dispatcher *d, unsigned slot,
     ps_records(d)[slot] = (struct ps_slot){pid, handle, user_root};
     *new_pid = pid;
     return PS_OK;
+}
+
+enum ps_status ps_register(struct ps_dispatcher *d,unsigned slot,uint64_t handle,uint64_t root,
+                           uint32_t parent,const char *name,uint32_t *pid){
+    if(parallel(d))return PS_STATE;
+    return register_slot(d,slot,handle,root,parent,name,pid);
 }
 
 enum ps_status ps_next(struct ps_dispatcher *d, unsigned *slot, uint32_t *pid)
@@ -143,10 +148,10 @@ enum ps_status ps_accept(struct ps_dispatcher *d, unsigned slot,
     return PS_OK;
 }
 
-enum ps_status ps_reap(struct ps_dispatcher *d, unsigned slot, uint64_t handle)
+static enum ps_status reap_slot(struct ps_dispatcher *d, unsigned slot, uint64_t handle)
 {
     if (!shape(d) || slot >= ps_capacity(d)) return PS_ARGUMENT;
-    if (parallel(d)||d->current != -1 || !ps_records_const(d)[slot].pid) return PS_STATE;
+    if (d->current != -1 || !ps_records_const(d)[slot].pid) return PS_STATE;
     struct ps_slot *s = &ps_records(d)[slot];
     struct pr_entry copy;
     const struct pr_entry *p=verified(d,s,&copy);
@@ -157,6 +162,11 @@ enum ps_status ps_reap(struct ps_dispatcher *d, unsigned slot, uint64_t handle)
     kr132_zero(s,sizeof *s);
     reclaim(d);
     return PS_OK;
+}
+
+enum ps_status ps_reap(struct ps_dispatcher *d,unsigned slot,uint64_t handle){
+    if(parallel(d))return PS_STATE;
+    return reap_slot(d,slot,handle);
 }
 
 #if (defined(STYLEOS_TEST_RUNTIME_TICK_860) || defined(STYLEOS_OWNED_SHELL_865))
@@ -223,6 +233,13 @@ static bool smp_shape(const struct ps_dispatcher *d){
     return shape(d)&&d->current==-1&&d->lanes&&d->lane_count&&
         d->lane_count<=SIZE_MAX/sizeof *d->lanes&&lane_storage(d,d->lanes,d->lane_count*sizeof *d->lanes);
 }
+/* Roster is pinned; the slot table may move while no raw pointer escapes
+ * the gate. Caller-owned output may not alias either control structure. */
+static bool smp_output(const struct ps_dispatcher *d,const void *p,size_t n){
+    if(!lane_storage(d,p,n))return false;
+    uintptr_t a=(uintptr_t)p,b=(uintptr_t)d->lanes;
+    return a+n<=b||b+d->lane_count*sizeof *d->lanes<=a;
+}
 static struct ps_lane *find_lane(struct ps_dispatcher *d,uint32_t cpu){
     for(size_t i=0;i<d->lane_count;i++)if(d->lanes[i].cpu_id==cpu)return &d->lanes[i];
     return 0;
@@ -256,9 +273,7 @@ enum ps_status ps_smp_unbind(struct ps_dispatcher *d){
 }
 static enum ps_status next_locked(struct ps_dispatcher *d,uint32_t cpu,struct ps_ticket *out){
     if(!smp_shape(d))return PS_STATE;
-    if(!lane_storage(d,out,sizeof *out)||(uintptr_t)out%_Alignof(struct ps_ticket))return PS_ARGUMENT;
-    uintptr_t a=(uintptr_t)out,b=(uintptr_t)d->lanes;
-    if(a+sizeof *out>b&&b+d->lane_count*sizeof *d->lanes>a)return PS_ARGUMENT;
+    if(!smp_output(d,out,sizeof *out)||(uintptr_t)out%_Alignof(struct ps_ticket))return PS_ARGUMENT;
     struct ps_lane *lane=find_lane(d,cpu);
     if(!lane)return PS_EVIDENCE;
     if(!ticket_empty(&lane->active))return PS_STATE;
@@ -280,6 +295,44 @@ static enum ps_status next_locked(struct ps_dispatcher *d,uint32_t cpu,struct ps
 enum ps_status ps_smp_next(struct ps_dispatcher *d,uint32_t cpu,struct ps_ticket *out){
     uintptr_t flags=ps_enter();enum ps_status rc=next_locked(d,cpu,out);ps_leave(flags);return rc;
 }
+/* Online admission chooses a free stable index under the same gate as
+ * dispatch. Growth cannot invalidate a live ticket (which stores values).
+ * Roots and context storage are separately owned by the architecture. */
+enum ps_status ps_smp_register(struct ps_dispatcher *d,uint64_t handle,uint64_t root,
+                               uint32_t parent,const char *name,struct ps_admitted *out){
+    uintptr_t flags=ps_enter();enum ps_status rc=PS_STATE;
+    if(smp_shape(d)){
+        rc=PS_ARGUMENT;
+        if(smp_output(d,out,sizeof *out)&&!((uintptr_t)out%_Alignof(struct ps_admitted))){
+            unsigned slot=0,cap=ps_capacity(d);uint32_t pid=0;
+            while(slot<cap&&ps_slot_const(d,slot)->pid)++slot;
+            rc=slot==cap&&!kr132_enabled(&d->dynamic_slots)?PS_FULL:
+                register_slot(d,slot,handle,root,parent,name,&pid);
+            if(rc==PS_OK)*out=(struct ps_admitted){slot,pid};
+        }
+    }
+    ps_leave(flags);return rc;
+}
+/* Retire only the exact terminal record, not another process that reused
+ * its index. An active lane must never refer to it. This retires metadata,
+ * not user mappings; root/FP/context reclamation remains an arch obligation. */
+enum ps_status ps_smp_reap(struct ps_dispatcher *d,struct ps_admitted a,uint64_t handle){
+    uintptr_t flags=ps_enter();enum ps_status rc=PS_STATE;
+    if(smp_shape(d)){
+        rc=PS_EVIDENCE;
+        if(a.pid&&a.slot<ps_capacity(d)){
+            const struct ps_slot *s=ps_slot_const(d,a.slot);
+            if(s->pid==a.pid&&s->handle==handle){
+                bool busy=false;
+                for(size_t i=0;i<d->lane_count;i++)if(d->lanes[i].active.serial&&
+                    (d->lanes[i].active.slot==a.slot||d->lanes[i].active.pid==a.pid))busy=true;
+                rc=busy?PS_STATE:reap_slot(d,a.slot,handle);
+            }
+        }
+    }
+    ps_leave(flags);return rc;
+}
+
 static enum ps_status accept_locked(struct ps_dispatcher *d,uint32_t cpu,struct ps_ticket t,uint64_t child,uint64_t safe,enum ps_event event){
     if(!smp_shape(d))return PS_STATE;
     if(event!=PS_YIELD&&event!=PS_EXIT&&event!=PS_FAULT)return PS_ARGUMENT;
