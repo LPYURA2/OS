@@ -27,6 +27,8 @@ jobs:
             build/drop-133/$cc-file | tee build/drop-133/$cc-file.log
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Isdk/native/include tests/test_deep_drop_memory_133.c -o build/drop-133/$cc-memory
             build/drop-133/$cc-memory | tee build/drop-133/$cc-memory.log
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude -Isdk/native/include tests/test_deep_drop_content_133.c kernel/{deep_drop,deep_drop_ipc,process_runtime,window_service,user_session_runtime,native_window_channel}.c -o build/drop-133/$cc-content
+            build/drop-133/$cc-content | tee build/drop-133/$cc-content.log
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Isdk/native/include tests/test_explorer_app_123.c sdk/native/graphics.c -o build/drop-133/$cc-explorer
             build/drop-133/$cc-explorer | tee build/drop-133/$cc-explorer.log
           done
