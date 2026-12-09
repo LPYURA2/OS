@@ -40,6 +40,9 @@ bool s849_image_reset(struct s849_image *i,uint32_t mask){
 static bool bank_ok(const struct s849_bank *b){
  if(!region(b,sizeof *b,_Alignof(struct s849_bank))||!b->admitted||!mask_ok(b->mxcsr_mask)||
     !kr132_shape(&b->dynamic,sizeof(struct s849_slot))||b->active< -1)return false;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(b->smp&&(b->active!=-1||!kr132_enabled(&b->dynamic)))return false;
+#endif
  const unsigned cap=s849_capacity(b);const struct s849_slot *slots=s849_slots_const(b);
  if(b->active>=0&&(unsigned)b->active>=cap)return false;
  if(cap&&(!region(slots,(size_t)cap*sizeof *slots,_Alignof(struct s849_slot))||
@@ -49,6 +52,16 @@ static bool bank_ok(const struct s849_bank *b){
    if(!root_ok(slots[i].root)||!slots[i].generation||(kr132_enabled(&b->dynamic)&&slots[i].generation>b->last_generation)||!s849_image_valid(&slots[i].image,b->mxcsr_mask))return false;
    for(unsigned j=0;j<i;j++)if(slots[j].live&&(slots[i].root==slots[j].root||(kr132_enabled(&b->dynamic)&&slots[i].generation==slots[j].generation)))return false;
   }else if(slots[i].root||slots[i].generation)return false;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  if(!slots[i].live||!b->smp){
+   if(slots[i].active_serial||slots[i].last_serial||slots[i].active_cpu)return false;
+  }else{
+   if((!slots[i].active_serial&&slots[i].active_cpu)||
+      (slots[i].active_serial&&slots[i].active_serial!=slots[i].last_serial))return false;
+   if(slots[i].active_serial)for(unsigned j=0;j<i;j++)if(slots[j].active_serial&&
+      (slots[j].active_cpu==slots[i].active_cpu||slots[j].active_serial==slots[i].active_serial))return false;
+  }
+#endif
  }
  return b->active<0||slots[b->active].live;
 }
@@ -114,14 +127,86 @@ static bool match(const struct s849_bank *b,unsigned id,uint64_t root,uint64_t g
  const struct s849_slot *s=&s849_slots_const(b)[id];return s->live&&s->root==root&&s->generation==gen;
 }
 bool s849_dispatch(struct s849_bank *b,unsigned id,uint64_t root,uint64_t gen,struct s849_image *out){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(b&&b->smp)return false;
+#endif
  if(!match(b,id,root,gen)||b->active!=-1||!region(out,sizeof *out,_Alignof(struct s849_image))||!separate(b,sizeof *b,out,sizeof *out)||!kr132_separate(&b->dynamic,sizeof(struct s849_slot),out,sizeof *out))return false;
  *out=s849_slots_const(b)[id].image;b->active=(int)id;return true;
 }
 bool s849_suspend(struct s849_bank *b,unsigned id,uint64_t root,uint64_t gen,const struct s849_image *in){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(b&&b->smp)return false;
+#endif
  if(!match(b,id,root,gen)||b->active!=(int)id||!s849_image_valid(in,b->mxcsr_mask)||!separate(b,sizeof *b,in,sizeof *in)||!kr132_separate(&b->dynamic,sizeof(struct s849_slot),in,sizeof *in))return false;
  s849_slots(b)[id].image=*in;b->active=-1;return true;
 }
 bool s849_retire(struct s849_bank *b,unsigned id,uint64_t root,uint64_t gen){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(b&&b->smp)return false;
+#endif
  if(!match(b,id,root,gen)||b->active!=-1)return false;
  zero(&s849_slots(b)[id],sizeof(struct s849_slot));kr132_reclaim(&b->dynamic,sizeof(struct s849_slot));return true;
 }
+
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* The external gate serializes bank and scheduler transactions. The roster
+ * and dispatcher are pinned for the binding lifetime, never user pointers. */
+static bool smp_fx_ready(const struct s849_bank *b){
+ return bank_ok(b)&&b->smp&&b->smp->lanes&&b->smp->lane_count&&
+     b->smp->current==-1&&b->smp->lane_count<=SIZE_MAX/sizeof(struct ps_lane);
+}
+static bool smp_fx_span(const struct s849_bank *b,const void *p,size_t bytes,size_t alignment){
+ const struct ps_dispatcher *d=b->smp;
+ return region(p,bytes,alignment)&&separate(b,sizeof *b,p,bytes)&&
+  separate(d,sizeof *d,p,bytes)&&separate(d->lanes,d->lane_count*sizeof(struct ps_lane),p,bytes)&&
+  d->registry&&separate(d->registry,sizeof *d->registry,p,bytes)&&
+  kr132_separate(&d->registry->dynamic_processes,sizeof(struct pr_entry),p,bytes)&&
+  kr132_separate(&d->dynamic_slots,sizeof(struct ps_slot),p,bytes)&&
+  kr132_separate(&b->dynamic,sizeof(struct s849_slot),p,bytes);
+}
+bool s849_smp_bind(struct s849_bank *b,struct ps_dispatcher *d){
+ if(!bank_ok(b)||b->smp||b->active!=-1||!kr132_enabled(&b->dynamic)||
+    !region(d,sizeof *d,_Alignof(struct ps_dispatcher))||!separate(b,sizeof *b,d,sizeof *d)||
+    !kr132_separate(&b->dynamic,sizeof(struct s849_slot),d,sizeof *d)||
+    !d->lanes||!d->lane_count||d->lane_count>SIZE_MAX/sizeof(struct ps_lane)||d->current!=-1)return false;
+ if(!region(d->lanes,d->lane_count*sizeof(struct ps_lane),_Alignof(struct ps_lane))||
+    !separate(b,sizeof *b,d->lanes,d->lane_count*sizeof(struct ps_lane))||
+    !kr132_separate(&b->dynamic,sizeof(struct s849_slot),d->lanes,d->lane_count*sizeof(struct ps_lane)))return false;
+ for(size_t i=0;i<d->lane_count;i++)if(d->lanes[i].active.serial)return false;
+ b->smp=d;return true;
+}
+bool s849_smp_dispatch(struct s849_bank *b,struct ps_ticket t,struct s849_image *out){
+ if(!smp_fx_ready(b)||!match(b,t.slot,t.user_root,t.handle)||!ps_smp_ticket_live(b->smp,t)||
+    !smp_fx_span(b,out,sizeof *out,_Alignof(struct s849_image)))return false;
+ struct s849_slot *s=&s849_slots(b)[t.slot];
+ if(s->active_serial||t.serial<=s->last_serial)return false;
+ for(unsigned i=0;i<s849_capacity(b);i++)if(s849_slots_const(b)[i].active_serial&&
+    s849_slots_const(b)[i].active_cpu==t.cpu_id)return false;
+ *out=s->image;s->active_serial=s->last_serial=t.serial;s->active_cpu=t.cpu_id;return true;
+}
+bool s849_smp_suspend(struct s849_bank *b,struct ps_ticket t,const struct s849_image *in){
+ if(!smp_fx_ready(b)||!match(b,t.slot,t.user_root,t.handle)||!ps_smp_ticket_live(b->smp,t)||
+    !smp_fx_span(b,in,sizeof *in,_Alignof(struct s849_image))||!s849_image_valid(in,b->mxcsr_mask))return false;
+ struct s849_slot *s=&s849_slots(b)[t.slot];
+ if(s->active_serial!=t.serial||s->active_cpu!=t.cpu_id)return false;
+ s->image=*in;s->active_serial=0;s->active_cpu=0;return true;
+}
+bool s849_smp_retire(struct s849_bank *b,unsigned id,uint64_t root,uint64_t gen){
+ if(!smp_fx_ready(b)||!match(b,id,root,gen)||s849_slots_const(b)[id].active_serial)return false;
+ const struct ps_dispatcher *d=b->smp;
+ for(size_t i=0;i<d->lane_count;i++)if(d->lanes[i].active.serial&&
+    (d->lanes[i].active.slot==id||d->lanes[i].active.user_root==root))return false;
+ const struct ps_slot *s=ps_slot_const(d,id);
+ if(s->pid){
+  struct pr_entry p;
+  if(s->handle!=gen||s->user_root!=root||!pr_copy(d->registry,s->pid,&p)||
+     p.scheduler_handle!=gen||p.page_root!=root||(p.state!=PR_EXITED&&p.state!=PR_FAULTED))return false;
+ }
+ zero(&s849_slots(b)[id],sizeof(struct s849_slot));kr132_reclaim(&b->dynamic,sizeof(struct s849_slot));return true;
+}
+bool s849_smp_unbind(struct s849_bank *b){
+ if(!smp_fx_ready(b))return false;
+ for(unsigned i=0;i<s849_capacity(b);i++)if(s849_slots_const(b)[i].live)return false;
+ b->smp=0;return true;
+}
+#endif

@@ -99,6 +99,8 @@ static inline bool ps_smp_root_state_ok(uint64_t safe,uint64_t live,uint64_t cr4
 }
 enum ps_status ps_smp_reap(struct ps_dispatcher *,struct ps_admitted,uint64_t handle);
 enum ps_status ps_smp_next(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket *);
+/* Safe-root read-only validation of the exact outstanding RUNNING ticket. */
+bool ps_smp_ticket_live(struct ps_dispatcher *,struct ps_ticket);
 enum ps_status ps_smp_accept(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket,
                              uint64_t observed_user_root,uint64_t observed_safe_root,enum ps_event);
 /* After authenticating a trap, saving the complete user context and

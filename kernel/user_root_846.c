@@ -302,8 +302,11 @@ static void *nr132_alias(const struct pm132 *p,struct pm132_lease l){
 static bool nr132_same(struct pm132_lease a,struct pm132_lease b){
  return a.pa==b.pa&&a.generation==b.generation&&a.owner==b.owner&&a.pages==b.pages;
 }
+static bool nr132_extent_ok(struct s846_extent e){
+ return e.code&&e.code<=STYLEOS_RUNTIME_CODE_PAGES&&e.data&&e.data<=STYLEOS_RUNTIME_DATA_PAGES&&e.stack&&e.stack<=STYLEOS_RUNTIME_STACK_PAGES;
+}
 static bool nr132_plan(const struct s842_root *safe,const struct s842_cache *c,const struct nb132_bank *b,size_t slot,struct s846_extent e,const struct s846_guard *g,struct pg_plan *p,struct nb132_pair *v){
- if(!safe||!c||!b||!extent_ok(e)||!s842_audit(safe,c)||!nr132_hidden(safe,b->backing)||!nr132_hidden(safe,b->metadata.pool))return false;
+ if(!safe||!c||!b||!nr132_extent_ok(e)||!s842_audit(safe,c)||!nr132_hidden(safe,b->backing)||!nr132_hidden(safe,b->metadata.pool))return false;
  uint64_t (*tables)[512]=0;uint64_t pa=0;size_t pages=0;
  if(v){
   if(!nb132_get(b,slot,v)||v->image.pages!=e.code+e.data+e.stack||!v->tables.pages)return false;
@@ -460,7 +463,7 @@ static bool nr132_bank_trim(struct nr132_bank *b){
  return true;
 }
 bool nr132_bank_create(struct nr132_bank *b,const struct s842_root *safe,const struct s842_cache *c,size_t slot,struct s846_extent e,const struct s846_guard *g){
- if(!nr132_bank_inputs(b,safe,c,g)||!extent_ok(e)||slot>b->capacity||slot>b->backing->capacity||
+ if(!nr132_bank_inputs(b,safe,c,g)||!nr132_extent_ok(e)||slot>b->capacity||slot>b->backing->capacity||
     (slot<b->capacity&&b->records[slot].root.ready))return false;
  if(slot==b->capacity&&!nr132_bank_grow(b))return false;
  struct nb132_pair pair;struct pg_plan shape;

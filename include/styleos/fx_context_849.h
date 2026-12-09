@@ -10,7 +10,11 @@
  * storage may be supplied to FXRSTOR, after mode and image validation. */
 struct s849_image { _Alignas(16) uint8_t bytes[S849_BYTES]; };
 struct s849_caps { uint32_t leaf1_ecx,leaf1_edx,mxcsr_mask; uint64_t cr0,cr4; };
-struct s849_slot { struct s849_image image; uint64_t root,generation; bool live; };
+struct s849_slot { struct s849_image image; uint64_t root,generation; bool live;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ uint64_t active_serial,last_serial;uint32_t active_cpu;
+#endif
+};
 #ifdef STYLEOS_KERNEL_CAPACITY_32
 #if !(defined(STYLEOS_TEST_WIDE_FX_864) || defined(STYLEOS_OWNED_SHELL_865))
 #error expanded capacity requires generation-bound FP metadata
@@ -31,6 +35,9 @@ struct s849_bank {
  struct s849_slot slot[S849_SLOT_COUNT];
 #endif
  uint32_t mxcsr_mask; int active; bool admitted; uint64_t last_generation;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ struct ps_dispatcher *smp;
+#endif
 };
 static inline unsigned s849_capacity(const struct s849_bank *b){return kr132_enabled(&b->dynamic)?b->dynamic.capacity:(unsigned)(sizeof b->slot/sizeof b->slot[0]);}
 static inline struct s849_slot *s849_slots(struct s849_bank *b){return kr132_enabled(&b->dynamic)?b->dynamic.data:b->slot;}
@@ -61,4 +68,16 @@ bool s849_init(struct s849_bank *,const struct s849_caps *,uint64_t,uint64_t);
 bool s849_dispatch(struct s849_bank *,unsigned,uint64_t,uint64_t,struct s849_image *);
 bool s849_suspend(struct s849_bank *,unsigned,uint64_t,uint64_t,const struct s849_image *);
 bool s849_retire(struct s849_bank *,unsigned,uint64_t,uint64_t);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/process_scheduler.h>
+/* All calls share the common supervisor gate with the scheduler and context
+ * bank. Dispatch uses the exact outstanding ticket, suspend MUST precede
+ * publishing READY/WAITING/terminal. The architecture owns the actual
+ * CPU-local FXSAVE/FXRSTOR and quiescence. Never borrow a table pointer. */
+bool s849_smp_bind(struct s849_bank *,struct ps_dispatcher *);
+bool s849_smp_dispatch(struct s849_bank *,struct ps_ticket,struct s849_image *);
+bool s849_smp_suspend(struct s849_bank *,struct ps_ticket,const struct s849_image *);
+bool s849_smp_retire(struct s849_bank *,unsigned,uint64_t,uint64_t);
+bool s849_smp_unbind(struct s849_bank *);
+#endif
 #endif

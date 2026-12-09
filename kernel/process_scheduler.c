@@ -368,6 +368,17 @@ enum ps_status ps_smp_reap_root(struct ps_dispatcher *d,struct ps_admitted a,uin
     if(!valid_root(root))return PS_ARGUMENT;
     return reap_smp(d,a,handle,root);
 }
+bool ps_smp_ticket_live(struct ps_dispatcher *d,struct ps_ticket t){
+    uintptr_t flags=ps_enter();bool ok=false;
+    if(smp_shape(d)&&t.serial&&t.slot<ps_capacity(d)){
+        struct ps_lane *lane=find_lane(d,t.cpu_id);
+        const struct ps_slot *s=ps_slot_const(d,t.slot);struct pr_entry copy;
+        const struct pr_entry *p=verified(d,s,&copy);
+        ok=lane&&ticket_equal(lane->active,t)&&p&&p->state==PR_RUNNING&&
+            s->pid==t.pid&&s->handle==t.handle&&s->user_root==t.user_root&&!s->wait_serial&&!s->wait_cpu;
+    }
+    ps_leave(flags);return ok;
+}
 static enum ps_status complete_locked(struct ps_dispatcher *d,uint32_t cpu,struct ps_ticket t,uint64_t child,uint64_t safe,enum pr_state target,bool tick){
     if(!smp_shape(d))return PS_STATE;
     struct ps_lane *lane=find_lane(d,cpu);

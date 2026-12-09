@@ -20,7 +20,7 @@ static enum nte_status segment(const uint8_t *ph,size_t bytes,uint64_t floor,
 }
 enum nte_status nai75_inspect(const uint8_t *elf,size_t bytes,const uint8_t hash[32],
  unsigned stack,struct nai75_layout *out){
- if(bytes<176||bytes>NAI75_MAX_ELF||!stack||stack>NAI75_STACK_PAGES||
+ if(bytes<176||bytes>NAI75_MAX_ELF||!stack||stack>STYLEOS_RUNTIME_STACK_PAGES||
     !span(elf,bytes)||!span(hash,32)||!out||
     (uintptr_t)out%_Alignof(struct nai75_layout)||
     !apart(out,sizeof *out,elf,bytes)||!apart(out,sizeof *out,hash,32))return NTE_ARGUMENT;
@@ -31,10 +31,10 @@ enum nte_status nai75_inspect(const uint8_t *elf,size_t bytes,const uint8_t hash
  if(phoff<64||phoff>bytes||bytes-phoff<112)return NTE_BOUNDS;
  struct segment code,data;
  enum nte_status st=segment(elf+(size_t)phoff,bytes,phoff+112,
-  NTE_USER_CODE_VA,5,NAI75_CODE_PAGES,&code);
+  NTE_USER_CODE_VA,5,STYLEOS_RUNTIME_CODE_PAGES,&code);
  if(st!=NTE_OK)return st;
  st=segment(elf+(size_t)phoff+56,bytes,phoff+112,
-  NAI75_DATA_VA,6,NAI75_DATA_PAGES,&data);
+  NAI75_DATA_VA,6,STYLEOS_RUNTIME_DATA_PAGES,&data);
  if(st!=NTE_OK)return st;
  if(entry<NTE_USER_CODE_VA||entry-NTE_USER_CODE_VA>=code.file)return NTE_RIGHTS;
  /* Canonical ordered file extents; no header alias, shared payload, or

@@ -15,7 +15,7 @@ static bool layout(const struct rt862_bank *b,const struct dpr_service *d,const 
  }
  return true;
 }
-static bool extent_valid(struct s846_extent e){return e.code&&e.code<=STYLEOS_NATIVE_CODE_PAGES&&e.data&&e.data<=STYLEOS_NATIVE_DATA_PAGES&&e.stack&&e.stack<=STYLEOS_NATIVE_STACK_PAGES;}
+static bool extent_valid(struct s846_extent e){return e.code&&e.code<=STYLEOS_RUNTIME_CODE_PAGES&&e.data&&e.data<=STYLEOS_RUNTIME_DATA_PAGES&&e.stack&&e.stack<=STYLEOS_RUNTIME_STACK_PAGES;}
 static bool context(const struct rt862_bank *b,const struct up_context *c,struct s846_extent e){
  if(!extent_valid(e)||c->cs!=b->cs||c->ss!=b->ss||!(c->status&2)||(c->status&~UINT64_C(0x8d7))||c->pc<S846_CODE||c->pc>=S846_CODE+e.code*PAGE||c->sp<=S846_STACK||c->sp>S846_STACK+e.stack*PAGE)return false;
  for(unsigned i=15;i<31;i++)if(c->gpr[i])return false;

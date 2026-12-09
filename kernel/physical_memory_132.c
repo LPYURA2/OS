@@ -388,7 +388,7 @@ static bool nb_separate(const struct pm132 *a,const struct pm132 *b){
  }
  return true;
 }
-static bool nb_pages(uint32_t n){return n>=3&&n<=STYLEOS_NATIVE_CODE_PAGES+STYLEOS_NATIVE_DATA_PAGES+STYLEOS_NATIVE_STACK_PAGES;}
+static bool nb_pages(uint32_t n){return n>=3&&n<=STYLEOS_RUNTIME_CODE_PAGES+STYLEOS_RUNTIME_DATA_PAGES+STYLEOS_RUNTIME_STACK_PAGES;}
 static bool nb_same(struct pm132_lease a,struct pm132_lease b){return a.pa==b.pa&&a.generation==b.generation&&a.owner==b.owner&&a.pages==b.pages;}
 static bool nb_output(const struct nb132_bank *b,const void *out,size_t bytes,size_t align){
  struct boot_range x,y;

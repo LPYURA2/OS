@@ -146,6 +146,11 @@ int main(void){
  struct ps_lane lanes[8]={0};struct ps_ticket tickets[8];struct up_context smp_saved[8];
  for(unsigned i=0;i<8;i++)lanes[i].cpu_id=i;
  assert(rt132_smp_bind(&contexts,&dispatcher,lanes,8)==PS_OK);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ struct s849_bank parallel_fp={0};struct s849_image slices[8];
+ assert(s865_fx_open(&parallel_fp,&caps)&&s849_configure(&parallel_fp,allocator(&stores[3])));
+ assert(s849_smp_bind(&parallel_fp,&dispatcher.dispatcher));
+#endif
  for(unsigned i=0;i<N;i++){
   struct up_context initial={.pc=S846_CODE,.sp=S846_STACK+P,.status=2,.cs=0x5b,.ss=0x63};initial.gpr[14]=i+1;
   uint32_t rejected=999;
@@ -156,13 +161,55 @@ int main(void){
    assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i],elf,sizeof elf,digest,"Alias",&initial,&lanes[0].cpu_id)==PS_EVIDENCE&&lanes[0].cpu_id==0);
   }
   assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i],elf,sizeof elf,digest,"Online",&initial,&ids[i])==PS_OK);
-  if(i<8){assert(rt132_smp_next(&contexts,&dispatcher,i,&tickets[i],&smp_saved[i])==PS_OK&&tickets[i].pid==ids[i]);}
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  assert(s865_fx_bind(&parallel_fp,i,roots[i].root.built.root,v[i].image.generation));
+#endif
+  if(i<8){assert(rt132_smp_next(&contexts,&dispatcher,i,&tickets[i],&smp_saved[i])==PS_OK&&tickets[i].pid==ids[i]);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+   assert(s849_smp_dispatch(&parallel_fp,tickets[i],&slices[i]));
+   assert(!s849_smp_dispatch(&parallel_fp,tickets[i],&slices[i]));
+   slices[i].bytes[160]=(uint8_t)(i+1);
+#endif
+  }
   else for(unsigned j=0;j<8;j++){
    struct pr_entry p;assert(pr_copy(&registry,tickets[j].pid,&p)&&p.state==PR_RUNNING);
    assert(lanes[j].active.serial==tickets[j].serial&&lanes[j].active.user_root==tickets[j].user_root);
   }
  }
  assert(rt862_capacity(&contexts)>=N);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ /* FP record growth occurred while eight tickets were active. The exact
+  * receipts, not pointers into the moving table, own the captured images. */
+ assert(s849_capacity(&parallel_fp)>=N&&!s849_smp_unbind(&parallel_fp));
+ for(unsigned i=0;i<8;i++){
+  struct ps_ticket bad=tickets[i];bad.cpu_id=(i+1)%8;
+  assert(!s849_smp_suspend(&parallel_fp,bad,&slices[i]));
+  assert(!s849_smp_retire(&parallel_fp,tickets[i].slot,tickets[i].user_root,tickets[i].handle));
+  assert(!s849_dispatch(&parallel_fp,tickets[i].slot,tickets[i].user_root,tickets[i].handle,&slices[i]));
+  assert(s849_smp_suspend(&parallel_fp,tickets[i],&slices[i]));
+  assert(!s849_smp_suspend(&parallel_fp,tickets[i],&slices[i]));
+  assert(!s849_smp_dispatch(&parallel_fp,tickets[i],&slices[i]));
+  struct s847_raw f={.rip=smp_saved[i].pc,.rsp=smp_saved[i].sp,.cs=smp_saved[i].cs,.ss=smp_saved[i].ss,.rflags=smp_saved[i].status,.vector=0x50};
+  f.gpr[14]=tickets[i].slot+1;
+  assert(rt132_smp_return(&contexts,&dispatcher,i,tickets[i],sr,2,&f,S846_IST+P-16-sizeof f,0,true,RT865_WAIT_NONE,0,0,0)==PS_OK);
+ }
+ /* All are READY; the next sequence is round-robin. Dispatch each once,
+  * including original contexts after migration to other CPUs. */
+ for(unsigned i=0;i<N;i++){
+  unsigned cpu=(i+1)%8;struct ps_ticket t;struct up_context ctx;struct s849_image img={0};
+  assert(rt132_smp_next(&contexts,&dispatcher,cpu,&t,&ctx)==PS_OK);
+  assert(s849_smp_dispatch(&parallel_fp,t,&img));
+  assert(img.bytes[160]==(t.slot<8?t.slot+1:0));
+  if(t.slot<8)assert(!s849_smp_suspend(&parallel_fp,tickets[t.slot],&img));
+  assert(s849_smp_suspend(&parallel_fp,t,&img));
+  struct s847_raw f={.rip=ctx.pc,.rsp=ctx.sp,.cs=ctx.cs,.ss=ctx.ss,.rflags=ctx.status,.vector=128};f.gpr[0]=2;
+  assert(rt132_smp_return(&contexts,&dispatcher,cpu,t,sr,2,&f,S846_IST+P-16-sizeof f,0,false,RT865_WAIT_NONE,0,0,0)==PS_OK);
+  assert(s849_smp_retire(&parallel_fp,t.slot,t.user_root,t.handle));
+  assert(rt132_smp_release(&contexts,&dispatcher,t)==PS_OK);
+ }
+ assert(!s849_capacity(&parallel_fp)&&s849_smp_unbind(&parallel_fp));
+ puts("PM132 SMP FP bank: 8 simultaneous tickets, 65 independently saved contexts, online growth, replay/foreign CPU refusal and full reclaim PASS (host model)");
+#else
  for(unsigned i=0;i<N;i++){
   unsigned cpu=i%8;struct ps_ticket t;struct up_context ctx;
   if(i<8){t=tickets[i];ctx=smp_saved[i];}
@@ -172,6 +219,7 @@ int main(void){
   assert(rt132_smp_return(&contexts,&dispatcher,cpu,t,sr,2,&f,S846_IST+P-16-sizeof f,0,false,RT865_WAIT_NONE,0,0,0)==PS_OK);
   assert(rt132_smp_release(&contexts,&dispatcher,t)==PS_OK);
  }
+#endif
  assert(ps_smp_unbind(&dispatcher.dispatcher)==PS_OK&&!rt862_capacity(&contexts)&&!ps_capacity(&dispatcher.dispatcher)&&!pr_capacity(&registry));
  for(unsigned i=0;i<4;i++)assert(pm132_table_matches(&stores[i],0,0));
  puts("PM132 SMP bank: 65 staged ELF admissions (57 while eight dispatch tickets active), exact context identity, peer/stack/hash/roster alias refusal, allocator reclaim PASS (host model)");
@@ -222,6 +270,51 @@ int main(void){
  assert(s849_retire(&fp,0,wide_pa,wide_gen)&&rt862_bank_release(&contexts,&dispatcher,sr,0,wide_pid,wide_gen,wide_pa)==PS_OK);
  assert(nb132_retire(&bank,0,wide));
  puts("PM132 expanded ELF: exact six-page admission, wrong initial stack denied, full reclaim PASS");
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ /* Exact allocation at the current ABI geometry; no legacy arena quotas. */
+ _Static_assert(STYLEOS_RUNTIME_CODE_PAGES==PG_LARGE_PAGE/P&&STYLEOS_RUNTIME_DATA_PAGES==PG_LARGE_PAGE/P&&STYLEOS_RUNTIME_STACK_PAGES==PG_LARGE_PAGE/P,"native ABI geometry");
+ const unsigned pages=STYLEOS_RUNTIME_SEGMENT_PAGES;
+ fixture();wr(elf+64+40,pages*P,8);wr(elf+64+56+40,pages*P,8);nte_sha256(elf,sizeof elf,digest);
+ struct nai75_layout full_layout={0};
+ assert(nai75_inspect(elf,sizeof elf,digest,pages,&full_layout)==NTE_OK&&full_layout.total_pages==3*pages);
+ assert(nai75_inspect(elf,sizeof elf,digest,pages+1,&full_layout)==NTE_ARGUMENT);
+ wr(elf+64+56+40,pages*P+1,8);nte_sha256(elf,sizeof elf,digest);
+ assert(nai75_inspect(elf,sizeof elf,digest,pages,&full_layout)==NTE_RIGHTS);
+ wr(elf+64+56+40,pages*P,8);nte_sha256(elf,sizeof elf,digest);
+ struct nr132_bank large_records={0};assert(nr132_bank_open(&large_records,&bank,32));
+ assert(!nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){pages+1,1,1},&g));
+ assert(nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){pages,pages,pages},&g));
+ struct nr132_root full={0};assert(nr132_bank_read(&large_records,&safe,&c,0,&g,&full));
+ assert(full.backing.image.pages==3*pages);
+ assert(nai75_stage_pm132(&bank,0,full.backing,elf,sizeof elf,digest,pages,&full_layout)==NTE_OK);
+ uint8_t *full_alias=nb132_image_alias(&bank,0,full.backing);assert(full_alias);
+ for(size_t j=0;j<3*pages*P;j++){
+  uint8_t expect=j<16?0x90:(j>=pages*P&&j<pages*P+16)?0x5a:0;
+  assert(full_alias[j]==expect);
+ }
+ assert(*leaf(&full,S846_CODE+(pages-1)*P)==((full.backing.image.pa+(pages-1)*P)|5));
+ assert(*leaf(&full,S846_DATA+(pages-1)*P)==((full.backing.image.pa+(2*pages-1)*P)|7|NX));
+ assert(*leaf(&full,S846_STACK+(pages-1)*P)==((full.backing.image.pa+(3*pages-1)*P)|7|NX));
+ assert(absent(&full,S846_CODE+pages*P)&&absent(&full,S846_DATA+pages*P)&&absent(&full,S846_STACK+pages*P)&&absent(&full,S846_STACK-P));
+ assert(absent(&full,full.backing.image.pa)&&absent(&full,full.backing.tables.pa));
+ struct up_context expanded={.pc=S846_CODE,.sp=S846_STACK+pages*P,.status=2,.cs=0x5b,.ss=0x63};
+ uint32_t full_pid=0;uint64_t full_root=full.root.built.root,full_gen=full.backing.image.generation;
+ assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,0,&safe,&c,&bank,&g,&full,elf,sizeof elf,digest,"Full extent",&expanded,&full_pid)==PS_OK);
+ unsigned slot;uint32_t active_pid;assert(dpr_dispatch(&dispatcher,&slot,&active_pid)==PS_OK&&slot==0&&active_pid==full_pid);
+ struct rt862_selection t={0,dispatcher.dispatcher.dispatches,full_pid,full_gen,full_root,sr};
+ struct up_context entered={0};assert(rt862_bank_enter(&contexts,&dispatcher,&t,sr,&entered));
+ assert(entered.sp==S846_STACK+pages*P);
+ struct rt860_tick tick={.slot=0,.dispatch=t.dispatch,.pid=full_pid,.handle=full_gen,.child_root=full_root,.safe_root=sr,
+  .frame_va=S846_IST+P-16-sizeof(struct s847_raw),.vector=0x50,.isr=1,.eoi=1,.safe_flags=2,
+  .frame={.rip=S846_CODE+(pages-1)*P,.rsp=entered.sp,.cs=entered.cs,.ss=entered.ss,.rflags=entered.status,.vector=0x50}};
+ assert(rt862_bank_tick(&contexts,&dispatcher,&t,sr,&tick)==PS_OK);
+ assert(rt865_bank_stop_ready(&contexts,&dispatcher,sr,0,full_pid,full_gen,full_root,true)==PS_OK);
+ assert(rt862_bank_release(&contexts,&dispatcher,sr,0,full_pid,full_gen,full_root)==PS_OK);
+ assert(nr132_bank_retire(&large_records,&safe,&c,0,&g,full.backing,full_root));
+ struct pm132_stats extent_stats;assert(pm132_stats(&p,&extent_stats)&&!extent_stats.used);
+ assert(pm132_stats(&meta,&extent_stats)&&!extent_stats.used);
+ puts("PM132 native ABI geometry: 1536 exact pages (6 MiB), upper-page RX/RW/NX and guards, out-of-range rejection, dispatch/tick and full reclaim PASS (host model)");
+#endif
  /* Root records now occupy a distinct owner store inside the existing
   * metadata pool. No static roots[] array is used by this lifecycle. */
  struct nr132_bank records={0};assert(nr132_bank_open(&records,&bank,31));
