@@ -27,6 +27,8 @@ bool vm134_root_check(const struct vm134_bank *,const struct pg_plan *,uint64_t 
 bool vm134_present(const struct vm134_bank *,uint64_t root,uint64_t gen);
 uint64_t vm134_resident(const struct vm134_bank *,uint64_t root,uint64_t gen);
 enum vm134_status vm134_allocate(struct vm134_bank *,const struct pg_plan *,uint64_t gen,uint64_t bytes,uint64_t *base);
+enum vm134_status vm134_reserve(struct vm134_bank *,const struct pg_plan *,uint64_t gen,uint64_t bytes,uint64_t *base);
+enum vm134_status vm134_commit(struct vm134_bank *,const struct pg_plan *,uint64_t gen,uint64_t base,uint64_t bytes);
 enum vm134_status vm134_release(struct vm134_bank *,const struct pg_plan *,uint64_t gen,uint64_t base);
 enum vm134_status vm134_protect(struct vm134_bank *,const struct pg_plan *,uint64_t gen,uint64_t base,bool writable);
 enum vm134_status vm134_clear(struct vm134_bank *,const struct pg_plan *,uint64_t gen);

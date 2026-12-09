@@ -14,6 +14,8 @@ struct rt865_launch_request;
 #define S865_VM_ALLOC 0x170u
 #define S865_VM_RELEASE 0x171u
 #define S865_VM_PROTECT 0x172u
+#define S865_VM_RESERVE 0x173u
+#define S865_VM_COMMIT 0x174u
 uint64_t s865_vm_resident(unsigned,uint64_t,uint64_t);
 unsigned s865_vm_call(const struct rt862_selection *,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t *);
 #endif

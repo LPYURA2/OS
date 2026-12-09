@@ -47,6 +47,11 @@ struct sty_reply sty_call(uint64_t op,uint64_t arg,uint64_t address,uint64_t len
  * Broker buffers still require the initial DATA extent. */
 enum sty_vm_status {STY_VM_OK,STY_VM_INVALID,STY_VM_NO_MEMORY};
 static inline struct sty_reply sty_vm_alloc(uint64_t bytes){return sty_call(0x170,bytes,0,0);}
+/* Reserve an unmapped range, then commit a total page-rounded prefix.
+ * Commit may grow the prefix; smaller requests do not decommit it.
+ * Release drops the entire range. Protect applies to present/future pages. */
+static inline struct sty_reply sty_vm_reserve(uint64_t bytes){return sty_call(0x173,bytes,0,0);}
+static inline struct sty_reply sty_vm_commit(void *base,uint64_t bytes){return sty_call(0x174,(uintptr_t)base,bytes,0);}
 static inline struct sty_reply sty_vm_release(void *base){return sty_call(0x171,(uintptr_t)base,0,0);}
 static inline struct sty_reply sty_vm_protect(void *base,bool writable){return sty_call(0x172,(uintptr_t)base,writable?1:0,0);}
 static inline struct sty_reply sty_thread_create(const struct sty_thread_request *q){return sty_call(0x160,0,(uintptr_t)q,sizeof *q);}

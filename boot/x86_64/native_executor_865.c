@@ -307,7 +307,7 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
  const unsigned id=ticket->slot;const uint64_t safe=ticket->safe_root;
  (void)id;(void)safe;(void)kind;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(kind==RT865_SYSCALL&&(pending860.gpr[0]==S865_VM_ALLOC||pending860.gpr[0]==S865_VM_RELEASE||pending860.gpr[0]==S865_VM_PROTECT)){
+ if(kind==RT865_SYSCALL&&(pending860.gpr[0]==S865_VM_ALLOC||pending860.gpr[0]==S865_VM_RELEASE||pending860.gpr[0]==S865_VM_PROTECT||pending860.gpr[0]==S865_VM_RESERVE||pending860.gpr[0]==S865_VM_COMMIT)){
   uint64_t value=0;unsigned status=s865_vm_call(ticket,pending860.gpr[0],pending860.gpr[1],pending860.gpr[2],pending860.gpr[3],&value);
   struct up_context *ctx=&rt862_records(&bank862)[id].context;
   ctx->gpr[0]=status;ctx->gpr[3]=value;return thread_batch132?state:thread_turn132(ticket);

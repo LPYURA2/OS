@@ -190,6 +190,28 @@ static void vm_fragmented(void){
  assert(!vm_test_leaf(&b,&a,av)||!*vm_test_leaf(&b,&a,av));
  assert(vm134_release(&b,&a,7,av)==VM134_INVALID&&vm134_clear(&b,&peer,8)==VM134_OK&&!b.capacity);
  for(size_t i=0;i<n;i++)assert(pm132_release(&p,65,held[i]));
+ /* Reserve far more virtual space than physical RAM and grow the committed
+  * prefix in place. No physical leaf exists before commit or beyond it. */
+ uint64_t res=0,neighbor=0,empty=0,large=UINT64_C(8)<<30;
+ assert(vm134_reserve(&b,&a,7,large,&res)==VM134_OK&&res);
+ assert(!vm134_resident(&b,a.tables_pa,7)&&vm134_present(&b,a.tables_pa,7)&&vm134_root_check(&b,&a,7,mask));
+ assert(!vm_test_leaf(&b,&a,res)||!*vm_test_leaf(&b,&a,res));
+ assert(vm134_reserve(&b,&a,7,2*P,&neighbor)==VM134_OK&&neighbor>=res+large+2*P);
+ assert(vm134_commit(&b,&peer,8,res,P)==VM134_INVALID&&vm134_commit(&b,&a,7,res+P,P)==VM134_INVALID);
+ assert(vm134_commit(&b,&a,7,res,large+P)==VM134_INVALID);
+ assert(vm134_protect(&b,&a,7,res,false)==VM134_OK&&vm134_commit(&b,&a,7,res,P)==VM134_OK);
+ uint64_t original=*vm_test_leaf(&b,&a,res);assert((original&7)==5&&(original&NX));
+ uint64_t pa=original&UINT64_C(0x000ffffffffff000);uint64_t *sentinel=0;
+ for(size_t j=0;j<p.count;j++)if(pa>=p.regions[j].pa&&(pa-p.regions[j].pa)/P<p.regions[j].pages)sentinel=(void *)((uint8_t*)p.regions[j].mapping+(pa-p.regions[j].pa));
+ assert(sentinel&&!*sentinel);*sentinel=UINT64_C(0x12345678);
+ assert(vm134_commit(&b,&a,7,res,700*P)==VM134_OK&&*vm_test_leaf(&b,&a,res)==original&&*sentinel==UINT64_C(0x12345678));
+ assert((*vm_test_leaf(&b,&a,res+699*P)&7)==5&&(!vm_test_leaf(&b,&a,res+700*P)||!*vm_test_leaf(&b,&a,res+700*P)));
+ assert(vm134_commit(&b,&a,7,res,P)==VM134_OK&&vm134_resident(&b,a.tables_pa,7)==700*P);
+ assert(vm134_commit(&b,&a,7,res,large)==VM134_NO_MEMORY&&*vm_test_leaf(&b,&a,res)==original&&*sentinel==UINT64_C(0x12345678));
+ assert(vm134_reserve(&b,&peer,8,large,&empty)==VM134_OK&&vm134_clear(&b,&peer,8)==VM134_OK);
+ assert(vm134_protect(&b,&a,7,res,true)==VM134_OK&&(*vm_test_leaf(&b,&a,res)&7)==7);
+ assert(vm134_release(&b,&a,7,neighbor)==VM134_OK&&vm134_release(&b,&a,7,res)==VM134_OK&&!b.capacity);
+ puts("VM2 reserve/commit: 8 GiB address-only reserve, stable physical prefix, inherited protection, guard/unmapped tail, OOM/foreign refusal and full reclaim PASS");
  for(unsigned i=0;i<PM132_STYLEFS_OWNER_COUNT;i++){
   assert(workspace[i][0]==i+1&&pm132_table_matches(&storage[i],workspace[i],P));
   assert(pm132_table_release(&storage[i],workspace[i],P));

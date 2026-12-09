@@ -6,6 +6,7 @@
 #define VM_NX (UINT64_C(1)<<63)
 #define VM_DATA 1u
 #define VM_TABLE 2u
+#define VM_RESERVE 3u
 static bool vm_owner(const struct vm134_row *r,uint64_t root,uint64_t gen){return r->kind&&r->root==root&&r->gen==gen;}
 static bool vm_zero(const void *p,size_t n){const unsigned char *v=p;while(n--)if(*v++)return false;return true;}
 static bool vm_span(uint64_t a,uint64_t n,uint64_t b,uint64_t m){return a<b+m&&b<a+n;}
@@ -34,27 +35,56 @@ static bool vm_shape(const struct vm134_bank *b){
  const struct pm132_table_binding bindings[]={{&b->metadata,b->rows,b->capacity*sizeof *b->rows},{&b->scratch,0,0}};
  return pm132_tables_match(b->pool,bindings,2)&&pm132_owner_matches_table(b->pool,b->owner,&b->receipts,b->leases,b->capacity);
 }
+static size_t vm_reservation(const struct vm134_bank *b,uint64_t root,uint64_t gen,uint64_t base){
+ for(size_t i=0;i<b->capacity;i++)if(vm_owner(b->rows+i,root,gen)&&b->rows[i].kind==VM_RESERVE&&b->rows[i].base==base)return i;
+ return SIZE_MAX;
+}
+static bool vm_region_shape(const struct vm134_row *r){
+ return r->base>=VM_TOP+VM_PAGE&&r->base<VM_END-VM_PAGE&&r->bytes&&r->bytes<=VM_END-VM_PAGE-r->base&&
+    !((r->base|r->bytes)&(VM_PAGE-1))&&(r->flags==0||r->flags==PG_WRITE);
+}
 bool vm134_audit(const struct vm134_bank *b){
  if(!vm_shape(b))return false;
  for(size_t i=0;i<b->capacity;i++){
   const struct vm134_row *r=b->rows+i;const struct pm132_lease l=b->leases[i];
   if(!r->kind){if(!vm_zero(r,sizeof *r)||l.generation)return false;continue;}
-  if(!r->root||(r->root&(VM_PAGE-1))||!r->gen||!l.generation)return false;
-  if(r->kind==VM_TABLE){
+  if(!r->root||(r->root&(VM_PAGE-1))||!r->gen)return false;
+  if(r->kind==VM_RESERVE){
+   /* va is the committed prefix length for a reservation, not a pointer. */
+   if(l.generation||!vm_region_shape(r)||r->va>r->bytes||(r->va&(VM_PAGE-1)))return false;
+   uint64_t total=0;
+   for(size_t j=0;j<b->capacity;j++){
+    const struct vm134_row *q=b->rows+j;
+    if(j==i||!vm_owner(q,r->root,r->gen)||q->kind==VM_TABLE)continue;
+    if(!vm_region_shape(q))return false;
+    if(q->base==r->base){
+     uint64_t n=(uint64_t)b->leases[j].pages*VM_PAGE;
+     if(q->kind!=VM_DATA||q->bytes!=r->bytes||q->flags!=r->flags||q->va<r->base||q->va-r->base>r->va||n>r->va-(q->va-r->base)||n>r->va-total)return false;
+     total+=n;
+    }else if(vm_span(r->base-VM_PAGE,r->bytes+2*VM_PAGE,q->base-VM_PAGE,q->bytes+2*VM_PAGE))return false;
+   }
+   if(total!=r->va)return false;
+  }else if(!l.generation)return false;
+  if(r->kind==VM_RESERVE){ /* verified above */ }
+  else if(r->kind==VM_TABLE){
    if(r->base||r->bytes||r->va||r->flags)return false;
    bool any=false;for(size_t j=0;j<b->capacity;j++)if(j!=i&&vm_owner(b->rows+j,r->root,r->gen)){
     if(b->rows[j].kind==VM_TABLE)return false;
-    any=true;
+    if(b->rows[j].kind==VM_DATA)any=true;
    }
    if(!any)return false;
   }else if(r->kind==VM_DATA){
    uint64_t n=l.pages*VM_PAGE;
-   if(r->base<VM_TOP+VM_PAGE||r->base>=VM_END-VM_PAGE||!r->bytes||r->bytes>VM_END-VM_PAGE-r->base||
-      (r->base|r->bytes|r->va)&(VM_PAGE-1)||r->va<r->base||r->va-r->base>=r->bytes||n>r->bytes-(r->va-r->base)||(r->flags!=0&&r->flags!=PG_WRITE))return false;
+   if(!vm_region_shape(r)||(r->va&(VM_PAGE-1))||r->va<r->base||r->va-r->base>=r->bytes||n>r->bytes-(r->va-r->base))return false;
+   size_t res=vm_reservation(b,r->root,r->gen,r->base);
+   uint64_t committed=res==SIZE_MAX?r->bytes:b->rows[res].va;
+   if(committed>r->bytes||r->va-r->base>committed||n>committed-(r->va-r->base))return false;
    uint64_t total=0;unsigned tables=0;
    for(size_t j=0;j<b->capacity;j++){
     const struct vm134_row *s=b->rows+j;if(!vm_owner(s,r->root,r->gen))continue;
     if(s->kind==VM_TABLE){++tables;continue;}
+    if(!vm_region_shape(s))return false;
+    if(s->kind==VM_RESERVE){if(s->base==r->base){if(j!=res||s->bytes!=r->bytes||s->flags!=r->flags)return false;}else if(vm_span(r->base-VM_PAGE,r->bytes+2*VM_PAGE,s->base-VM_PAGE,s->bytes+2*VM_PAGE))return false;continue;}
     if(s->kind!=VM_DATA)return false;
     if(s->base==r->base){
      if(s->bytes!=r->bytes||s->flags!=r->flags||b->leases[j].pages*VM_PAGE>r->bytes-total)return false;
@@ -62,7 +92,7 @@ bool vm134_audit(const struct vm134_bank *b){
      if(i!=j&&vm_span(r->va,n,s->va,b->leases[j].pages*VM_PAGE))return false;
     }else if(vm_span(r->base-VM_PAGE,r->bytes+2*VM_PAGE,s->base-VM_PAGE,s->bytes+2*VM_PAGE))return false;
    }
-   if(total!=r->bytes||tables!=1)return false;
+   if(total!=committed||tables!=1)return false;
   }else return false;
   for(size_t j=0;j<i;j++)if(b->rows[j].kind&&b->rows[j].root==r->root&&b->rows[j].gen!=r->gen)return false;
  }
@@ -126,12 +156,12 @@ bool vm134_root_check(const struct vm134_bank *b,const struct pg_plan *p,uint64_
  for(unsigned i=0;i<4;i++)out[i]=0;
  for(size_t i=0;i<b->capacity;i++){
   const struct vm134_row *r=b->rows+i;
-  if(!vm_data(r,p->tables_pa,gen,0))continue;
+  if(!vm_owner(r,p->tables_pa,gen)||r->kind==VM_TABLE)continue;
   for(unsigned j=(unsigned)((r->base-VM_PAGE)/VM_TOP);j<=(r->base+r->bytes+VM_PAGE-1)/VM_TOP;j++)if(vm_busy(b,p,j))return false;
  }
  size_t pos=vm_table(b,p->tables_pa,gen);uint64_t (*t)[512]=0;
  if(pos!=SIZE_MAX){t=vm_alias(b,b->leases[pos]);if(!vm_detached(b,p,gen,0,b->leases[pos],t))return false;}
- else if(vm134_present(b,p->tables_pa,gen))return false;
+ else if(vm134_resident(b,p->tables_pa,gen))return false;
  for(unsigned i=0;i<512;i++){
   uint64_t e=t?t[0][i]:0;
   if(!e&&!p->tables[0][i])continue;
@@ -165,7 +195,7 @@ static enum vm134_status vm_slot(struct vm134_bank *b,size_t *out){
  size_t n=b->capacity;enum vm134_status s=vm_grow(b);if(s==VM134_OK)*out=n;return s;
 }
 static bool vm_drop(struct vm134_bank *b,size_t i){
- if(!pm132_release(b->pool,b->owner,b->leases[i]))return false;
+ if(b->rows[i].kind!=VM_RESERVE&&!pm132_release(b->pool,b->owner,b->leases[i]))return false;
  b->leases[i]=(struct pm132_lease){0};b->rows[i]=(struct vm134_row){0};return true;
 }
 static bool vm_trim(struct vm134_bank *b){
@@ -183,7 +213,7 @@ static uint64_t vm_gap(const struct vm134_bank *b,const struct pg_plan *p,uint64
   for(unsigned i=(unsigned)(a/VM_TOP);i<=(end-1)/VM_TOP;i++)if(vm_busy(b,p,i)){next=(i+1)*VM_TOP;break;}
   if(next==a)for(size_t i=0;i<b->capacity;i++){
    const struct vm134_row *r=b->rows+i;
-   if(vm_data(r,p->tables_pa,gen,0)&&vm_span(a,end-a,r->base-VM_PAGE,r->bytes+2*VM_PAGE)){
+   if(vm_owner(r,p->tables_pa,gen)&&r->kind!=VM_TABLE&&vm_span(a,end-a,r->base-VM_PAGE,r->bytes+2*VM_PAGE)){
     uint64_t x=r->base+r->bytes+VM_PAGE;if(x>next)next=x;
    }
   }
@@ -246,6 +276,45 @@ enum vm134_status vm134_allocate(struct vm134_bank *b,const struct pg_plan *p,ui
  if(!vm_ready(b,p,gen))return VM134_INTEGRITY;
  *out=base;return VM134_OK;
 }
+/* Address-only reservation. No leaf exists until explicit commit. The
+ * reservation and its guard pages participate in the exact collision audit. */
+enum vm134_status vm134_reserve(struct vm134_bank *b,const struct pg_plan *p,uint64_t gen,uint64_t bytes,uint64_t *out){
+ if(!out||!bytes||bytes>VM_END-3*VM_PAGE)return VM134_INVALID;
+ if(!vm_ready(b,p,gen))return VM134_INTEGRITY;
+ bytes=(bytes+VM_PAGE-1)&~(VM_PAGE-1);uint64_t base=vm_gap(b,p,gen,bytes);if(!base)return VM134_NO_MEMORY;
+ size_t pos;enum vm134_status st=vm_slot(b,&pos);if(st!=VM134_OK)return st;
+ b->rows[pos]=(struct vm134_row){.root=p->tables_pa,.gen=gen,.base=base,.bytes=bytes,.kind=VM_RESERVE,.flags=PG_WRITE};
+ if(!vm_ready(b,p,gen))return VM134_INTEGRITY;
+ *out=base;return VM134_OK;
+}
+/* Commit a total prefix length. Already committed pages never move and
+ * retain their contents; repeated/smaller commit is idempotent. On OOM,
+ * remove only the new leases, preserving the original tree and reservation. */
+enum vm134_status vm134_commit(struct vm134_bank *b,const struct pg_plan *p,uint64_t gen,uint64_t base,uint64_t bytes){
+ if(!base||!bytes||bytes>VM_END-3*VM_PAGE)return VM134_INVALID;
+ if(!vm_ready(b,p,gen))return VM134_INTEGRITY;
+ size_t pos=vm_reservation(b,p->tables_pa,gen,base);if(pos==SIZE_MAX)return VM134_INVALID;
+ struct vm134_row r=b->rows[pos];bytes=(bytes+VM_PAGE-1)&~(VM_PAGE-1);
+ if(bytes>r.bytes)return VM134_INVALID;
+ if(bytes<=r.va)return VM134_OK;
+ uint64_t remain=(bytes-r.va)/VM_PAGE,va=base+r.va;enum vm134_status st=VM134_OK;
+ while(remain){
+  size_t i;st=vm_slot(b,&i);if(st!=VM134_OK)break;
+  struct pm132_stats stats;if(!pm132_stats(b->pool,&stats)){st=VM134_INTEGRITY;break;}
+  if(remain>stats.free||!stats.largest_run){st=VM134_NO_MEMORY;break;}
+  uint64_t pages=remain<stats.largest_run?remain:stats.largest_run;if(pages>UINT32_MAX)pages=UINT32_MAX;
+  struct pm132_lease l={0};if(!pm132_acquire(b->pool,b->owner,(uint32_t)pages,&l)){st=VM134_NO_MEMORY;break;}
+  b->leases[i]=l;b->rows[i]=(struct vm134_row){p->tables_pa,gen,base,r.bytes,va,VM_DATA,r.flags};remain-=pages;va+=pages*VM_PAGE;
+ }
+ if(st==VM134_OK)st=vm_replace(b,p,gen,0);
+ if(st!=VM134_OK){
+  if(st==VM134_INTEGRITY)return st;
+  for(size_t i=0;i<b->capacity;i++)if(vm_data(b->rows+i,p->tables_pa,gen,0)&&b->rows[i].base==base&&b->rows[i].va>=base+r.va)if(!vm_drop(b,i))return VM134_INTEGRITY;
+  return vm_ready(b,p,gen)?st:VM134_INTEGRITY;
+ }
+ b->rows[pos].va=bytes;
+ return vm_ready(b,p,gen)?VM134_OK:VM134_INTEGRITY;
+}
 static bool vm_has(const struct vm134_bank *b,const struct pg_plan *p,uint64_t gen,uint64_t base){
  for(size_t i=0;i<b->capacity;i++)if(vm_data(b->rows+i,p->tables_pa,gen,0)&&b->rows[i].base==base)return true;
  return false;
@@ -277,7 +346,12 @@ static bool vm_edit(struct vm134_bank *b,const struct pg_plan *p,uint64_t gen,ui
 }
 enum vm134_status vm134_release(struct vm134_bank *b,const struct pg_plan *p,uint64_t gen,uint64_t base){
  if(!vm_ready(b,p,gen))return VM134_INTEGRITY;
- if(!base||!vm_has(b,p,gen,base))return VM134_INVALID;
+ if(!base)return VM134_INVALID;
+ size_t reservation=vm_reservation(b,p->tables_pa,gen,base);
+ if(!vm_has(b,p,gen,base)){
+  if(reservation==SIZE_MAX)return VM134_INVALID;
+  return vm_drop(b,reservation)&&vm_trim(b)&&vm_ready(b,p,gen)?VM134_OK:VM134_INTEGRITY;
+ }
  size_t pos=vm_table(b,p->tables_pa,gen);if(pos==SIZE_MAX)return VM134_INTEGRITY;
  uint64_t (*t)[512]=vm_alias(b,b->leases[pos]);if(!t)return VM134_INTEGRITY;
  bool any=vm_edit(b,p,gen,base,t,0,4,0,true,false);
@@ -289,19 +363,28 @@ enum vm134_status vm134_release(struct vm134_bank *b,const struct pg_plan *p,uin
   /* Shrink the verified trailing zero pages if possible. No relocation. */
   if(used<b->leases[pos].pages){struct pm132_lease l=b->leases[pos];if(pm132_resize(b->pool,b->owner,&l,(uint32_t)used))b->leases[pos]=l;}
  }
+ if(reservation!=SIZE_MAX&&!vm_drop(b,reservation))return VM134_INTEGRITY;
  return vm_remove_data(b,p,gen,base)&&vm_ready(b,p,gen)?VM134_OK:VM134_INTEGRITY;
 }
 enum vm134_status vm134_protect(struct vm134_bank *b,const struct pg_plan *p,uint64_t gen,uint64_t base,bool writable){
  if(!vm_ready(b,p,gen))return VM134_INTEGRITY;
- if(!base||!vm_has(b,p,gen,base))return VM134_INVALID;
+ if(!base)return VM134_INVALID;
+ size_t reservation=vm_reservation(b,p->tables_pa,gen,base);
+ if(!vm_has(b,p,gen,base)){
+  if(reservation==SIZE_MAX)return VM134_INVALID;
+  b->rows[reservation].flags=writable?PG_WRITE:0;
+  return vm_ready(b,p,gen)?VM134_OK:VM134_INTEGRITY;
+ }
  size_t pos=vm_table(b,p->tables_pa,gen);if(pos==SIZE_MAX)return VM134_INTEGRITY;
  uint64_t (*t)[512]=vm_alias(b,b->leases[pos]);if(!t||!vm_edit(b,p,gen,base,t,0,4,0,false,writable))return VM134_INTEGRITY;
  for(size_t i=0;i<b->capacity;i++)if(vm_data(b->rows+i,p->tables_pa,gen,0)&&b->rows[i].base==base)b->rows[i].flags=writable?PG_WRITE:0;
+ if(reservation!=SIZE_MAX)b->rows[reservation].flags=writable?PG_WRITE:0;
  return vm_ready(b,p,gen)?VM134_OK:VM134_INTEGRITY;
 }
 enum vm134_status vm134_clear(struct vm134_bank *b,const struct pg_plan *p,uint64_t gen){
  if(!vm_ready(b,p,gen))return VM134_INTEGRITY;
  if(!vm134_present(b,p->tables_pa,gen))return VM134_OK;
  enum vm134_status s=vm_replace(b,p,gen,UINT64_MAX);if(s!=VM134_OK)return s;
+ for(size_t i=0;i<b->capacity;i++)if(vm_owner(b->rows+i,p->tables_pa,gen)&&b->rows[i].kind==VM_RESERVE)if(!vm_drop(b,i))return VM134_INTEGRITY;
  return vm_remove_data(b,p,gen,UINT64_MAX)&&vm_ready(b,p,gen)?VM134_OK:VM134_INTEGRITY;
 }
