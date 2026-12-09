@@ -4,6 +4,7 @@
 #include <styleos/runtime_entry_858.h>
 /* Internal privileged single-CPU adapter. Caller owns descriptor setup,
  * admitted LAPIC, mapping audit and serialized safe-root state. */
+#include "native_process_read_132.h"
 struct desc848 {uint16_t limit;uint64_t base;}__attribute__((packed));
 struct gate848 {uint16_t lo,cs;uint8_t ist,type;uint16_t mid;uint32_t hi,zero;}__attribute__((packed));
 extern struct gate848 idt848[256];

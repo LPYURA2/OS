@@ -34,7 +34,7 @@ static bool native_audit(void *unused){
  for(unsigned i=0;i<native_pm_capacity();i++){
   const struct rt862_bank_slot *slot=rt862_slot_const(&bank862,i);
   if(!native_pm_present(i)){
-   if(slot->pid){const struct pr_entry *p=pr_find(pr_global(),slot->pid);if(!p||(p->state!=PR_EXITED&&p->state!=PR_FAULTED))return false;}
+   if(slot->pid){S865_PROCESS_READ(p,pr_global(),slot->pid);if(!p||(p->state!=PR_EXITED&&p->state!=PR_FAULTED))return false;}
    continue;
   }
   struct nr132_root r;
@@ -56,7 +56,7 @@ static bool native_accounting(void){
   if(!native_pm_present(i)){if(s->pid)return false;continue;}
   struct nr132_root r;
   if(!s->pid||!nr132_bank_copy_audited(native_bank132,i,&r))return false;
-  const struct pr_entry *p=pr_find(pr_global(),s->pid);
+  S865_PROCESS_READ(p,pr_global(),s->pid);
   if(!p||p->type!=PR_NATIVE_USER||(p->state!=PR_READY&&p->state!=PR_WAITING)||
      p->scheduler_handle!=s->handle||p->page_root!=s->root||p->resident_bytes!=(uint64_t)r.backing.image.pages*4096u)return false;
   ++count;
@@ -65,7 +65,7 @@ static bool native_accounting(void){
 }
 volatile uint8_t *s865_native_data_span(unsigned id,uint32_t pid,uint64_t gen,uint64_t root,uint64_t va,size_t bytes){
  if(!native_ready||!bytes||va<S846_DATA||!runtime860||runtime860->dispatcher.current!=-1||!native_audit(0))return 0;
- const struct pr_entry *p=pr_find(pr_global(),pid);const struct rt862_bank_slot *s=rt862_slot_const(&bank862,id);
+ S865_PROCESS_READ(p,pr_global(),pid);const struct rt862_bank_slot *s=rt862_slot_const(&bank862,id);
  struct nr132_root r;
  if(!p||p->state!=PR_READY||p->scheduler_handle!=gen||p->page_root!=root||s->pid!=pid||s->handle!=gen||s->root!=root||
     !nr132_bank_copy_audited(native_bank132,id,&r)||r.backing.image.generation!=gen||r.root.built.root!=root||
@@ -205,7 +205,7 @@ static void native_pm_capacity_acceptance(void){
  arch_puts("STYLEOS PM132 CAPACITY BEGIN\n");
  for(unsigned i=0;i<N;i++){
   if(s875_native_launch_image(capacity_elf,sizeof capacity_elf,hash,1,"CI-capacity",&pids[i])!=PS_OK)fail("132-capacity-admit");
-  const struct pr_entry *p=pr_find(pr_global(),pids[i]);if(!p)fail("132-capacity-pid");generations[i]=p->scheduler_handle;
+  S865_PROCESS_READ(p,pr_global(),pids[i]);if(!p)fail("132-capacity-pid");generations[i]=p->scheduler_handle;
  }
  if(pr_snapshot(pr_global(),0,0,true)!=N||!native_accounting())fail("132-capacity-count");
  const struct pa_request q={.version=PA_VERSION,.order=PI_BY_PID};
@@ -219,7 +219,7 @@ static void native_pm_capacity_acceptance(void){
  arch_puts("STYLEOS PM132 PROCESS PANEL 40 ROWS PASS\n");
  for(unsigned i=0;i<N;i++)s865_executor_poll(native_audit,native_release,0);
  for(unsigned i=0;i<N;i++){
-  const struct pr_entry *p=pr_find(pr_global(),pids[i]);uint64_t value=0;
+  S865_PROCESS_READ(p,pr_global(),pids[i]);uint64_t value=0;
   if(!p||!p->cpu_ticks||p->state!=PR_READY||p->scheduler_handle!=generations[i]||
      !s865_native_copy_data(i,pids[i],generations[i],p->page_root,S846_DATA,&value,sizeof value)||!value)fail("132-capacity-execution");
   arch_puts("STYLEOS PM132 CAPACITY EXECUTED");field("slot",i);field("pid",pids[i]);field("ticks",p->cpu_ticks);field("counter",value);arch_putc('\n');

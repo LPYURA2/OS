@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <styleos/process_runtime.h>
+#include "../boot/x86_64/native_process_read_132.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -33,6 +34,8 @@ static void *worker(void *opaque){
             assert(pr_account(&registry,pid[j],handle,7,8192)==PR_OK);
             struct pr_entry copy;
             assert(pr_copy(&registry,pid[j],&copy)&&copy.scheduler_handle==handle&&copy.cpu_ticks==7&&copy.resident_bytes==8192);
+            S865_PROCESS_READ(observed,&registry,pid[j]);
+            assert(observed&&observed->scheduler_handle==handle&&observed->cpu_ticks==7&&observed->resident_bytes==8192);
         }
         sync_workers();
         struct pr_entry *snapshot=malloc((N*BATCH+1)*sizeof *snapshot);assert(snapshot);
@@ -45,7 +48,10 @@ static void *worker(void *opaque){
         for(unsigned j=0;j<BATCH;j++){
             uint64_t handle=2+(round*N+id)*BATCH+j;
             assert(pr_transition_from(&registry,pid[j],handle,PR_RUNNING,PR_EXITED)==PR_OK);
+            S865_PROCESS_READ(retired,&registry,pid[j]);
+            assert(retired&&retired->state==PR_EXITED&&retired->scheduler_handle==handle);
             assert(pr_reap(&registry,pid[j],handle)==PR_OK);
+            assert(!s865_process_exists(&registry,pid[j])&&retired->pid==pid[j]&&retired->scheduler_handle==handle&&retired->state==PR_EXITED);
             struct pr_entry copy={.pid=123};assert(!pr_copy(&registry,pid[j],&copy)&&copy.pid==123);
         }
         sync_workers();assert(pr_snapshot(&registry,0,0,true)==1);sync_workers();
