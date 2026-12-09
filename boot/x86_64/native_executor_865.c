@@ -267,7 +267,7 @@ static bool thread_batch132;
 static struct th132_owner thread_owner132(const struct rt862_selection *t){return (struct th132_owner){t->pid,t->child_root,t->handle};}
 static bool thread_call132(const struct rt862_selection *t){
  const uint64_t op=pending860.gpr[0];
- if(op!=TH132_CREATE&&op!=TH132_EXIT&&op!=TH132_JOIN)return false;
+ if(op!=TH132_CREATE&&op!=TH132_CREATE_STACK&&op!=TH132_EXIT&&op!=TH132_JOIN)return false;
  struct rt862_bank_slot *slot=&rt862_records(&bank862)[t->slot];
  S865_PROCESS_READ(p,runtime860->dispatcher.registry,t->pid);
  if(!p||p->state!=PR_READY||p->scheduler_handle!=t->handle||p->page_root!=t->child_root||slot->pid!=t->pid||slot->handle!=t->handle||slot->root!=t->child_root||runtime860->dispatcher.current!=-1||!s132_ap_bsp_exclusive())fail848("132-thread-owner");
@@ -277,6 +277,19 @@ static bool thread_call132(const struct rt862_selection *t){
   struct th132_request q={0};
   if(!pending860.gpr[1]&&pending860.gpr[3]==sizeof q&&s865_native_copy_data(t->slot,t->pid,t->handle,t->child_root,pending860.gpr[2],&q,sizeof q))
    status=th132_create(&threads132,o,rt862_extent(&bank862,t->slot),&slot->context,&q,s132_fx_wave_mask(),&value);
+ }else if(op==TH132_CREATE_STACK){
+  struct s846_extent e=rt862_extent(&bank862,t->slot);
+  uint64_t bytes=pending860.gpr[3],entry=pending860.gpr[1],base=0;
+  if(bytes&&bytes<=(uint64_t)(UINT32_MAX-e.code-e.data)*S846_PAGE&&entry>=s846_code(e)&&entry<s846_code(e)+e.code*S846_PAGE){
+   bytes=(bytes+S846_PAGE-1)&~(S846_PAGE-1);
+   unsigned rc=s865_vm_call(t,S865_VM_ALLOC,bytes,0,0,&base);
+   if(rc==0){
+    struct th132_record *main=th132_find(&threads132,o,0);
+    struct th132_request q={entry,pending860.gpr[2],base,base+bytes,main?main->low:s846_stack(e)};
+    status=th132_create_managed(&threads132,o,e,&slot->context,&q,s132_fx_wave_mask(),&value);
+    if(status!=TH132_OK){uint64_t ignored=0;if(s865_vm_call(t,S865_VM_RELEASE,base,0,0,&ignored)!=0)fail848("137-thread-stack-rollback");}
+   }else if(rc==2)status=TH132_NO_MEMORY;
+  }
  }else if(!pending860.gpr[2]&&!pending860.gpr[3]){
   if(op==TH132_EXIT)status=th132_exit(&threads132,o,pending860.gpr[1]);
   else status=th132_join(&threads132,o,pending860.gpr[1],&value);
@@ -290,12 +303,32 @@ static bool thread_park132(const struct rt862_selection *t,enum rt865_wait_kind 
  if(!th132_park(&threads132,o,kind,token))fail848("132-thread-park");
  return true;
 }
+static void thread_apply_extent132(const struct rt862_selection *t){
+ struct rt862_bank_slot *s=&rt862_records(&bank862)[t->slot];
+ const struct th132_record *r=th132_active(&threads132,thread_owner132(t));
+ s->exec_stack_base=0;s->exec_stack_pages=0;
+ if(r&&r->managed){
+  struct s846_extent e=th132_extent(r,rt862_extent(&bank862,t->slot));
+  if(!s846_extent_valid(e)||s->context.sp<=s846_stack(e)||s->context.sp>s846_stack(e)+e.stack*S846_PAGE)fail848("137-thread-stack-context");
+  s->exec_stack_base=s846_stack(e);s->exec_stack_pages=e.stack;
+ }
+}
+static void thread_collect132(const struct rt862_selection *t){
+ struct th132_owner o=thread_owner132(t);
+ for(unsigned i=0;i<threads132.records.capacity;i++){
+  struct th132_record *r=&th132_rows(&threads132)[i];
+  if(!th132_same(r->owner,o)||!r->managed||r->stack_freed||!r->done||r->active)continue;
+  uint64_t ignored=0;if(s865_vm_call(t,S865_VM_RELEASE,r->low,0,0,&ignored)!=0)fail848("137-thread-stack-release");
+  r->stack_freed=true;
+ }
+}
 static enum pr_state thread_turn132(const struct rt862_selection *t){
  struct th132_owner o=thread_owner132(t);
  if(!th132_active(&threads132,o))return PR_READY;
  if(!s132_ap_bsp_exclusive()||!s132_fx_thread_rotate(&threads132,o,t->slot,&rt862_records(&bank862)[t->slot].context))fail848("132-thread-rotate");
  const struct th132_record *r=th132_active(&threads132,o);
  if(!r||r->done)fail848("132-thread-carrier");
+ thread_apply_extent132(t);thread_collect132(t);
  if(!r->wait.kind)return PR_READY;
  /* No runnable thread remains. The ordinary process wait carries the
   * active context's receipt, while all other receipts remain in the bank. */
@@ -308,7 +341,9 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
  (void)id;(void)safe;(void)kind;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  if(kind==RT865_SYSCALL&&(pending860.gpr[0]==S865_VM_ALLOC||pending860.gpr[0]==S865_VM_RELEASE||pending860.gpr[0]==S865_VM_PROTECT||pending860.gpr[0]==S865_VM_RESERVE||pending860.gpr[0]==S865_VM_COMMIT)){
-  uint64_t value=0;unsigned status=s865_vm_call(ticket,pending860.gpr[0],pending860.gpr[1],pending860.gpr[2],pending860.gpr[3],&value);
+  uint64_t value=0,op=pending860.gpr[0];
+  unsigned status=(op==S865_VM_RELEASE||op==S865_VM_PROTECT||op==S865_VM_COMMIT)&&th132_stack_owned(&threads132,thread_owner132(ticket),pending860.gpr[1])?1:
+   s865_vm_call(ticket,op,pending860.gpr[1],pending860.gpr[2],pending860.gpr[3],&value);
   struct up_context *ctx=&rt862_records(&bank862)[id].context;
   ctx->gpr[0]=status;ctx->gpr[3]=value;return thread_batch132?state:thread_turn132(ticket);
  }
@@ -459,17 +494,26 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
    for(size_t j=0;j<sizeof rect;++j)wipe[j]=0;
   }else if(pending860.gpr[0]==NWC_CALL_INPUT){
    uint8_t wire[NWC_INPUT_BYTES]={0};
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+   bool dst=pending860.gpr[3]==NWC_INPUT_BYTES&&s865_native_buffer(id,ticket->pid,ticket->handle,ticket->child_root,pending860.gpr[2],0,NWC_INPUT_BYTES,true);
+#else
    volatile uint8_t *dst=0;
    if(pending860.gpr[3]==NWC_INPUT_BYTES)
     dst=s865_native_data_span(id,ticket->pid,ticket->handle,ticket->child_root,
                              pending860.gpr[2],NWC_INPUT_BYTES);
+#endif
    /* Preflight destination before dequeuing; no failure point between
     * successful dequeue and bounded write to an audited private alias. */
    if(dst){
     pixel=nwc_receive_wire((struct nwc_service *)nwc_global(),ticket->pid,
                           ticket->handle,ticket->child_root,pending860.gpr[1],wire);
-    if(pixel==NWC_OK)
+    if(pixel==NWC_OK){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+     if(!s865_native_buffer(id,ticket->pid,ticket->handle,ticket->child_root,pending860.gpr[2],wire,NWC_INPUT_BYTES,true))fail848("137-input-copy");
+#else
      for(size_t j=0;j<NWC_INPUT_BYTES;++j)dst[j]=wire[j];
+#endif
+    }
    }
 #ifdef STYLEOS_NATIVE_PINNED_CATALOG
    arch_puts("STYLEOS NATIVE INPUT");fld848("pid",ticket->pid);fld848("gen",ticket->handle);
@@ -582,7 +626,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
     d->base!=(uintptr_t)idt848||d->limit!=sizeof idt848-1)fail848("865-dispatch-descriptors");
  const uint64_t before=running->cpu_ticks;
  const uint64_t resident=running->resident_bytes;
- trap_ticket=*ticket;trap_extent=rt862_extent(&bank862,id);trap_cs=bank862.cs;trap_ss=bank862.ss;
+ trap_ticket=*ticket;trap_extent=rt862_exec_extent(&bank862,id);trap_cs=bank862.cs;trap_ss=bank862.ss;
  __asm__ volatile("lgdt %0;lidt %1"::"m"(*g),"m"(*d):"memory");
  if(!s849_guest_dispatch(id,ticket->child_root))fail848("fx-dispatch");
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
@@ -637,14 +681,14 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  }
  enum rt865_frame_kind kind=s132_classify_cpu_frame(&pending860,frame860,cr2862,
-     ticket->child_root,safe,bank862.cs,bank862.ss,pending860.vector==V,rt862_extent(&bank862,id),trap_lane132);
+     ticket->child_root,safe,bank862.cs,bank862.ss,pending860.vector==V,rt862_exec_extent(&bank862,id),trap_lane132);
  /* The legacy serialized bank still addresses the logical BSP trap slot.
   * Authenticate the actual AP frame above, then translate only its IST
   * offset for the old single-ticket bank. Raw GPR/CR2/vector are unchanged. */
  uint64_t legacy_frame=frame860-(s132_ist_base(trap_lane132)-S846_IST);
 #else
  enum rt865_frame_kind kind=s875_classify_native_frame(&pending860,frame860,cr2862,
-     ticket->child_root,safe,bank862.cs,bank862.ss,pending860.vector==V,rt862_extent(&bank862,id));
+     ticket->child_root,safe,bank862.cs,bank862.ss,pending860.vector==V,rt862_exec_extent(&bank862,id));
  uint64_t legacy_frame=frame860;
 #endif
  if(kind==RT865_INVALID)fail848("865-receipt-kind");
@@ -794,6 +838,7 @@ static void retire865_identity(const struct rt862_selection *t,bool (*audit)(voi
     ws_records_const(runtime860->windows)[i].owner_pid==t->pid)fail848("865-terminal-window");
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  th132_reap(&threads132,thread_owner132(t));
+ rt862_records(&bank862)[id].exec_stack_base=0;rt862_records(&bank862)[id].exec_stack_pages=0;
 #endif
  if(!s865_fx_retire(id,t->child_root,t->handle,t->safe_root)||
     !retire(opaque,id,t->child_root,t->handle)||

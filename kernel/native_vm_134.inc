@@ -254,6 +254,37 @@ static enum vm134_status vm_replace(struct vm134_bank *b,const struct pg_plan *p
  return VM134_OK;
 }
 static bool vm_ready(const struct vm134_bank *b,const struct pg_plan *p,uint64_t gen){uint64_t mask[4];return vm134_audit(b)&&vm134_root_check(b,p,gen,mask);}
+bool vm134_buffer(const struct vm134_bank *b,const struct pg_plan *p,uint64_t gen,uint64_t va,void *scratch,size_t bytes,bool write){
+ if(!bytes||va>=VM_END||bytes>VM_END-va||!vm_ready(b,p,gen))return false;
+ if(scratch&&bytes>UINTPTR_MAX-(uintptr_t)scratch)return false;
+ uint64_t base=0;size_t pos=0;
+ /* Preflight every run, including permissions, before copying any bytes.
+  * A valid range never crosses a reservation or a guard. */
+ for(unsigned pass=0;pass<(scratch?2u:1u);pass++){
+  pos=0;
+  while(pos<bytes){
+   size_t i=0;uint64_t at=va+pos;
+   for(;i<b->capacity;i++){
+    const struct vm134_row *r=b->rows+i;
+    if(vm_data(r,p->tables_pa,gen,0)&&at>=r->va&&at-r->va<b->leases[i].pages*VM_PAGE)break;
+   }
+   if(i==b->capacity)return false;
+   const struct vm134_row *r=b->rows+i;
+   if(!base)base=r->base;
+   if(r->base!=base||(write&&!(r->flags&PG_WRITE)))return false;
+   uint64_t off=at-r->va,available=b->leases[i].pages*VM_PAGE-off;
+   size_t n=bytes-pos;if(available<n)n=(size_t)available;
+   unsigned char *alias=vm_alias(b,b->leases[i]);if(!alias)return false;
+   if(scratch){
+    uintptr_t a=(uintptr_t)alias+off,c=(uintptr_t)scratch;
+    if(a<c+bytes&&c<a+n)return false;
+   }
+   if(pass){unsigned char *v=scratch;for(size_t j=0;j<n;j++){if(write)alias[off+j]=v[pos+j];else v[pos+j]=alias[off+j];}}
+   pos+=n;
+  }
+ }
+ return true;
+}
 static bool vm_remove_data(struct vm134_bank *b,const struct pg_plan *p,uint64_t gen,uint64_t base){
  for(size_t i=0;i<b->capacity;i++)if(vm_data(b->rows+i,p->tables_pa,gen,0)&&(base==UINT64_MAX||b->rows[i].base==base))if(!vm_drop(b,i))return false;
  return vm_trim(b);

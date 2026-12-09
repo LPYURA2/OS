@@ -16,6 +16,8 @@ struct rt865_launch_request;
 #define S865_VM_PROTECT 0x172u
 #define S865_VM_RESERVE 0x173u
 #define S865_VM_COMMIT 0x174u
+/* Trusted copy/preflight at the quiescent syscall boundary. */
+bool s865_native_buffer(unsigned,uint32_t,uint64_t,uint64_t,uint64_t,void *,size_t,bool);
 uint64_t s865_vm_resident(unsigned,uint64_t,uint64_t);
 unsigned s865_vm_call(const struct rt862_selection *,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t *);
 #endif

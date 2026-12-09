@@ -46,6 +46,10 @@ static bool native_audit(void *unused){
    struct s846_extent e=rt862_extent(&bank862,i);
    if(slot->handle!=r.backing.image.generation||slot->root!=r.root.built.root||
       !s846_same_extent(e,r.extent))return false;
+   if(slot->exec_stack_base||slot->exec_stack_pages){
+    struct s846_extent x=rt862_exec_extent(&bank862,i);
+    if(!s846_extent_valid(x)||!vm134_buffer(native_bank132->backing->vm,&r.root.plan,slot->handle,s846_stack(x),0,(size_t)x.stack*S846_PAGE,true))return false;
+   }
   }
  }
  return true;
@@ -90,21 +94,32 @@ unsigned s865_vm_call(const struct rt862_selection *t,uint64_t op,uint64_t arg,u
  if(!native_audit(0))fail("134-vm-post-audit");
  return st;
 }
-volatile uint8_t *s865_native_data_span(unsigned id,uint32_t pid,uint64_t gen,uint64_t root,uint64_t va,size_t bytes){
- if(!native_ready||!bytes||!runtime860||runtime860->dispatcher.current!=-1||!native_audit(0))return 0;
+static bool native_buffer_owner(unsigned id,uint32_t pid,uint64_t gen,uint64_t root,struct nr132_root *r){
+ if(!native_ready||!runtime860||runtime860->dispatcher.current!=-1||!native_audit(0))return false;
  S865_PROCESS_READ(p,pr_global(),pid);const struct rt862_bank_slot *s=rt862_slot_const(&bank862,id);
+ return p&&p->state==PR_READY&&p->scheduler_handle==gen&&p->page_root==root&&s->pid==pid&&s->handle==gen&&s->root==root&&
+    nr132_bank_copy_audited(native_bank132,id,r)&&r->backing.image.generation==gen&&r->root.built.root==root;
+}
+static volatile uint8_t *native_initial_span(unsigned id,const struct nr132_root *r,uint64_t va,size_t bytes){
+ if(!bytes||va<s846_data(r->extent)||bytes>(size_t)r->extent.data*4096u||va-s846_data(r->extent)>(size_t)r->extent.data*4096u-bytes)return 0;
+ volatile uint8_t *alias=nb132_image_alias(native_bank132->backing,id,r->backing);
+ return alias?alias+(size_t)r->extent.code*4096u+(va-s846_data(r->extent)):0;
+}
+volatile uint8_t *s865_native_data_span(unsigned id,uint32_t pid,uint64_t gen,uint64_t root,uint64_t va,size_t bytes){
  struct nr132_root r;
- if(!p||p->state!=PR_READY||p->scheduler_handle!=gen||p->page_root!=root||s->pid!=pid||s->handle!=gen||s->root!=root||
-    !nr132_bank_copy_audited(native_bank132,id,&r)||r.backing.image.generation!=gen||r.root.built.root!=root||
-    va<s846_data(r.extent)||bytes>(size_t)r.extent.data*4096u||va-s846_data(r.extent)>(size_t)r.extent.data*4096u-bytes)return 0;
- volatile uint8_t *alias=nb132_image_alias(native_bank132->backing,id,r.backing);
- return alias?alias+(size_t)r.extent.code*4096u+(va-s846_data(r.extent)):0;
+ return native_buffer_owner(id,pid,gen,root,&r)?native_initial_span(id,&r,va,bytes):0;
+}
+bool s865_native_buffer(unsigned id,uint32_t pid,uint64_t gen,uint64_t root,uint64_t va,void *scratch,size_t bytes,bool write){
+ struct nr132_root r;if(!native_buffer_owner(id,pid,gen,root,&r)||!bytes)return false;
+ volatile uint8_t *alias=native_initial_span(id,&r,va,bytes);
+ if(alias){
+  if(scratch){uint8_t *v=scratch;for(size_t i=0;i<bytes;i++){if(write)alias[i]=v[i];else v[i]=alias[i];}}
+  return true;
+ }
+ return vm134_buffer(native_bank132->backing->vm,&r.root.plan,gen,va,scratch,bytes,write);
 }
 bool s865_native_copy_data(unsigned id,uint32_t pid,uint64_t gen,uint64_t root,uint64_t va,void *out,size_t bytes){
- if(!out)return false;
- const volatile uint8_t *src=s865_native_data_span(id,pid,gen,root,va,bytes);
- if(!src)return false;
- uint8_t *dst=out;for(size_t i=0;i<bytes;i++)dst[i]=src[i];return true;
+ return out&&s865_native_buffer(id,pid,gen,root,va,out,bytes,false);
 }
 static void native_pm_receipt(const char *event,unsigned id,struct pm132_lease l){
  arch_puts("STYLEOS PM132 ROOT ");arch_puts(event);field("slot",id);field("root",l.pa);
@@ -395,6 +410,12 @@ static void native_vm_heap_acceptance(void){
   s865_executor_poll(native_audit,native_release,0);S865_PROCESS_READ(p,pr_global(),pid);uint64_t result[2]={0};
   if(!p||p->state!=PR_READY||!s865_native_copy_data(0,pid,p->scheduler_handle,p->page_root,S846_DATA,result,sizeof result)||result[0]==0xbad)fail("134-vm-fixture-return");
   if(result[0]==0x134134){
+   uint8_t wire[32],copy[32]={0};for(unsigned z=0;z<sizeof wire;z++)wire[z]=(uint8_t)(z+1);
+   if(!result[1]||!s865_native_buffer(0,pid,p->scheduler_handle,p->page_root,result[1]+4096-16,wire,sizeof wire,true)||
+      !s865_native_copy_data(0,pid,p->scheduler_handle,p->page_root,result[1]+4096-16,copy,sizeof copy)||
+      s865_native_buffer(0,pid,p->scheduler_handle,p->page_root,result[1]+0x201000-16,wire,sizeof wire,true))fail("137-heap-buffer");
+   for(unsigned z=0;z<sizeof wire;z++)if(wire[z]!=copy[z])fail("137-heap-copy");
+   arch_puts("STYLEOS PM132 DYNAMIC BROKER BUFFER PASS\n");
    if(!result[1]||p->resident_bytes!=3*4096u+0x201000u||!native_accounting()||
       s865_native_stop(pid,p->scheduler_handle,true)!=PS_OK||!native_accounting()||native_bank132->backing->vm->capacity||
       !s132_pool_native_stats(&after)||before.used!=after.used)fail("134-vm-fixture-reclaim");
@@ -403,6 +424,50 @@ static void native_vm_heap_acceptance(void){
   }
  }
  fail("134-vm-fixture-timeout");
+}
+/* Real worker stacks exceeding the old shared initial-stack limit. */
+static void native_managed_thread_acceptance132(void){
+ static const uint8_t code[]={
+  0x48,0x8d,0x1d,0xd5,0x00,0x00,0x00,0xb9,0x08,0x00,0x00,0x12,0xba,0x00,0x00,0x10,
+  0x01,0xb8,0x63,0x01,0x00,0x00,0xcd,0x80,0x48,0x85,0xc0,0x0f,0x85,0xad,0x00,0x00,
+  0x00,0x49,0x89,0xd4,0x48,0x8d,0x1d,0xb1,0x00,0x00,0x00,0xb9,0x10,0x00,0x00,0x12,
+  0xba,0x00,0x00,0x10,0x01,0xb8,0x63,0x01,0x00,0x00,0xcd,0x80,0x48,0x85,0xc0,0x0f,
+  0x85,0x89,0x00,0x00,0x00,0x49,0x89,0xd5,0x48,0x83,0x3c,0x25,0x08,0x00,0x00,0x12,
+  0x00,0x74,0xf5,0x48,0x83,0x3c,0x25,0x10,0x00,0x00,0x12,0x00,0x74,0xea,0x48,0x8b,
+  0x04,0x25,0x08,0x00,0x00,0x12,0x48,0x39,0x04,0x25,0x10,0x00,0x00,0x12,0x74,0x5e,
+  0x48,0xc7,0x04,0x25,0x00,0x00,0x00,0x12,0x01,0x00,0x00,0x00,0xb8,0x62,0x01,0x00,
+  0x00,0x4c,0x89,0xe3,0x31,0xc9,0x31,0xd2,0xcd,0x80,0x48,0x83,0xf8,0x03,0x74,0xec,
+  0x48,0x85,0xc0,0x75,0x39,0x48,0x81,0xfa,0x08,0x00,0x00,0x12,0x75,0x30,0xb8,0x62,
+  0x01,0x00,0x00,0x4c,0x89,0xeb,0x31,0xc9,0x31,0xd2,0xcd,0x80,0x48,0x83,0xf8,0x03,
+  0x74,0xec,0x48,0x85,0xc0,0x75,0x17,0x48,0x81,0xfa,0x10,0x00,0x00,0x12,0x75,0x0e,
+  0x48,0xc7,0x04,0x25,0x18,0x00,0x00,0x12,0x37,0x71,0x13,0x00,0xeb,0xfe,0x48,0xc7,
+  0x04,0x25,0x18,0x00,0x00,0x12,0xad,0x0b,0x00,0x00,0xeb,0xfe,0x49,0x89,0xe2,0x48,
+  0x81,0xec,0x00,0x10,0x00,0x01,0x48,0x89,0x3c,0x24,0x66,0x4c,0x0f,0x6e,0xf7,0x49,
+  0x8d,0x5a,0x08,0x48,0x81,0xeb,0x00,0x00,0x10,0x01,0xb8,0x71,0x01,0x00,0x00,0x31,
+  0xc9,0x31,0xd2,0xcd,0x80,0x48,0x83,0xf8,0x01,0x75,0xc3,0x48,0x89,0x27,0x48,0x83,
+  0x3c,0x25,0x00,0x00,0x00,0x12,0x01,0x75,0xf5,0x66,0x4c,0x0f,0x7e,0xf0,0x48,0x39,
+  0xf8,0x75,0xab,0x48,0x39,0x3c,0x24,0x75,0xa5,0x4c,0x89,0xd4,0x48,0x89,0xfb,0xb8,
+  0x61,0x01,0x00,0x00,0x31,0xc9,0x31,0xd2,0xcd,0x80,0x0f,0x0b,
+ };
+ struct pm132_stats before,after;
+ if(!native_accounting()||!s132_pool_native_stats(&before)||!s132_pool_thread_empty())fail("137-thread-start");
+ for(size_t i=4096;i<sizeof capacity_elf;i++)capacity_elf[i]=0;
+ capacity_wr(capacity_elf+64+32,sizeof code,8);capacity_wr(capacity_elf+64+40,sizeof code,8);
+ capacity_wr(capacity_elf+120+32,32,8);capacity_wr(capacity_elf+120+40,32,8);
+ for(size_t i=0;i<sizeof code;i++)capacity_elf[4096+i]=code[i];
+ uint8_t hash[32];nte_sha256(capacity_elf,sizeof capacity_elf,hash);uint32_t pid=0;
+ if(s875_native_launch_image(capacity_elf,sizeof capacity_elf,hash,1,"CI-managed-threads",&pid)!=PS_OK)fail("137-thread-launch");
+ for(unsigned i=0;i<128;i++){
+  s865_executor_poll(native_audit,native_release,0);S865_PROCESS_READ(p,pr_global(),pid);uint64_t values[4]={0};
+  if(!p||p->state!=PR_READY||!s865_native_copy_data(0,pid,p->scheduler_handle,p->page_root,S846_DATA,values,sizeof values)||values[3]==0xbad)fail("137-thread-execution");
+  if(values[3]==0x137137){
+   if(values[0]!=1||!values[1]||!values[2]||values[1]==values[2]||p->resident_bytes!=3*S846_PAGE||native_bank132->backing->vm->capacity||
+      s865_native_stop(pid,p->scheduler_handle,true)!=PS_OK||!native_accounting()||!s132_pool_thread_empty()||
+      !s132_pool_native_stats(&after)||before.used!=after.used)fail("137-thread-reclaim");
+   arch_puts("STYLEOS PM132 MANAGED THREAD STACKS PASS\n");return;
+  }
+ }
+ fail("137-thread-timeout");
 }
 static void native_pm_capacity_acceptance(void){
  enum {N=40};uint32_t pids[N]={0};uint64_t generations[N]={0};
@@ -447,6 +512,7 @@ static void native_pm_capacity_acceptance(void){
  native_large_image132();
  native_vm2_acceptance();
  native_vm_heap_acceptance();
+ native_managed_thread_acceptance132();
  /* Real mapped supervisor backing beyond the entire previous 70 MiB
   * reservation. Touch both ends and prove owner release; no test in ISO. */
  const size_t big=UINT64_C(80)*1024*1024;

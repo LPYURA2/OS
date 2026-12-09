@@ -721,8 +721,16 @@ static void s87_volume_receipt(uint32_t pid,uint64_t ordinal,const uint8_t *p){
  }
 }
 #endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#define S91_SPAN(n) prepared
+static uint64_t s91_native_file_prepared(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
+ uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value,uint8_t *prepared){
+ (void)slot;
+#else
+#define S91_SPAN(n) ((uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)(n)))
 uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
  uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value){
+#endif
  *value=0;
  if(op>=EX113_ROW&&op<=EX153_STATE){
   struct ex112_queue *q=&s34_work.explorer;
@@ -731,7 +739,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
   if(op==EX131_CANCEL){if(address||size)return PO64_INVALID;return ex131_cancel(q,pid,handle,root,token);}
   if(op==EX131_PROGRESS){
    if(!address||size!=EX131_PROGRESS_BYTES)return PO64_INVALID;
-   uint8_t *out=(uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
+   uint8_t *out=S91_SPAN(size);
    if(!out)return PO64_INVALID;
    return ex131_progress(q,pid,handle,root,token,out,(size_t)size);
   }
@@ -739,30 +747,30 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    if(token==2){if(address||size)return PO64_INVALID;return ex154_submit_places(q,pid,handle,root,value);}
    if(token==3){
     if(!address||size!=EX120_EDIT_BYTES)return PO64_INVALID;
-    const uint8_t *packet=(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
+    const uint8_t *packet=S91_SPAN(size);
     if(!packet)return PO64_INVALID;
     return ex160_submit_lookup(q,pid,handle,root,packet,(size_t)size,value);
    }
    if(token>=4&&token<=6){
     if(token==4?(address||size):(!address||size!=EX161_PATH_BYTES))return PO64_INVALID;
-    const uint8_t *packet=token==4?0:(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
+    const uint8_t *packet=token==4?0:S91_SPAN(size);
     if(token!=4&&!packet)return PO64_INVALID;
     return ex161_submit_path(q,pid,handle,root,(unsigned)token,packet,(size_t)size,value);
    }
    if(token>1||(token?(!address||size!=EX153_STATE_BYTES):(address||size)))return PO64_INVALID;
-   const uint8_t *packet=token?(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size):0;
+   const uint8_t *packet=token?S91_SPAN(size):0;
    if(token&&!packet)return PO64_INVALID;
    return ex153_submit_state(q,pid,handle,root,token!=0,packet,(size_t)size,value);
   }
   if(op==EX140_PREVIEW){
    if(token||!address||size!=EX140_REQUEST_BYTES)return PO64_INVALID;
-   const uint8_t *packet=(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
+   const uint8_t *packet=S91_SPAN(size);
    if(!packet)return PO64_INVALID;
    return ex140_submit_preview(q,pid,handle,root,packet,(size_t)size,value);
   }
   if(op==EX120_EDIT){
    if(token||!address||size!=EX120_EDIT_BYTES)return PO64_INVALID;
-   const uint8_t *packet=(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
+   const uint8_t *packet=S91_SPAN(size);
    if(!packet)return PO64_INVALID;
    return ex120_submit_edit(q,pid,handle,root,packet,(size_t)size,value);
   }
@@ -771,7 +779,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    return ex112_submit(q,pid,handle,root,6,0,value);
   }
   if(op==EX131_VOLUME_SELECT&&address&&size==8){
-   const uint8_t *packet=(const uint8_t *)s865_native_data_span(slot,pid,handle,root,address,8);
+   const uint8_t *packet=S91_SPAN(8);
    if(!packet)return PO64_INVALID;
    return ex156_submit_select(q,pid,handle,root,token,packet,8,value);
   }
@@ -782,7 +790,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
   if((!address)!=(!size)||(size&&size!=EX112_WIRE_BYTES&&size!=EX117_VOLUME_BYTES&&size!=EX120_RECEIPT_BYTES&&size!=EX127_PAGE_BYTES&&size!=EX151_PACKET_BYTES&&size!=EX153_STATE_BYTES&&size!=EX161_PATH_BYTES))return PO64_INVALID;
   uint8_t *out=0;
   if(size){
-   out=(uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
+   out=S91_SPAN(size);
    if(!out)return PO64_INVALID;
   }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
@@ -811,7 +819,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
   uint8_t *packet=0;
   if(op==NF102_RTAKE||op==NF102_WFEED){
    if(!address||size<=NF102_HEADER||size>NF102_PACKET_MAX)return PO64_INVALID;
-   packet=(uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
+   packet=S91_SPAN(size);
    if(!packet)return PO64_INVALID;
   }else if(address)return PO64_INVALID;
   return nf102_call(&s34_work.native_streams,pid,handle,root,op,token,packet,size,value);
@@ -829,7 +837,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
  else return PO64_INVALID;
  uint8_t *alias=0;
  if((op==NF91_WRITE||op==NF91_TAKE)&&size){
-  alias=(uint8_t *)s865_native_data_span(slot,pid,handle,root,address,(size_t)size);
+  alias=S91_SPAN(size);
   if(!alias)return PO64_INVALID;
  }
  struct nf89_queue *q=&s34_work.native_queue;
@@ -846,6 +854,30 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
  return nf102_submit(&s34_work.native_streams,pid,handle,root,token,
   op==NF91_READ?NF89_READ:NF89_WRITE,alias,(size_t)size,value);
 }
+#undef S91_SPAN
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Existing wire-format bounds, not an application memory quota. Stage a
+ * synchronous call while every user CPU is stopped. Validate the complete
+ * destination before consuming a terminal receipt; preserve untouched tail. */
+static union {
+ uint8_t page[EX127_PAGE_BYTES],preview[EX151_PACKET_BYTES],state[EX153_STATE_BYTES];
+ uint8_t stream[NF102_PACKET_MAX],path[EX161_PATH_BYTES],volume[EX117_VOLUME_BYTES];
+} s91_wire137;
+uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
+ uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value){
+ *value=0;
+ if(!address||!size)return s91_native_file_prepared(slot,pid,handle,root,op,token,address,size,value,0);
+ if(size>sizeof s91_wire137)return PO64_INVALID;
+ bool write=op==EX131_PROGRESS||op==EX113_TAKE||op==NF102_RTAKE||op==NF91_TAKE;
+ uint8_t *wire=(void *)&s91_wire137;
+ if(!s865_native_buffer(slot,pid,handle,root,address,0,(size_t)size,write)||
+    !s865_native_copy_data(slot,pid,handle,root,address,wire,(size_t)size))return PO64_INVALID;
+ uint64_t rc=s91_native_file_prepared(slot,pid,handle,root,op,token,address,size,value,wire);
+ if(write&&rc==PO64_OK&&!s865_native_buffer(slot,pid,handle,root,address,wire,(size_t)size,true))fail("137-file-buffer-copy");
+ volatile uint8_t *wipe=wire;for(size_t i=0;i<(size_t)size;i++)wipe[i]=0;
+ return rc;
+}
+#endif
 /* Trusted picker adapter: caller must establish user approval of exact
  * row and rights. No application call can issue or broaden a grant. */
 enum po64_status s93_native_file_offer(uint32_t pid,uint64_t handle,uint64_t root,

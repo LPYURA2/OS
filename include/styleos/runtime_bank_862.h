@@ -13,6 +13,9 @@ struct rt865_wait {uint64_t kind,token;};
 struct rt862_bank_slot { uint32_t pid; uint64_t handle, root; struct up_context context; struct s846_extent extent;
  struct rt865_wait wait; /* tied to this slot's exact PID/generation/root */
  uint64_t input_empty,input_delivered,input_other;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ uint64_t exec_stack_base;unsigned exec_stack_pages;
+#endif
 };
 struct rt862_bank { uint64_t safe; uint16_t cs,ss; struct kr132_table dynamic_slots; struct rt862_bank_slot slots[PS_MAX_SLOTS];
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -40,6 +43,14 @@ static inline struct s846_extent rt862_extent(const struct rt862_bank *b,unsigne
 #endif
  return (struct s846_extent){.code=1,.data=1,.stack=1};
 }
+static inline struct s846_extent rt862_exec_extent(const struct rt862_bank *b,unsigned slot){
+ struct s846_extent e=rt862_extent(b,slot);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ const struct rt862_bank_slot *s=rt862_slot_const(b,slot);
+ if(s->exec_stack_base||s->exec_stack_pages)return s846_thread_extent(e,s->exec_stack_base,s->exec_stack_pages);
+#endif
+ return e;
+}
 bool rt862_bank_init(struct rt862_bank *,struct dpr_service *,uint64_t,uint16_t,uint16_t);
 bool rt862_bank_enter(const struct rt862_bank *,const struct dpr_service *,const struct rt862_selection *,uint64_t,struct up_context *);
 /* Only after a real safe-root return, FP suspension and EOI. */
@@ -57,6 +68,7 @@ enum ps_status rt862_bank_admit(struct rt862_bank *,struct dpr_service *,uint64_
 enum ps_status rt865_bank_stop_ready(struct rt862_bank *,struct dpr_service *,
  uint64_t,unsigned,uint32_t,uint64_t,uint64_t,bool);
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+enum ps_status rt132_bank_thread_terminal_extent(struct rt862_bank *,struct dpr_service *,uint64_t,unsigned,uint32_t,uint64_t,uint64_t,const struct s847_raw *,uint64_t,uint64_t,size_t,struct s846_extent);
 enum ps_status rt132_bank_thread_terminal(struct rt862_bank *,struct dpr_service *,uint64_t,unsigned,uint32_t,uint64_t,uint64_t,const struct s847_raw *,uint64_t,uint64_t,size_t);
 #endif
 /* Kernel-only saved context transition, exact slot/PID/generation/root.

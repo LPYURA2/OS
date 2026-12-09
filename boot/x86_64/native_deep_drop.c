@@ -37,12 +37,27 @@ enum dd_status native_drop_call(const struct rt862_selection *t,unsigned op,uint
                                 uint64_t address,uint64_t size,uint64_t *result)
 {
     *result=0;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    uint8_t scratch[DD_TEXT_MAX]={0};
+#endif
     uint8_t *alias=0;
     if (op==DD_CALL_OFFER || op==DD_CALL_READ) {
         if (!size || size>DD_TEXT_MAX) return DD_INVALID;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+        if(!s865_native_buffer(t->slot,t->pid,t->handle,t->child_root,address,0,size,op==DD_CALL_READ)||
+           !s865_native_copy_data(t->slot,t->pid,t->handle,t->child_root,address,scratch,size))return DD_INVALID;
+        alias=scratch;
+#else
         alias=(uint8_t *)s865_native_data_span(t->slot,t->pid,t->handle,t->child_root,address,size);
+#endif
         if (!alias) return DD_INVALID;
     } else if (address || size) return DD_INVALID;
     struct dd_endpoint caller={.pid=t->pid,.generation=t->handle,.root=t->child_root};
-    return dd_ipc_call(&ipc,caller,op,id,alias,size,ticks(),result);
+    enum dd_status rc=dd_ipc_call(&ipc,caller,op,id,alias,size,ticks(),result);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    if(rc==DD_OK&&op==DD_CALL_READ&&(!*result||*result>size||
+       !s865_native_buffer(t->slot,t->pid,t->handle,t->child_root,address,scratch,(size_t)*result,true)))return DD_INVALID;
+    volatile uint8_t *wipe=scratch;for(size_t i=0;i<sizeof scratch;i++)wipe[i]=0;
+#endif
+    return rc;
 }

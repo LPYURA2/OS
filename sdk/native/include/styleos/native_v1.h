@@ -38,13 +38,13 @@ struct sty_event {
  uint8_t bytes[32];
 };
 /* Only the x86_64 implementation traps. The kernel authenticates the
- * caller. Buffers passed to it MUST reside in the mapped private DATA
- * extent, not stack, code or foreign pages. Window 0 means unique port. */
+ * caller. Buffers may reside in the initial DATA or a committed private
+ * VM allocation; output buffers require write access. Window 0 means unique port. */
 struct sty_reply sty_call(uint64_t op,uint64_t arg,uint64_t address,uint64_t length);
 /* Dynamically committed anonymous RW/NX memory, exact base release,
  * and whole-region read-only/RW permission changes. A successful allocation
  * returns a zero-filled region, rounded up to a page. No executable mapping.
- * Broker buffers still require the initial DATA extent. */
+ * Broker buffers may use committed VM memory. */
 enum sty_vm_status {STY_VM_OK,STY_VM_INVALID,STY_VM_NO_MEMORY};
 static inline struct sty_reply sty_vm_alloc(uint64_t bytes){return sty_call(0x170,bytes,0,0);}
 /* Reserve an unmapped range, then commit a total page-rounded prefix.
@@ -55,6 +55,10 @@ static inline struct sty_reply sty_vm_commit(void *base,uint64_t bytes){return s
 static inline struct sty_reply sty_vm_release(void *base){return sty_call(0x171,(uintptr_t)base,0,0);}
 static inline struct sty_reply sty_vm_protect(void *base,bool writable){return sty_call(0x172,(uintptr_t)base,writable?1:0,0);}
 static inline struct sty_reply sty_thread_create(const struct sty_thread_request *q){return sty_call(0x160,0,(uintptr_t)q,sizeof *q);}
+/* Independent zero-filled guarded stack, allocated by the kernel to the
+ * requested size. It is reclaimed after thread exit; join returns status.
+ * Entry uses SysV and calls sty_thread_exit, as with the legacy ABI. */
+static inline struct sty_reply sty_thread_create_stack(uint64_t entry,uint64_t arg,uint64_t bytes){return sty_call(0x163,entry,arg,bytes);}
 static inline struct sty_reply sty_thread_join(uint64_t id){return sty_call(0x162,id,0,0);}
 /* A worker terminates itself; main retains process ownership. On an older
  * kernel or invalid main-thread call this function returns an error. */

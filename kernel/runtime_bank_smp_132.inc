@@ -59,7 +59,7 @@ enum ps_status rt132_smp_next(struct rt862_bank *b,struct dpr_service *d,uint32_
   if(p.state!=PR_READY)continue;
   if(i>=rt862_capacity(b))return PS_EVIDENCE;
   const struct rt862_bank_slot *c=rt862_slot_const(b,i);
-  if(c->pid!=s->pid||c->handle!=s->handle||c->root!=s->user_root||c->wait.kind||c->wait.token||!context(b,&c->context,rt862_extent(b,i)))return PS_EVIDENCE;
+  if(c->pid!=s->pid||c->handle!=s->handle||c->root!=s->user_root||c->wait.kind||c->wait.token||!context(b,&c->context,rt862_exec_extent(b,i)))return PS_EVIDENCE;
  }
  struct ps_ticket t;enum ps_status rc=ps_smp_next(&d->dispatcher,cpu,&t);if(rc!=PS_OK)return rc;
  *ctx=rt862_slot_const(b,t.slot)->context;ctx->status|=IF;*out=t;return PS_OK;
@@ -72,13 +72,13 @@ enum ps_status rt132_smp_return(struct rt862_bank *b,struct dpr_service *d,uint3
  size_t lane=0;
  while(lane<d->dispatcher.lane_count&&d->dispatcher.lanes[lane].cpu_id!=cpu)++lane;
  if(lane==d->dispatcher.lane_count)return PS_EVIDENCE;
- enum rt865_frame_kind kind=s132_classify_cpu_frame(f,va,cr2,t.user_root,safe,b->cs,b->ss,timer,rt862_extent(b,t.slot),lane);
+ enum rt865_frame_kind kind=s132_classify_cpu_frame(f,va,cr2,t.user_root,safe,b->cs,b->ss,timer,rt862_exec_extent(b,t.slot),lane);
  if(kind==RT865_INVALID||(wait&&kind!=RT865_SYSCALL))return PS_EVIDENCE;
  struct up_context saved={0};
  if(kind==RT865_TICK||kind==RT865_SYSCALL){
   saved=(struct up_context){.pc=f->rip,.sp=f->rsp,.status=f->rflags&~IF,.cs=f->cs,.ss=f->ss};
   for(unsigned i=0;i<15;i++)saved.gpr[i]=f->gpr[i];
-  if(!context(b,&saved,rt862_extent(b,t.slot)))return PS_EVIDENCE;
+  if(!context(b,&saved,rt862_exec_extent(b,t.slot)))return PS_EVIDENCE;
   if(kind==RT865_SYSCALL){saved.gpr[0]=result;saved.gpr[3]=value;}
  }
  enum ps_status rc;

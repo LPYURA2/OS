@@ -70,8 +70,30 @@ static void joined_wave(void){
  th132_reap(&b,a);assert(!b.records.capacity&&!b.records.data);
  puts("Native sibling-wave commit: exact detached ID, wait/exit then next result, independent FP, foreign/active/dead refusal PASS (host model)");
 }
+static void managed_stack(void){
+ struct th132_bank b={0};assert(kr132_configure(&b.records,(struct kr132_allocator){0,alloc,release,0}));
+ struct th132_owner a={1,0x2000,7},foreign={2,0x3000,8};
+ struct s846_extent e={.code=2,.data=1,.stack=1};
+ struct up_context ctx={.pc=S846_CODE,.sp=S846_STACK+4096,.status=2,.cs=0x5b,.ss=0x63};
+ struct s849_image fp;assert(s849_image_reset(&fp,0xffbf));
+ uint64_t base=UINT64_C(1)<<40,id=0,out=0;
+ struct th132_request q={S846_CODE+32,77,base,base+0x1100000,S846_STACK};
+ assert(th132_create(&b,a,e,&ctx,&q,0xffbf,&id)==TH132_INVALID);
+ assert(th132_create_managed(&b,a,e,&ctx,&q,0xffbf,&id)==TH132_OK&&id);
+ assert(th132_stack_owned(&b,a,base)&&!th132_stack_owned(&b,foreign,base));
+ assert(th132_create_managed(&b,a,e,&ctx,&q,0xffbf,&out)==TH132_INVALID);
+ assert(th132_rotate(&b,a,&ctx,&fp,0xffbf)&&ctx.sp==q.high-8);
+ struct th132_record *r=th132_active(&b,a);struct s846_extent x=th132_extent(r,e);
+ assert(s846_extent_valid(x)&&s846_stack(x)==base&&x.stack==0x1100&&s846_stack(e)==S846_STACK);
+ assert(th132_exit(&b,a,99)==TH132_OK&&th132_rotate(&b,a,&ctx,&fp,0xffbf)&&ctx.sp==S846_STACK+4096);
+ assert(th132_join(&b,a,id,&out)==TH132_BUSY);
+ r=th132_find(&b,a,id);r->stack_freed=true;
+ assert(!th132_stack_owned(&b,a,base)&&th132_join(&b,a,id,&out)==TH132_OK&&out==99);
+ th132_reap(&b,a);assert(!b.records.capacity);
+ puts("Managed worker stack: independent 17 MiB geometry, legacy/overlap/foreign refusal, context restoration and join-after-reclaim PASS");
+}
 int main(void){
- waits();joined_wave();
+ waits();joined_wave();managed_stack();
  struct th132_bank b={0};assert(kr132_configure(&b.records,(struct kr132_allocator){0,alloc,release,0}));
  struct th132_owner a={1,0x2000,7},peer={2,0x3000,8},stale={1,0x2000,6};
  struct s846_extent e={.code=2,.data=1,.stack=128};

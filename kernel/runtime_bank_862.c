@@ -51,6 +51,9 @@ static bool binding(const struct rt862_bank *b,const struct dpr_service *d){
 #ifdef STYLEOS_OWNED_SHELL_865
    if(!kr132_enabled(&b->dynamic_slots)&&!zero(&b->extents[i],sizeof b->extents[i]))return false;
 #endif
+   #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+   if(c->exec_stack_base||c->exec_stack_pages)return false;
+#endif
    if(c->handle||c->root||!zero(&c->extent,sizeof c->extent)||!zero(&c->context,sizeof c->context)||!zero(&c->wait,sizeof c->wait)||c->input_empty||c->input_delivered||c->input_other||slot->pid||slot->handle||slot->user_root||s->current==(int)i)return false;
    continue;
   }
@@ -63,7 +66,7 @@ static bool binding(const struct rt862_bank *b,const struct dpr_service *d){
 #ifdef STYLEOS_OWNED_SHELL_865
      ||p->state==PR_WAITING
 #endif
-    ){if(!context(b,&c->context,rt862_extent(b,i)))return false;}
+    ){if(!context(b,&c->context,rt862_exec_extent(b,i)))return false;}
   else if(p->state==PR_EXITED||p->state==PR_FAULTED){if(!zero(&c->context,sizeof c->context))return false;}
   else return false;
   ++live;
@@ -126,16 +129,16 @@ bool rt862_bank_enter(const struct rt862_bank *b,const struct dpr_service *d,con
 }
 enum ps_status rt862_bank_tick(struct rt862_bank *b,struct dpr_service *d,const struct rt862_selection *t,uint64_t live,const struct rt860_tick *r){
  if(!layout(b,d,t,sizeof *t,_Alignof(struct rt862_selection),r,sizeof *r,_Alignof(struct rt860_tick))||!ticket(b,d,t,live)||r->slot!=t->slot||r->dispatch!=t->dispatch||r->pid!=t->pid||r->handle!=t->handle||r->safe_root!=live||r->child_root!=t->child_root)return PS_EVIDENCE;
- struct s846_extent e=rt862_extent(b,t->slot);
+ struct s846_extent e=rt862_exec_extent(b,t->slot);
  struct rt860_bounds bounds={{s846_code(e),s846_code(e)+e.code*PAGE},{s846_stack(e),s846_stack(e)+e.stack*PAGE},{S846_IST,S846_IST+PAGE},b->cs,b->ss};struct s847_raw saved;
  enum ps_status status=dpr_tick_860(d,&bounds,r,&saved);if(status!=PS_OK)return status;
  struct up_context c={.pc=saved.rip,.sp=saved.rsp,.cs=saved.cs,.ss=saved.ss,.status=saved.rflags&~IF};for(unsigned i=0;i<15;i++)c.gpr[i]=saved.gpr[i];
  rt862_records(b)[t->slot].context=c;return PS_OK;
 }
 enum ps_status rt862_bank_finish(struct rt862_bank *b,struct dpr_service *d,const struct rt862_selection *t,uint64_t live,uint64_t safe_flags,const struct s847_raw *f,uint64_t va,uint64_t cr2){
- if(!layout(b,d,t,sizeof *t,_Alignof(struct rt862_selection),f,sizeof *f,_Alignof(struct s847_raw))||!ticket(b,d,t,live)||(safe_flags&~UINT64_C(0x8d7))||!(safe_flags&2)||(f->rflags&0x202)!=0x202||f->rsp<=s846_stack(rt862_extent(b,t->slot)))return PS_EVIDENCE;
+ if(!layout(b,d,t,sizeof *t,_Alignof(struct rt862_selection),f,sizeof *f,_Alignof(struct s847_raw))||!ticket(b,d,t,live)||(safe_flags&~UINT64_C(0x8d7))||!(safe_flags&2)||(f->rflags&0x202)!=0x202||f->rsp<=s846_stack(rt862_exec_extent(b,t->slot)))return PS_EVIDENCE;
  struct s847_raw normalized=*f;normalized.rflags&=~IF;struct up_context decoded;struct up_event event;
- if(!s875_decode(&normalized,va,cr2,t->child_root,b->cs,b->ss,rt862_extent(b,t->slot),&decoded,&event))return PS_EVIDENCE;
+ if(!s875_decode(&normalized,va,cr2,t->child_root,b->cs,b->ss,rt862_exec_extent(b,t->slot),&decoded,&event))return PS_EVIDENCE;
  enum ps_event end;
  if(event.kind==UP_FAULT)end=PS_FAULT;
  else if(event.vector==128&&f->gpr[0]==S847_CALL_EXIT&&!cr2)end=PS_EXIT;
@@ -243,16 +246,24 @@ enum ps_status rt865_bank_stop_ready(struct rt862_bank *b,struct dpr_service *d,
 /* Trusted supervisor authenticates the distinct sibling and actual CPU
  * return before this call, after all CPUs have joined. Recheck the raw
  * frame and owning process state here. A fatal sibling ends its process. */
-enum ps_status rt132_bank_thread_terminal(struct rt862_bank *b,struct dpr_service *d,
+enum ps_status rt132_bank_thread_terminal_extent(struct rt862_bank *b,struct dpr_service *d,
  uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,
- const struct s847_raw *f,uint64_t va,uint64_t cr2,size_t lane){
+ const struct s847_raw *f,uint64_t va,uint64_t cr2,size_t lane,struct s846_extent actual){
  if(!f||!layout(b,d,f,sizeof *f,_Alignof(struct s847_raw),0,0,1)||!binding(b,d)||
     slot>=rt862_capacity(b)||live!=b->safe)return PS_EVIDENCE;
  const struct pr_entry *p=pr_find(d->dispatcher.registry,pid);
  if(!p||p->state!=PR_READY||p->page_root!=child||p->scheduler_handle!=handle)return PS_EVIDENCE;
- enum rt865_frame_kind k=s132_classify_cpu_frame(f,va,cr2,child,live,b->cs,b->ss,false,rt862_extent(b,slot),lane);
+ const struct s846_extent image=rt862_extent(b,slot);
+ if(!s846_extent_valid(actual)||actual.code!=image.code||actual.data!=image.data||s846_code(actual)!=s846_code(image)||s846_data(actual)!=s846_data(image))return PS_EVIDENCE;
+ enum rt865_frame_kind k=s132_classify_cpu_frame(f,va,cr2,child,live,b->cs,b->ss,false,actual,lane);
  if(k!=RT865_TERMINAL&&k!=RT865_USER_FAULT)return PS_EVIDENCE;
  return finish_ready(b,d,live,slot,pid,handle,child,true,k==RT865_TERMINAL&&f->vector==128?PR_EXITED:PR_FAULTED);
+}
+enum ps_status rt132_bank_thread_terminal(struct rt862_bank *b,struct dpr_service *d,
+ uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,
+ const struct s847_raw *f,uint64_t va,uint64_t cr2,size_t lane){
+ if(!b||slot>=rt862_capacity(b))return PS_EVIDENCE;
+ return rt132_bank_thread_terminal_extent(b,d,live,slot,pid,handle,child,f,va,cr2,lane,rt862_exec_extent(b,slot));
 }
 #endif
 #endif
@@ -503,11 +514,11 @@ enum ps_status rt863_bank_syscall(struct rt862_bank *b,struct dpr_service *d,
  const struct s847_raw *f,uint64_t va,uint64_t cr2){
  if(!layout(b,d,t,sizeof *t,_Alignof(struct rt862_selection),f,sizeof *f,_Alignof(struct s847_raw))||
     !ticket(b,d,t,live)||(safe_flags&~UINT64_C(0x8d7))||!(safe_flags&2)||
-    (f->rflags&0x202)!=0x202||f->rsp<=s846_stack(rt862_extent(b,t->slot))||cr2||f->vector!=128||
+    (f->rflags&0x202)!=0x202||f->rsp<=s846_stack(rt862_exec_extent(b,t->slot))||cr2||f->vector!=128||
     f->gpr[0]==S847_CALL_EXIT)return PS_EVIDENCE;
  struct s847_raw normalized=*f;normalized.rflags&=~IF;
  struct up_context saved;struct up_event event;
- const struct s846_extent extent=rt862_extent(b,t->slot);
+ const struct s846_extent extent=rt862_exec_extent(b,t->slot);
  if(!s875_decode(&normalized,va,cr2,t->child_root,b->cs,b->ss,extent,&saved,&event)||
     event.kind!=UP_EVENT_NONE||!context(b,&saved,extent))return PS_EVIDENCE;
  uint64_t result=UC772_BAD;
@@ -534,7 +545,7 @@ enum ps_status rt863_coop_commit(struct rt862_bank *b,struct dpr_service *d,
  const struct rt862_selection *t,uint64_t live,uint64_t flags,
  const struct s847_raw *f,uint64_t va,uint64_t cr2){
  if(!layout(b,d,t,sizeof *t,_Alignof(struct rt862_selection),f,sizeof *f,_Alignof(struct s847_raw))||
-    !ticket(b,d,t,live)||(flags&~UINT64_C(0x8d7))||!(flags&2)||f->rsp<=s846_stack(rt862_extent(b,t->slot)))return PS_EVIDENCE;
+    !ticket(b,d,t,live)||(flags&~UINT64_C(0x8d7))||!(flags&2)||f->rsp<=s846_stack(rt862_exec_extent(b,t->slot)))return PS_EVIDENCE;
  struct up_context saved;struct up_event event;
  if(!s847_decode(f,va,cr2,t->child_root,b->cs,b->ss,&saved,&event)||!context(b,&saved,(struct s846_extent){.code=1,.data=1,.stack=1}))return PS_EVIDENCE;
  enum ps_event kind=PS_YIELD;
@@ -564,7 +575,7 @@ enum ps_status rt863_bank_event(struct rt862_bank *b,struct dpr_service *d,
 #ifdef STYLEOS_INTEGRATED_RUNTIME_864
  /* Recheck the original raw receipt on the safe root. Never commit a
   * normalized user context or execute a syscall from an invalid stack. */
- if(s875_classify_native_frame(&r->frame,r->frame_va,cr2,t->child_root,live,b->cs,b->ss,r->vector==0x50,rt862_extent(b,t->slot))==RT865_USER_FAULT){
+ if(s875_classify_native_frame(&r->frame,r->frame_va,cr2,t->child_root,live,b->cs,b->ss,r->vector==0x50,rt862_exec_extent(b,t->slot))==RT865_USER_FAULT){
   if((r->safe_flags&~UINT64_C(0x8d7))||!(r->safe_flags&2)||
      r->isr!=(r->vector==0x50)||r->eoi!=(r->vector==0x50))return PS_EVIDENCE;
   enum ps_status status=dpr_observe(d,t->slot,t->handle,t->child_root,live,PS_FAULT);

@@ -51,6 +51,12 @@ static inline bool s846_extent_valid(struct s846_extent e){
  return false;
 #endif
 }
+/* Execution-only geometry for a kernel-admitted independent thread stack.
+ * Never use it to construct or release the initial image mapping. */
+static inline struct s846_extent s846_thread_extent(struct s846_extent e,uint64_t base,unsigned pages){
+ struct s846_extent v={.code=e.code,.data=e.data,.stack=pages,.code_va=s846_code(e),.data_va=s846_data(e),.stack_va=base};
+ return s846_extent_valid(e)&&s846_extent_valid(v)?v:(struct s846_extent){0};
+}
 /* Three contiguous pages per process: code, data, stack. Both leases must
  * be live, distinct, and owned by their respective process. Caller has
  * admitted the scratch table storage and serialized against allocation.
