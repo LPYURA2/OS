@@ -1,0 +1,52 @@
+name: StyleOS 133 Deep Drop stream
+on:
+  push:
+    branches: [feature/styleos-signature-functions-133]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  broker-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Legacy and stream broker regression with sanitizers
+        run: |
+          set -euo pipefail
+          mkdir -p build/drop-133
+          for cc in gcc clang; do
+            for test in test_deep_drop test_deep_drop_ipc test_deep_drop_stream_133; do
+              "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/$test.c kernel/{deep_drop,deep_drop_ipc,process_runtime,window_service,user_session_runtime,native_window_channel}.c -o build/drop-133/$cc-$test
+              build/drop-133/$cc-$test | tee build/drop-133/$cc-$test.log
+            done
+          done
+          python3 tools/test_native_window_channel.py --output build/drop-133/window
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drop-133-host-evidence
+          path: build/drop-133/**/*.log
+  installed-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
+      - run: make system SYSTEM_OUT=build/drop-133-system
+      - name: Installed production guest regression (not stream guest acceptance)
+        run: python3 tools/test_users_guest_132.py --efi build/drop-133-system/x86_64/BOOTX64.EFI --output build/drop-133-guest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drop-133-installed-evidence
+          path: |
+            build/drop-133-guest/**/*.log
+            build/drop-133-guest/**/command.json
+            build/drop-133-system/x86_64/StyleOS-owned-shell-865.iso
+            build/drop-133-system/x86_64/BOOTX64.EFI
+            build/drop-133-system/x86_64/styleos.img
+            build/drop-133-system/x86_64/system-explorer/Explorer.tea

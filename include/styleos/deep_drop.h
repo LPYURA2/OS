@@ -12,6 +12,10 @@ struct dd_transfer {
  uint64_t id,deadline,selection_epoch;
  struct dd_endpoint source,target;
  size_t size;
+ /* Stream uses the same bounded staging buffer, not a whole-object allocation. */
+ uint64_t total,consumed,idle_ticks;
+ unsigned content_type;
+ bool streaming;
  uint8_t text[DD_TEXT_MAX];
 };
 struct dd_service { struct nwc_service *channel; uint64_t last_id; struct dd_transfer active; };
@@ -27,6 +31,12 @@ enum dd_status dd_deliver(struct dd_service *,struct dd_endpoint,uint64_t id,uin
  uint8_t *out,size_t capacity,size_t *written);
 enum dd_status dd_finish(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now);
 enum dd_status dd_cancel(struct dd_service *,struct dd_endpoint,uint64_t id);
+enum dd_status dd_stream_begin(struct dd_service *,struct dd_endpoint,struct dd_endpoint,
+ uint64_t total,uint64_t now,uint64_t deadline,bool gesture,uint64_t *id);
+enum dd_status dd_stream_metadata(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,bool progress,uint64_t *value);
+enum dd_status dd_stream_info(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,uint64_t *total);
+enum dd_status dd_stream_write(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,const uint8_t *,size_t);
+enum dd_status dd_stream_chunk(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,uint8_t *,size_t,size_t *written);
 /* Scrub on expiry or lost endpoint authority; true iff a transfer was aborted. */
 bool dd_reconcile(struct dd_service *,uint64_t now);
 #endif

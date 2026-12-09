@@ -111,7 +111,7 @@ int main(void)
     ev.bytes[31]=1;CHECK(!nwc_drop_event_valid(&ev));ev.bytes[31]=0;
     ev.down=true;CHECK(!nwc_drop_event_valid(&ev));ev.down=false;
     ev.modifiers=1;CHECK(!nwc_drop_event_valid(&ev));ev.modifiers=0;
-    ev.code=3;CHECK(!nwc_drop_event_valid(&ev));ev.code=DD_REQUEST_TEXT;
+    ev.code=DD_STREAM_OFFER;CHECK(nwc_drop_event_valid(&ev));ev.code=4;CHECK(!nwc_drop_event_valid(&ev));ev.code=DD_REQUEST_TEXT;
     ev.size=7;CHECK(!nwc_drop_event_valid(&ev));ev.size=8;
     ev.bytes[0]=0;CHECK(!nwc_drop_event_valid(&ev));
     /* 73: taskbar identity remains valid for minimized windows, but their

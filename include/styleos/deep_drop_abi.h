@@ -9,6 +9,24 @@
 #define DD_CALL_READ   0x112
 #define DD_CALL_FINISH 0x113
 #define DD_CALL_CANCEL 0x114
+/* Stream: BEGIN uses RCX=0, RDX=total bytes. INFO returns total.
+ * WRITE/CHUNK use the existing private buffer convention. */
+#define DD_CALL_STREAM_BEGIN 0x115
+#define DD_CALL_STREAM_INFO  0x116
+#define DD_CALL_STREAM_WRITE 0x117
+#define DD_CALL_STREAM_CHUNK 0x118
+/* Typed stream BEGIN operations share the same total-length convention.
+ * Types are untrusted hints, never permissions or proof of content validity. */
+#define DD_CALL_STREAM_BEGIN_TEXT  0x119
+#define DD_CALL_STREAM_BEGIN_FILE  0x11a
+#define DD_CALL_STREAM_BEGIN_IMAGE 0x11b
+#define DD_CALL_STREAM_TYPE        0x11c
+#define DD_CALL_STREAM_PROGRESS    0x11d
+#define DD_TYPE_BYTES 0
+#define DD_TYPE_UTF8  1
+#define DD_TYPE_FILE  2
+#define DD_TYPE_IMAGE 3
+#define DD_STREAM_OFFER 3
 /* NWC input wire kind 4. Code selects the message, bytes[0..7] are
  * the nonzero little-endian id. No text or kernel addresses in the queue. */
 #define DD_EVENT_KIND 4

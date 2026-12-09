@@ -947,6 +947,7 @@ static bool drop_event(const struct sty_event *ev){
    (void)sty_drop_offer(id,preview.content.data,preview.content.count);
   return false;
  }
+ if(ev->code==STY_DROP_STREAM_OFFER){(void)sty_drop_control(STY_DROP_CANCEL,id);return false;}
  if(ev->code!=STY_DROP_TEXT_OFFER)return false;
  if(drop_pending||!search.active||search.sort||search.running||edit.op||transfer_id||preview.active){
   (void)sty_drop_control(STY_DROP_CANCEL,id);return false;

@@ -284,7 +284,7 @@ enum nwc_status nwc_send_text(struct nwc_service *s,uint32_t win,
 bool nwc_drop_event_valid(const struct nwc_event *event)
 {
     if (!event || event->kind != NWC_DEEP_DROP || event->size != 8 ||
-        (event->code != DD_REQUEST_TEXT && event->code != DD_TEXT_OFFER) ||
+        (event->code != DD_REQUEST_TEXT && event->code != DD_TEXT_OFFER && event->code != DD_STREAM_OFFER) ||
         event->down || event->modifiers) return false;
     uint8_t nonzero = 0;
     for (unsigned i = 0; i < 8; ++i) nonzero |= event->bytes[i];
