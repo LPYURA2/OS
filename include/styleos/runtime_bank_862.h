@@ -65,6 +65,23 @@ enum ps_status rt865_bank_wait_state(struct rt862_bank *,struct dpr_service *,
 enum ps_status rt865_bank_wait_event(struct rt862_bank *,struct dpr_service *,
  uint64_t,unsigned,uint32_t,uint64_t,uint64_t,enum rt865_wait_kind,uint64_t,bool);
 #endif
+#if defined(STYLEOS_DYNAMIC_RUNTIME_132) && defined(STYLEOS_OWNED_SHELL_865) && defined(STYLEOS_INTEGRATED_RUNTIME_864)
+/* SMP context bridge. All callers MUST hold the same supervisor gate for
+ * the entire call, including broker/FP/root mutations. No direct scheduler
+ * or legacy bank calls while bound. Never hold the gate during CPL3.
+ * Architecture independently authenticates CPU, IST, safe CR3 and FP save.
+ * A syscall broker supplies its result only after validating the exact
+ * caller and event; a wait is published without an intermediate READY. */
+enum ps_status rt132_smp_bind(struct rt862_bank *,struct dpr_service *,struct ps_lane *,size_t);
+/* Trusted already audited detached mapping and FP context; caller owns
+ * exact slot and the external supervisor gate. No raw user pointers. */
+enum ps_status rt132_smp_admit_context(struct rt862_bank *,struct dpr_service *,uint64_t,
+ unsigned,uint64_t,uint64_t,const char *,struct s846_extent,const struct up_context *,uint32_t *);
+enum ps_status rt132_smp_next(struct rt862_bank *,struct dpr_service *,uint32_t,struct ps_ticket *,struct up_context *);
+enum ps_status rt132_smp_return(struct rt862_bank *,struct dpr_service *,uint32_t,struct ps_ticket,uint64_t,uint64_t,const struct s847_raw *,uint64_t,uint64_t,bool,enum rt865_wait_kind,uint64_t,uint64_t,uint64_t);
+enum ps_status rt132_smp_wake(struct rt862_bank *,struct dpr_service *,struct ps_ticket,enum rt865_wait_kind,uint64_t,uint64_t,uint64_t,bool);
+enum ps_status rt132_smp_release(struct rt862_bank *,struct dpr_service *,struct ps_ticket);
+#endif
 /* Architecture must first revoke/scrub mappings, lease and FP state. */
 enum ps_status rt862_bank_release(struct rt862_bank *,struct dpr_service *,uint64_t,unsigned,uint32_t,uint64_t,uint64_t);
 #if (defined(STYLEOS_TEST_RUNTIME_SYSCALL_863) || defined(STYLEOS_OWNED_SHELL_865))

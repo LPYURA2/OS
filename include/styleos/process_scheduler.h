@@ -86,6 +86,10 @@ enum ps_status ps_smp_unbind(struct ps_dispatcher *);
  * No global drain required; output remains unchanged on refusal. */
 enum ps_status ps_smp_register(struct ps_dispatcher *,uint64_t handle,uint64_t user_root,
                                uint32_t parent,const char *name,struct ps_admitted *);
+/* Exact slot already selected by the native mapping allocator. Same gate,
+ * no global drain; reject aliases to the live CPU roster. */
+enum ps_status ps_smp_register_at(struct ps_dispatcher *,unsigned slot,uint64_t handle,
+                                  uint64_t root,uint32_t parent,const char *,uint32_t *);
 /* Exact terminal root retirement. In bare x86 the dispatcher requires live
  * safe CR3 and PCID/PGE disabled for every SMP transaction. Caller still
  * owns all page mappings and must exclude shared mutable user roots. */
@@ -104,6 +108,10 @@ enum ps_status ps_smp_accept(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ti
  * Wake/stop may be delivered by a different supervisor CPU; callers must
  * publish syscall results and validate the event before completing a wait.
  * No simultaneous mutation of saved contexts or mappings is authorized. */
+#ifdef STYLEOS_OWNED_SHELL_865
+/* Account one authenticated timer quantum while returning to READY. */
+enum ps_status ps_smp_tick(struct ps_dispatcher *,uint32_t,struct ps_ticket,uint64_t,uint64_t);
+#endif
 enum ps_status ps_smp_park(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket,
                            uint64_t observed_user_root,uint64_t observed_safe_root);
 enum ps_status ps_smp_wake(struct ps_dispatcher *,struct ps_ticket);

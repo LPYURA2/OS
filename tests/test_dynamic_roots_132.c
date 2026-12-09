@@ -141,6 +141,41 @@ int main(void){
  assert(!rt862_capacity(&contexts)&&!ps_capacity(&dispatcher.dispatcher)&&!pr_capacity(&registry)&&!s849_capacity(&fp));
  for(unsigned i=0;i<4;i++)assert(pm132_table_matches(&stores[i],0,0));
  puts("PM132 joined host model: verified staged ELF + exact constructed roots + integer/FP/scheduler identity, 130 modeled ticks and complete context reclaim PASS");
+#ifdef STYLEOS_INTEGRATED_RUNTIME_864
+ /* Actual staged-ELF admission during active dispatch tickets (host model). */
+ struct ps_lane lanes[8]={0};struct ps_ticket tickets[8];struct up_context smp_saved[8];
+ for(unsigned i=0;i<8;i++)lanes[i].cpu_id=i;
+ assert(rt132_smp_bind(&contexts,&dispatcher,lanes,8)==PS_OK);
+ for(unsigned i=0;i<N;i++){
+  struct up_context initial={.pc=S846_CODE,.sp=S846_STACK+P,.status=2,.cs=0x5b,.ss=0x63};initial.gpr[14]=i+1;
+  uint32_t rejected=999;
+  if(i==32){
+   assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i-1],elf,sizeof elf,digest,"Peer",&initial,&rejected)==PS_EVIDENCE&&rejected==999);
+   initial.sp+=P;assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i],elf,sizeof elf,digest,"Bad stack",&initial,&rejected)==PS_EVIDENCE&&rejected==999);initial.sp-=P;
+   digest[0]^=1;assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i],elf,sizeof elf,digest,"Bad digest",&initial,&rejected)==PS_EVIDENCE&&rejected==999);digest[0]^=1;
+   assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i],elf,sizeof elf,digest,"Alias",&initial,&lanes[0].cpu_id)==PS_EVIDENCE&&lanes[0].cpu_id==0);
+  }
+  assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,i,&safe,&c,&bank,&g,&roots[i],elf,sizeof elf,digest,"Online",&initial,&ids[i])==PS_OK);
+  if(i<8){assert(rt132_smp_next(&contexts,&dispatcher,i,&tickets[i],&smp_saved[i])==PS_OK&&tickets[i].pid==ids[i]);}
+  else for(unsigned j=0;j<8;j++){
+   struct pr_entry p;assert(pr_copy(&registry,tickets[j].pid,&p)&&p.state==PR_RUNNING);
+   assert(lanes[j].active.serial==tickets[j].serial&&lanes[j].active.user_root==tickets[j].user_root);
+  }
+ }
+ assert(rt862_capacity(&contexts)>=N);
+ for(unsigned i=0;i<N;i++){
+  unsigned cpu=i%8;struct ps_ticket t;struct up_context ctx;
+  if(i<8){t=tickets[i];ctx=smp_saved[i];}
+  else {assert(rt132_smp_next(&contexts,&dispatcher,cpu,&t,&ctx)==PS_OK);}
+  assert(ctx.gpr[14]==t.slot+1);
+  struct s847_raw f={.rip=ctx.pc,.rsp=ctx.sp,.cs=ctx.cs,.ss=ctx.ss,.rflags=ctx.status,.vector=128};f.gpr[0]=2;
+  assert(rt132_smp_return(&contexts,&dispatcher,cpu,t,sr,2,&f,S846_IST+P-16-sizeof f,0,false,RT865_WAIT_NONE,0,0,0)==PS_OK);
+  assert(rt132_smp_release(&contexts,&dispatcher,t)==PS_OK);
+ }
+ assert(ps_smp_unbind(&dispatcher.dispatcher)==PS_OK&&!rt862_capacity(&contexts)&&!ps_capacity(&dispatcher.dispatcher)&&!pr_capacity(&registry));
+ for(unsigned i=0;i<4;i++)assert(pm132_table_matches(&stores[i],0,0));
+ puts("PM132 SMP bank: 65 staged ELF admissions (57 while eight dispatch tickets active), exact context identity, peer/stack/hash/roster alias refusal, allocator reclaim PASS (host model)");
+#endif
  for(unsigned i=0;i<N;i++){
   struct nr132_root *a=&roots[i];assert(nr132_audit(&safe,&c,&bank,i,&g,a));
   assert(*leaf(a,S846_CODE)==(v[i].image.pa|5));

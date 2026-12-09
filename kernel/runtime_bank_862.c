@@ -31,6 +31,9 @@ static bool wait_token_valid(uint64_t kind,uint64_t token){
 }
 static bool binding(const struct rt862_bank *b,const struct dpr_service *d){
  const struct ps_dispatcher *s=&d->dispatcher;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(s->lanes||s->lane_count)return false; /* no legacy bank mutation while SMP owns contexts */
+#endif
  if(!kr132_shape(&b->dynamic_slots,sizeof(struct rt862_bank_slot))||!kr132_shape(&s->dynamic_slots,sizeof(struct ps_slot))||
     kr132_enabled(&b->dynamic_slots)!=kr132_enabled(&s->dynamic_slots))return false;
  const unsigned bc=rt862_capacity(b),sc=ps_capacity(s),cap=bc>sc?bc:sc;
@@ -273,6 +276,10 @@ enum ps_status rt863_bank_admit_initial(struct rt862_bank *b,struct dpr_service 
 }
 
 #if defined(STYLEOS_DYNAMIC_BACKING_CANDIDATE_132) && defined(STYLEOS_OWNED_SHELL_865)
+#if defined(STYLEOS_DYNAMIC_RUNTIME_132) && defined(STYLEOS_INTEGRATED_RUNTIME_864)
+static bool smp_bank_shape(const struct rt862_bank *,const struct dpr_service *);
+static bool smp_bank_span(const struct rt862_bank *,const struct dpr_service *,const void *,size_t,size_t);
+#endif
 /* Do not trust a layout record detached from its bytes. Re-inspect the ELF
  * and compare the entire staged image, including BSS, padding and stack.
  * No write to the detached backing on rejection. */
@@ -282,7 +289,12 @@ enum ps_status rt132_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
  const uint8_t *elf,size_t bytes,const uint8_t hash[32],const char *name,const struct up_context *initial,uint32_t *pid){
  if(!layout(b,d,child,sizeof *child,_Alignof(struct nr132_root),initial,sizeof *initial,_Alignof(struct up_context))||
     !layout(b,d,elf,bytes,1,hash,32,1)||!layout(b,d,pid,sizeof *pid,_Alignof(uint32_t),0,0,1)||
-    !kr132_enabled(&b->dynamic_slots)||!binding(b,d)||!safe||
+    !kr132_enabled(&b->dynamic_slots)||!safe||
+#if defined(STYLEOS_DYNAMIC_RUNTIME_132) && defined(STYLEOS_INTEGRATED_RUNTIME_864)
+    !(d->dispatcher.lanes?(smp_bank_shape(b,d)&&smp_bank_span(b,d,pid,sizeof *pid,_Alignof(uint32_t))):binding(b,d))||
+#else
+    !binding(b,d)||
+#endif
 #ifndef STYLEOS_PM132_NATIVE_EXECUTOR
     live!=safe->built.root||
 #endif
@@ -310,6 +322,9 @@ enum ps_status rt132_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
   if(staged[i]!=expected)return PS_EVIDENCE;
  }
  const struct up_context proposed=*initial;uint32_t assigned=0;
+#if defined(STYLEOS_DYNAMIC_RUNTIME_132) && defined(STYLEOS_INTEGRATED_RUNTIME_864)
+ if(d->dispatcher.lanes)return rt132_smp_admit_context(b,d,live,slot,child->backing.image.generation,child->root.built.root,name,e,&proposed,pid);
+#endif
  enum ps_status status=rt862_bank_admit(b,d,live,slot,child->backing.image.generation,child->root.built.root,name,&assigned);
  if(status!=PS_OK)return status;
  rt862_records(b)[slot].extent=e;rt862_records(b)[slot].context=proposed;*pid=assigned;return PS_OK;
@@ -552,4 +567,8 @@ enum ps_status rt863_bank_event(struct rt862_bank *b,struct dpr_service *d,
   return rt862_bank_finish(b,d,t,live,r->safe_flags,&r->frame,r->frame_va,cr2);
  return rt863_bank_syscall(b,d,t,live,r->safe_flags,&r->frame,r->frame_va,cr2);
 }
+#endif
+
+#if defined(STYLEOS_DYNAMIC_RUNTIME_132) && defined(STYLEOS_OWNED_SHELL_865) && defined(STYLEOS_INTEGRATED_RUNTIME_864)
+#include "runtime_bank_smp_132.inc"
 #endif
