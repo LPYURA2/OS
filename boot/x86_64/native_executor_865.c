@@ -281,17 +281,30 @@ static bool thread_call132(const struct rt862_selection *t){
  slot->context.gpr[0]=status;slot->context.gpr[3]=value;
  return true;
 }
-static void thread_turn132(const struct rt862_selection *t){
+static bool thread_park132(const struct rt862_selection *t,enum rt865_wait_kind kind,uint64_t token){
  struct th132_owner o=thread_owner132(t);
- if(!th132_active(&threads132,o))return;
+ if(!th132_active(&threads132,o))return false;
+ if(!th132_park(&threads132,o,kind,token))fail848("132-thread-park");
+ return true;
+}
+static enum pr_state thread_turn132(const struct rt862_selection *t){
+ struct th132_owner o=thread_owner132(t);
+ if(!th132_active(&threads132,o))return PR_READY;
  if(!s132_ap_bsp_exclusive()||!s132_fx_thread_rotate(&threads132,o,t->slot,&rt862_records(&bank862)[t->slot].context))fail848("132-thread-rotate");
+ const struct th132_record *r=th132_active(&threads132,o);
+ if(!r||r->done)fail848("132-thread-carrier");
+ if(!r->wait.kind)return PR_READY;
+ /* No runnable thread remains. The ordinary process wait carries the
+  * active context's receipt, while all other receipts remain in the bank. */
+ if(th132_ready(&threads132,o)||rt865_bank_wait_event(&bank862,runtime860,t->safe_root,t->slot,t->pid,t->handle,t->child_root,r->wait.kind,r->wait.token,true)!=PS_OK)fail848("132-thread-process-park");
+ return PR_WAITING;
 }
 #endif
 static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum rt865_frame_kind kind,enum pr_state state){
  const unsigned id=ticket->slot;const uint64_t safe=ticket->safe_root;
  (void)id;(void)safe;(void)kind;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(kind==RT865_SYSCALL&&thread_call132(ticket)){thread_turn132(ticket);return state;}
+ if(kind==RT865_SYSCALL&&thread_call132(ticket))return thread_turn132(ticket);
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
  /* Only after actual CPL3 trap, safe-root return, scheduler commit and
@@ -334,9 +347,14 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
   status=s91_native_file_call(id,ticket->pid,ticket->handle,ticket->child_root,
      mapped,pending860.gpr[1],pending860.gpr[2],pending860.gpr[3],&value);
   if(wait&&status==PO64_OK){
-   if(rt865_bank_wait_event(&bank862,runtime860,safe,id,ticket->pid,ticket->handle,ticket->child_root,RT865_WAIT_FILE,value,true)!=PS_OK)
-    fail848("95-file-park");
-   state=PR_WAITING;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+   if(!thread_park132(ticket,RT865_WAIT_FILE,value))
+#endif
+   {
+    if(rt865_bank_wait_event(&bank862,runtime860,safe,id,ticket->pid,ticket->handle,ticket->child_root,RT865_WAIT_FILE,value,true)!=PS_OK)
+     fail848("95-file-park");
+    state=PR_WAITING;
+   }
    arch_puts("STYLEOS FILE95 PARK");fld848("pid",ticket->pid);fld848("gen",ticket->handle);
    fld848("request",value);arch_putc('\n');
   }
@@ -473,9 +491,14 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
     if(pixel==NWC_EMPTY)transfer_poll=s131_explorer_poll_input(ticket->pid,ticket->handle,ticket->child_root);
 #endif
     if(!transfer_poll&&s865_sample_wait_allowed(ticket->pid,ticket->handle,ticket->child_root)){
-     if(rt865_bank_wait_event(&bank862,runtime860,safe,id,ticket->pid,ticket->handle,ticket->child_root,RT865_WAIT_INPUT,pending860.gpr[1],true)!=PS_OK)
-      fail848("70-input-park");
-     state=PR_WAITING;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+     if(!thread_park132(ticket,RT865_WAIT_INPUT,pending860.gpr[1]))
+#endif
+     {
+      if(rt865_bank_wait_event(&bank862,runtime860,safe,id,ticket->pid,ticket->handle,ticket->child_root,RT865_WAIT_INPUT,pending860.gpr[1],true)!=PS_OK)
+       fail848("70-input-park");
+      state=PR_WAITING;
+     }
      arch_puts("STYLEOS TEA70 PARK");fld848("pid",ticket->pid);fld848("gen",ticket->handle);
      arch_putc('\n');
     }
@@ -518,7 +541,7 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
  fld848("sp",pending860.rsp);fld848("flags",pending860.rflags);fld848("rax",pending860.gpr[0]);fld848("state",state);arch_putc('\n');
 #endif
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(state==PR_READY)thread_turn132(ticket);
+ if(state==PR_READY)state=thread_turn132(ticket);
 #endif
  return state;
 }
@@ -922,6 +945,58 @@ enum ps_status s865_executor_stop(unsigned id,uint32_t pid,uint64_t generation,
 #endif
  return PS_OK;
 }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Poll detached thread receipts only at the quiescent supervisor boundary.
+ * Do not consume a file result or input event: the awakened client retries
+ * the original broker protocol. No user pointer or mutable table borrow
+ * survives an allocation or context switch. */
+static bool thread_event132(struct th132_owner o,struct rt865_wait w){
+#ifdef STYLEOS_LIVE_VOLUME_39
+ if(w.kind==RT865_WAIT_FILE)return s95_native_file_wait(o.pid,o.generation,o.root,w.token)!=PO64_BUSY;
+#endif
+ if(w.kind==RT865_WAIT_INPUT){
+  enum nwc_wait_condition c=nwc_wait_condition((struct nwc_service *)nwc_global(),o.pid,o.generation,o.root,w.token);
+  if(c==NWC_WAIT_BLOCKED)return false;
+  if(c!=NWC_WAIT_EMPTY)return true;
+#ifdef STYLEOS_LIVE_VOLUME_39
+  return s131_explorer_poll_input(o.pid,o.generation,o.root);
+#else
+  return false;
+#endif
+ }
+ return false;
+}
+static void thread_poll_wait132(void){
+ if(!th132_shape(&threads132)||!s132_ap_bsp_exclusive())fail848("132-thread-wait-boundary");
+ for(unsigned j=0;j<rt862_capacity(&bank862);j++){
+  const struct rt862_bank_slot *s=rt862_slot_const(&bank862,j);
+  struct th132_owner o={s->pid,s->root,s->handle};
+  struct th132_record *active=th132_active(&threads132,o);if(!active)continue;
+  S865_PROCESS_READ(p,runtime860->dispatcher.registry,o.pid);
+  if(!p||p->scheduler_handle!=o.generation||p->page_root!=o.root||active->done||
+     (p->state!=PR_READY&&p->state!=PR_WAITING))fail848("132-thread-wait-owner");
+  const bool parked=p->state==PR_WAITING;
+  const struct rt865_wait carrier=s->wait;
+  if(parked?(!active->wait.kind||active->wait.kind!=carrier.kind||active->wait.token!=carrier.token):(active->wait.kind||carrier.kind||carrier.token))fail848("132-thread-wait-carrier");
+  for(unsigned i=0;i<threads132.records.capacity;i++){
+   const struct th132_record *r=&th132_rows(&threads132)[i];
+   if(!th132_same(r->owner,o)||!r->wait.kind)continue;
+   const struct rt865_wait w=r->wait;const uint64_t tid=r->id;
+   if(!th132_wait_valid(w.kind,w.token)||r->done)fail848("132-thread-wait-receipt");
+   if(thread_event132(o,w)&&!th132_wake(&threads132,o,tid,w.kind,w.token))fail848("132-thread-wake");
+  }
+  if(parked&&th132_ready(&threads132,o)){
+   if(rt865_bank_wait_event(&bank862,runtime860,bank862.safe,j,o.pid,o.generation,o.root,carrier.kind,carrier.token,false)!=PS_OK)fail848("132-thread-process-wake");
+   /* The event may belong to a detached sibling rather than the carrier.
+    * Keep the carrier's original blocked receipt and select a ready one. */
+   if(active->wait.kind){
+    struct rt862_selection t={j,0,o.pid,o.generation,o.root,bank862.safe};
+    if(thread_turn132(&t)!=PR_READY)fail848("132-thread-wake-select");
+   }
+  }
+ }
+}
+#endif
 void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uint64_t,uint64_t),void *opaque){
  if(!s865_executor_idle()||!audit||!retire)fail848("native-poll-boundary");
  native_drop_reconcile();
@@ -929,12 +1004,18 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
   * in s865_native_pump; terminal cleanup remains synchronous below. */
  if(!pr_snapshot(runtime860->dispatcher.registry,0,0,true))return;
  if(!audit(opaque))fail848("native-poll-audit");
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ thread_poll_wait132();
+#endif
 #ifdef STYLEOS_LIVE_VOLUME_39
  /* The volume pump ran at the safe supervisor boundary before this scan.
   * Waiters never retain user addresses or execute while parked. */
  for(unsigned j=0;j<rt862_capacity(&bank862);++j){
   const struct rt862_bank_slot *s=rt862_slot_const(&bank862,j);
   if(s->wait.kind!=RT865_WAIT_FILE)continue;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  if(th132_active(&threads132,(struct th132_owner){s->pid,s->root,s->handle}))continue;
+#endif
   S865_PROCESS_READ(p,runtime860->dispatcher.registry,s->pid);
   if(!p||p->state!=PR_WAITING||p->scheduler_handle!=s->handle||p->page_root!=s->root)fail848("95-wait-identity");
   const uint64_t request=s->wait.token;
@@ -952,6 +1033,9 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
  for(unsigned j=0;j<rt862_capacity(&bank862);++j){
   const struct rt862_bank_slot *s=rt862_slot_const(&bank862,j);
   if(s->wait.kind!=RT865_WAIT_INPUT)continue;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  if(th132_active(&threads132,(struct th132_owner){s->pid,s->root,s->handle}))continue;
+#endif
   S865_PROCESS_READ(p,runtime860->dispatcher.registry,s->pid);
   if(!p||p->state!=PR_WAITING||p->scheduler_handle!=s->handle||p->page_root!=s->root)fail848("70-wait-identity");
   const uint64_t window=s->wait.token;

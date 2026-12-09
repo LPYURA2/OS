@@ -24,8 +24,9 @@ struct sty_reply { uint64_t status,value; };
 /* Installed PM132 thread ABI. A caller partitions its mapped ELF stack,
  * then supplies the descriptor in DATA, not on the stack. Entry follows
  * SysV x86-64 and MUST call sty_thread_exit (no return address is supplied).
- * Threads share the process's memory and handles. Wait operations currently
- * park the address space, not an individual thread. Join is nonblocking. */
+ * Threads share the process's memory and handles. File/input wait operations
+ * block the calling thread; the address space parks only if no sibling is
+ * runnable. Join is nonblocking. */
 enum sty_thread_status {STY_THREAD_OK,STY_THREAD_INVALID,STY_THREAD_NO_MEMORY,STY_THREAD_BUSY,STY_THREAD_MISSING};
 struct sty_thread_request {uint64_t entry,arg,low,high,main_low;};
 _Static_assert(sizeof(struct sty_thread_request)==40,"thread request ABI");

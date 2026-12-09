@@ -5,7 +5,48 @@
 static bool refuse;
 static void *alloc(void *unused,size_t bytes){(void)unused;return refuse?0:malloc(bytes);}
 static void release(void *unused,void *ptr,size_t bytes){(void)unused;(void)bytes;free(ptr);}
+/* Use the exact thread bank selected by the installed broker path. Test
+ * both a detached waiter and an all-waiting carrier, and a last runnable
+ * worker exiting while its siblings remain blocked. */
+static void waits(void){
+ struct th132_bank b={0};assert(kr132_configure(&b.records,(struct kr132_allocator){0,alloc,release,0}));
+ struct th132_owner a={1,0x2000,7},foreign={2,0x3000,8};
+ struct s846_extent e={2,1,4};
+ struct up_context ctx={.pc=S846_CODE,.sp=S846_STACK+4*4096,.status=2,.cs=0x5b,.ss=0x63};
+ struct s849_image fp;assert(s849_image_reset(&fp,0xffbf));
+ struct th132_request q={S846_CODE+32,77,S846_STACK,S846_STACK+4096,S846_STACK+3*4096};
+ uint64_t a1=0,a2=0,out=0;
+ assert(th132_create(&b,a,e,&ctx,&q,0xffbf,&a1)==TH132_OK);q.low+=4096;q.high+=4096;
+ assert(th132_create(&b,a,e,&ctx,&q,0xffbf,&a2)==TH132_OK);
+ ctx.gpr[0]=6;fp.bytes[160]=11;
+ assert(!th132_park(&b,a,RT865_WAIT_FILE,0));
+ assert(!th132_park(&b,a,RT865_WAIT_INPUT,UINT64_MAX));
+ assert(th132_park(&b,a,RT865_WAIT_INPUT,0)&&th132_ready(&b,a));
+ assert(!th132_park(&b,a,RT865_WAIT_FILE,3));
+ assert(th132_rotate(&b,a,&ctx,&fp,0xffbf)&&th132_active(&b,a)->id==a1);
+ ctx.gpr[0]=22;fp.bytes[160]=22;
+ assert(th132_park(&b,a,RT865_WAIT_FILE,123)&&th132_ready(&b,a));
+ assert(th132_rotate(&b,a,&ctx,&fp,0xffbf)&&th132_active(&b,a)->id==a2);
+ ctx.gpr[0]=33;fp.bytes[160]=33;
+ assert(th132_park(&b,a,RT865_WAIT_FILE,456)&&!th132_ready(&b,a));
+ assert(th132_rotate(&b,a,&ctx,&fp,0xffbf)&&th132_active(&b,a)->id==a2);
+ assert(!th132_wake(&b,foreign,a1,RT865_WAIT_FILE,123));
+ assert(!th132_wake(&b,a,a1,RT865_WAIT_FILE,456));
+ assert(th132_wake(&b,a,a1,RT865_WAIT_FILE,123)&&th132_ready(&b,a));
+ assert(!th132_wake(&b,a,a1,RT865_WAIT_FILE,123));
+ assert(th132_rotate(&b,a,&ctx,&fp,0xffbf)&&th132_active(&b,a)->id==a1&&ctx.gpr[0]==22&&fp.bytes[160]==22);
+ assert(th132_exit(&b,a,99)==TH132_OK);
+ assert(th132_rotate(&b,a,&ctx,&fp,0xffbf)&&!th132_ready(&b,a)&&th132_active(&b,a)->id==0&&ctx.gpr[0]==6&&fp.bytes[160]==11);
+ assert(th132_join(&b,a,a1,&out)==TH132_OK&&out==99);
+ assert(th132_wake(&b,a,a2,RT865_WAIT_FILE,456));
+ assert(th132_rotate(&b,a,&ctx,&fp,0xffbf)&&th132_active(&b,a)->id==a2&&ctx.gpr[0]==33&&fp.bytes[160]==33);
+ assert(th132_wake(&b,a,0,RT865_WAIT_INPUT,0));
+ assert(th132_rotate(&b,a,&ctx,&fp,0xffbf)&&!th132_active(&b,a)->id&&ctx.gpr[0]==6&&fp.bytes[160]==11);
+ th132_reap(&b,a);assert(!b.records.capacity&&!b.records.data);
+ puts("Native thread waits: detached input/file, all blocked, foreign/stale receipt refusal, carrier handoff on exit, independent wake and FP/context persistence PASS (host model)");
+}
 int main(void){
+ waits();
  struct th132_bank b={0};assert(kr132_configure(&b.records,(struct kr132_allocator){0,alloc,release,0}));
  struct th132_owner a={1,0x2000,7},peer={2,0x3000,8},stale={1,0x2000,6};
  struct s846_extent e={2,1,128};

@@ -3,6 +3,7 @@
 #include <styleos/fx_context_849.h>
 #include <styleos/user_root_846.h>
 #include <styleos/user_processes.h>
+#include <styleos/runtime_bank_862.h>
 /* Process-local preemptible contexts. The existing scheduler still owns one
  * dispatch ticket per address space. All operations run on the quiescent
  * supervisor, after FP and integer return; no user pointer is retained.
@@ -19,6 +20,7 @@ struct th132_record {
  struct th132_owner owner;
  uint64_t id,low,high,result;
  bool active,done;
+ struct rt865_wait wait; /* Exact broker receipt; no borrowed user pointer. */
  struct up_context ctx;
  struct s849_image fp;
 };
@@ -61,7 +63,7 @@ static inline enum th132_status th132_create(struct th132_bank *b,struct th132_o
  *id=r->id;return TH132_OK;
 }
 static inline enum th132_status th132_exit(struct th132_bank *b,struct th132_owner o,uint64_t result){
- struct th132_record *r=th132_active(b,o);if(!r||!r->id||r->done)return TH132_INVALID;
+ struct th132_record *r=th132_active(b,o);if(!r||!r->id||r->done||r->wait.kind)return TH132_INVALID;
  r->done=true;r->result=result;return TH132_OK;
 }
 static inline enum th132_status th132_join(struct th132_bank *b,struct th132_owner o,uint64_t id,uint64_t *out){
@@ -73,6 +75,32 @@ static inline enum th132_status th132_join(struct th132_bank *b,struct th132_own
  }
  return TH132_MISSING;
 }
+/* Only the supervisor can park a thread after committing its actual broker
+ * return. A token of zero is a valid implicit input port, never a file ID. */
+static inline bool th132_wait_valid(enum rt865_wait_kind kind,uint64_t token){
+ return (kind==RT865_WAIT_INPUT&&token<=UINT32_MAX)||(kind==RT865_WAIT_FILE&&token);
+}
+static inline bool th132_park(struct th132_bank *b,struct th132_owner o,enum rt865_wait_kind kind,uint64_t token){
+ struct th132_record *r=th132_active(b,o);
+ if(!r||r->done||r->wait.kind||!th132_wait_valid(kind,token))return false;
+ r->wait=(struct rt865_wait){kind,token};return true;
+}
+static inline bool th132_wake(struct th132_bank *b,struct th132_owner o,uint64_t id,enum rt865_wait_kind kind,uint64_t token){
+ if(!th132_shape(b)||!th132_wait_valid(kind,token))return false;
+ for(unsigned i=0;i<b->records.capacity;i++){
+  struct th132_record *r=&th132_rows(b)[i];
+  if(th132_same(r->owner,o)&&r->id==id&&!r->done&&r->wait.kind==(uint64_t)kind&&r->wait.token==token){r->wait=(struct rt865_wait){0};return true;}
+ }
+ return false;
+}
+static inline bool th132_ready(struct th132_bank *b,struct th132_owner o){
+ if(!th132_shape(b))return false;
+ for(unsigned i=0;i<b->records.capacity;i++){
+  const struct th132_record *r=&th132_rows(b)[i];
+  if(th132_same(r->owner,o)&&!r->done&&!r->wait.kind)return true;
+ }
+ return false;
+}
 /* One exact saved context and FP image are in the process bank. Switch to
  * the next ready sibling; terminated siblings retain only their join result.
  * The owning address space never runs on two CPUs at once in this revision. */
@@ -80,14 +108,19 @@ static inline bool th132_rotate(struct th132_bank *b,struct th132_owner o,struct
  if(!th132_shape(b)||!ctx||!fp||!s849_image_valid(fp,mask)||
     !kr132_separate(&b->records,sizeof(struct th132_record),ctx,sizeof *ctx)||
     !kr132_separate(&b->records,sizeof(struct th132_record),fp,sizeof *fp))return false;
- struct th132_record *active=th132_active(b,o),*next=0,*first=0;
+ struct th132_record *active=th132_active(b,o),*next=0,*first=0,*blocked=0;
  if(!active)return true;
  for(unsigned i=0;i<b->records.capacity;i++){
   struct th132_record *r=&th132_rows(b)[i];if(!th132_same(r->owner,o)||r->done||r->active)continue;
+  if(r->wait.kind){if(!blocked||r->id<blocked->id)blocked=r;continue;}
   if(!first||r->id<first->id)first=r;
   if(r->id>active->id&&(!next||r->id<next->id))next=r;
  }
  if(!next)next=first;
+ /* When the last runnable worker exits, promote a blocked sibling as
+  * the process-bank carrier. The caller must park the process before any
+  * dispatch. If the current carrier is merely blocked, leave it in place. */
+ if(!next&&active->done)next=blocked;
  if(!next)return !active->done;
  if(!s849_image_valid(&next->fp,mask))return false;
  if(active->done){kr132_zero(&active->ctx,sizeof active->ctx);kr132_zero(&active->fp,sizeof active->fp);}
