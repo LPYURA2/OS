@@ -399,7 +399,13 @@ static enum ps_status launch_window_image103(const struct rt865_launch_request *
  if((!kr132_enabled(&n->dynamic_ports)&&nwc_port_count(n)>=nwc_capacity(n))||
     (!kr132_enabled(&w->dynamic_windows)&&ws_snapshot(w,0,0)>=ws_capacity(w)))return PS_FULL;
  uint32_t pid=0,win=0;
- enum ps_status status=elf?s875_native_launch_image(elf,bytes,hash,1,title,&pid):s865_native_launch(request,&pid);
+ enum ps_status status=elf?s875_native_launch_image(elf,bytes,hash,
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  0,
+#else
+  1,
+#endif
+  title,&pid):s865_native_launch(request,&pid);
  if(status!=PS_OK)return status;
  const struct pr_entry *entry=pr_find(registry,pid);
  if(!entry||entry->state!=PR_READY||!entry->scheduler_handle)fail("native-window-launch-owner");
@@ -439,7 +445,11 @@ enum ps_status s865_native_launch_tea(const uint8_t *package,size_t bytes,
  if(view.elf_bytes<120u||!styleos_elf_size_valid(view.elf_bytes))return PS_EVIDENCE;
  /* The audited expanded image path validates the exact two PT_LOAD
   * layout and all page limits, without the legacy sector scratch cap. */
- if(view.elf[56]==2&&view.elf[57]==0)
+ if((view.elf[56]==2
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+     ||view.elf[56]==3
+#endif
+    )&&view.elf[57]==0)
   return launch_window_image103(0,view.elf,view.elf_bytes,pin->elf_sha,session,title,bounds,out);
  if(view.elf_bytes>8192u)return PS_EVIDENCE;
  struct rt865_launch_request request={0};

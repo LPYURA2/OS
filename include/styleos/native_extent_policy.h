@@ -12,16 +12,15 @@
 #define STYLEOS_NATIVE_STACK_PAGES 4u
 #define STYLEOS_NATIVE_ELF_MAX_BYTES 131072u
 #define STYLEOS_NATIVE_PACKAGE_MAX_BYTES 139264u
-/* PM132 installs exact-sized leases, not per-slot reserves. Each v1
- * segment begins at a 2 MiB boundary, and the audited user subtree permits
- * precisely one PT (512 4 KiB leaves). Do not apply legacy arena quotas
- * to that path; requests beyond this address geometry still fail closed.
- * Encoded sizes use the installed format-width checks below. */
+/* Exact PM132 leases span as many page tables as required. Fixed v1 VAs
+ * still bound code and stack by their neighboring guard page; the data
+ * length is represented by uint32_t in the loader layout. Actual mapping
+ * collisions and physical allocation are checked separately. */
 #if defined(STYLEOS_PM132_NATIVE_EXECUTOR)
-#define STYLEOS_RUNTIME_SEGMENT_PAGES (512u)
-#define STYLEOS_RUNTIME_CODE_PAGES STYLEOS_RUNTIME_SEGMENT_PAGES
-#define STYLEOS_RUNTIME_DATA_PAGES STYLEOS_RUNTIME_SEGMENT_PAGES
-#define STYLEOS_RUNTIME_STACK_PAGES STYLEOS_RUNTIME_SEGMENT_PAGES
+#define STYLEOS_RUNTIME_CODE_PAGES ((0x11000000u-0x10000000u)/4096u-1u)
+#define STYLEOS_RUNTIME_STACK_PAGES ((0x12000000u-0x11000000u)/4096u-1u)
+#define STYLEOS_RUNTIME_DATA_PAGES (UINT32_MAX/4096u)
+#define STYLEOS_RUNTIME_DEFAULT_STACK_PAGES 16u
 #else
 #define STYLEOS_RUNTIME_CODE_PAGES STYLEOS_NATIVE_CODE_PAGES
 #define STYLEOS_RUNTIME_DATA_PAGES STYLEOS_NATIVE_DATA_PAGES

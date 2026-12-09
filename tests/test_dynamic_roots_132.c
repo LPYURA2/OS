@@ -271,18 +271,27 @@ int main(void){
  assert(nb132_retire(&bank,0,wide));
  puts("PM132 expanded ELF: exact six-page admission, wrong initial stack denied, full reclaim PASS");
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- /* Exact allocation at the current ABI geometry; no legacy arena quotas. */
- _Static_assert(STYLEOS_RUNTIME_CODE_PAGES==PG_LARGE_PAGE/P&&STYLEOS_RUNTIME_DATA_PAGES==PG_LARGE_PAGE/P&&STYLEOS_RUNTIME_STACK_PAGES==PG_LARGE_PAGE/P,"native ABI geometry");
- const unsigned pages=STYLEOS_RUNTIME_SEGMENT_PAGES;
+ /* Map 600 pages in each segment across multiple PTs; exact boundary
+  * checks are derived from ABI guards and loader field widths. */
+ const unsigned pages=600;
+ _Static_assert(STYLEOS_RUNTIME_CODE_PAGES*P==S846_STACK-S846_CODE-P,"code guard");
+ _Static_assert(STYLEOS_RUNTIME_STACK_PAGES*P==S846_DATA-S846_STACK-P,"stack guard");
  fixture();wr(elf+64+40,pages*P,8);wr(elf+64+56+40,pages*P,8);nte_sha256(elf,sizeof elf,digest);
  struct nai75_layout full_layout={0};
  assert(nai75_inspect(elf,sizeof elf,digest,pages,&full_layout)==NTE_OK&&full_layout.total_pages==3*pages);
- assert(nai75_inspect(elf,sizeof elf,digest,pages+1,&full_layout)==NTE_ARGUMENT);
- wr(elf+64+56+40,pages*P+1,8);nte_sha256(elf,sizeof elf,digest);
+ assert(nai75_inspect(elf,sizeof elf,digest,STYLEOS_RUNTIME_STACK_PAGES+1,&full_layout)==NTE_ARGUMENT);
+ assert(nai75_inspect(elf,sizeof elf,digest,0,&full_layout)==NTE_OK&&full_layout.stack_pages==STYLEOS_RUNTIME_DEFAULT_STACK_PAGES);
+ wr(elf+56,3,2);wr(elf+176,0x6474e551u,4);wr(elf+180,6,4);wr(elf+216,pages*P,8);wr(elf+224,P,8);nte_sha256(elf,sizeof elf,digest);
+ assert(nai75_inspect(elf,sizeof elf,digest,0,&full_layout)==NTE_OK&&full_layout.stack_pages==pages);
+ assert(nai75_inspect(elf,sizeof elf,digest,pages-1,&full_layout)==NTE_RIGHTS);
+ wr(elf+180,7,4);nte_sha256(elf,sizeof elf,digest);assert(nai75_inspect(elf,sizeof elf,digest,0,&full_layout)==NTE_RIGHTS);
+ wr(elf+180,6,4);wr(elf+216,(STYLEOS_RUNTIME_STACK_PAGES+1ull)*P,8);nte_sha256(elf,sizeof elf,digest);assert(nai75_inspect(elf,sizeof elf,digest,0,&full_layout)==NTE_RIGHTS);
+ wr(elf+56,2,2);
+ wr(elf+64+56+40,(STYLEOS_RUNTIME_DATA_PAGES+1ull)*P,8);nte_sha256(elf,sizeof elf,digest);
  assert(nai75_inspect(elf,sizeof elf,digest,pages,&full_layout)==NTE_RIGHTS);
  wr(elf+64+56+40,pages*P,8);nte_sha256(elf,sizeof elf,digest);
  struct nr132_bank large_records={0};assert(nr132_bank_open(&large_records,&bank,32));
- assert(!nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){pages+1,1,1},&g));
+ assert(!nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){STYLEOS_RUNTIME_CODE_PAGES+1,1,1},&g));
  assert(nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){pages,pages,pages},&g));
  struct nr132_root full={0};assert(nr132_bank_read(&large_records,&safe,&c,0,&g,&full));
  assert(full.backing.image.pages==3*pages);
@@ -313,7 +322,29 @@ int main(void){
  assert(nr132_bank_retire(&large_records,&safe,&c,0,&g,full.backing,full_root));
  struct pm132_stats extent_stats;assert(pm132_stats(&p,&extent_stats)&&!extent_stats.used);
  assert(pm132_stats(&meta,&extent_stats)&&!extent_stats.used);
- puts("PM132 native ABI geometry: 1536 exact pages (6 MiB), upper-page RX/RW/NX and guards, out-of-range rejection, dispatch/tick and full reclaim PASS (host model)");
+ puts("PM132 native ABI geometry: 1800 exact pages across multiple PTs, RX/RW/NX and guards, optional stack request, dispatch/tick and reclaim PASS (host model)");
+ /* Dedicated package source from the ordinary private pool, not accepted
+  * as an output or as an unrelated allocation. Stage and admit from an
+  * interior ELF span while allocations and full audits occur. */
+ struct pm132_table_store packages={0},other={0};
+ assert(pm132_table_start_shared(&packages,&p,33)&&pm132_table_start_shared(&other,&p,34));
+ bank.image_source=&packages;
+ size_t n=sizeof elf+64;uint8_t *pkg=pm132_table_allocate(&packages,n),*peer=pm132_table_allocate(&other,n);
+ assert(pkg&&peer);fixture();memcpy(pkg+32,elf,sizeof elf);
+ assert(nb132_image_source(&bank,pkg+32,sizeof elf)&&!nb132_external(&bank,pkg+32,sizeof elf,1));
+ assert(!nb132_image_source(&bank,pkg+n-1,2)&&!nb132_image_source(&bank,pkg+n,1)&&!nb132_image_source(&bank,peer,n));
+ assert(nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){1,1,STYLEOS_RUNTIME_DEFAULT_STACK_PAGES},&g));
+ full=(struct nr132_root){0};assert(nr132_bank_read(&large_records,&safe,&c,0,&g,&full));
+ assert(nai75_stage_pm132(&bank,0,full.backing,pkg+32,sizeof elf,digest,0,&full_layout)==NTE_OK);
+ expanded.sp=S846_STACK+STYLEOS_RUNTIME_DEFAULT_STACK_PAGES*P;full_pid=0;
+ assert(rt132_bank_admit_image(&contexts,&dispatcher,sr,0,&safe,&c,&bank,&g,&full,pkg+32,sizeof elf,digest,"Package source",&expanded,&full_pid)==PS_OK);
+ assert(pm132_table_release(&packages,pkg,n)&&!nb132_image_source(&bank,pkg+32,sizeof elf));
+ assert(pm132_table_release(&other,peer,n));
+ assert(rt865_bank_stop_ready(&contexts,&dispatcher,sr,0,full_pid,full.backing.image.generation,full.root.built.root,true)==PS_OK);
+ assert(rt862_bank_release(&contexts,&dispatcher,sr,0,full_pid,full.backing.image.generation,full.root.built.root)==PS_OK);
+ assert(nr132_bank_retire(&large_records,&safe,&c,0,&g,full.backing,full.root.built.root));
+ assert(pm132_stats(&p,&extent_stats)&&!extent_stats.used);bank.image_source=0;
+ puts("PM132 shared package source: exact owner/interior ELF, output/foreign/stale/bounds denial, launch admission and full reclaim PASS (host model)");
 #endif
  /* Root records now occupy a distinct owner store inside the existing
   * metadata pool. No static roots[] array is used by this lifecycle. */

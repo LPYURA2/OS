@@ -608,6 +608,26 @@ bool nb132_external(const struct nb132_bank *b,const void *p,size_t n,size_t ali
  bool result=nb132_external_locked(b,p,n,alignment);
  pm132_leave(flags);return result;
 }
+bool nb132_image_source(const struct nb132_bank *b,const void *p,size_t n){
+ uintptr_t flags=pm132_enter();
+ bool ok=n&&nb132_external_locked(b,p,n,1);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!ok&&n&&p&&nb132_audit_locked(b)&&b->image_source){
+  const struct pm132_table_store *s=b->image_source;
+  if(output_ok(b->backing,s,sizeof *s,_Alignof(struct pm132_table_store))&&
+     output_ok(b->metadata.pool,s,sizeof *s,_Alignof(struct pm132_table_store))&&
+     s->pool==b->backing&&s->shared&&s->owner&&s->owner!=b->owner&&s->owner!=b->metadata.owner&&table_audit(s)){
+   unsigned live=0;bool contains=false;
+   for(unsigned i=0;i<2;i++)if(s->leases[i].generation){
+    ++live;uintptr_t start=(uintptr_t)table_pointer(s->pool,s->leases[i]),at=(uintptr_t)p;
+    if(at>=start&&at-start<s->bytes[i]&&n<=s->bytes[i]-(at-start))contains=true;
+   }
+   ok=live==1&&contains;
+  }
+ }
+#endif
+ pm132_leave(flags);return ok;
+}
 bool nb132_init(struct nb132_bank *b,struct pm132 *p,struct pm132 *meta,uint32_t owner,uint32_t metadata_owner){
  uintptr_t flags=pm132_enter();
  bool result=nb132_init_locked(b,p,meta,owner,metadata_owner);

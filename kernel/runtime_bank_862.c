@@ -320,7 +320,7 @@ enum ps_status rt132_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
 #endif
     live!=b->safe||
     d->dispatcher.current!=-1||!slot_admissible(b,d,slot)||rt862_slot_const(b,slot)->pid||
-    !nb132_external(backing,elf,bytes,1)||!nb132_external(backing,hash,32,1)||
+    !nb132_image_source(backing,elf,bytes)||!nb132_external(backing,hash,32,1)||
     !nb132_external(backing,initial,sizeof *initial,_Alignof(struct up_context))||
     !nb132_external(backing,pid,sizeof *pid,_Alignof(uint32_t))||
     !nr132_audit(safe,cache,backing,slot,guard,child))return PS_EVIDENCE;

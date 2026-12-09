@@ -19,6 +19,9 @@ struct nb132_bank {
  uint32_t owner;
  /* Optional exact former S844 extent, deliberately omitted from children. */
  struct boot_range excluded;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ const struct pm132_table_store *image_source;
+#endif
 };
 bool nb132_init(struct nb132_bank *,struct pm132 *backing,struct pm132 *metadata,uint32_t owner,uint32_t metadata_owner);
 /* Explicit shared-pool mode: independent exact owners, no fixed partition
@@ -33,6 +36,10 @@ bool nb132_exclude(struct nb132_bank *,struct boot_range);
 bool nb132_get(const struct nb132_bank *,size_t slot,struct nb132_pair *);
 /* External supervisor records must not alias either pool or its ledger. */
 bool nb132_external(const struct nb132_bank *,const void *,size_t,size_t alignment);
+/* Read-only ELF source. In the installed profile a single dedicated
+ * supervisor package owner may supply an interior span of its sole live
+ * allocation. Never accepted by external/output checks. Caller pins it. */
+bool nb132_image_source(const struct nb132_bank *,const void *,size_t);
 /* Supervisor-only alias of a detached image, never of its table lease.
  * Caller must prove quiescence and not keep the alias after retirement. */
 void *nb132_image_alias(const struct nb132_bank *,size_t slot,struct nb132_pair);

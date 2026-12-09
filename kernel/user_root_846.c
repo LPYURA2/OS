@@ -126,7 +126,14 @@ static uint64_t *leaf(const struct pg_plan *p,size_t used,uint64_t va,bool user)
  }
  return &p->tables[t][(va>>12)&511u];
 }
-static bool user_subtree(uint64_t prefix,unsigned shift){for(unsigned i=0;i<3;i++)if((user_va[i]>>shift)==(prefix>>shift))return true;return false;}
+static bool user_subtree(const struct pg_plan *p,uint64_t prefix,unsigned shift){
+ size_t n=pg_plan_count(p);if(n<3)return false;
+ for(size_t i=n-3;i<n;i++){
+  const struct pg_mapping *m=pg_plan_map(p,i);
+  if((m->va>>shift)<=(prefix>>shift)&&(prefix>>shift)<=((m->va+m->bytes-1)>>shift))return true;
+ }
+ return false;
+}
 static bool expected(const struct pg_plan *p,const struct s842_root *safe,uint64_t va,uint64_t *want){
  size_t total=pg_plan_count(p);
  for(size_t i=0;i<total;i++){
@@ -148,7 +155,7 @@ static bool walk(const struct pg_plan *p,const struct s842_root *safe,size_t use
   uint64_t e=p->tables[t][i],va=prefix|((uint64_t)i<<shift);
   if(!e)continue;
   if(level==1){uint64_t want;if(!expected(p,safe,va,&want)||(e&~UINT64_C(0x60))!=want)return false;(*leaves)++;}
-  else {uint64_t pa=e&m,bits=3u|(user_subtree(va,shift)?4u:0u);
+  else {uint64_t pa=e&m,bits=3u|(user_subtree(p,va,shift)?4u:0u);
    if((e&~(m|UINT64_C(0x20)))!=bits||pa<p->tables_pa||pa-p->tables_pa>=used*P||!walk(p,safe,used,(size_t)((pa-p->tables_pa)/P),level-1,va,seen,leaves))return false;
   }
  }

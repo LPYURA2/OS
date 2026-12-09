@@ -20,20 +20,42 @@ static enum nte_status segment(const uint8_t *ph,size_t bytes,uint64_t floor,
 }
 enum nte_status nai75_inspect(const uint8_t *elf,size_t bytes,const uint8_t hash[32],
  unsigned stack,struct nai75_layout *out){
- if(bytes<176||!styleos_elf_size_valid(bytes)||!stack||stack>STYLEOS_RUNTIME_STACK_PAGES||
+ if(bytes<176||!styleos_elf_size_valid(bytes)||stack>STYLEOS_RUNTIME_STACK_PAGES||
+#ifndef STYLEOS_PM132_NATIVE_EXECUTOR
+    !stack||
+#endif
     !span(elf,bytes)||!span(hash,32)||!out||
     (uintptr_t)out%_Alignof(struct nai75_layout)||
     !apart(out,sizeof *out,elf,bytes)||!apart(out,sizeof *out,hash,32))return NTE_ARGUMENT;
  if(elf[0]!=127||elf[1]!='E'||elf[2]!='L'||elf[3]!='F'||elf[4]!=2||elf[5]!=1||
     elf[6]!=1||u16(elf+16)!=2||u16(elf+18)!=62||u32(elf+20)!=1||
-    u16(elf+52)!=64||u16(elf+54)!=56||u16(elf+56)!=2)return NTE_FORMAT;
- uint64_t phoff=u64(elf+32),entry=u64(elf+24);
- if(phoff<64||phoff>bytes||bytes-phoff<112)return NTE_BOUNDS;
+    u16(elf+52)!=64||u16(elf+54)!=56)return NTE_FORMAT;
+ unsigned headers=u16(elf+56);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(headers!=2&&headers!=3)return NTE_FORMAT;
+#else
+ if(headers!=2)return NTE_FORMAT;
+#endif
+ uint64_t phoff=u64(elf+32),entry=u64(elf+24),header_bytes=(uint64_t)headers*56;
+ if(phoff<64||phoff>bytes||bytes-phoff<header_bytes)return NTE_BOUNDS;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(headers==3){
+  const uint8_t *ph=elf+(size_t)phoff+112;
+  uint64_t requested=u64(ph+40);
+  /* Optional final non-executable PT_GNU_STACK, no file payload. */
+  if(u32(ph)!=0x6474e551u||u32(ph+4)!=6||u64(ph+8)||u64(ph+16)||u64(ph+24)||u64(ph+32)||
+     !requested||requested>(uint64_t)STYLEOS_RUNTIME_STACK_PAGES*NTE_PAGE||u64(ph+48)!=NTE_PAGE)return NTE_RIGHTS;
+  unsigned pages=(unsigned)((requested+NTE_PAGE-1)/NTE_PAGE);
+  if(stack&&stack!=pages)return NTE_RIGHTS;
+  stack=pages;
+ }
+ if(!stack)stack=STYLEOS_RUNTIME_DEFAULT_STACK_PAGES;
+#endif
  struct segment code,data;
- enum nte_status st=segment(elf+(size_t)phoff,bytes,phoff+112,
+ enum nte_status st=segment(elf+(size_t)phoff,bytes,phoff+header_bytes,
   NTE_USER_CODE_VA,5,STYLEOS_RUNTIME_CODE_PAGES,&code);
  if(st!=NTE_OK)return st;
- st=segment(elf+(size_t)phoff+56,bytes,phoff+112,
+ st=segment(elf+(size_t)phoff+56,bytes,phoff+header_bytes,
   NAI75_DATA_VA,6,STYLEOS_RUNTIME_DATA_PAGES,&data);
  if(st!=NTE_OK)return st;
  if(entry<NTE_USER_CODE_VA||entry-NTE_USER_CODE_VA>=code.file)return NTE_RIGHTS;
@@ -75,7 +97,7 @@ enum nte_status nai75_stage(const struct s844_arena *arena,struct s844_lease lea
 #ifdef STYLEOS_DYNAMIC_BACKING_CANDIDATE_132
 enum nte_status nai75_stage_pm132(const struct nb132_bank *b,size_t slot,struct nb132_pair v,
  const uint8_t *elf,size_t bytes,const uint8_t hash[32],unsigned stack,struct nai75_layout *out){
- if(!nb132_external(b,elf,bytes,1)||!nb132_external(b,hash,32,1)||
+ if(!nb132_image_source(b,elf,bytes)||!nb132_external(b,hash,32,1)||
     !nb132_external(b,out,sizeof *out,_Alignof(struct nai75_layout))||
     !apart(elf,bytes,hash,32)||!apart(out,sizeof *out,elf,bytes)||!apart(out,sizeof *out,hash,32))return NTE_ARGUMENT;
  volatile uint8_t *dst=nb132_image_alias(b,slot,v);if(!dst)return NTE_ARGUMENT;

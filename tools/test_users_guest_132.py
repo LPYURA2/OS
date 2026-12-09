@@ -1058,6 +1058,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
             require(b"STYLEOS PM132 PROCESS PANEL 40 ROWS PASS" in lines, "process panel paging not proved")
             require(b"STYLEOS PM132 USER THREADS PASS" in lines, "real process-local user threads not proved")
             require(b"STYLEOS PM132 LARGE ELF WORKSPACE PASS" in lines, "large native image or workspace reclaim not proved")
+            require(b"STYLEOS PM132 MULTI-PT AND SHARED PACKAGE PASS" in lines, "multi-PT user mapping or shared package workspace not proved")
             require(b"STYLEOS PM132 80 MIB LEASE RECLAIMED" in lines, "physical lease beyond old pool not proved")
             executed = [re.fullmatch(rb"STYLEOS PM132 CAPACITY EXECUTED slot=0x([0-9a-f]+) pid=0x([0-9a-f]+) ticks=0x([0-9a-f]+) counter=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 CAPACITY EXECUTED")]
             require(len(executed) == 40 and all(executed), "40 execution receipts required")

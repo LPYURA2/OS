@@ -18,7 +18,11 @@ struct nai75_layout {
 };
 /* Exactly two ordered PT_LOADs: RX code at fixed code VA, RW data at fixed
  * data VA. No dynamic/interpreter/relocation, no RWX. Stack is zeroed private
- * storage, never sourced from the ELF. Caller owns immutable input. */
+ * storage, never sourced from the ELF. In installed PM132, stack_pages=0
+ * selects 64 KiB by default or an optional third PT_GNU_STACK (flags RW,
+ * no file payload, zero addresses/offset, 4096 alignment, nonzero memsz).
+ * Explicit caller stack pages must agree with that header, if present.
+ * Caller owns immutable input. */
 enum nte_status nai75_inspect(const uint8_t *,size_t,const uint8_t[32],
                              unsigned stack_pages,struct nai75_layout *);
 /* Trusted safe-root caller must own an unpublished detached lease and
@@ -30,7 +34,8 @@ enum nte_status nai75_stage(const struct s844_arena *,struct s844_lease,
 #ifdef STYLEOS_DYNAMIC_BACKING_CANDIDATE_132
 #include <styleos/native_backing_132.h>
 /* Exact detached pair, no live CR3 or dispatch. Inputs and output must be
- * external to both physical and metadata pools. Same ELF policy as S844. */
+ * external to both physical and metadata pools, except the dedicated read-only
+ * package-source span admitted by nb132_image_source. */
 enum nte_status nai75_stage_pm132(const struct nb132_bank *,size_t slot,struct nb132_pair,
  const uint8_t *,size_t,const uint8_t[32],unsigned,struct nai75_layout *);
 #endif

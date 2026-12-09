@@ -11,7 +11,7 @@ import zipfile
 ARCH_MACHINE={'x86_64':62,'aarch64':183}
 APP_ID=re.compile(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,7}\Z')
 VERSION=re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z')
-MAX_ELF=16*1024*1024
+MAX_ELF=zipfile.ZIP64_LIMIT  # stdlib ZIP32 writer boundary, not a 16 MiB quota
 MAX_MANIFEST=4096
 
 class TeaError(ValueError): pass
@@ -60,8 +60,8 @@ def inspect(path):
     # A native package is a canonical, comment-free ZIP. Python's ZipFile
     # normally accepts arbitrary bytes appended after the final directory,
     # which would make archive identity ambiguous for installers/signatures.
-    if path.stat().st_size < 22:
-        raise TeaError('truncated ZIP')
+    if not 22<=path.stat().st_size<=0xffffffff:
+        raise TeaError('outside .tea v1 ZIP32 length')
     with path.open('rb') as raw:
         raw.seek(-22, 2)
         trailer = raw.read(22)
@@ -100,7 +100,7 @@ def pack(path,elf,app_id,name,version,arch):
     validate_manifest(m)
     metadata=(json.dumps(m,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n').encode()
     if len(metadata)>MAX_MANIFEST:raise TeaError('manifest too large')
-    with zipfile.ZipFile(path,'x') as z:
+    with zipfile.ZipFile(path,'x',allowZip64=False) as z:
         for n,b in [('manifest.json',metadata),(m['entry'],data)]:
             i=zipfile.ZipInfo(n,date_time=(2000,1,1,0,0,0))
             i.compress_type=zipfile.ZIP_STORED

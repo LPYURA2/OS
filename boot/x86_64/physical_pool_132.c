@@ -36,10 +36,11 @@ static bool admitted,started;
 static uint64_t active_root;
 static struct pm132_lease auth_lease;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-/* Reuse the already reserved supervisor-only transient workspace when
- * no authentication operation is active. Separate ledger owner, exact
- * allocation, no native-pool alias and no simultaneous crypto use. */
+/* Exact package workspace from the ordinary private supervisor pool.
+ * Its sole live receipt is included in runtime accounting and ELF input
+ * admission. It is never mapped into a child or accepted as output. */
 static struct pm132_table_store package_store;
+static void *package_data;static size_t package_bytes;
 #endif
 static struct pm132 allocator;
 static struct pm132_region region;
@@ -384,10 +385,8 @@ static bool start_owned(const struct pg_plan *plan,uint64_t root){
 #endif
  if(!pm132_init(&allocator,&region,1)||
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-    !pm132_table_start_shared(&package_store,&allocator,0x132a0002u)||
-#endif
-#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
     !pm132_init_lazy_many(&session_pool,session_regions,nregions,session_marks)||
+    !pm132_table_start_shared(&package_store,&session_pool,0x132a0002u)||
 #else
     !pm132_init(&session_pool,&session_region,1)||
 #endif
@@ -467,10 +466,14 @@ bool s132_pool_crypto_end(void){
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 void *s132_pool_package_allocate(size_t n){
  if(!auth_context()||auth_lease.generation||!styleos_package_size_valid(n)||!pm132_table_matches(&package_store,0,0))return 0;
- return pm132_table_allocate(&package_store,n);
+ if(package_data||package_bytes)return 0;
+ void *p=pm132_table_allocate(&package_store,n);
+ if(p){package_data=p;package_bytes=n;}return p;
 }
 bool s132_pool_package_release(void *p,size_t n){
- return auth_context()&&!auth_lease.generation&&pm132_table_matches(&package_store,p,n)&&pm132_table_release(&package_store,p,n);
+ if(!auth_context()||auth_lease.generation||p!=package_data||n!=package_bytes||
+    !pm132_table_matches(&package_store,p,n)||!pm132_table_release(&package_store,p,n))return false;
+ package_data=0;package_bytes=0;return true;
 }
 #endif
 void *s132_pool_session_allocate(size_t n){
@@ -577,11 +580,13 @@ struct nr132_bank *s132_pool_native_open(void){
  if(!auth_context()||native_roots132.backing||!s132_pool_roots_match()||root_receipts.capacity||
     !nb132_init_shared(&native_backing132,&session_pool,0x13271001u,0x13271002u)||
     !nr132_bank_open(&native_roots132,&native_backing132,0x13271003u))return 0;
+ native_backing132.image_source=&package_store;
  return &native_roots132;
 }
 bool s132_pool_native_matches(const struct nr132_bank *b){
  return auth_context()&&b==&native_roots132&&b->backing==&native_backing132&&
     native_backing132.backing==&session_pool&&native_backing132.metadata.pool==&session_pool&&
+    native_backing132.image_source==&package_store&&
     !native_backing132.excluded.start&&!native_backing132.excluded.end&&
     native_backing132.owner==0x13271001u&&native_backing132.metadata.owner==0x13271002u&&
     b->store.owner==0x13271003u&&b->store.pool==&session_pool&&
@@ -744,6 +749,9 @@ bool s132_pool_runtime_matches(void){
  bindings[14]=(struct pm132_table_binding){&runtime_store[14],thread_table?thread_table->data:0,thread_table?(size_t)thread_table->capacity*sizeof(struct th132_record):0};
 #else
  bindings[14]=(struct pm132_table_binding){&runtime_store[14],0,0};
+#endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!pm132_table_matches(&package_store,package_data,package_bytes))return false;
 #endif
  if(!pm132_tables_match(&session_pool,bindings,15))return false;
  if(scheduler_table&&(scheduler_last[0]!=scheduler_table->capacity||scheduler_last[1]!=cpu_table->capacity)){
