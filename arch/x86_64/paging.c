@@ -706,12 +706,12 @@ enum pg_error arch_paging_attest_image_writable(struct pg_experiment *x,
 /* Unlike the image-only attestation, this path is only for a caller-owned
  * LoaderData reservation. Independently re-check the final descriptor,
  * inherited translation and exclusion of every table used by the walker. */
-enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *x,struct boot_range range){
+static enum pg_error attest_reserved_writable(struct pg_experiment *x,struct boot_range range,bool sipi){
     struct x86_state *s=&saved;struct boot_range descriptor;uint64_t attr;
     if(!x||!x->evidence||s->prepared||x->old_root!=s->cr3||read_cr3()!=s->cr3||
        read_cr0()!=(s->cr0|BIT(16))||read_cr4()!=s->cr4||read_msr(0xc0000080u)!=s->efer||
        read_msr(0x277u)!=s->pat||(read_flags()&BIT(9))||range.start>=range.end||
-       !pm132_efi_reserved_proof(x->evidence,(const struct boot_info *)(uintptr_t)x->evidence->live.handoff.start,range,&descriptor,&attr)||
+       !(sipi?pm132_efi_sipi_proof:pm132_efi_reserved_proof)(x->evidence,(const struct boot_info *)(uintptr_t)x->evidence->live.handoff.start,range,&descriptor,&attr)||
        (attr&~UINT64_C(0x401f))||!writable_identity(s,range.start,range.end-range.start,range)||!identity_tables(s))return PG_PLATFORM;
 #ifdef STYLEOS_PROVISIONED_STORAGE_864
     if(x!=s->direct_owner||x->result.error||x->result.root||x->result.used||x->after_mode!=(s->cr0|BIT(16)))return PG_PLATFORM;
@@ -724,6 +724,8 @@ enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *x,struc
 #endif
     return PG_OK;
 }
+enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *x,struct boot_range range){return attest_reserved_writable(x,range,false);}
+enum pg_error arch_paging_attest_sipi_writable(struct pg_experiment *x,struct boot_range range){return attest_reserved_writable(x,range,true);}
 #endif
 #if (defined(STYLEOS_TEST_DESKTOP_PREFLIGHT_850) || defined(STYLEOS_OWNED_SHELL_865))
 /* Same-boot inherited walker, restricted to the already validated old root.

@@ -1,6 +1,9 @@
 #include "exit_boot.h"
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include "physical_pool_132.h"
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/native_ap_132.h>
+#endif
 #include "cpu_inventory_132.h"
 #include <styleos/acpi_madt_806.h>
 #endif
@@ -327,6 +330,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
     bool exact=cpu132_temp&&cpu132_snapshot.madt_known&&cpu132_snapshot.madt_ids==CPU132_EXACT&&
         cpu132_snapshot.live_bsp==CPU132_EXACT&&cpu132_snapshot.mp.enabled==cpu132_snapshot.madt_enabled;
+    if(exact&&cpu132_snapshot.mp.enabled>1){
+        status=s132_ap_reserve(table->boot_services,cpu132_temp,&cpu132_snapshot.mp);
+        if(status!=EFI_SUCCESS){arch_puts("STYLEOS PM132 AP FAIL reserve\n");arch_halt();}
+    }
     status=s132_pool_reserve_roster(table->boot_services,exact?cpu132_temp:0,exact?&cpu132_snapshot.mp:0);
     if(cpu132_temp){
         if(table->boot_services->free_pool(cpu132_temp)!=EFI_SUCCESS)arch_halt();

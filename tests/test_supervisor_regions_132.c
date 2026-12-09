@@ -68,7 +68,24 @@ static EFI_STATUS EFIAPI alloc(uint32_t type,uint32_t mem,UINTN pages,uint64_t *
  return EFI_OUT_OF_RESOURCES;
 }
 static EFI_STATUS EFIAPI release(uint64_t a,UINTN n){(void)a;(void)n;return EFI_ABORTED;}
+static void sipi_proof(void){
+ struct efi_memory_descriptor d={.type=2,.physical_start=0x80000,.number_of_pages=3,.attribute=8};
+ struct boot_range a={0x80000,0x83000},desc={0};uint64_t attr=0;
+ struct boot_memory_map map={.reserved={a},.nr_reserved=1};
+ struct boot_info boot={.magic=STYLEOS_BOOT_MAGIC,.version=1,.size=sizeof boot,.arch=STYLEOS_ARCH_X86_64,.platform=STYLEOS_PLATFORM_UEFI,.flags=STYLEOS_BOOT_EXITED_SERVICES,.memory_map=(uintptr_t)&d,.memory_map_size=sizeof d,.descriptor_size=sizeof d,.descriptor_version=1};
+ struct boot_memory_evidence e={.live={{0x100000,0x110000},{0x102000,0x104000},{0x104000,0x104100},{(uintptr_t)&d,(uintptr_t)&d+sizeof d}},.workspace={0x105000,0x106000},.map=&map};
+ assert(pm132_efi_sipi_proof(&e,&boot,a,&desc,&attr)&&desc.start==a.start&&desc.end==a.end&&attr==8);
+ assert(!pm132_efi_reserved_proof(&e,&boot,a,&desc,&attr));
+ assert(!pm132_efi_sipi_proof(&e,&boot,(struct boot_range){0x80000,0x82000},&desc,&attr));
+ assert(!pm132_efi_sipi_proof(&e,&boot,(struct boot_range){0x9f000,0xa2000},&desc,&attr));
+ d.type=7;assert(!pm132_efi_sipi_proof(&e,&boot,a,&desc,&attr));d.type=2;
+ d.attribute=1;assert(!pm132_efi_sipi_proof(&e,&boot,a,&desc,&attr));d.attribute=8;
+ map.candidates[0]=a;map.nr_candidates=1;assert(!pm132_efi_sipi_proof(&e,&boot,a,&desc,&attr));map.nr_candidates=0;
+ e.workspace=a;assert(!pm132_efi_sipi_proof(&e,&boot,a,&desc,&attr));
+ puts("PM132 SIPI exact low-page proof and ordinary-allocator exclusion PASS (host model)");
+}
 int main(int argc,char **argv){
+ if(argc>1&&!strcmp(argv[1],"sipi")){sipi_proof();return 0;}
  large_map=argc>1&&!strcmp(argv[1],"large-map");
  fragmented=argc>1&&!strcmp(argv[1],"fragmented");
  grow_map=argc>1&&!strcmp(argv[1],"grow");exhaust_map=argc>1&&!strcmp(argv[1],"exhaust");

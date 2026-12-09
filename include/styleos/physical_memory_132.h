@@ -84,6 +84,11 @@ bool pm132_tables_match(const struct pm132 *,const struct pm132_table_binding *,
 /* Shared post-ExitBootServices evidence check for an explicitly reserved
  * LoaderData range. NOT a transfer: caller still needs actual allocation
  * receipt, ownership of live dependencies and audited supervisor mappings. */
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Exactly three firmware-owned low pages, only for the AP bootstrap. */
+bool pm132_efi_sipi_proof(const struct boot_memory_evidence *,const struct boot_info *,
+ struct boot_range,struct boot_range *,uint64_t *);
+#endif
 bool pm132_efi_reserved_proof(const struct boot_memory_evidence *,const struct boot_info *,
  struct boot_range,struct boot_range *,uint64_t *);
 #endif

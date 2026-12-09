@@ -48,15 +48,15 @@ def keys(d, *names):
 
 
 @contextlib.contextmanager
-def guest(out, disk, protected=False, memory_mib=4096, peer=None):
+def guest(out, disk, protected=False, memory_mib=4096, peer=None, cpus=1):
     out.mkdir()
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")
     require(code and var, "OVMF required")
     nvram, uart = out / "vars.fd", out / "serial.log"
     shutil.copyfile(var, nvram)
-    command = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg,thread=single",
-               "-smp", "1", "-m", f"{memory_mib}M", "-display", "none", "-vga", "std", "-net", "none",
+    command = ["qemu-system-x86_64", "-machine", "q35", "-accel", f"tcg,thread={'multi' if cpus>1 else 'single'}",
+               "-smp", str(cpus), "-m", f"{memory_mib}M", "-display", "none", "-vga", "std", "-net", "none",
                "-serial", f"file:{uart}", "-monitor", "none", "-qmp", "stdio", "-no-reboot", "-S",
                "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
                "-drive", f"if=pflash,format=raw,file={nvram}",
@@ -69,6 +69,8 @@ def guest(out, disk, protected=False, memory_mib=4096, peer=None):
         command += ["-blockdev", json.dumps({"driver": "file", "filename": str(peer), "node-name": "peer-file"}),
                     "-blockdev", json.dumps({"driver": "raw", "file": "peer-file", "node-name": "peer-raw"}),
                     "-device", "ide-hd,id=independent-peer,bus=styleos-ide.1,unit=1,drive=peer-raw,bootindex=2"]
+    if cpus>1 and not protected:
+        command[1:1] = ["-cpu", "max,vendor=GenuineIntel"]
     if protected:
         # TCG must expose RDRAND for the real guest entropy provider.
         command[1:1] = ["-cpu", "qemu64,+rdrand"]
@@ -93,6 +95,10 @@ def guest(out, disk, protected=False, memory_mib=4096, peer=None):
                 require("QMP" in d.receive(), "QMP handshake")
                 d.call("qmp_capabilities")
                 d.call("cont")
+                require(len(d.call("query-cpus-fast"))==cpus,"QEMU CPU configuration mismatch")
+                if cpus>1:
+                    wait(d,b"STYLEOS PM132 AP STARTED ",seconds=120)
+                    verify_ap_start(complete_serial_lines(uart.read_bytes()),cpus)
                 yield d
             finally:
                 if proc.poll() is None:
@@ -596,6 +602,22 @@ def verify_cpu_roster(lines):
     return count
 
 
+def verify_ap_start(lines, cpus):
+    require(cpus>1 and verify_cpu_roster(lines)==cpus,"firmware roster size differs from configured CPUs")
+    fw=next(x for x in lines if x.startswith(b"STYLEOS HW132 CPU "))
+    bsp=int(re.search(rb" bsp-id=0x([0-9a-f]+)",fw)[1],16)
+    active=[re.fullmatch(rb"STYLEOS S851 ACTIVE root=0x([0-9a-f]+) .+",x) for x in lines if x.startswith(b"STYLEOS S851 ACTIVE ")]
+    require(len(active)==1 and active[0],"missing active installed root")
+    root=int(active[0][1],16)
+    rows=[re.fullmatch(rb"STYLEOS PM132 AP PARKED lane=0x([0-9a-f]+) id=0x([0-9a-f]+) root=0x([0-9a-f]+)",x) for x in lines if x.startswith(b"STYLEOS PM132 AP PARKED ")]
+    require(len(rows)==cpus-1 and all(rows),"missing hardware AP receipt")
+    values=[tuple(int(x,16) for x in row.groups()) for row in rows]
+    require([lane for lane,_,_ in values]==list(range(1,cpus)) and len({cpu for _,cpu,_ in values}|{bsp})==cpus and all(r==root and cpu<255 for _,cpu,r in values),"AP identity/root mismatch")
+    done=[re.fullmatch(rb"STYLEOS PM132 AP STARTED count=0x([0-9a-f]+) dispatch=disabled",x) for x in lines if x.startswith(b"STYLEOS PM132 AP STARTED ")]
+    require(len(done)==1 and done[0] and int(done[0][1],16)==cpus,"missing completed AP bootstrap receipt")
+    print(f"GUEST132 {cpus} CPUs reached installed root; {cpus-1} APs parked (application SMP not proved)",flush=True)
+
+
 def verify_regions(lines, require_multiple=False, memory_mib=None):
     headers = [re.fullmatch(rb"STYLEOS PM132 REGIONS count=0x([0-9a-f]+) unmapped-pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGIONS ")]
     require(len(headers) == 1 and headers[0], "missing region inventory")
@@ -637,7 +659,8 @@ def verify_claim_accounting(lines, spans, excluded, apic, table_pages, memory_mi
     managed=[];claimed=controls=ledgers=auths=tables=lost=0
     # Control includes the ordinary mapping vector, both alignment slacks,
     # and exactly one uint32 APIC ID per admitted firmware processor.
-    expected_control=(48+16*32+14+4*cpu_count+97*(len(claims)-1)+PAGE-1)//PAGE
+    ap_maps=cpu_count+1 if cpu_count>1 else 0
+    expected_control=(48+16*32+14+4*cpu_count+32*ap_maps+97*(len(claims)-1)+PAGE-1)//PAGE
     for i,(pa,pages,control,ledger,auth,table,usable,unmapped) in enumerate(claims):
         require(pa and pa%(2*MIB)==0 and pages and pages*PAGE%(2*MIB)==0 and pa+pages*PAGE<=2**64-1,
                 "invalid firmware claim geometry")
@@ -859,12 +882,12 @@ def system_pool_space(d, profile, disk_bytes):
     return free
 
 
-def single_data_acceptance(out,disk,identities,memory_mib,disk_bytes):
+def single_data_acceptance(out,disk,identities,memory_mib,disk_bytes,cpus=1):
     # Use only the system disk; both accounts create non-empty documents
     # via the actual UI. Same pool capacity is visible across profiles.
     prior=None
     for ordinal,(identity,text) in enumerate(zip(identities,(b"abc",b"def"))):
-        with guest(out/f"single-write-{ordinal}",disk,memory_mib=memory_mib) as d:
+        with guest(out/f"single-write-{ordinal}",disk,memory_mib=memory_mib,cpus=cpus) as d:
             initial_welcome(d)
             if ordinal:keys(d,"down");welcome_ordinal(d,2,ordinal)
             keys(d,"ret")
@@ -879,7 +902,7 @@ def single_data_acceptance(out,disk,identities,memory_mib,disk_bytes):
             prior=after
             print(f"GUEST132 single-disk profile {ordinal}: free before={before} after={after} PASS",flush=True)
     for ordinal,(identity,text) in enumerate(zip(identities,(b"abc",b"def"))):
-        with guest(out/f"single-read-{ordinal}",disk,memory_mib=memory_mib) as d:
+        with guest(out/f"single-read-{ordinal}",disk,memory_mib=memory_mib,cpus=cpus) as d:
             initial_welcome(d)
             if ordinal:keys(d,"down");welcome_ordinal(d,2,ordinal)
             keys(d,"ret")
@@ -893,11 +916,11 @@ def single_data_acceptance(out,disk,identities,memory_mib,disk_bytes):
     print("GUEST132 single 1 TB system disk: exact volume geometry, both profiles use common space, distinct cold bytes PASS",flush=True)
 
 
-def endurance_acceptance(out,disk,identity,memory_mib,cycles,seconds):
+def endurance_acceptance(out,disk,identity,memory_mib,cycles,seconds,cpus=1):
     # Normal installed kernel, one continuous VM, real native file transactions
     # and locks, then an independent cold guest for the duplicate checks.
     names=[f"endurance{i:02d}.txt" for i in range(cycles)]
-    with guest(out/"endurance",disk,memory_mib=memory_mib) as d:
+    with guest(out/"endurance",disk,memory_mib=memory_mib,cpus=cpus) as d:
         initial_welcome(d);keys(d,"ret")
         actor=session(wait(d,SESSION,seconds=120))
         require(actor[:2]==identity[:2],"wrong endurance actor")
@@ -920,7 +943,7 @@ def endurance_acceptance(out,disk,identity,memory_mib,cycles,seconds):
         require(launches==cycles,"endurance launch/reclaim count mismatch")
         print(f"GUEST132 continuous {elapsed:.1f}s, {cycles} native create/close and lock/unlock cycles PASS",flush=True)
     before=sparse_digest(disk)
-    with guest(out/"endurance-cold",disk,memory_mib=memory_mib) as d:
+    with guest(out/"endurance-cold",disk,memory_mib=memory_mib,cpus=cpus) as d:
         initial_welcome(d);keys(d,"ret")
         require(session(wait(d,SESSION,seconds=120))[:2]==identity[:2],"wrong cold endurance actor")
         wait(d,b"STYLEOS DESKTOP READY",seconds=120)
@@ -930,7 +953,7 @@ def endurance_acceptance(out,disk,identity,memory_mib,cycles,seconds):
     print(f"GUEST132 endurance cold {cycles} files, duplicate refusal and unchanged disk PASS",flush=True)
 
 
-def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False, shared_1tb=False, single_data=False, endurance_cycles=0, endurance_seconds=0):
+def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False, shared_1tb=False, single_data=False, endurance_cycles=0, endurance_seconds=0, cpus=1):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
@@ -957,7 +980,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
     if single_data:require(disk_bytes==TB_BYTES and not protected and not capacity_only and not dual_1tb and not shared_1tb,"single-data scenario requires one ordinary 1 TB system disk")
     require((endurance_cycles==endurance_seconds==0) or (single_data and 2<=endurance_cycles<=99 and endurance_seconds>=60),"endurance requires the ordinary single disk scenario and positive bounded test parameters")
     if capacity_only:
-        with guest(out / "capacity", disk, protected, memory_mib) as d:
+        with guest(out / "capacity", disk, protected, memory_mib, cpus=cpus) as d:
             wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
             lines = complete_serial_lines(d.uart.read_bytes())
             spans = verify_no_legacy_arena(lines, memory_mib)
@@ -974,7 +997,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         print("GUEST132 PM132 40 simultaneous real CPL3 processes PASS", flush=True)
         return
     program = helper(out)
-    with guest(out / "fresh", disk, protected, memory_mib=memory_mib, peer=peer) as d:
+    with guest(out / "fresh", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         a, b = fresh(d, protected)
         lines = complete_serial_lines(d.uart.read_bytes())
         receipts = [re.fullmatch(rb"STYLEOS PM132 STYLEFS SCRATCH nodes=0x([0-9a-f]+) runs=0x([0-9a-f]+) bytes=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 STYLEFS SCRATCH")]
@@ -985,7 +1008,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         verify_root_lifecycle(d, 1, memory_mib)
     verify(program, disk, public, pkg)
     if shared_1tb:
-        with guest(out / "shared-copy", disk, memory_mib=memory_mib, peer=peer) as d:
+        with guest(out / "shared-copy", disk, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
             initial_welcome(d);keys(d,"ret")
             require(session(wait(d,SESSION,seconds=120))[:2]==a[:2],"wrong copy actor")
             wait(d,b"STYLEOS DESKTOP READY",seconds=120)
@@ -993,7 +1016,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         expected=out/"shared-expected.txt";expected.write_bytes(b"abc")
         with peer.open("rb") as f:run_image(program,"check-shared-file",f,"shared.txt",str(expected))
         before=sparse_digest(peer)
-        with guest(out / "shared-cold", disk, memory_mib=memory_mib, peer=peer) as d:
+        with guest(out / "shared-cold", disk, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
             initial_welcome(d);keys(d,"down","ret")
             require(session(wait(d,SESSION,seconds=120))[:2]==b[:2],"wrong cold actor")
             wait(d,b"STYLEOS DESKTOP READY",seconds=120)
@@ -1041,11 +1064,11 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         verify(program,disk,public,pkg)
         print("GUEST132 shared 1 TB data: two mounted volumes, cross-volume copy, cold bytes and duplicate refusal PASS",flush=True)
         return
-    with guest(out / "cold", disk, protected, memory_mib=memory_mib, peer=peer) as d:
+    with guest(out / "cold", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         cold(d, a, b, protected)
         verify_root_lifecycle(d, 2, memory_mib)
     verify(program, disk, public, pkg)
-    with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer) as d:
+    with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)
         verify_root_lifecycle(d, 1, memory_mib)
     verify(program, disk, public, pkg)
@@ -1054,17 +1077,17 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         # Both signed disks can independently serve as the system disk; this
         # does NOT establish simultaneous mount or cross-volume copying.
         original = sparse_digest(disk)
-        with guest(out / "peer-fresh", peer, protected, memory_mib=memory_mib, peer=disk) as d:
+        with guest(out / "peer-fresh", peer, protected, memory_mib=memory_mib, peer=disk, cpus=cpus) as d:
             fresh(d, protected)
             verify_root_lifecycle(d, 1, memory_mib)
         verify_peer(program, disk, public, pkg, original)
         verify(program, peer, public, pkg)
         print("GUEST132 two independent 1 TB disks: boot/use each as primary, peer preservation PASS (not concurrent mount)", flush=True)
     if single_data:
-        single_data_acceptance(out,disk,(a,b),memory_mib,disk_bytes)
+        single_data_acceptance(out,disk,(a,b),memory_mib,disk_bytes,cpus)
         verify(program,disk,public,pkg)
         if endurance_cycles:
-            endurance_acceptance(out,disk,a,memory_mib,endurance_cycles,endurance_seconds)
+            endurance_acceptance(out,disk,a,memory_mib,endurance_cycles,endurance_seconds,cpus)
             verify(program,disk,public,pkg)
     print("GUEST132 PASS: fresh setup, lock/unlock, logout, distinct second user, guest reset, cold account identity, guest poweroff and signed generation", flush=True)
 
@@ -1076,12 +1099,14 @@ if __name__ == "__main__":
     p.add_argument("--protected", action="store_true", help="exercise a password-protected second account with TCG RDRAND")
     p.add_argument("--capacity-only", action="store_true", help="requires separate CI-only kernel")
     p.add_argument("--memory-mib", type=int, default=4096, help="configured guest RAM in MiB")
-    p.add_argument("--disk-bytes",type=int,default=DISK_BYTES,choices=(DISK_BYTES,500_000_000_000,TB_BYTES))
+    p.add_argument("--disk-bytes",type=int,default=DISK_BYTES,choices=(DISK_BYTES,200_000_000_000,500_000_000_000,TB_BYTES))
     p.add_argument("--dual-1tb",action="store_true",help="two independently signed 1 TB disks, verify unmounted peer preservation")
     p.add_argument("--shared-1tb",action="store_true",help="system and explicitly shared data volume, each 1 TB")
     p.add_argument("--single-data",action="store_true",help="one 1 TB system disk, both profiles share its actual allocator capacity")
     p.add_argument("--endurance-cycles",type=int,default=0,help="normal installed native create/close and lock/unlock cycles")
     p.add_argument("--endurance-seconds",type=int,default=0,help="minimum uninterrupted active guest time")
+    p.add_argument("--cpus",type=int,default=1,help="configured logical CPUs; AP startup is not application SMP")
     args = p.parse_args()
+    if args.cpus<=0: p.error("CPU count must be positive")
     if args.memory_mib <= 0: p.error("RAM must be positive")
-    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb,args.shared_1tb,args.single_data,args.endurance_cycles,args.endurance_seconds)
+    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb,args.shared_1tb,args.single_data,args.endurance_cycles,args.endurance_seconds,args.cpus)

@@ -11,6 +11,7 @@ bool s844_admit_efi(const struct boot_memory_evidence *,const struct boot_info *
 #include <styleos/desktop_display.h>
 #include <styleos/user_root_846.h>
 #include <styleos/boot_root_storage_132.h>
+#include <styleos/native_ap_132.h>
 bool s132_pool_admit_more(const struct boot_memory_evidence *,const struct boot_info *,struct pg_experiment *,const struct boot_range **,size_t *);
 struct pg_mapping *s132_pool_large_maps(void);
 struct pg_mapping *s132_pool_ordinary_maps(size_t);
@@ -52,7 +53,12 @@ static bool build_pe(const struct s790_low_request *pe,
  const struct acpi806_topology *t,uint64_t msr,struct s842_root *out,bool loader_proved,struct boot_range extra,struct boot_range large,const struct boot_range *more,size_t count,struct pg_experiment *experiment){
  if(!out)return false;
  *out=(struct s842_root){0};
- if(!pe||!cache||!t||cache->bits<36||cache->bits>52||t->enabled_lapics!=1||t->ioapic_count!=1||t->iso_count>ACPI806_MAX_ISO)return false;
+ if(!pe||!cache||!t||cache->bits<36||cache->bits>52||t->ioapic_count!=1||t->iso_count>ACPI806_MAX_ISO)return false;
+ if(t->enabled_lapics!=1
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    &&!(experiment&&s132_ap_reserved(t->enabled_lapics))
+#endif
+    )return false;
  /* xAPIC only. MSR base must match the validated MADT; no invented IOAPIC pin count. */
  uint64_t mask=((UINT64_C(1)<<cache->bits)-1)&~(P-1);
  if(!(msr&(1u<<11))||(msr&(1u<<10))||(msr&mask)!=t->lapic_physical||(msr&~(mask|UINT64_C(0x900))))return false;
@@ -78,10 +84,12 @@ static bool build_pe(const struct s790_low_request *pe,
  plan.pa_bits=cache->bits;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  if(experiment){
-  struct pg_mapping *v=s132_pool_ordinary_maps(plan.count);
-  if(!v)return false;
+  size_t ap_count=s132_ap_mapping_count();
+  if(ap_count>SIZE_MAX-plan.count)return false;
+  struct pg_mapping *v=s132_pool_ordinary_maps(plan.count+ap_count);
+  if(!v||!s132_ap_stage(experiment,v+plan.count,ap_count))return false;
   for(size_t i=0;i<plan.count;i++){v[i]=plan.maps[i];plan.maps[i]=(struct pg_mapping){0};}
-  plan.ordinary_prefix=v;plan.ordinary_count=plan.count;plan.count=0;
+  plan.ordinary_prefix=v;plan.ordinary_count=plan.count+ap_count;plan.count=0;
  }
 #endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130

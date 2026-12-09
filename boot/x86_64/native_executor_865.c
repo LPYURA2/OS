@@ -5,6 +5,7 @@
 #include "physical_pool_132.h"
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 #include <styleos/native_cpu_entry_132.h>
+#include <styleos/native_ap_132.h>
 #endif
 #endif
 #if defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
@@ -651,7 +652,12 @@ static uint64_t native_apic(void){uint32_t a,d;__asm__ volatile("rdmsr":"=a"(a),
 bool s865_executor_boot(uint64_t safe,uint64_t lapic,bool (*audit)(void *),void *opaque){
  struct acpi806_topology topo={0};
  if(!safe||!lapic||active848||runtime860||root848()!=safe||(flags848()&0x200)||
-    !audit||!audit(opaque)||!acpi806_copy_capture(&topo)||topo.enabled_lapics!=1||
+    !audit||!audit(opaque)||!acpi806_copy_capture(&topo)||
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    !s132_ap_parked(topo.enabled_lapics)||
+#else
+    topo.enabled_lapics!=1||
+#endif
     topo.lapic_physical!=lapic||native_in(0x21)!=0xff||native_in(0xa1)!=0xff)return false;
  const uint64_t apic=native_apic();
  if(!(apic&0x800)||(apic&0x400)||(apic&UINT64_C(0xfffff000))!=lapic)return false;

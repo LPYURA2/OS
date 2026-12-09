@@ -265,9 +265,10 @@ static bool descriptor(const unsigned char *p,struct boot_range *r){
 /* The input is the trusted, post-EBS source buffer already admitted by
  * S842, not an arbitrary pointer supplied by a process. Numeric evidence
  * does not substitute for the boot adapter's actual AllocatePages receipt. */
-bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct boot_info *b,
- struct boot_range a,struct boot_range *desc,uint64_t *attr){
- if(!e||!b||!desc||!attr||!e->map||!valid(a)||a.start<0x100000u||a.start%P||a.end%P||
+static bool reserved_proof(const struct boot_memory_evidence *e,const struct boot_info *b,
+ struct boot_range a,struct boot_range *desc,uint64_t *attr,bool sipi){
+ if(!e||!b||!desc||!attr||!e->map||!valid(a)||
+    (sipi?(a.start<P||a.end>0xa0000u||a.end-a.start!=3*P):a.start<0x100000u)||a.start%P||a.end%P||
  b->magic!=STYLEOS_BOOT_MAGIC||b->version!=1||b->size!=sizeof *b||
  b->arch!=STYLEOS_ARCH_X86_64||b->platform!=STYLEOS_PLATFORM_UEFI||
  b->flags!=STYLEOS_BOOT_EXITED_SERVICES||b->descriptor_version!=1||
@@ -305,6 +306,12 @@ bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct 
  *desc=got;*attr=flags;return true;
 }
 
+bool pm132_efi_reserved_proof(const struct boot_memory_evidence *e,const struct boot_info *b,
+ struct boot_range a,struct boot_range *desc,uint64_t *attr){return reserved_proof(e,b,a,desc,attr,false);}
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+bool pm132_efi_sipi_proof(const struct boot_memory_evidence *e,const struct boot_info *b,
+ struct boot_range a,struct boot_range *desc,uint64_t *attr){return reserved_proof(e,b,a,desc,attr,true);}
+#endif
 /* Preserve the original narrow profile contract for the existing guest. */
 bool s844_efi_proof(const struct boot_memory_evidence *e,const struct boot_info *b,
  struct boot_range a,struct boot_range *desc,uint64_t *attr){

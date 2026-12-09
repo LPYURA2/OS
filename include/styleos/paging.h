@@ -105,6 +105,7 @@ enum pg_error pg_lookup_sized(const struct pg_plan *, uint64_t va, struct pg_loo
 /* Pre-transition identity proof of a slice of the actual LoaderData claim. */
 struct pg_experiment;
 enum pg_error arch_paging_attest_reserved_writable(struct pg_experiment *,struct boot_range);
+enum pg_error arch_paging_attest_sipi_writable(struct pg_experiment *,struct boot_range);
 #endif
 /* Explicit x86 vector path. The caller owns maps and attests its entire
  * lifetime and storage; p->count must be zero. No inline mapping limit.

@@ -98,6 +98,9 @@ static bool pack_claims(const struct pm132_claim *v,size_t n,const struct cpu132
  size_t count=summary?(size_t)summary->enabled:0;
  if(count>(SIZE_MAX-fixed-_Alignof(struct pg_mapping))/sizeof(uint32_t))return false;
  fixed+=count*sizeof(uint32_t)+_Alignof(struct pg_mapping)-1;
+ size_t ap_maps=count>1?count+1:0; /* two low mappings, one stack per AP */
+ if(ap_maps>(SIZE_MAX-fixed)/sizeof(struct pg_mapping))return false;
+ fixed+=ap_maps*sizeof(struct pg_mapping);
  if(n>(SIZE_MAX-fixed-(P-1))/each)return false;
  size_t bytes=(fixed+n*each+P-1)&~(size_t)(P-1);
  if(!receipt.held||reserved_bytes()<minimum_reserve_bytes()||bytes>reserved_bytes()-minimum_reserve_bytes())return false;
@@ -178,6 +181,10 @@ EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
    /* Keep at least one control page in the minimum fallback, rounded to
     * the actual large-page allocation granularity. */
    uint64_t roster_bytes=summary?summary->enabled*sizeof(uint32_t):0;
+   if(summary&&summary->enabled>1){
+    if(summary->enabled>(UINT64_MAX-roster_bytes)/sizeof(struct pg_mapping)-1){rc=EFI_OUT_OF_RESOURCES;break;}
+    roster_bytes+=(summary->enabled+1)*sizeof(struct pg_mapping);
+   }
    if(roster_bytes>UINT64_MAX-minimum-2*PG_LARGE_PAGE){rc=EFI_OUT_OF_RESOURCES;break;}
    minimum+=PG_LARGE_PAGE+(roster_bytes>P?((roster_bytes+PG_LARGE_PAGE-1)&~(PG_LARGE_PAGE-1)):0);
 #endif

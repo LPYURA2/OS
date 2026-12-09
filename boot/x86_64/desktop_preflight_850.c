@@ -4,6 +4,9 @@
 #include <styleos/arch.h>
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include "physical_pool_132.h"
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/native_ap_132.h>
+#endif
 #include <styleos/boot_root_storage_132.h>
 #include <styleos/acpi_madt_806.h>
 #endif
@@ -343,6 +346,9 @@ static bool preview_single_cpu863(void){
  uint32_t a,b,c,d;
  __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"0"(1),"2"(0));
  unsigned logical=(b>>16)&255u;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(s132_ap_parked(s132_pool_cpu_count()))return true;
+#endif
  return logical==1||(!(d&(1u<<28))&&logical==0);
 }
 #endif
@@ -1325,6 +1331,9 @@ static _Noreturn void s851_switch(struct pg_experiment *p,const struct s842_cach
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  boot_screen132(s,DESK_BOOT_KERNEL,target,cache);
  if(!s132_pool_start(&composed.plan,target))fail("132-pool-start");
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!s132_ap_start(&composed.plan,target))fail("132-ap-start");
+#endif
 #endif
 #if !defined(STYLEOS_PM132_NATIVE_EXECUTOR) && (defined(STYLEOS_TEST_RUNTIME_ARENA_858) || defined(STYLEOS_OWNED_SHELL_865))
  /* Reuse the existing EFI reservation and full S842/S850 tree audits.
@@ -1709,7 +1718,11 @@ _Noreturn void s850_preflight(const struct s842_root *base,const struct s842_cac
 #if (defined(STYLEOS_TEST_DESKTOP_INTERACTIVE_863) || defined(STYLEOS_OWNED_SHELL_865))
  if(!shell_fixture863())fail("863-platform");
 #ifdef STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW
- if(!preview_single_cpu863())fail("863-platform-cpu");
+ if(!preview_single_cpu863()
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    &&!s132_ap_reserved(s132_pool_cpu_count())
+#endif
+    )fail("863-platform-cpu");
 #endif
 #endif
  const struct desktop_surface *surface=desktop_platform_surface();

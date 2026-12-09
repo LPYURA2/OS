@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_users_guest_132 import (PAGE, MIB, root_lifecycle,
                                   verify_memory_budget, verify_region_access, verify_regions,
-                                  single_volume_capacity, pool_sizes, TB_BYTES, verify_claim_accounting, verify_cpu_roster)
+                                  single_volume_capacity, pool_sizes, TB_BYTES, verify_claim_accounting, verify_cpu_roster, verify_ap_start)
 
 
 def region(index, address):
@@ -76,6 +76,19 @@ class CapacityReceiptTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):single_volume_capacity([cat,row(bad)],pid,TB_BYTES)
         for lines in ([cat],[row(valid)],[cat.replace(b"0001",b"0002"),row(valid)],[cat,row(valid)+b"extra"]):
             with self.assertRaises(RuntimeError):single_volume_capacity(lines,pid,TB_BYTES)
+
+    def test_installed_ap_receipts(self):
+        fw=b"STYLEOS HW132 CPU "+b" ".join(f"{k}=0x{v:016x}".encode() for k,v in (
+            ("mp-status",0),("madt-known",1),("madt-ids",1),("live-bsp",1),
+            ("enabled",2),("healthy-enabled",2),("madt-enabled",2),("bsp-id",0)))+b" smp=disabled"
+        roster=b"STYLEOS PM132 CPU ROSTER count=0x2 bsp=0x0"
+        active=b"STYLEOS S851 ACTIVE root=0x1000 gdt=0x2000"
+        ap=b"STYLEOS PM132 AP PARKED lane=0x1 id=0x7 root=0x1000"
+        done=b"STYLEOS PM132 AP STARTED count=0x2 dispatch=disabled"
+        rows=[fw,roster,active,ap,done]
+        verify_ap_start(rows,2)
+        for bad in (rows[:-1],rows[:3]+[done],rows[:3]+[ap.replace(b"id=0x7",b"id=0x0"),done],rows[:3]+[ap.replace(b"root=0x1000",b"root=0x2000"),done],rows+[ap]):
+            with self.assertRaises(RuntimeError):verify_ap_start(bad,2)
 
     def test_owned_cpu_roster(self):
         fw=b"STYLEOS HW132 CPU "+b" ".join(f"{k}=0x{v:016x}".encode() for k,v in (

@@ -1,5 +1,8 @@
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include <styleos/cpu_inventory_132.h>
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/native_ap_132.h>
+#endif
 #endif
 /* StyleOS 790: terminal, owned slot-0 4KiB hierarchy with PE WX separation.
  * Nested hardware #DF is repeated with NO inherited low-level page tables.
@@ -354,7 +357,11 @@ __attribute__((noreturn)) void s790_terminal_trial(struct pg_experiment *p) {
        cpu->madt_ids!=CPU132_EXACT||cpu->live_bsp!=CPU132_EXACT))
         fail("132-cpu-firmware-inconsistent");
 #endif
-    if(topo842.enabled_lapics!=1){
+    if(topo842.enabled_lapics!=1
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+       &&!s132_ap_reserved(topo842.enabled_lapics)
+#endif
+       ){
         arch_puts("STYLEOS S790 CPU-SCOPE");
         field(" enabled=",topo842.enabled_lapics);
         arch_putc('\n');
