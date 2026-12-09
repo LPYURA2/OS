@@ -13,6 +13,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef STYLEOS_DYNAMIC_FILE_114_TEST
+#include <stdlib.h>
+#endif
 enum {D=2+16*8,I=2+16*8,F=300,N=2+D+I+F};
 static uint8_t disk[N][512],durable[N][512];
 static struct bs_service b;static struct pp64_layout l;
@@ -1257,6 +1260,85 @@ static void deep_tree132(void){
  assert(po64_unmount(&service)==PO64_OK);
  puts("STYLEFS 132 DEEP TREE PASS: 70 directories, copy, ascent, cold bytes, recursive remove, scoped parent");
 }
+#ifdef STYLEOS_DYNAMIC_FILE_114_TEST
+/* Exercise the actual object service and native broker, not a model of its
+ * capacity. Allocation may relocate every table; exact tokens must survive. */
+struct file_alloc114 {size_t live;bool refuse;};
+static void *file_alloc114(void *ctx,size_t n){
+ struct file_alloc114 *a=ctx;if(a->refuse)return 0;void *p=malloc(n);if(p)a->live+=n;return p;
+}
+static void file_free114(void *ctx,void *p,size_t n){
+ struct file_alloc114 *a=ctx;assert(p&&a->live>=n);memset(p,0,n);free(p);a->live-=n;
+}
+static void dynamic_file114(void){
+ enum { APPS=17, GRANTS=129 };
+ static struct po64_service fs;static struct nf85_service broker;static struct nf89_queue q;
+ static struct pr_table registry;static struct ws_service windows;static struct usr_runtime sessions;
+ struct file_alloc114 a[3]={{0}};struct kr132_allocator alloc[3];
+ for(unsigned i=0;i<3;i++)alloc[i]=(struct kr132_allocator){a+i,file_alloc114,file_free114,0};
+ memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);writes=fail=0;attach();
+ assert(dc64_provision(&b,7,l.dir,D)==DC64_OK&&ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
+ assert(pp64_provision(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);
+ struct pattern p={31,UINT64_MAX,0};assert(put('a',2,0,513,&p)==PP64_OK);
+ assert(po64_configure_handles(&fs,alloc[0])&&!po64_configure_handles(&fs,alloc[0]));
+ assert(po64_mount_rw(&fs,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ pr_init(&registry);ws_init(&windows);assert(usr_init(&sessions,&registry,&windows)==USR_OK);
+ uint32_t sid=0,pids[APPS];uint64_t ids[GRANTS],requests[APPS];
+ assert(usr_create(&sessions,123,&sid)==USR_OK&&usr_select(&sessions,sid)==USR_OK);
+ for(unsigned i=0;i<APPS;i++){
+  struct pr_admission spec={PR_NATIVE_USER,0,i+1,0x10000+4096ull*i,4096,"File worker"};
+  assert(pr_admit(&registry,&spec,&pids[i])==PR_OK&&usr_bind(&sessions,sid,pids[i],i+1)==USR_OK);
+ }
+ assert(nf85_start(&broker,&fs,&sessions)==PO64_OK&&nf85_configure_grants(&broker,alloc[1]));
+ assert(nf89_start(&q,&broker)==PO64_OK&&nf89_configure_requests(&q,alloc[2]));
+ struct sd64_key k=key('a');uint64_t out=123;
+ for(unsigned i=0;i<GRANTS;i++){
+  unsigned j=i%APPS;
+  if(i==4){
+   a[1].refuse=true;assert(nf85_grant_read(&broker,pids[j],j+1,0x10000+4096ull*j,&k,2,1,&out)==PO64_FULL&&out==123);a[1].refuse=false;
+   a[0].refuse=true;assert(nf85_grant_read(&broker,pids[j],j+1,0x10000+4096ull*j,&k,2,1,&out)==PO64_FULL&&out==123);a[0].refuse=false;
+  }
+  assert(nf85_grant_read(&broker,pids[j],j+1,0x10000+4096ull*j,&k,2,1,ids+i)==PO64_OK);
+  if(i)assert(ids[i]>ids[i-1]);
+ }
+ assert(po64_handle_capacity(&fs)>=GRANTS&&nf85_grant_capacity(&broker)>=GRANTS);
+ /* Output alias to either movable table must refuse before growth. */
+ assert(nf85_grant_read(&broker,pids[0],1,0x10000,&k,2,1,broker.dynamic_grants.data)==PO64_INVALID);
+ assert(po64_grant(&fs,77,&k,2,1,fs.dynamic_handles.data)==PO64_INVALID);
+ for(unsigned i=0;i<APPS;i++){
+  if(i==4){a[2].refuse=true;assert(nf89_submit(&q,pids[i],i+1,0x10000+4096ull*i,ids[i],NF89_READ,0,513,&out)==PO64_FULL&&out==123);a[2].refuse=false;}
+  assert(nf89_submit(&q,pids[i],i+1,0x10000+4096ull*i,ids[i],NF89_READ,0,513,requests+i)==PO64_OK);
+ }
+ assert(nf89_capacity(&q)>=APPS&&nf89_submit(&q,pids[0],1,0x10000,ids[0],NF89_READ,0,513,&out)==PO64_BUSY&&out==123);
+ assert(nf89_submit(&q,pids[0],1,0x10000,ids[0],NF89_READ,0,513,q.dynamic_requests.data)==PO64_INVALID);
+ assert(nf89_cancel(&q,pids[0],1,0x10000,requests[0])==PO64_OK);
+ assert(nf89_cancel(&q,pids[0],1,0x10000,requests[1])==PO64_DENIED);
+ for(unsigned i=1;i<APPS;i++)assert(nf89_pump(&q));
+ assert(!nf89_pump(&q));
+ for(unsigned i=0;i<APPS;i++){
+  uint8_t bytes[513];size_t n=999;enum po64_status status=PO64_BUSY;
+  assert(nf89_take(&q,pids[i],i+1,0x10000+4096ull*i,requests[i],bytes,sizeof bytes,&n,&status)==PO64_OK);
+  assert(status==(i?PO64_OK:PO64_CANCELLED)&&n==(i?513u:0u));
+  for(size_t j=0;j<n;j++)assert(bytes[j]==byte(31,j));
+ }
+ assert(!q.dynamic_requests.capacity&&!a[2].live);
+ for(unsigned i=0;i<GRANTS;i++){
+  unsigned j=i%APPS;uint8_t bytes[513];size_t n=0;
+  assert(nf85_read(&broker,pids[j],j+1,0x10000+4096ull*j,ids[i],bytes,sizeof bytes,&n)==PO64_OK&&n==513);
+  for(size_t k2=0;k2<n;k2++)assert(bytes[k2]==byte(31,k2));
+  if(i<GRANTS/2)assert(nf85_close(&broker,pids[j],j+1,0x10000+4096ull*j,ids[i])==PO64_OK);
+ }
+ assert(nf85_reconcile(&broker)==0);
+ /* Remount invalidates all outstanding grants; both tables must release. */
+ assert(po64_unmount(&fs)==PO64_OK&&nf85_reconcile(&broker)==GRANTS-GRANTS/2);
+ assert(!fs.dynamic_handles.capacity&&!broker.dynamic_grants.capacity&&!a[0].live&&!a[1].live);
+ assert(po64_mount_rw(&fs,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);
+ assert(nf85_grant_read(&broker,pids[0],1,0x10000,&k,2,1,&out)==PO64_OK&&out>ids[GRANTS-1]);
+ uint8_t data[513];size_t n=0;assert(nf85_read(&broker,pids[0],1,0x10000,ids[0],data,sizeof data,&n)==PO64_DENIED);
+ assert(po64_unmount(&fs)==PO64_OK&&nf85_reconcile(&broker)==1&&!a[0].live&&!a[1].live);
+ puts("StyleFS 132.114 dynamic broker: 129 live file grants, 17 independent app requests, relocation, allocation refusal, aliases, isolation, remount and full reclaim PASS");
+}
+#endif
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -2126,5 +2208,8 @@ int main(void){
  copy13122();
  tree13127();
  deep_tree132();
+#ifdef STYLEOS_DYNAMIC_FILE_114_TEST
+ dynamic_file114();
+#endif
  return 0;
 }

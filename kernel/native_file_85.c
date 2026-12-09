@@ -12,8 +12,16 @@ static bool ready(const struct nf85_service *s){
 static bool session_storage_sep(const struct usr_runtime *u,const void *p,size_t n){
  return usr_storage_separate(u,p,n);
 }
+static struct nf85_grant *grants(struct nf85_service *s){return kr132_enabled(&s->dynamic_grants)?s->dynamic_grants.data:s->grants;}
+bool nf85_configure_grants(struct nf85_service *s,struct kr132_allocator a){
+ if(!ready(s)||s->busy||s->fs->busy)return false;
+ for(unsigned i=0;i<NF85_HANDLES;i++)if(s->grants[i].token)return false;
+ return kr132_configure(&s->dynamic_grants,a);
+}
+static void grant_reclaim(struct nf85_service *s){kr132_reclaim(&s->dynamic_grants,sizeof(struct nf85_grant));}
 static bool external_span(const struct nf85_service *s,const void *p,size_t n){
  return sep(p,n,s,sizeof *s)&&sep(p,n,s->fs,sizeof *s->fs)&&
+  kr132_separate(&s->dynamic_grants,sizeof(struct nf85_grant),p,n)&&po64_handle_separate(s->fs,p,n)&&
   sep(p,n,s->sessions,sizeof *s->sessions)&&session_storage_sep(s->sessions,p,n)&&
   sep(p,n,s->sessions->processes,sizeof *s->sessions->processes);
 }
@@ -38,31 +46,31 @@ static bool same(struct nf85_owner a,struct nf85_owner b){
 }
 static bool token_live(const struct nf85_service *s,const struct nf85_grant *g){
  if(!g->token||!s->fs->active||s->fs->mount_id!=g->mount)return false;
- for(unsigned i=0;i<PO64_HANDLES;++i){
-  const struct po64_handle *h=&s->fs->handles[i];
+ for(unsigned i=0;i<po64_handle_capacity(s->fs);++i){
+  const struct po64_handle *h=po64_handle_at(s->fs,i);
   if(h->token==g->token&&h->principal==principal(g->owner.pid)&&h->rights==g->rights)return true;
  }
  return false;
 }
 static struct nf85_grant *find(struct nf85_service *s,struct nf85_owner o,uint64_t token){
- for(unsigned i=0;i<NF85_HANDLES;++i)
-  if(s->grants[i].token==token&&token&&!s->grants[i].pending_delivery&&same(s->grants[i].owner,o))return &s->grants[i];
+ for(unsigned i=0;i<nf85_grant_capacity(s);++i)
+  if(grants(s)[i].token==token&&token&&!grants(s)[i].pending_delivery&&same(grants(s)[i].owner,o))return &grants(s)[i];
  return 0;
 }
 enum po64_status nf85_start(struct nf85_service *s,struct po64_service *fs,const struct usr_runtime *u){
  if(!s||!fs||!u||s->ready||!fs->active||!u->ready||!u->processes||
-    !sep(s,sizeof *s,fs,sizeof *fs)||!sep(s,sizeof *s,u,sizeof *u)||
+    !sep(s,sizeof *s,fs,sizeof *fs)||!po64_handle_separate(fs,s,sizeof *s)||!sep(s,sizeof *s,u,sizeof *u)||
     !sep(s,sizeof *s,u->processes,sizeof *u->processes)||!session_storage_sep(u,s,sizeof *s))return PO64_INVALID;
  /* A second broker must never adopt preexisting reserved-principal grants. */
- for(unsigned i=0;i<PO64_HANDLES;++i)
-  if(fs->handles[i].token&&(fs->handles[i].principal>>63))return PO64_DENIED;
+ for(unsigned i=0;i<po64_handle_capacity(fs);++i)
+  if(po64_handle_at(fs,i)->token&&(po64_handle_at(fs,i)->principal>>63))return PO64_DENIED;
  wipe(s,sizeof *s);s->fs=fs;s->sessions=u;s->ready=true;return PO64_OK;
 }
 size_t nf85_reconcile(struct nf85_service *s){
  if(!ready(s)||s->busy||s->fs->busy)return 0;
  size_t count=0;
- for(unsigned i=0;i<NF85_HANDLES;++i){
-  struct nf85_grant *g=&s->grants[i];
+ for(unsigned i=0;i<nf85_grant_capacity(s);++i){
+  struct nf85_grant *g=&grants(s)[i];
   if(!g->token)continue;
   struct nf85_owner o;
   bool live=token_live(s,g);
@@ -70,7 +78,7 @@ size_t nf85_reconcile(struct nf85_service *s){
   if(live&&po64_revoke(s->fs,principal(g->owner.pid),g->token)!=PO64_OK)continue;
   wipe(g,sizeof *g);++count;
  }
- return count;
+ grant_reclaim(s);return count;
 }
 enum po64_status nf85_grant_access(struct nf85_service *s,uint32_t pid,uint64_t handle,uint64_t root,
  const struct sd64_key *key,uint64_t id,uint64_t revision,unsigned rights,uint64_t *token){
@@ -79,13 +87,16 @@ enum po64_status nf85_grant_access(struct nf85_service *s,uint32_t pid,uint64_t 
  if(s->busy||s->fs->busy)return PO64_BUSY;
  struct nf85_owner o;if(!owner(s,pid,handle,root,true,&o))return PO64_DENIED;
  nf85_reconcile(s);
- unsigned slot=NF85_HANDLES;
- for(unsigned i=0;i<NF85_HANDLES;++i)if(!s->grants[i].token){slot=i;break;}
- if(slot==NF85_HANDLES)return PO64_FULL;
+ unsigned slot=0;
+ while(slot<nf85_grant_capacity(s)&&grants(s)[slot].token)++slot;
+ if(slot==nf85_grant_capacity(s)){
+  s->busy=true;bool grew=kr132_grow(&s->dynamic_grants,sizeof(struct nf85_grant))!=0;s->busy=false;
+  if(!grew)return PO64_FULL;
+ }
  uint64_t value=0;
  enum po64_status rc=po64_grant_access(s->fs,principal(pid),key,id,revision,rights,&value);
- if(rc!=PO64_OK)return rc;
- s->grants[slot]=(struct nf85_grant){o,value,s->fs->mount_id,rights,false};*token=value;return PO64_OK;
+ if(rc!=PO64_OK){grant_reclaim(s);return rc;}
+ grants(s)[slot]=(struct nf85_grant){o,value,s->fs->mount_id,rights,false};*token=value;return PO64_OK;
 }
 enum po64_status nf85_grant_read(struct nf85_service *s,uint32_t pid,uint64_t handle,uint64_t root,
  const struct sd64_key *key,uint64_t id,uint64_t revision,uint64_t *token){
@@ -97,8 +108,8 @@ enum po64_status nf93_offer(struct nf85_service *s,uint32_t pid,uint64_t handle,
  if(s->busy||s->fs->busy)return PO64_BUSY;
  struct nf85_owner o;if(!owner(s,pid,handle,root,true,&o))return PO64_DENIED;
  nf85_reconcile(s);
- for(unsigned i=0;i<NF85_HANDLES;++i)
-  if(s->grants[i].pending_delivery&&same(s->grants[i].owner,o))return PO64_BUSY;
+ for(unsigned i=0;i<nf85_grant_capacity(s);++i)
+  if(grants(s)[i].pending_delivery&&same(grants(s)[i].owner,o))return PO64_BUSY;
  uint64_t token=0;
  enum po64_status status=nf85_grant_access(s,pid,handle,root,key,id,revision,rights,&token);
  if(status!=PO64_OK)return status;
@@ -111,10 +122,10 @@ enum po64_status nf93_receive(struct nf85_service *s,uint32_t pid,uint64_t handl
  if(!ready(s)||!token||!external_span(s,token,sizeof *token))return PO64_INVALID;
  if(s->busy||s->fs->busy)return PO64_BUSY;
  struct nf85_owner o;if(!owner(s,pid,handle,root,true,&o))return PO64_DENIED;
- for(unsigned i=0;i<NF85_HANDLES;++i){
-  struct nf85_grant *g=&s->grants[i];
+ for(unsigned i=0;i<nf85_grant_capacity(s);++i){
+  struct nf85_grant *g=&grants(s)[i];
   if(!g->pending_delivery||!same(g->owner,o))continue;
-  if(!token_live(s,g)){wipe(g,sizeof *g);return PO64_STALE;}
+  if(!token_live(s,g)){wipe(g,sizeof *g);grant_reclaim(s);return PO64_STALE;}
   g->pending_delivery=false;*token=g->token;return PO64_OK;
  }
  return PO64_END;
@@ -260,32 +271,39 @@ enum po64_status nf85_close(struct nf85_service *s,uint32_t pid,uint64_t handle,
  struct nf85_owner o;if(!owner(s,pid,handle,root,true,&o))return PO64_DENIED;
  struct nf85_grant *g=find(s,o,token);
  if(!g)return PO64_DENIED;
- if(!token_live(s,g)){wipe(g,sizeof *g);return PO64_STALE;}
+ if(!token_live(s,g)){wipe(g,sizeof *g);grant_reclaim(s);return PO64_STALE;}
  enum po64_status rc=po64_revoke(s->fs,principal(pid),token);
- if(rc==PO64_OK)wipe(g,sizeof *g);
+ if(rc==PO64_OK){wipe(g,sizeof *g);grant_reclaim(s);}
  return rc;
 }
 
 /* Deferred requests use independent bounded storage, never retain user
  * virtual addresses, and revalidate the grant when the worker executes. */
 static bool qready(const struct nf89_queue *q){return q&&ready(q->files);}
+static struct nf89_request *requests(struct nf89_queue *q){return kr132_enabled(&q->dynamic_requests)?q->dynamic_requests.data:q->slots;}
+bool nf89_configure_requests(struct nf89_queue *q,struct kr132_allocator a){
+ if(!qready(q)||q->busy||q->serial||q->read97_id||q->write99_id)return false;
+ for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].id)return false;
+ return kr132_configure(&q->dynamic_requests,a);
+}
+static void request_reclaim(struct nf89_queue *q){kr132_reclaim(&q->dynamic_requests,sizeof(struct nf89_request));}
 static bool qspan(const struct nf89_queue *q,const void *p,size_t n){
- return sep(p,n,q,sizeof *q)&&external_span(q->files,p,n);
+ return sep(p,n,q,sizeof *q)&&kr132_separate(&q->dynamic_requests,sizeof(struct nf89_request),p,n)&&external_span(q->files,p,n);
 }
 enum po64_status nf89_start(struct nf89_queue *q,struct nf85_service *s){
  if(!q||!ready(s)||q->files||!external_span(s,q,sizeof *q))return PO64_INVALID;
  wipe(q,sizeof *q);q->files=s;return PO64_OK;
 }
 static struct nf89_request *qfind(struct nf89_queue *q,struct nf85_owner o,uint64_t id){
- for(unsigned i=0;i<NF89_SLOTS;++i)
-  if(q->slots[i].id==id&&id&&same(q->slots[i].owner,o))return &q->slots[i];
+ for(unsigned i=0;i<nf89_capacity(q);++i)
+  if(requests(q)[i].id==id&&id&&same(requests(q)[i].owner,o))return &requests(q)[i];
  return 0;
 }
 size_t nf89_reconcile(struct nf89_queue *q){
  if(!qready(q)||q->busy||q->files->busy||q->files->fs->busy)return 0;
  size_t n=0;
- for(unsigned i=0;i<NF89_SLOTS;++i){
-  struct nf89_request *r=&q->slots[i];struct nf85_owner o;
+ for(unsigned i=0;i<nf89_capacity(q);++i){
+  struct nf89_request *r=&requests(q)[i];struct nf85_owner o;
   if(!r->id)continue;
   if(!owner(q->files,r->owner.pid,r->owner.handle,r->owner.root,false,&o)||!same(o,r->owner)){
    wipe(r,sizeof *r);++n;continue;
@@ -301,7 +319,7 @@ size_t nf89_reconcile(struct nf89_queue *q){
    wipe(r->data,sizeof r->data);r->bytes=0;r->status=PO64_STALE;r->state=NF89_DONE;++n;
   }
  }
- return n;
+ request_reclaim(q);return n;
 }
 enum po64_status nf89_submit(struct nf89_queue *q,uint32_t pid,uint64_t handle,uint64_t root,
  uint64_t token,enum nf89_op op,const uint8_t *data,size_t bytes,uint64_t *request){
@@ -316,13 +334,17 @@ enum po64_status nf89_submit(struct nf89_queue *q,uint32_t pid,uint64_t handle,u
  if(!g||!(g->rights&(op==NF89_READ?PO64_READ:PO64_WRITE)))return PO64_DENIED;
  if(!token_live(q->files,g))return PO64_STALE;
  nf89_reconcile(q);
- unsigned slot=NF89_SLOTS;
- for(unsigned i=0;i<NF89_SLOTS;++i){
-  if(q->slots[i].id&&same(q->slots[i].owner,o))return PO64_BUSY;
-  if(!q->slots[i].id&&slot==NF89_SLOTS)slot=i;
+ unsigned cap=nf89_capacity(q),slot=cap;
+ for(unsigned i=0;i<cap;++i){
+  if(requests(q)[i].id&&same(requests(q)[i].owner,o))return PO64_BUSY;
+  if(!requests(q)[i].id&&slot==cap)slot=i;
  }
- if(slot==NF89_SLOTS||q->serial==UINT64_MAX)return PO64_FULL;
- struct nf89_request *r=&q->slots[slot];
+ if(q->serial==UINT64_MAX)return PO64_FULL;
+ if(slot==cap){
+  q->busy=true;bool grew=kr132_grow(&q->dynamic_requests,sizeof(struct nf89_request))!=0;q->busy=false;
+  if(!grew)return PO64_FULL;
+ }
+ struct nf89_request *r=&requests(q)[slot];
  wipe(r,sizeof *r);r->owner=o;r->id=++q->serial;r->token=token;r->mount=g->mount;
  r->op=op;r->state=NF89_PENDING;r->bytes=bytes;
  if(op==NF89_WRITE)for(size_t i=0;i<bytes;++i)r->data[i]=data[i];
@@ -332,8 +354,8 @@ bool nf89_pump(struct nf89_queue *q){
  if(!qready(q)||q->busy||q->files->busy||q->files->fs->busy)return false;
  nf89_reconcile(q);
  struct nf89_request *r=0;
- for(unsigned i=0;i<NF89_SLOTS;++i){
-  struct nf89_request *p=&q->slots[i];
+ for(unsigned i=0;i<nf89_capacity(q);++i){
+  struct nf89_request *p=&requests(q)[i];
   struct nf85_owner o;
   if(p->state!=NF89_PENDING||!owner(q->files,p->owner.pid,p->owner.handle,p->owner.root,true,&o)||
      !same(o,p->owner))continue;
@@ -350,9 +372,9 @@ bool nf89_pump(struct nf89_queue *q){
  return true;
 }
 static struct nf89_request *read97_request(struct nf89_queue *q){
- for(unsigned i=0;i<NF89_SLOTS;++i)
-  if(q->read97_id&&q->slots[i].id==q->read97_id&&q->slots[i].state==NF89_PENDING&&q->slots[i].op==NF89_READ)
-   return &q->slots[i];
+ for(unsigned i=0;i<nf89_capacity(q);++i)
+  if(q->read97_id&&requests(q)[i].id==q->read97_id&&requests(q)[i].state==NF89_PENDING&&requests(q)[i].op==NF89_READ)
+   return &requests(q)[i];
  return 0;
 }
 static bool read97_stop(struct nf89_queue *q){
@@ -408,8 +430,8 @@ bool nf97_pump(struct nf89_queue *q){
   return true;
  }
  if(q->files->fs->busy)return false;
- for(unsigned i=0;i<NF89_SLOTS;++i){
-  struct nf89_request *p=&q->slots[i];struct nf85_owner o;
+ for(unsigned i=0;i<nf89_capacity(q);++i){
+  struct nf89_request *p=&requests(q)[i];struct nf85_owner o;
   if(p->state!=NF89_PENDING||!owner(q->files,p->owner.pid,p->owner.handle,p->owner.root,true,&o)||
     !same(o,p->owner))continue;
   if(!r||p->id<r->id)r=p;
@@ -433,9 +455,9 @@ bool nf97_pump(struct nf89_queue *q){
  return true;
 }
 static struct nf89_request *write99_request(struct nf89_queue *q){
- for(unsigned i=0;i<NF89_SLOTS;++i)
-  if(q->write99_id&&q->slots[i].id==q->write99_id&&q->slots[i].state==NF89_PENDING&&q->slots[i].op==NF89_WRITE)
-   return &q->slots[i];
+ for(unsigned i=0;i<nf89_capacity(q);++i)
+  if(q->write99_id&&requests(q)[i].id==q->write99_id&&requests(q)[i].state==NF89_PENDING&&requests(q)[i].op==NF89_WRITE)
+   return &requests(q)[i];
  return 0;
 }
 static void write99_complete(struct nf89_queue *q,struct nf89_request *r,enum po64_status status){
@@ -491,8 +513,8 @@ bool nf99_pump(struct nf89_queue *q){
   return true;
  }
  if(q->files->fs->busy)return false;
- for(unsigned i=0;i<NF89_SLOTS;++i){
-  struct nf89_request *p=&q->slots[i];struct nf85_owner o;
+ for(unsigned i=0;i<nf89_capacity(q);++i){
+  struct nf89_request *p=&requests(q)[i];struct nf85_owner o;
   if(p->state!=NF89_PENDING||!owner(q->files,p->owner.pid,p->owner.handle,p->owner.root,true,&o)||
      !same(o,p->owner))continue;
   if(!r||p->id<r->id)r=p;
@@ -533,7 +555,7 @@ enum po64_status nf89_take(struct nf89_queue *q,uint32_t pid,uint64_t handle,uin
  if(r->state!=NF89_DONE)return PO64_BUSY;
  if(r->bytes>capacity)return PO64_FULL;
  for(size_t i=0;i<r->bytes;++i)out[i]=r->data[i];
- *bytes=r->bytes;*result=r->status;wipe(r,sizeof *r);return PO64_OK;
+ *bytes=r->bytes;*result=r->status;wipe(r,sizeof *r);request_reclaim(q);return PO64_OK;
 }
 
 enum po64_status nf95_wait(struct nf89_queue *q,uint32_t pid,uint64_t handle,uint64_t root,uint64_t id){
@@ -818,7 +840,7 @@ enum po64_status nf102_start(struct nf102_service *s,struct nf89_queue *q){
 }
 static bool queued102(const struct nf89_queue *q){
  if(q->read97_id||q->write99_id)return true;
- for(unsigned i=0;i<NF89_SLOTS;++i)if(q->slots[i].state==NF89_PENDING)return true;
+ for(unsigned i=0;i<nf89_capacity(q);++i)if(nf89_at(q,i)->state==NF89_PENDING)return true;
  return false;
 }
 enum po64_status nf102_submit(struct nf102_service *s,uint32_t pid,uint64_t handle,uint64_t root,

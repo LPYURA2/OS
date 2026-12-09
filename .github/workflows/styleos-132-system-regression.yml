@@ -1,7 +1,7 @@
 name: StyleOS 132 comprehensive regression
 on:
   push:
-    branches: [feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82, feature/styleos-dynamic-runtime-132-83, feature/styleos-dynamic-runtime-132-84, feature/styleos-dynamic-runtime-132-85, feature/styleos-dynamic-runtime-132-86, feature/styleos-dynamic-runtime-132-87, feature/styleos-dynamic-runtime-132-88, feature/styleos-dynamic-runtime-132-89, feature/styleos-dynamic-runtime-132-90, feature/styleos-dynamic-runtime-132-91, feature/styleos-dynamic-runtime-132-92, feature/styleos-dynamic-runtime-132-93, feature/styleos-dynamic-runtime-132-94, feature/styleos-dynamic-runtime-132-95, feature/styleos-dynamic-runtime-132-96, feature/styleos-dynamic-runtime-132-97, feature/styleos-dynamic-runtime-132-98, feature/styleos-dynamic-runtime-132-99, feature/styleos-dynamic-runtime-132-100, feature/styleos-dynamic-runtime-132-101, feature/styleos-dynamic-runtime-132-102, feature/styleos-dynamic-runtime-132-103, feature/styleos-dynamic-runtime-132-104, feature/styleos-dynamic-runtime-132-105, feature/styleos-dynamic-runtime-132-106, feature/styleos-dynamic-runtime-132-107, feature/styleos-dynamic-runtime-132-108-strict, feature/styleos-dynamic-runtime-132-109, feature/styleos-dynamic-runtime-132-110, feature/styleos-dynamic-runtime-132-111, feature/styleos-dynamic-runtime-132-112, feature/styleos-dynamic-runtime-132-113]
+    branches: [feature/styleos-dynamic-runtime-132-80, feature/styleos-dynamic-runtime-132-81, feature/styleos-dynamic-runtime-132-82, feature/styleos-dynamic-runtime-132-83, feature/styleos-dynamic-runtime-132-84, feature/styleos-dynamic-runtime-132-85, feature/styleos-dynamic-runtime-132-86, feature/styleos-dynamic-runtime-132-87, feature/styleos-dynamic-runtime-132-88, feature/styleos-dynamic-runtime-132-89, feature/styleos-dynamic-runtime-132-90, feature/styleos-dynamic-runtime-132-91, feature/styleos-dynamic-runtime-132-92, feature/styleos-dynamic-runtime-132-93, feature/styleos-dynamic-runtime-132-94, feature/styleos-dynamic-runtime-132-95, feature/styleos-dynamic-runtime-132-96, feature/styleos-dynamic-runtime-132-97, feature/styleos-dynamic-runtime-132-98, feature/styleos-dynamic-runtime-132-99, feature/styleos-dynamic-runtime-132-100, feature/styleos-dynamic-runtime-132-101, feature/styleos-dynamic-runtime-132-102, feature/styleos-dynamic-runtime-132-103, feature/styleos-dynamic-runtime-132-104, feature/styleos-dynamic-runtime-132-105, feature/styleos-dynamic-runtime-132-106, feature/styleos-dynamic-runtime-132-107, feature/styleos-dynamic-runtime-132-108-strict, feature/styleos-dynamic-runtime-132-109, feature/styleos-dynamic-runtime-132-110, feature/styleos-dynamic-runtime-132-111, feature/styleos-dynamic-runtime-132-112, feature/styleos-dynamic-runtime-132-113, feature/styleos-dynamic-runtime-132-114]
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,6 +40,13 @@ jobs:
           mkdir -p build/132-deep-broker
           gcc -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -DSTYLEOS_EXPLORER_115_TEST -DSTYLEOS_EXPLORER_116_TEST -DSTYLEOS_EXPLORER_117_TEST -DSTYLEOS_EXPLORER_13129_TEST -fsanitize=address,undefined -fno-pie -no-pie -Iinclude -Isdk/native/include tests/test_stylefs_paged_volume64.c kernel/{stylefs_paged_volume64,stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service,explorer_volume_115,process_runtime,window_service,user_session_runtime,native_file_85,explorer_scope_111,explorer_queue_112}.c -o build/132-deep-broker/test
           build/132-deep-broker/test | tee build/132-deep-broker/test.log
+      - name: Dynamic installed file broker limits and reclamation (host)
+        run: |
+          set -o pipefail
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -DSTYLEOS_NATIVE_FILE_85_TEST -DSTYLEOS_DYNAMIC_FILE_114_TEST -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_stylefs_paged_object64.c kernel/{stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service,process_runtime,window_service,user_session_runtime,native_file_85}.c -o build/132-deep-broker/"$cc"-dynamic
+            build/132-deep-broker/"$cc"-dynamic | tee build/132-deep-broker/"$cc"-dynamic.log
+          done
       - name: Historical isolated Explorer mutation and cold data verification
         run: python3 tools/test_explorer_app_125_guest.py --edit-131 --output build/132-explorer-edit
       - name: Historical isolated cross-volume transfer regression (not installed dual-disk acceptance)
@@ -50,7 +57,7 @@ jobs:
         with:
           name: styleos-132-explorer-evidence
           path: |
-            build/132-deep-broker/test.log
+            build/132-deep-broker/*.log
             build/132-explorer-edit/**/results.json
             build/132-explorer-edit/**/*.log
             build/132-explorer-dual/**/results.json

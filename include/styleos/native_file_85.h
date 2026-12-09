@@ -14,10 +14,17 @@ struct nf85_grant { struct nf85_owner owner;uint64_t token,mount;unsigned rights
 struct nf85_service {
  struct po64_service *fs;
  const struct usr_runtime *sessions;
- struct nf85_grant grants[NF85_HANDLES];
+ struct nf85_grant grants[NF85_HANDLES]; /* historical unconfigured profile */
+ struct kr132_table dynamic_grants;
  uint8_t scratch[NF85_READ_MAX];
  bool ready,busy;
 };
+/* Configure the trusted allocator immediately after start, before grants. */
+bool nf85_configure_grants(struct nf85_service *,struct kr132_allocator);
+static inline unsigned nf85_grant_capacity(const struct nf85_service *s){return kr132_enabled(&s->dynamic_grants)?s->dynamic_grants.capacity:NF85_HANDLES;}
+static inline const struct nf85_grant *nf85_grant_at(const struct nf85_service *s,unsigned i){
+ return i<nf85_grant_capacity(s)?(kr132_enabled(&s->dynamic_grants)?(const struct nf85_grant *)s->dynamic_grants.data:s->grants)+i:0;
+}
 enum po64_status nf85_start(struct nf85_service *,struct po64_service *,const struct usr_runtime *);
 enum po64_status nf85_grant_read(struct nf85_service *,uint32_t pid,uint64_t handle,uint64_t root,
  const struct sd64_key *,uint64_t id,uint64_t revision,uint64_t *token);
@@ -82,7 +89,8 @@ struct nf89_queue {
  struct nf85_service *files;
  uint64_t serial;
  bool busy;
- struct nf89_request slots[NF89_SLOTS];
+ struct nf89_request slots[NF89_SLOTS]; /* historical unconfigured profile */
+ struct kr132_table dynamic_requests;
  /* Exclusive resumable read, at most one active per queue. */
  struct pp96_reader read97;
  uint64_t read97_id;
@@ -91,6 +99,11 @@ struct nf89_queue {
  uint64_t write99_id;
  bool write99_staged,write99_cancel;
 };
+bool nf89_configure_requests(struct nf89_queue *,struct kr132_allocator);
+static inline unsigned nf89_capacity(const struct nf89_queue *q){return kr132_enabled(&q->dynamic_requests)?q->dynamic_requests.capacity:NF89_SLOTS;}
+static inline const struct nf89_request *nf89_at(const struct nf89_queue *q,unsigned i){
+ return i<nf89_capacity(q)?(kr132_enabled(&q->dynamic_requests)?(const struct nf89_request *)q->dynamic_requests.data:q->slots)+i:0;
+}
 enum po64_status nf89_start(struct nf89_queue *,struct nf85_service *);
 enum po64_status nf89_submit(struct nf89_queue *,uint32_t,uint64_t,uint64_t,
  uint64_t token,enum nf89_op,const uint8_t *data,size_t bytes,uint64_t *request);

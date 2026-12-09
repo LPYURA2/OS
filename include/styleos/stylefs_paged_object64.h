@@ -1,6 +1,7 @@
 #ifndef STYLEOS_PAGED_OBJECT64_H
 #define STYLEOS_PAGED_OBJECT64_H
 #include <styleos/stylefs_paged_pair64.h>
+#include <styleos/runtime_table_132.h>
 /* Kernel-only scoped object broker. Supervisor supplies exclusive
  * stable read-only or exclusive read-write block layout and authenticated lifetime-unique
  * principal. No raw grants, path discovery or user callbacks in CPL3.
@@ -17,7 +18,8 @@ struct po64_service {
  struct pp64_stream_workspace *work;
  struct dc64_node *nodes;size_t node_cap;
  struct sfs64_run *runs,*previous;size_t run_cap;
- struct po64_handle handles[PO64_HANDLES];
+ struct po64_handle handles[PO64_HANDLES]; /* legacy unconfigured profile */
+ struct kr132_table dynamic_handles;
  struct pp96_reader *reader;
  struct pp98_writer *writer;
  struct pp131_copy *copy;
@@ -28,6 +30,14 @@ struct po64_service {
  size_t hold_count;
  struct sfs64_run held[PO130_HOLD_RUNS];
 };
+/* Configure once before first mount. Installed broker uses owned, relocatable
+ * storage; unconfigured historical callers retain their inline layout. */
+bool po64_configure_handles(struct po64_service *,struct kr132_allocator);
+static inline unsigned po64_handle_capacity(const struct po64_service *s){return kr132_enabled(&s->dynamic_handles)?s->dynamic_handles.capacity:PO64_HANDLES;}
+static inline const struct po64_handle *po64_handle_at(const struct po64_service *s,unsigned i){
+ return i<po64_handle_capacity(s)?(kr132_enabled(&s->dynamic_handles)?(const struct po64_handle *)s->dynamic_handles.data:s->handles)+i:0;
+}
+static inline bool po64_handle_separate(const struct po64_service *s,const void *p,size_t n){return kr132_separate(&s->dynamic_handles,sizeof(struct po64_handle),p,n);}
 enum po64_status po64_mount(struct po64_service *,struct bs_service *,const struct pp64_layout *,
  struct pp64_stream_workspace *,struct dc64_node *,size_t,struct sfs64_run *,size_t);
 /* Explicit writable mode requires four RW grants and independent prior

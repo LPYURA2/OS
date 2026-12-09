@@ -35,6 +35,7 @@ static struct pm132_region region;
 static struct pm132 session_pool;
 static struct pm132_region session_region;
 static struct pm132_table_store session_store,device_store,grant_store,volume_store;
+static struct pm132_table_store file_store[4];
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
 static struct pm132_table_store runtime_store[13];
 static struct kr132_table root_receipts;
@@ -323,6 +324,7 @@ static bool start_owned(const struct pg_plan *plan,uint64_t root){
     !pm132_table_start_shared(&device_store,&session_pool,0x13270003u)||
     !pm132_table_start_shared(&grant_store,&session_pool,0x13270004u)||
     !pm132_table_start_shared(&volume_store,&session_pool,0x13270005u))return false;
+ for(unsigned i=0;i<sizeof file_store/sizeof *file_store;i++)if(!pm132_table_start_shared(&file_store[i],&session_pool,0x13271010u+i))return false;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  for(unsigned i=0;i<sizeof stylefs_store/sizeof *stylefs_store;i++)if(!pm132_table_start_shared(&stylefs_store[i],&session_pool,0x13271004u+i))return false;
 #endif
@@ -399,7 +401,7 @@ bool s132_pool_session_matches(const void *p,size_t n){
 }
 
 static struct pm132_table_store *storage(unsigned kind){
- switch(kind){case 1:return &device_store;case 2:return &grant_store;case 3:return &volume_store;default:return 0;}
+ switch(kind){case 1:return &device_store;case 2:return &grant_store;case 3:return &volume_store;case 4:return &file_store[0];case 5:return &file_store[1];case 6:return &file_store[2];case 7:return &file_store[3];default:return 0;}
 }
 void *s132_pool_table_allocate(unsigned kind,size_t n){return auth_context()?pm132_table_allocate(storage(kind),n):0;}
 bool s132_pool_table_release(unsigned kind,void *p,size_t n){return auth_context()&&pm132_table_release(storage(kind),p,n);}

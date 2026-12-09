@@ -15,8 +15,15 @@ static enum po64_status status(enum pp64_status rc){
  default:return PO64_STALE;
  }
 }
+static struct po64_handle *handles(struct po64_service *s){return kr132_enabled(&s->dynamic_handles)?s->dynamic_handles.data:s->handles;}
+bool po64_configure_handles(struct po64_service *s,struct kr132_allocator a){
+ if(!s||s->active||s->busy||s->serial)return false;
+ for(unsigned i=0;i<PO64_HANDLES;i++)if(s->handles[i].token)return false;
+ return kr132_configure(&s->dynamic_handles,a);
+}
 static void forget(struct po64_service *s){
- for(unsigned i=0;i<PO64_HANDLES;i++)s->handles[i]=(struct po64_handle){0};
+ for(unsigned i=0;i<po64_handle_capacity(s);i++)kr132_zero(handles(s)+i,sizeof(struct po64_handle));
+ kr132_reclaim(&s->dynamic_handles,sizeof(struct po64_handle));
 }
 static void clear(struct po64_service *s){
  forget(s);s->reader=0;s->writer=0;s->copy=0;s->active=false;s->hold_count=0;s->namespace_root=0;s->namespace_parent=0;s->namespace_account=0;s->namespace_session=0;
@@ -40,7 +47,7 @@ static bool mode(struct bs_service *b,const struct pp64_layout *l,bool write){
  return true;
 }
 static bool span(struct po64_service *s,const void *p,size_t n){
- return sep(p,n,s,sizeof *s)&&bs_external(s->block,p,n)&&
+ return sep(p,n,s,sizeof *s)&&po64_handle_separate(s,p,n)&&bs_external(s->block,p,n)&&
  sep(p,n,s->work,sizeof *s->work)&&sep(p,n,s->nodes,s->node_cap*sizeof *s->nodes)&&
  sep(p,n,s->runs,s->run_cap*sizeof *s->runs)&&
  (!s->writable||sep(p,n,s->previous,s->run_cap*sizeof *s->previous));
@@ -82,7 +89,7 @@ static enum po64_status mount(struct po64_service *s,struct bs_service *b,const 
  struct pp64_stream_workspace *w,struct dc64_node *a,size_t cap,struct sfs64_run *runs,struct sfs64_run *previous,size_t rcap,bool write,struct sfs64_inventory fence,uint64_t root){
  if(!s)return PO64_INVALID;
  if(s->busy)return PO64_BUSY;
- if(s->active||!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs)return PO64_INVALID;
+ if(s->active||!kr132_shape(&s->dynamic_handles,sizeof(struct po64_handle))||s->dynamic_handles.capacity||!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs)return PO64_INVALID;
  const void *p[]={s,b,l,w,a,runs,previous};size_t n[]={sizeof *s,sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,rcap*sizeof *previous};
  for(unsigned i=0;i<(write?7u:6u);i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PO64_INVALID;
  for(unsigned i=0;i<(write?7u:6u);i++)if(i!=1&&!bs_external(b,p[i],n[i]))return PO64_INVALID;
@@ -176,19 +183,21 @@ enum po64_status po64_grant_access(struct po64_service *s,uint64_t principal,con
  if(ir==IP64_IO){clear(s);return PO64_IO;}
  if(ir!=IP64_OK){clear(s);return PO64_CORRUPT;}
  if(f.revision!=rev)return PO64_STALE;
- for(unsigned i=0;i<PO64_HANDLES;i++)if(!s->handles[i].token){
-  if(s->serial==UINT64_MAX)return PO64_FULL;
-  uint64_t t=++s->serial;
-  s->handles[i]=(struct po64_handle){t,principal,id,rev,*key,rights};
-  *token=t;return PO64_OK;
+ if(s->serial==UINT64_MAX)return PO64_FULL;
+ unsigned i=0;while(i<po64_handle_capacity(s)&&handles(s)[i].token)++i;
+ if(i==po64_handle_capacity(s)){
+  s->busy=true;bool grew=kr132_grow(&s->dynamic_handles,sizeof(struct po64_handle))!=0;s->busy=false;
+  if(!grew)return PO64_FULL;
  }
- return PO64_FULL;
+ uint64_t t=++s->serial;
+ handles(s)[i]=(struct po64_handle){t,principal,id,rev,*key,rights};
+ *token=t;return PO64_OK;
 }
 enum po64_status po64_grant(struct po64_service *s,uint64_t principal,const struct sd64_key *key,uint64_t id,uint64_t rev,uint64_t *token){
  return po64_grant_access(s,principal,key,id,rev,PO64_READ,token);
 }
 static struct po64_handle *find(struct po64_service *s,uint64_t principal,uint64_t token){
- for(unsigned i=0;i<PO64_HANDLES;i++)if(s->handles[i].token==token&&s->handles[i].principal==principal)return &s->handles[i];
+ for(unsigned i=0;i<po64_handle_capacity(s);i++)if(handles(s)[i].token==token&&handles(s)[i].principal==principal)return &handles(s)[i];
  return 0;
 }
 enum po64_status po64_revoke(struct po64_service *s,uint64_t principal,uint64_t token){
@@ -196,13 +205,14 @@ enum po64_status po64_revoke(struct po64_service *s,uint64_t principal,uint64_t 
  if(s->busy)return PO64_BUSY;
  if(!s->active)return PO64_STALE;
  struct po64_handle *h=find(s,principal,token);if(!h)return PO64_DENIED;
- *h=(struct po64_handle){0};return PO64_OK;
+ kr132_zero(h,sizeof *h);kr132_reclaim(&s->dynamic_handles,sizeof *h);return PO64_OK;
 }
 enum po64_status po64_revoke_owner(struct po64_service *s,uint64_t principal){
  if(!s||!principal)return PO64_INVALID;
  if(s->busy)return PO64_BUSY;
  if(!s->active)return PO64_STALE;
- for(unsigned i=0;i<PO64_HANDLES;i++)if(s->handles[i].principal==principal)s->handles[i]=(struct po64_handle){0};
+ for(unsigned i=0;i<po64_handle_capacity(s);i++)if(handles(s)[i].principal==principal)kr132_zero(handles(s)+i,sizeof(struct po64_handle));
+ kr132_reclaim(&s->dynamic_handles,sizeof(struct po64_handle));
  return PO64_OK;
 }
 enum po64_status po64_read(struct po64_service *s,uint64_t principal,uint64_t token,pp64_sink sink,void *ctx){

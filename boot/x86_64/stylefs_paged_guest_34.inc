@@ -503,6 +503,9 @@ rollback:
  *s=(struct pg130_scratch){0};return false;
 }
 #endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static struct kr132_allocator s132_file_allocator(unsigned);
+#endif
 void s88_native_file_reconcile(void){
  struct ex112_queue *ex=&s34_work.explorer;
  if(ex->scope.active){
@@ -526,11 +529,17 @@ void s88_native_file_reconcile(void){
   const struct usr_runtime *u=usr_global();
   if(!u||!u->ready)return;
   if(nf85_start(s,&s34_work.volume.objects,u)!=PO64_OK)return;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+  if(!nf85_configure_grants(s,s132_file_allocator(6)))fail("132-file-grant-table");
+#endif
   arch_puts("STYLEOS NATIVE FILE88 READY\n");
  }
  (void)nf85_reconcile(s);
  if(!q->files){
   if(!s34_work.volume.objects.active||nf89_start(q,s)!=PO64_OK)return;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+  if(!nf89_configure_requests(q,s132_file_allocator(7)))fail("132-file-request-table");
+#endif
   arch_puts("STYLEOS NATIVE FILE90 QUEUE-READY\n");
  }
  if(!s34_work.native_streams.queue){
@@ -1531,11 +1540,11 @@ static bool s130_terminal_installed_confirmed(bool allow_parked,bool poweroff){
 #endif
  bool recovery=s130_wizard_pool_recovery();
  if(recovery?!s130_pool_recovery_retired():(!fs->active||!fs->writable))return false;
- for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state==NF89_PENDING)return false;
+ for(unsigned i=0;i<nf89_capacity(q);i++)if(nf89_at(q,i)->state==NF89_PENDING)return false;
  if(poweroff&&recovery)return false;
  if(recovery){
   if(nwc_port_count(nwc_global())||s34_work.explorer.scope.active)return false;
-  for(unsigned i=0;i<NF85_HANDLES;i++)if(s34_work.native_files.grants[i].token)return false;
+  for(unsigned i=0;i<nf85_grant_capacity(&s34_work.native_files);i++)if(nf85_grant_at(&s34_work.native_files,i)->token)return false;
  }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  struct usr_runtime *users=(struct usr_runtime*)usr_global();
@@ -2008,7 +2017,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
     g->ata.busy||g->ata.pending_flush||g->ata.quarantined||fs->busy||fs->reader||fs->writer||fs->copy||
     disk863.s.block.busy||s34_work.native_files.busy||q->busy||q->read97_id||q->write99_id||ex->state||ex->preview_reader.active||
     ex->file.writer.active||ex->cross.active||s34_work.native_streams.write.state!=NF100_IDLE||s34_work.native_streams.read.state!=NF101_IDLE)return s87_transition_refused(2,PO64_BUSY);
- for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state!=NF89_FREE)return s87_transition_refused(3,PO64_BUSY);
+ for(unsigned i=0;i<nf89_capacity(q);i++)if(nf89_at(q,i)->state!=NF89_FREE)return s87_transition_refused(3,PO64_BUSY);
  if((logout||switching)&&desk_sessions_has_unsaved(desk_sessions_global()))return s87_transition_refused(4,PO64_BUSY);
  if(s34_work.shared_generation){
   struct s34_guard *peer=&s34_work.shared_guard;
@@ -2160,6 +2169,7 @@ static bool s130_pool_admit(struct s34_guard *g,struct bs_service *svc,
 static void *s132_storage_alloc(void *ctx,size_t n){return s132_pool_table_allocate((unsigned)(uintptr_t)ctx,n);}
 static void s132_storage_free(void *ctx,void *p,size_t n){if(!s132_pool_table_release((unsigned)(uintptr_t)ctx,p,n))fail("132-table-release");}
 static bool s132_storage_resize(void *ctx,void *p,size_t old,size_t n){return s132_pool_table_resize((unsigned)(uintptr_t)ctx,p,old,n);}
+static struct kr132_allocator s132_file_allocator(unsigned kind){return (struct kr132_allocator){(void*)(uintptr_t)kind,s132_storage_alloc,s132_storage_free,s132_storage_resize};}
 static struct bs_allocator s132_storage(unsigned kind){return (struct bs_allocator){(void*)(uintptr_t)kind,s132_storage_alloc,s132_storage_free,s132_storage_resize};}
 #endif
 static void s39_admit(void){
@@ -2167,7 +2177,9 @@ static void s39_admit(void){
  struct bs_service *svc=&disk863.s.block;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  if(bs_set_allocators(svc,s132_storage(1),s132_storage(2))!=BS_OK||
-    ex132_set_volume_allocator(&s34_work.explorer,s132_storage(3))!=PO64_OK)fail("132-table-start");
+    ex132_set_volume_allocator(&s34_work.explorer,s132_storage(3))!=PO64_OK||
+    !po64_configure_handles(&s34_work.volume.objects,s132_file_allocator(4))||
+    !po64_configure_handles(&s34_work.shared_volume.objects,s132_file_allocator(5)))fail("132-table-start");
 #endif
  struct installed_disk installed;
  struct pv64_geometry geometry;
@@ -2436,9 +2448,9 @@ static bool s130_pool_suspend(uint64_t *sequence){
     s34_work.native_streams.write.state!=NF100_IDLE||
     s34_work.native_streams.read.state!=NF101_IDLE||s34_work.explorer.scope.active||
     s34_work.explorer.state==1)return false;
- for(unsigned i=0;i<NF89_SLOTS;i++)if(q->slots[i].state!=NF89_FREE)return false;
+ for(unsigned i=0;i<nf89_capacity(q);i++)if(nf89_at(q,i)->state!=NF89_FREE)return false;
  (void)nf85_reconcile(&s34_work.native_files);
- for(unsigned i=0;i<NF85_HANDLES;i++)if(s34_work.native_files.grants[i].token)return false;
+ for(unsigned i=0;i<nf85_grant_capacity(&s34_work.native_files);i++)if(nf85_grant_at(&s34_work.native_files,i)->token)return false;
  *sequence=v->objects.pair.sequence;
  uint64_t generation=v->generation;
  s34_work.root_view.valid=false;
