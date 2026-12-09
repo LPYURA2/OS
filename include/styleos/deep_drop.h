@@ -6,7 +6,7 @@
 /* Trusted, serialized kernel API behind the CPL3 boundary. */
 enum { DD_TEXT_MAX=DD_TEXT_LIMIT };
 enum dd_status { DD_OK, DD_INVALID, DD_DENIED, DD_BUSY, DD_STALE, DD_CAPACITY, DD_EXHAUSTED };
-enum dd_phase { DD_IDLE, DD_OFFERED, DD_ACCEPTED, DD_DELIVERED };
+enum dd_phase { DD_IDLE, DD_OFFERED, DD_ACCEPTED, DD_DELIVERED, DD_COMMITTING, DD_COMMITTED, DD_REJECTED };
 struct dd_endpoint { uint32_t pid,window; uint64_t generation,root; };
 struct dd_transfer {
  enum dd_phase phase;
@@ -37,6 +37,9 @@ enum dd_status dd_accept(struct dd_service *,struct dd_endpoint,uint64_t id,uint
 enum dd_status dd_deliver(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,
  uint8_t *out,size_t capacity,size_t *written);
 enum dd_status dd_finish(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now);
+enum dd_status dd_commit_prepare(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now);
+enum dd_status dd_commit_report(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,bool success);
+enum dd_status dd_receipt(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,uint64_t *success);
 enum dd_status dd_cancel(struct dd_service *,struct dd_endpoint,uint64_t id);
 enum dd_status dd_stream_begin(struct dd_service *,struct dd_endpoint,struct dd_endpoint,
  uint64_t total,uint64_t now,uint64_t deadline,bool gesture,uint64_t *id);

@@ -23,6 +23,11 @@
 #define DD_CALL_STREAM_TYPE        0x11c
 #define DD_CALL_STREAM_PROGRESS    0x11d
 #define DD_CALL_DECLINE 0x11e /* source rejects an authenticated gesture */
+/* Optional confirmation handshake; old FINISH remains transport-only. */
+#define DD_CALL_COMMIT_PREPARE 0x11f
+#define DD_CALL_COMMIT_OK 0x124
+#define DD_CALL_COMMIT_FAIL 0x125
+#define DD_CALL_RECEIPT 0x126
 #define DD_TYPE_BYTES 0
 #define DD_TYPE_UTF8  1
 #define DD_TYPE_FILE  2

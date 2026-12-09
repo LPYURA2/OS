@@ -24,7 +24,7 @@ struct sty_drop_content_receiver {
  enum sty_drop_type type;
  enum sty_dc_status outcome;
  enum sty_dc_phase phase;
- bool legacy;
+ bool legacy,confirm,receipt_sent;
  size_t pending;
  uint32_t scalar,minimum;
  unsigned continuation;
@@ -51,6 +51,12 @@ static inline bool sty_drop_content_receive(struct sty_drop_content_receiver *r,
  r->sink=sink;r->id=id;r->total=total;r->type=type;r->legacy=legacy;r->outcome=STY_DC_PENDING;
  if(!sink.prepare(sink.context,type,total)){sty_dc_end(r,STY_DC_REJECTED);return false;}
  r->phase=STY_DC_ACCEPT;return true;
+}
+/* Opt in after receive succeeds and before stepping. Old senders may ignore
+ * the bounded receipt, which expires with the transfer lease. */
+static inline bool sty_drop_content_confirm(struct sty_drop_content_receiver *r){
+ if(!r||r->phase!=STY_DC_ACCEPT)return false;
+ r->confirm=true;return true;
 }
 static inline bool sty_drop_content_cancel(struct sty_drop_content_receiver *r){
  if(!r||r->phase==STY_DC_IDLE||r->phase==STY_DC_DONE)return false;
@@ -101,9 +107,13 @@ static inline bool sty_drop_content_step(struct sty_drop_content_receiver *r){
  case STY_DC_VALIDATE:
   if(r->continuation||!r->sink.validate(r->sink.context))sty_dc_end(r,STY_DC_REJECTED);else r->phase=STY_DC_FINISH;break;
  case STY_DC_FINISH:
-  q=sty_drop_control(STY_DROP_FINISH,r->id);if(q.status==STY_DD_BUSY)break;
+  q=r->confirm?sty_drop_prepare_commit(r->id):sty_drop_control(STY_DROP_FINISH,r->id);if(q.status==STY_DD_BUSY)break;
   if(q.status){sty_dc_end(r,STY_DC_TRANSPORT);break;}
-  r->id=0;sty_dc_end(r,r->sink.commit(r->sink.context)?STY_DC_OK:STY_DC_REJECTED);break;
+  {
+   bool ok=r->sink.commit(r->sink.context);
+   if(r->confirm)r->receipt_sent=sty_drop_report_commit(r->id,ok).status==STY_DD_OK;
+   r->id=0;sty_dc_end(r,ok?STY_DC_OK:STY_DC_REJECTED);
+  }break;
  default:break;
  }
  return r->phase==STY_DC_DONE;

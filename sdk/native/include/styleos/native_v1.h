@@ -16,6 +16,7 @@ enum sty_operation { STY_YIELD=1,STY_EXIT=2,STY_PIXEL=0x100,STY_TILE=0x101,
  STY_DROP_OFFER=0x110,STY_DROP_ACCEPT=0x111,STY_DROP_READ=0x112,STY_DROP_FINISH=0x113,STY_DROP_CANCEL=0x114,
  STY_DROP_STREAM_BEGIN=0x115,STY_DROP_STREAM_INFO=0x116,STY_DROP_STREAM_WRITE=0x117,STY_DROP_STREAM_CHUNK=0x118,
  STY_DROP_STREAM_BEGIN_TEXT=0x119,STY_DROP_STREAM_BEGIN_FILE=0x11a,STY_DROP_STREAM_BEGIN_IMAGE=0x11b,STY_DROP_STREAM_TYPE=0x11c,STY_DROP_STREAM_PROGRESS=0x11d,STY_DROP_DECLINE=0x11e,
+ STY_DROP_COMMIT_PREPARE=0x11f,STY_DROP_COMMIT_OK=0x124,STY_DROP_COMMIT_FAIL=0x125,STY_DROP_RECEIPT=0x126,
  STY_INPUT=0x102,STY_FRAME=0x103,STY_PATCH=0x120,STY_FRAME_GEN=0x121,STY_TEXT_LAYER=0x122,STY_INPUT_POLL=0x123,
  STY_FILE_READ=0x130,STY_FILE_WRITE=0x131,STY_FILE_TAKE=0x132,STY_FILE_CANCEL=0x133,STY_FILE_RECEIVE=0x134,
  STY_FILE_READ_WAIT=0x135,STY_FILE_WRITE_WAIT=0x136,
@@ -135,6 +136,20 @@ static inline struct sty_reply sty_drop_decline(uint64_t gesture){
 static inline struct sty_reply sty_drop_control(unsigned op,uint64_t id){
  if(!id||(op!=STY_DROP_ACCEPT&&op!=STY_DROP_FINISH&&op!=STY_DROP_CANCEL))return (struct sty_reply){1,0};
  return sty_call(op,id,0,0);
+}
+static inline struct sty_reply sty_drop_prepare_commit(uint64_t id){
+ if(!id)return (struct sty_reply){STY_DD_INVALID,0};
+ return sty_call(STY_DROP_COMMIT_PREPARE,id,0,0);
+}
+static inline struct sty_reply sty_drop_report_commit(uint64_t id,bool success){
+ if(!id)return (struct sty_reply){STY_DD_INVALID,0};
+ return sty_call(success?STY_DROP_COMMIT_OK:STY_DROP_COMMIT_FAIL,id,0,0);
+}
+/* BUSY is pending. OK/value=1 is receiver-reported commit, OK/value=0
+ * is rejection. STALE means no receipt available, not proven failure. */
+static inline struct sty_reply sty_drop_receipt(uint64_t id){
+ if(!id)return (struct sty_reply){STY_DD_INVALID,0};
+ return sty_call(STY_DROP_RECEIPT,id,0,0);
 }
 static inline uint64_t sty_window_input(uint32_t window,uint8_t *data,size_t bytes){
  if(!data||bytes!=STY_INPUT_BYTES)return STY_INVALID;

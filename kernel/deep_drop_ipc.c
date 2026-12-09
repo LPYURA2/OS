@@ -128,6 +128,10 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
     }
     case DD_CALL_ACCEPT: return dd_accept(b,caller,id,now);
     case DD_CALL_FINISH: return dd_finish(b,caller,id,now);
+    case DD_CALL_COMMIT_PREPARE: return dd_commit_prepare(b,caller,id,now);
+    case DD_CALL_COMMIT_OK: return dd_commit_report(b,caller,id,now,true);
+    case DD_CALL_COMMIT_FAIL: return dd_commit_report(b,caller,id,now,false);
+    case DD_CALL_RECEIPT: return dd_receipt(b,caller,id,now,result);
     case DD_CALL_CANCEL: return dd_cancel(b,caller,id);
     case DD_CALL_READ: {
         if (!span || !size || size>DD_TEXT_MAX) return DD_INVALID;

@@ -416,7 +416,7 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
   }
 #endif
  }
- const bool drop=operation>=DD_CALL_OFFER && operation<=DD_CALL_DECLINE;
+ const bool drop=(operation>=DD_CALL_OFFER && operation<=DD_CALL_COMMIT_PREPARE)||(operation>=DD_CALL_COMMIT_OK&&operation<=DD_CALL_RECEIPT);
  if(kind==RT865_SYSCALL && (drop||pending860.gpr[0]==NWC_CALL_PIXEL||pending860.gpr[0]==NWC_CALL_TILE||pending860.gpr[0]==NWC_CALL_INPUT||pending860.gpr[0]==NWC_CALL_FRAME||operation==NWC_CALL_PATCH||operation==NWC_CALL_FRAME_GEN||operation==NWC_CALL_TEXT||operation==NWC_CALL_INPUT_POLL)){
   S865_PROCESS_READ(caller,runtime860->dispatcher.registry,ticket->pid);
   struct rt862_bank_slot *slot=&rt862_records(&bank862)[id];

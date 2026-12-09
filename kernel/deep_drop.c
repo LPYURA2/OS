@@ -115,11 +115,32 @@ enum dd_status dd_finish(struct dd_service *s,struct dd_endpoint e,uint64_t id,u
  if(r==DD_OK)retire(s,dd_lookup(s,id));
  return r;
 }
+/* Optional two-step completion. Once authorized to publish, cancellation
+ * cannot promise rollback; a lost receipt is unknown, never success. */
+enum dd_status dd_commit_prepare(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now){
+ enum dd_status r=target(s,e,id,now,DD_DELIVERED);
+ if(r==DD_OK){struct dd_transfer *t=dd_lookup(s,id);t->phase=DD_COMMITTING;refresh(t,now);}
+ return r;
+}
+enum dd_status dd_commit_report(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,bool success){
+ enum dd_status r=target(s,e,id,now,DD_COMMITTING);
+ if(r==DD_OK){struct dd_transfer *t=dd_lookup(s,id);t->phase=success?DD_COMMITTED:DD_REJECTED;refresh(t,now);}
+ return r;
+}
+enum dd_status dd_receipt(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,uint64_t *success){
+ if(!s||!s->channel||!success)return DD_INVALID;
+ struct dd_transfer *t=dd_lookup(s,id);if(!t)return DD_STALE;
+ if(!eq(e,t->source)||!dd_endpoint_valid(s,e))return DD_DENIED;
+ if(t->selection_epoch!=s->channel->sessions->selection_epoch||now>=t->deadline||!dd_endpoint_valid(s,t->target))return DD_STALE;
+ if(t->phase!=DD_COMMITTED&&t->phase!=DD_REJECTED)return DD_BUSY;
+ *success=t->phase==DD_COMMITTED;retire(s,t);return DD_OK;
+}
 enum dd_status dd_cancel(struct dd_service *s,struct dd_endpoint e,uint64_t id){
  if(!s||!s->channel||!id)return DD_INVALID;
  struct dd_transfer *t=dd_lookup(s,id);if(!t)return DD_STALE;
  if((!eq(e,t->source)&&!eq(e,t->target))||!dd_endpoint_valid(s,e))return DD_DENIED;
  if(t->selection_epoch!=s->channel->sessions->selection_epoch)return DD_STALE;
+ if(t->phase>=DD_COMMITTING)return DD_BUSY;
  retire(s,t);return DD_OK;
 }
 
@@ -156,7 +177,7 @@ enum dd_status dd_stream_metadata(struct dd_service *s,struct dd_endpoint e,uint
 enum dd_status dd_stream_write(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,const uint8_t *p,size_t n){
  if(!s||!p||!n||n>DD_TEXT_MAX||!id)return DD_INVALID;
  struct dd_transfer *t=dd_lookup(s,id);
- if(!t||!t->streaming||t->id!=id||t->phase==DD_IDLE||t->phase==DD_DELIVERED)return DD_STALE;
+ if(!t||!t->streaming||t->id!=id||t->phase==DD_IDLE||t->phase>=DD_DELIVERED)return DD_STALE;
  if(!eq(e,t->source)||!dd_endpoint_valid(s,e))return DD_DENIED;
  if(!s->channel||t->selection_epoch!=s->channel->sessions->selection_epoch||now>=t->deadline||!dd_endpoint_valid(s,t->target))return DD_STALE;
  if(t->phase!=DD_ACCEPTED||t->size)return DD_BUSY;

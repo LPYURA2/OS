@@ -29,11 +29,11 @@ static uint64_t event(struct dd_endpoint e,unsigned code){
  C(ev.kind==DD_EVENT_KIND&&ev.code==code&&ev.size==8);
  uint64_t id=0;for(unsigned i=0;i<8;i++)id|=(uint64_t)ev.bytes[i]<<(8*i);C(id);return id;
 }
-struct sink {uint8_t staged[5000],visible[5000];size_t used,committed;unsigned retries,aborts;bool reject,invalid,fail_commit;enum sty_drop_type type;};
+struct sink {uint8_t staged[5000],visible[5000];size_t used,committed;unsigned retries,aborts;bool reject,invalid,fail_commit,confirmed;enum sty_drop_type type;};
 static bool prep(void *ctx,enum sty_drop_type type,uint64_t total){struct sink *s=ctx;s->type=type;return !s->reject&&total<=sizeof s->staged;}
 static enum sty_dc_stage stage(void *ctx,uint64_t at,const uint8_t *p,size_t n){struct sink *s=ctx;C(at==s->used&&n<=sizeof s->staged-s->used&&!s->committed);if(s->retries){s->retries--;return STY_DC_RETRY;}memcpy(s->staged+s->used,p,n);s->used+=n;return STY_DC_STAGED;}
 static bool valid(void *ctx){struct sink *s=ctx;C(!s->committed);return !s->invalid;}
-static bool commit(void *ctx){struct sink *s=ctx;C(!dd_pending(&ipc.broker)&&!s->committed);if(s->fail_commit)return false;memcpy(s->visible,s->staged,s->used);s->committed=s->used;return true;}
+static bool commit(void *ctx){struct sink *s=ctx;C(dd_pending(&ipc.broker)==s->confirmed&&!s->committed);if(s->fail_commit)return false;memcpy(s->visible,s->staged,s->used);s->committed=s->used;return true;}
 static void abort_sink(void *ctx){struct sink *s=ctx;memset(s->staged,0,sizeof s->staged);s->used=0;s->aborts++;}
 static struct sty_dc_sink sink_ops(struct sink *s){return (struct sty_dc_sink){s,prep,stage,valid,commit,abort_sink};}
 static uint64_t gesture(bool minimized){
@@ -58,6 +58,31 @@ static void run(const uint8_t *data,size_t len,enum sty_drop_type type,bool mini
  if(expected==STY_DC_OK)C(s->committed==len&&!memcmp(s->visible,data,len)&&!s->aborts);
  else C(!s->committed&&s->aborts==1);
 }
+static void receipt_case(bool fail,bool legacy_receiver,bool expire){
+ struct sink s={.fail_commit=fail,.confirmed=!legacy_receiver};
+ struct sty_drop_memory_sender send={0};struct sty_drop_content_receiver recv={0};
+ const uint8_t bytes[]={1,2,3};uint64_t g=gesture(true);
+ C(sty_drop_memory_begin(&send,g,sizeof bytes,STY_DROP_BYTES));C(sty_drop_memory_confirm(&send));
+ uint64_t id=send.id;caller=b;C(event(b,STY_DROP_STREAM_OFFER)==id);
+ C(sty_drop_content_receive(&recv,STY_DROP_STREAM_OFFER,id,sink_ops(&s)));
+ if(!legacy_receiver)C(sty_drop_content_confirm(&recv));
+ caller=a;C(sty_drop_prepare_commit(id).status==DD_STALE);C(sty_drop_receipt(id).status==DD_BUSY);
+ caller=b;C(sty_drop_report_commit(id,true).status==DD_STALE);C(sty_drop_receipt(id).status==DD_DENIED);
+ C(!sty_drop_content_step(&recv));caller=a;C(!sty_drop_memory_step(&send,bytes,sizeof bytes)&&send.queued==sizeof bytes);
+ C(!sty_drop_memory_step(&send,0,0)&&send.id==id);
+ caller=b;C(!sty_drop_content_step(&recv));C(!sty_drop_content_step(&recv));C(!sty_drop_content_step(&recv));
+ caller=a;C(sty_drop_prepare_commit(id).status==DD_DENIED);caller=b;
+ C(sty_drop_content_step(&recv));C(recv.outcome==(fail?STY_DC_REJECTED:STY_DC_OK));
+ C(recv.receipt_sent==!legacy_receiver);C(s.committed==(fail?0:sizeof bytes));
+ if(!legacy_receiver){C(sty_drop_report_commit(id,true).status==DD_STALE);C(sty_drop_receipt(id).status==DD_DENIED);
+  caller=a;C(!sty_drop_memory_cancel(&send)&&send.id==id);
+ }
+ caller=a;
+ if(expire)now+=100;
+ C(sty_drop_memory_step(&send,0,0)&&!send.id);
+ C(send.outcome==(expire||legacy_receiver?STY_DD_UNCONFIRMED:fail?STY_DD_RECEIVER_REJECTED:STY_DD_OK));
+ C(sty_drop_receipt(id).status==DD_STALE&&!dd_pending(&ipc.broker));
+}
 int main(void){
  pr_init(&p);ws_init(&w);C(usr_init(&u,&p,&w)==USR_OK);C(nwc_start(&n,&p,&u,&w)==NWC_OK);C(dd_init(&ipc.broker,&n)==DD_OK);
  uint32_t sid,other;C(usr_create(&u,1,&sid)==USR_OK&&usr_create(&u,2,&other)==USR_OK&&usr_select(&u,sid)==USR_OK);a=app(sid,7);b=app(sid,8);
@@ -74,6 +99,7 @@ int main(void){
  s=(struct sink){.reject=true};run(binary,10,STY_DROP_IMAGE,false,false,&s,STY_DC_REJECTED);
  s=(struct sink){.invalid=true};run(binary,10,STY_DROP_IMAGE,false,false,&s,STY_DC_REJECTED);
  s=(struct sink){.fail_commit=true};run(binary,10,STY_DROP_IMAGE,false,false,&s,STY_DC_REJECTED);
+ receipt_case(false,false,false);receipt_case(true,false,false);receipt_case(false,true,false);receipt_case(false,false,true);
  struct sty_drop_content_receiver recv={0};struct sty_drop_memory_sender send={0};s=(struct sink){0};uint64_t g=gesture(false);
  C(sty_drop_memory_begin(&send,g,sizeof binary,STY_DROP_BYTES));caller=b;uint64_t id=event(b,STY_DROP_STREAM_OFFER);
  C(sty_drop_content_receive(&recv,STY_DROP_STREAM_OFFER,id,sink_ops(&s)));C(!sty_drop_content_step(&recv));caller=a;C(!sty_drop_memory_step(&send,binary,sizeof binary));caller=b;C(!sty_drop_content_step(&recv));C(!sty_drop_content_step(&recv));C(s.used==1024);
