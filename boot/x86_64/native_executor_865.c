@@ -3,6 +3,9 @@
 #include "native_executor_865.h"
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
 #include "physical_pool_132.h"
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/native_cpu_entry_132.h>
+#endif
 #endif
 #if defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
 bool s865_sample_wait_allowed(uint32_t,uint64_t,uint64_t);
@@ -40,6 +43,12 @@ static struct s846_extent trap_extent;
 static uint16_t trap_cs,trap_ss;
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
 extern volatile uint64_t s849_live;
+#endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* BSP uses the same CPU-local entry record that future APs will own.
+ * The remaining supervisor path is still deliberately single-CPU. */
+static struct s132_cpu_entry bsp_entry132;
+extern struct s849_image s849_user_capture,s849_user_restore;
 #endif
 static struct rt858_live live848(void){return rt864_arch_capture();}
 static uint64_t root848(void){uint64_t v;__asm__ volatile("mov %%cr3,%0":"=r"(v));return v;}
@@ -84,15 +93,15 @@ static bool drain865(uint64_t safe,uint16_t cs,unsigned id){
 }
 
 bool s848_active(void){return active848;}
-unsigned s848_dispatch_raw(struct s847_raw *f,uint64_t cr2,uint64_t root){
+static unsigned capture865(struct s847_raw *f,uint64_t va,uint64_t cr2,uint64_t root,bool safe_bridge){
  unsigned id=trap_ticket.slot;
  if(!active848||!trap_ticket.dispatch||!trap_ticket.pid||!trap_ticket.handle||
-    root!=root848()||root!=trap_ticket.child_root||root==trap_ticket.safe_root||
+    root848()!=(safe_bridge?trap_ticket.safe_root:root)||root!=trap_ticket.child_root||root==trap_ticket.safe_root||
     receipt860||(flags848()&0x200))fail848("862-origin");
  /* Validate actual non-IRQ frame before retiring our timer. The
   * classifier's armed argument describes the post-retirement contract.
   * Never discard a pending or in-service IRQ to manufacture a syscall. */
- enum rt865_frame_kind kind=s875_classify_native_frame(f,(uintptr_t)f,f->vector==14?cr2:0,
+ enum rt865_frame_kind kind=s875_classify_native_frame(f,va,f->vector==14?cr2:0,
     root,trap_ticket.safe_root,trap_cs,trap_ss,f->vector==V&&armed848,trap_extent);
  if(kind==RT865_INVALID)fail848("865-frame-contract");
  if(f->vector!=V){
@@ -145,7 +154,7 @@ unsigned s848_dispatch_raw(struct s847_raw *f,uint64_t cr2,uint64_t root){
           pending848(0x100)||!timer_only865(0x200))fail848("865-nonirq-timer");
  /* Only authenticated receipt is consumed by the scheduler on safe root.
   * No expected instruction PC, GPR signature or per-task tick budget. */
- pending860=*f;frame860=(uintptr_t)f;
+ pending860=*f;frame860=va;
  cr2862=f->vector==14?cr2:0;receipt860=true;
 
 #ifdef STYLEOS_NATIVE_EXECUTOR_OBSERVERS
@@ -153,6 +162,36 @@ unsigned s848_dispatch_raw(struct s847_raw *f,uint64_t cr2,uint64_t root){
 #endif
  return 0;
 }
+unsigned s848_dispatch_raw(struct s847_raw *f,uint64_t cr2,uint64_t root){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ /* Installed IDT routes every native user trap to the CPU-local bridge. */
+ (void)f;(void)cr2;(void)root;fail848("132-legacy-trap");
+#else
+ return capture865(f,(uintptr_t)f,cr2,root,false);
+#endif
+}
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+static uint64_t entry_msr132(uint32_t n){uint32_t a,d;__asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(n));return ((uint64_t)d<<32)|a;}
+static void entry_write_msr132(uint32_t n,uint64_t v){__asm__ volatile("wrmsr"::"c"(n),"a"((uint32_t)v),"d"((uint32_t)(v>>32)):"memory");}
+static void bsp_run132(const struct up_context *ctx,uint64_t child,uint64_t safe){
+ struct s132_cpu_entry *e=&bsp_entry132;
+ if(e->self||e->saved_sp||e->receipt||s849_live!=1||root848()!=safe||(flags848()&0x200))fail848("132-cpu-entry-busy");
+ *e=(struct s132_cpu_entry){.self=(uintptr_t)e,.safe_root=safe,.child_root=child,
+  .ist_base=s132_ist_base(0),.context=*ctx,.user_fp=s849_user_restore};
+ const uint64_t old_gs=entry_msr132(0xc0000101u),old_kernel_gs=entry_msr132(0xc0000102u);
+ entry_write_msr132(0xc0000101u,(uintptr_t)e);entry_write_msr132(0xc0000102u,0);
+ s132_cpu_enter(e);
+ if(entry_msr132(0xc0000101u)!=(uintptr_t)e||root848()!=safe||(flags848()&0x200)||
+    e->self!=(uintptr_t)e||e->safe_root!=safe||e->child_root!=child||e->saved_sp||e->receipt!=1||
+    e->observed_root!=child||e->ist_base!=s132_ist_base(0))fail848("132-cpu-entry-receipt");
+ entry_write_msr132(0xc0000101u,old_gs);entry_write_msr132(0xc0000102u,old_kernel_gs);
+ if(entry_msr132(0xc0000101u)!=old_gs||entry_msr132(0xc0000102u)!=old_kernel_gs)fail848("132-cpu-entry-gs-restore");
+ s849_user_capture=e->user_fp;s849_live=2;
+ if(capture865(&e->frame,e->frame_va,e->cr2,e->observed_root,true))fail848("132-cpu-entry-capture");
+ if(trap_ticket.dispatch==1)arch_puts("STYLEOS PM132 CPU-LOCAL ENTRY SAFE RETURN\n");
+ volatile uint8_t *wipe=(void *)e;for(size_t i=0;i<sizeof *e;i++)wipe[i]=0;
+}
+#endif
 /* Hardware transitions use the admitted dynamic context bank in the
  * installed profile. Historical S844 launch entry points remain bounded. */
 static bool admitted_slot865(unsigned id){
@@ -197,7 +236,11 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  armed848=true;wr848(0x320,V);wr848(0x380,COUNT);
  uint64_t sp0,sp1;
  __asm__ volatile("mov %%rsp,%0":"=r"(sp0));
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ bsp_run132(&expected,ticket->child_root,safe);
+#else
  s847_enter(&expected,ticket->child_root,safe);
+#endif
  __asm__ volatile("mov %%rsp,%0":"=r"(sp1));
  if(root848()!=safe||(flags848()&0x200)||sp0!=sp1||armed848||!receipt860||
     rd848(0x390)||rd848(0x320)!=(BIT|V)||pending848(0x100)||!timer_only865(0x200))
@@ -514,6 +557,7 @@ static bool pm132_executor_bind(unsigned id,const struct nr132_root *child,bool 
  struct rt858_live live=live848();
  return rt861_dispatcher(&live)==runtime860&&child_writable(&child->root,lapic848,4096)&&
   child_writable(&child->root,live.gdt,4096)&&child_writable(&child->root,(uintptr_t)idt848,sizeof idt848)&&
+  child_writable(&child->root,(uintptr_t)&bsp_entry132,sizeof bsp_entry132)&&
   s865_fx_guest_bind(id,&child->root,&child->root.lease,bank862.safe);
 }
 enum ps_status s132_executor_admit(unsigned id,const struct s842_root *base,const struct s842_cache *cache,
@@ -628,6 +672,15 @@ bool s865_executor_boot(uint64_t safe,uint64_t lapic,bool (*audit)(void *),void 
  struct s847_selectors sel={0};
  if(!s847_gdt_append((void *)(uintptr_t)native_g0.base,4096,native_g0.limit,native_original.tr,native_original.cs,&sel))return false;
  for(unsigned j=0;j<256;j++)gate848(j,s847_bad_entry,native_original.cs,3,0x8e);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ gate848(V,s132_cpu_timer,native_original.cs,1,0x8e);
+ gate848(128,s132_cpu_call,native_original.cs,1,0xee);
+ gate848(14,s132_cpu_pf,native_original.cs,2,0x8e);
+ gate848(0,s132_cpu_de,native_original.cs,2,0x8e);
+ gate848(1,s132_cpu_db,native_original.cs,2,0x8e);
+ gate848(6,s132_cpu_ud,native_original.cs,2,0x8e);
+ gate848(13,s132_cpu_gp,native_original.cs,2,0x8e);
+#else
  gate848(V,s848_irq_entry,native_original.cs,1,0x8e);
  gate848(128,s847_call_entry,native_original.cs,1,0xee);
  gate848(14,s847_pf_entry,native_original.cs,2,0x8e);
@@ -635,6 +688,7 @@ bool s865_executor_boot(uint64_t safe,uint64_t lapic,bool (*audit)(void *),void 
  gate848(1,s865_db_entry,native_original.cs,2,0x8e);
  gate848(6,s864_ud_entry,native_original.cs,2,0x8e);
  gate848(13,s864_gp_entry,native_original.cs,2,0x8e);
+#endif
  native_g=(struct desc848){sel.limit,native_g0.base};
  native_d=(struct desc848){sizeof idt848-1,(uintptr_t)idt848};
  wr848(0x80,0);wr848(0xf0,(svr&~255u)|0x1ffu);wr848(0x320,BIT|V);wr848(0x3e0,3);

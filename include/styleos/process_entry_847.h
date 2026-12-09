@@ -30,6 +30,16 @@ enum rt865_frame_kind rt865_classify_frame(const struct s847_raw *,uint64_t,uint
  * The strict classifier above remains the resumable-context contract. */
 enum rt865_frame_kind rt865_classify_native_frame(const struct s847_raw *,uint64_t,uint64_t,
  uint64_t,uint64_t,uint16_t,uint16_t,bool);
+/* CPU-local guarded IST layout: one 9-page range per roster index, with
+ * stack pages at offsets 0, 3 and 6. Only a pinned, audited hardware roster
+ * may supply an index. This helper does not allocate or map the stacks. */
+static inline uint64_t s132_ist_base(size_t lane){
+ const uint64_t stride=9u*UINT64_C(4096),low=UINT64_C(1)<<47;
+ if(lane>(low-S846_IST-stride)/stride)return 0;
+ return S846_IST+(uint64_t)lane*stride;
+}
+enum rt865_frame_kind s132_classify_cpu_frame(const struct s847_raw *,uint64_t,uint64_t,
+ uint64_t,uint64_t,uint16_t,uint16_t,bool,struct s846_extent,size_t lane);
 enum rt865_frame_kind s875_classify_native_frame(const struct s847_raw *,uint64_t,uint64_t,
  uint64_t,uint64_t,uint16_t,uint16_t,bool,struct s846_extent);
 #endif

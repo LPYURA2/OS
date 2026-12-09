@@ -721,6 +721,7 @@ def verify_root_lifecycle(d, minimum_peak, memory_mib):
     require(schedule_caps and all(max(c[i] for c in schedule_caps) >= minimum_peak for i in range(2)) and
             schedule_caps[-1] == (0, 0), "dynamic scheduler/context capacity or reclamation missing")
     require(b"STYLEOS PM132 SAFE RETURN OWNER VERIFIED" in lines, "safe-root registry reauthentication missing")
+    require(b"STYLEOS PM132 CPU-LOCAL ENTRY SAFE RETURN" in lines, "CPU-local installed entry receipt missing")
     require(b"STYLEOS PM132 FX SAFE COMMIT VERIFIED" in lines, "safe-root FP commit missing")
     fp_live, fp_peak, fp_generation, fp_capacity = {}, 0, 0, 0
     for line in lines:

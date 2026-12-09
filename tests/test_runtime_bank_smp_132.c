@@ -21,7 +21,8 @@ static void lock(void){assert(!pthread_mutex_lock(&supervisor));}
 static void unlock(void){assert(!pthread_mutex_unlock(&supervisor));}
 static void *worker(void *opaque){
  unsigned i=*(unsigned*)opaque;uint32_t cpu=lanes[i].cpu_id;
- const uint64_t va=S846_IST+4096-16-sizeof(struct s847_raw);
+ const uint64_t va=s132_ist_base(i)+4096-16-sizeof(struct s847_raw);
+ const uint64_t peer=s132_ist_base((i+1)%N)+4096-16-sizeof(struct s847_raw);
  struct ps_ticket previous={0};
  for(unsigned k=0;k<ROUNDS;k++){
   struct ps_ticket t={0};struct up_context ctx={0};
@@ -33,6 +34,7 @@ static void *worker(void *opaque){
   struct s847_raw f={.rip=ctx.pc,.rsp=ctx.sp,.cs=ctx.cs,.ss=ctx.ss,.rflags=ctx.status,.vector=0x50};
   f.gpr[14]=t.pid;
   lock();
+  assert(rt132_smp_return(&bank,&d,cpu,t,0x1000,2,&f,peer,0,true,RT865_WAIT_NONE,0,0,0)==PS_EVIDENCE);
   assert(rt132_smp_return(&bank,&d,cpu,t,0x1000,2,&f,va-8,0,true,RT865_WAIT_NONE,0,0,0)==PS_EVIDENCE);
   assert(rt132_smp_return(&bank,&d,lanes[(i+1)%N].cpu_id,t,0x1000,2,&f,va,0,true,RT865_WAIT_NONE,0,0,0)==PS_EVIDENCE);
   assert(rt132_smp_return(&bank,&d,cpu,t,0x1000,2,&f,va,0,true,RT865_WAIT_NONE,0,0,0)==PS_OK);
@@ -66,7 +68,7 @@ int main(void){
  pr_init(&registry);ws_init(&windows);assert(dpr_start(&d,&registry,&windows,0x1000)==DPR_OK);
  assert(rt862_bank_open(&bank,&d,0x1000,0x5b,0x63));
  assert(kr132_configure(&registry.dynamic_processes,a)&&ps_configure(&d.dispatcher,a)&&rt862_bank_configure(&bank,&d,a));
- for(unsigned i=0;i<N;i++){uint32_t pid=0;assert(rt862_bank_admit(&bank,&d,0x1000,i,i+1,0x2000+4096*i,"Native",&pid)==PS_OK);lanes[i].cpu_id=i;}
+ for(unsigned i=0;i<N;i++){uint32_t pid=0;assert(rt862_bank_admit(&bank,&d,0x1000,i,i+1,0x2000+4096*i,"Native",&pid)==PS_OK);lanes[i].cpu_id=2*i+1;}
  assert(rt132_smp_bind(&bank,&d,lanes,N)==PS_OK);
  assert(rt865_bank_wait_event(&bank,&d,0x1000,0,1,1,0x2000,RT865_WAIT_INPUT,0,true)==PS_EVIDENCE);
  pthread_t workers[N];unsigned ids[N];assert(!pthread_barrier_init(&barrier,0,N));

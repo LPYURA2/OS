@@ -492,6 +492,8 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
         common += ['kernel/native_app_image_75.c']
     if integrated_runtime_864:
         common += ['boot/x86_64/native_executor_865.c']
+        if clean_installed_stylefs:
+            common += ['arch/x86_64/native_cpu_entry_132.S']
         if not owned_shell_865:
             common += ['tests/guest/workload_865.c']
     if test_process_trial_847 or test_runtime_user_861 or test_runtime_timer_861:
@@ -908,7 +910,7 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
         extra_sources={'kernel/ata_runtime_48.c'} if lba48_block_19 or wide_guest_20 or paged_guest_34 else set()
         if wide_guest_20:extra_sources.update(wide_sources)
         if paged_guest_34:extra_sources.update(paged_sources)
-        if clean_installed_stylefs:extra_sources.update(("kernel/pointer_clock_863.c", "kernel/monotonic_855.c"))
+        if clean_installed_stylefs:extra_sources.update(("kernel/pointer_clock_863.c", "kernel/monotonic_855.c", "arch/x86_64/native_cpu_entry_132.S"))
         if set(sources)!=set(SOURCES)|expected_tests|extra_sources:
             raise ValueError('ordinary source closure changed: '+str(sorted(set(sources) ^ (set(SOURCES)|expected_tests))))
         sources=list(SOURCES)+sorted(expected_tests|extra_sources)

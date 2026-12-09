@@ -19,7 +19,7 @@ static struct rt862_bank_slot *smp_bank_owner(struct rt862_bank *b,struct dpr_se
  return c;
 }
 enum ps_status rt132_smp_bind(struct rt862_bank *b,struct dpr_service *d,struct ps_lane *lanes,size_t n){
- if(!n||n>SIZE_MAX/sizeof *lanes||!layout(b,d,lanes,n*sizeof *lanes,_Alignof(struct ps_lane),0,0,1)||!binding(b,d)||
+ if(!n||!s132_ist_base(n-1)||n>SIZE_MAX/sizeof *lanes||!layout(b,d,lanes,n*sizeof *lanes,_Alignof(struct ps_lane),0,0,1)||!binding(b,d)||
     !kr132_enabled(&b->dynamic_slots)||d->dispatcher.lanes)return PS_EVIDENCE;
  return ps_smp_bind(&d->dispatcher,lanes,n);
 }
@@ -67,7 +67,10 @@ enum ps_status rt132_smp_return(struct rt862_bank *b,struct dpr_service *d,uint3
  struct rt862_bank_slot *c=smp_bank_owner(b,d,t,PR_RUNNING);
  if(!c||safe!=b->safe||cpu!=t.cpu_id||!smp_bank_span(b,d,f,sizeof *f,_Alignof(struct s847_raw))||
     (flags&~UINT64_C(0x8d7))||!(flags&2)||!wait_token_valid(wait,token)||timer!=(f->vector==0x50))return PS_EVIDENCE;
- enum rt865_frame_kind kind=s875_classify_native_frame(f,va,cr2,t.user_root,safe,b->cs,b->ss,timer,rt862_extent(b,t.slot));
+ size_t lane=0;
+ while(lane<d->dispatcher.lane_count&&d->dispatcher.lanes[lane].cpu_id!=cpu)++lane;
+ if(lane==d->dispatcher.lane_count)return PS_EVIDENCE;
+ enum rt865_frame_kind kind=s132_classify_cpu_frame(f,va,cr2,t.user_root,safe,b->cs,b->ss,timer,rt862_extent(b,t.slot),lane);
  if(kind==RT865_INVALID||(wait&&kind!=RT865_SYSCALL))return PS_EVIDENCE;
  struct up_context saved={0};
  if(kind==RT865_TICK||kind==RT865_SYSCALL){

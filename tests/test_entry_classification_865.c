@@ -8,7 +8,27 @@ static unsigned n;
 static enum rt865_frame_kind check(struct s847_raw f,uint64_t va,uint64_t cr2,bool armed){
  return rt865_classify_frame(&f,va,cr2,0x2000,0x1000,0x5b,0x63,armed);
 }
+static void cpu_ist_test(void){
+ struct s847_raw f={.vector=128,.rip=S846_CODE+1,.rsp=S846_STACK+128,.cs=0x5b,.ss=0x63,.rflags=0x202};
+ struct s846_extent e={1,1,1};
+ CHECK(!s132_ist_base(SIZE_MAX));
+ for(size_t lane=0;lane<257;lane++){
+  uint64_t base=s132_ist_base(lane),va=base+4096-16-sizeof f;
+  uint64_t peer=s132_ist_base(lane+1)+4096-16-sizeof f;
+  CHECK(base&&s132_ist_base(lane+1)-base==9u*4096);
+  f.vector=128;f.error=0;
+  CHECK(s132_classify_cpu_frame(&f,va,0,0x2000,0x1000,0x5b,0x63,false,e,lane)==RT865_SYSCALL);
+  CHECK(s132_classify_cpu_frame(&f,peer,0,0x2000,0x1000,0x5b,0x63,false,e,lane)==RT865_INVALID);
+  f.vector=0x50;
+  CHECK(s132_classify_cpu_frame(&f,va,0,0x2000,0x1000,0x5b,0x63,true,e,lane)==RT865_TICK);
+  CHECK(s132_classify_cpu_frame(&f,peer,0,0x2000,0x1000,0x5b,0x63,true,e,lane)==RT865_INVALID);
+  f.vector=14;f.error=5;
+  CHECK(s132_classify_cpu_frame(&f,va+3*4096,S846_DATA,0x2000,0x1000,0x5b,0x63,false,e,lane)==RT865_TERMINAL);
+  CHECK(s132_classify_cpu_frame(&f,peer+3*4096,S846_DATA,0x2000,0x1000,0x5b,0x63,false,e,lane)==RT865_INVALID);
+ }
+}
 int main(void){
+ cpu_ist_test();
  struct s847_raw f={.vector=128,.rip=S846_CODE+17,.rsp=S846_STACK+128,.cs=0x5b,.ss=0x63,.rflags=0x202};
  for(unsigned i=0;i<15;i++)f.gpr[i]=0x12345678u*i;
  for(unsigned i=0;i<256;i++){

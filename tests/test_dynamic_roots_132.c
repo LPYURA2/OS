@@ -191,7 +191,7 @@ int main(void){
   assert(!s849_smp_dispatch(&parallel_fp,tickets[i],&slices[i]));
   struct s847_raw f={.rip=smp_saved[i].pc,.rsp=smp_saved[i].sp,.cs=smp_saved[i].cs,.ss=smp_saved[i].ss,.rflags=smp_saved[i].status,.vector=0x50};
   f.gpr[14]=tickets[i].slot+1;
-  assert(rt132_smp_return(&contexts,&dispatcher,i,tickets[i],sr,2,&f,S846_IST+P-16-sizeof f,0,true,RT865_WAIT_NONE,0,0,0)==PS_OK);
+  assert(rt132_smp_return(&contexts,&dispatcher,i,tickets[i],sr,2,&f,s132_ist_base(i)+P-16-sizeof f,0,true,RT865_WAIT_NONE,0,0,0)==PS_OK);
  }
  /* All are READY; the next sequence is round-robin. Dispatch each once,
   * including original contexts after migration to other CPUs. */
@@ -203,7 +203,7 @@ int main(void){
   if(t.slot<8)assert(!s849_smp_suspend(&parallel_fp,tickets[t.slot],&img));
   assert(s849_smp_suspend(&parallel_fp,t,&img));
   struct s847_raw f={.rip=ctx.pc,.rsp=ctx.sp,.cs=ctx.cs,.ss=ctx.ss,.rflags=ctx.status,.vector=128};f.gpr[0]=2;
-  assert(rt132_smp_return(&contexts,&dispatcher,cpu,t,sr,2,&f,S846_IST+P-16-sizeof f,0,false,RT865_WAIT_NONE,0,0,0)==PS_OK);
+  assert(rt132_smp_return(&contexts,&dispatcher,cpu,t,sr,2,&f,s132_ist_base(cpu)+P-16-sizeof f,0,false,RT865_WAIT_NONE,0,0,0)==PS_OK);
   assert(s849_smp_retire(&parallel_fp,t.slot,t.user_root,t.handle));
   assert(rt132_smp_release(&contexts,&dispatcher,t)==PS_OK);
  }
@@ -216,7 +216,7 @@ int main(void){
   else {assert(rt132_smp_next(&contexts,&dispatcher,cpu,&t,&ctx)==PS_OK);}
   assert(ctx.gpr[14]==t.slot+1);
   struct s847_raw f={.rip=ctx.pc,.rsp=ctx.sp,.cs=ctx.cs,.ss=ctx.ss,.rflags=ctx.status,.vector=128};f.gpr[0]=2;
-  assert(rt132_smp_return(&contexts,&dispatcher,cpu,t,sr,2,&f,S846_IST+P-16-sizeof f,0,false,RT865_WAIT_NONE,0,0,0)==PS_OK);
+  assert(rt132_smp_return(&contexts,&dispatcher,cpu,t,sr,2,&f,s132_ist_base(cpu)+P-16-sizeof f,0,false,RT865_WAIT_NONE,0,0,0)==PS_OK);
   assert(rt132_smp_release(&contexts,&dispatcher,t)==PS_OK);
  }
 #endif
