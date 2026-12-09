@@ -1,4 +1,7 @@
 #include <styleos/apic_root_842.h>
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/user_root_846.h>
+#endif
 #define PAGE UINT64_C(4096)
 #define NX (UINT64_C(1)<<63)
 static bool overlap(uint64_t a,uint64_t b,uint64_t c,uint64_t d){return a<d&&c<b;}
@@ -66,6 +69,23 @@ static bool audit_table(const struct s842_root *r,size_t table,unsigned level,ui
     }
     return true;
 }
+static bool ap_ist_mapping(const struct pg_plan *p,size_t i,const struct pg_mapping *m){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ /* AP ISTs are the only nonidentity supervisor mappings in the admitted
+  * ordinary prefix. Physical ownership/guards were proved before staging. */
+ if(i>=p->large_count&&i-p->large_count<p->ordinary_count&&m->va>=S846_IST+9*PAGE&&
+    m->bytes==PAGE&&m->flags==PG_WRITE&&(m->va-S846_IST)%(3*PAGE)==0&&
+    m->va< (UINT64_C(1)<<47)-PAGE){
+  for(size_t j=0;j<pg_plan_count(p);j++)if(i!=j){const struct pg_mapping *q=pg_plan_map(p,j);
+   if(q->bytes>UINT64_MAX-q->va||overlap(m->va-PAGE,m->va+2*PAGE,q->va,q->va+q->bytes))return false;
+  }
+  return true;
+ }
+#else
+ (void)p;(void)i;(void)m;
+#endif
+ return false;
+}
 static bool shape(const struct s842_root *r,const struct s842_cache *c){
     if(!r||!valid_cache(c)||r->plan.arch!=PG_X86||r->plan.pa_bits!=c->bits||!r->plan.tables||!r->plan.tables_pa||!r->plan.capacity||r->plan.capacity>SIZE_MAX/PAGE||r->plan.count<3||!pg_plan_count(&r->plan)||r->uc_index>7||((c->pat>>(8*r->uc_index))&255u)!=0)return false;
     if(!r->lapic||!r->ioapic||r->lapic==r->ioapic||(r->lapic|r->ioapic)&(PAGE-1)||r->lapic>=UINT64_C(1)<<32||r->ioapic>=UINT64_C(1)<<32||!physical_type(c,r->lapic,0)||!physical_type(c,r->ioapic,0))return false;
@@ -75,7 +95,7 @@ static bool shape(const struct s842_root *r,const struct s842_cache *c){
     uint64_t pages=0;bool tables_covered=false,covered_large=false;
     for(size_t i=0;i<pg_plan_count(&r->plan);i++){
         const struct pg_mapping *m=pg_plan_map(&r->plan,i);
-        if(!m->bytes||(m->va|m->pa|m->bytes)&(PAGE-1)||m->va!=m->pa||m->pa>=limit||m->bytes>limit-m->pa||m->va>=(UINT64_C(1)<<47)||m->bytes>(UINT64_C(1)<<47)-m->va||(m->flags!=0&&m->flags!=PG_WRITE&&m->flags!=PG_EXEC&&m->flags!=(PG_WRITE|PG_KERNEL_LARGE)))return false;
+        if(!m->bytes||(m->va|m->pa|m->bytes)&(PAGE-1)||(m->va!=m->pa&&!ap_ist_mapping(&r->plan,i,m))||m->pa>=limit||m->bytes>limit-m->pa||m->va>=(UINT64_C(1)<<47)||m->bytes>(UINT64_C(1)<<47)-m->va||(m->flags!=0&&m->flags!=PG_WRITE&&m->flags!=PG_EXEC&&m->flags!=(PG_WRITE|PG_KERNEL_LARGE)))return false;
         bool large=(m->flags&PG_KERNEL_LARGE)!=0;
         if(large&&(m->pa<PG_LARGE_PAGE||((m->pa|m->bytes)&(PG_LARGE_PAGE-1))))return false;
         if(!large){if(m->bytes/PAGE>r->plan.capacity*UINT64_C(512)-pages)return false;pages+=m->bytes/PAGE;}

@@ -67,3 +67,17 @@ s132_ap_halt:
     cli
 2:  hlt
     jmp 2b
+
+/* MS x64: descriptor, kernel CS, kernel SS, TSS selector. */
+.globl s132_ap_install_gdt
+s132_ap_install_gdt:
+    lgdt (%rcx)
+    pushq %rdx
+    leaq 3f(%rip),%rax
+    pushq %rax
+    lretq
+3:  movw %r8w,%ss
+    movw %r8w,%ds
+    movw %r8w,%es
+    ltr %r9w
+    ret

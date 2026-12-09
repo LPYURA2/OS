@@ -422,6 +422,10 @@ int main(void){
   uint64_t pa=UINT64_C(0x4000000)+2*i*P;
   ordinary[i]=(struct pg_mapping){pa,pa,P,PG_WRITE};
  }
+ /* Seven actual CPU-local IST triples in the same supervisor vector. */
+ for(size_t lane=1;lane<8;lane++)for(size_t k=0;k<3;k++){
+  size_t i=2+3*(lane-1)+k;ordinary[i].va=S846_IST+lane*9*P+k*3*P;
+ }
  plan.maps[0]=plan.maps[2];plan.count=1;
  plan.ordinary_prefix=ordinary;plan.ordinary_count=65;
  assert(s842_build_sized(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
@@ -446,11 +450,19 @@ int main(void){
   assert(*leaf(&copy,ordinary[i].va)==(ordinary[i].pa|3|NX));
   assert(absent(&copy,ordinary[i].va+P));
  }
+ for(size_t lane=1;lane<8;lane++)for(size_t k=0;k<3;k++){
+  size_t i=2+3*(lane-1)+k;
+  assert(absent(&copy,ordinary[i].va-P)&&absent(&copy,ordinary[i].pa));
+ }
  assert(absent(&copy,r[0].pa)&&absent(&copy,r[1].pa));
  ordinary[64].flags=PG_EXEC;assert(!nr132_bank_audit(&same_pool,&safe,&c,&g));ordinary[64].flags=PG_WRITE;
  assert(nr132_bank_audit(&same_pool,&safe,&c,&g));
  assert(nr132_bank_retire(&same_pool,&safe,&c,0,&g,copy.backing,copy.root.built.root));
  assert(!same_pool.capacity&&!shared.capacity&&pm132_stats(&p,&st)&&!st.used);
+ uint64_t old_va=ordinary[2].va;
+ ordinary[2].va+=P;assert(!s842_build_sized(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));ordinary[2].va=old_va;
+ ordinary[64].va=old_va+P;assert(!s842_build_sized(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));ordinary[64].va=ordinary[64].pa;
+ puts("PM132 AP IST: seven triples shared by child/safe roots, supervisor NX, no physical alias, unmapped guards, shifted/guard mappings refused PASS (host model)");
  plan.ordinary_count=SIZE_MAX;assert(!pg_plan_count(&plan));plan.ordinary_count=65;
  struct pg_mapping *aliased=(void*)plan.tables;plan.ordinary_prefix=aliased;
  assert(pg_build_sized(&plan).error==PG_CONTEXT);plan.ordinary_prefix=ordinary;

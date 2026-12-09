@@ -20,4 +20,8 @@ static inline bool s132_ap_exclusive_evidence(size_t enabled,size_t parked_count
  return enabled&&enabled==parked_count&&bsp==current&&root&&root==active&&if_clear;
 }
 bool s132_ap_bsp_exclusive(void);
+/* BSP delegates one bounded hardware slice, waits for safe return before
+ * touching broker state. Not parallel dispatch. No user-supplied callback. */
+uint64_t s132_ap_descriptor(size_t lane);
+bool s132_ap_run(size_t lane,void (*work)(size_t,void *),void *arg);
 #endif

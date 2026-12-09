@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_users_guest_132 import (PAGE, MIB, root_lifecycle,
                                   verify_memory_budget, verify_region_access, verify_regions,
-                                  single_volume_capacity, pool_sizes, TB_BYTES, verify_claim_accounting, verify_cpu_roster, verify_ap_start)
+                                  single_volume_capacity, pool_sizes, TB_BYTES, verify_claim_accounting, verify_cpu_roster, verify_ap_start, verify_ap_native_returns)
 
 
 def region(index, address):
@@ -77,6 +77,15 @@ class CapacityReceiptTests(unittest.TestCase):
         for lines in ([cat],[row(valid)],[cat.replace(b"0001",b"0002"),row(valid)],[cat,row(valid)+b"extra"]):
             with self.assertRaises(RuntimeError):single_volume_capacity(lines,pid,TB_BYTES)
 
+    def test_ap_native_returns(self):
+        def row(lane,pid,dispatch,vector,delta=0):
+            base=0x400000003000+lane*9*PAGE
+            addr=base+(0 if vector in (128,0x50) else 3*PAGE)+PAGE-16-176+delta
+            return f"STYLEOS PM132 AP NATIVE RETURN lane=0x{lane:x} pid=0x{pid:x} dispatch=0x{dispatch:x} vector=0x{vector:x} frame=0x{addr:x}".encode()
+        rows=[row(i,9,i+1,128) for i in range(1,8)]
+        verify_ap_native_returns(rows,8)
+        for bad in (rows[:-1], [rows[0],*rows], [row(1,9,2,128,8),*rows[1:]], [row(1,0,2,128),*rows[1:]], [row(1,9,3,128),*rows[1:]]):
+            with self.assertRaises(RuntimeError):verify_ap_native_returns(bad,8)
     def test_installed_ap_receipts(self):
         fw=b"STYLEOS HW132 CPU "+b" ".join(f"{k}=0x{v:016x}".encode() for k,v in (
             ("mp-status",0),("madt-known",1),("madt-ids",1),("live-bsp",1),

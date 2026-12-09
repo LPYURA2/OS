@@ -618,6 +618,22 @@ def verify_ap_start(lines, cpus):
     print(f"GUEST132 {cpus} CPUs reached installed root; {cpus-1} APs parked (application SMP not proved)",flush=True)
 
 
+def verify_ap_native_returns(lines, cpus):
+    prefix=b"STYLEOS PM132 AP NATIVE RETURN "
+    rows=[re.fullmatch(rb"STYLEOS PM132 AP NATIVE RETURN lane=0x([0-9a-f]+) pid=0x([0-9a-f]+) dispatch=0x([0-9a-f]+) vector=0x([0-9a-f]+) frame=0x([0-9a-f]+)",x) for x in lines if x.startswith(prefix)]
+    require(cpus>1 and rows and all(rows),"missing real AP native return")
+    seen=set();last=0
+    for row in rows:
+        lane,pid,dispatch,vector,frame=(int(x,16) for x in row.groups())
+        base=0x400000003000+lane*9*PAGE
+        offset=0 if vector in (128,0x50) else 3*PAGE
+        require(0<lane<cpus and pid and dispatch>last and (dispatch-1)%cpus==lane and
+                vector in (0,1,6,13,14,128,0x50) and frame==base+offset+PAGE-16-176,
+                "invalid AP native return identity or real IST")
+        seen.add(lane);last=dispatch
+    require(seen==set(range(1,cpus)),"not every AP executed an actual application slice")
+    print(f"GUEST132 {len(seen)} APs returned real native application slices; serialized execution only",flush=True)
+
 def verify_regions(lines, require_multiple=False, memory_mib=None):
     headers = [re.fullmatch(rb"STYLEOS PM132 REGIONS count=0x([0-9a-f]+) unmapped-pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGIONS ")]
     require(len(headers) == 1 and headers[0], "missing region inventory")
@@ -659,7 +675,7 @@ def verify_claim_accounting(lines, spans, excluded, apic, table_pages, memory_mi
     managed=[];claimed=controls=ledgers=auths=tables=lost=0
     # Control includes the ordinary mapping vector, both alignment slacks,
     # and exactly one uint32 APIC ID per admitted firmware processor.
-    ap_maps=cpu_count+1 if cpu_count>1 else 0
+    ap_maps=2+5*(cpu_count-1) if cpu_count>1 else 0
     expected_control=(48+16*32+14+4*cpu_count+32*ap_maps+97*(len(claims)-1)+PAGE-1)//PAGE
     for i,(pa,pages,control,ledger,auth,table,usable,unmapped) in enumerate(claims):
         require(pa and pa%(2*MIB)==0 and pages and pages*PAGE%(2*MIB)==0 and pa+pages*PAGE<=2**64-1,
@@ -1006,6 +1022,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         if disk_bytes >= 500_000_000_000: require(nodes>16384 and runs>32768, "old StyleFS workspace ceiling")
         print(f"GUEST132 StyleFS geometry: disk={disk_bytes} nodes={nodes} runs={runs} scratch={scratch} PASS", flush=True)
         verify_root_lifecycle(d, 1, memory_mib)
+        if cpus>1:verify_ap_native_returns(complete_serial_lines(d.uart.read_bytes()),cpus)
     verify(program, disk, public, pkg)
     if shared_1tb:
         with guest(out / "shared-copy", disk, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
