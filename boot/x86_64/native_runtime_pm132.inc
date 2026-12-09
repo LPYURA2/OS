@@ -147,7 +147,7 @@ enum ps_status s875_native_launch_image(const uint8_t *elf,size_t bytes,const ui
  if(!elf||!hash||!name||!pid)return PS_ARGUMENT;
  if(!native_ready||!s865_executor_idle()||!native_audit(0))return PS_STATE;
  if(pr_global()->change_serial>UINT64_MAX-128u)return PS_EXHAUSTED;
- if(!bytes||bytes>NAI75_MAX_ELF||!nb132_external(native_bank132->backing,elf,bytes,1)||
+ if(!styleos_elf_size_valid(bytes)||!nb132_external(native_bank132->backing,elf,bytes,1)||
     !nb132_external(native_bank132->backing,pid,sizeof *pid,_Alignof(uint32_t))||
     !native_pm_apart((uintptr_t)elf,bytes,(uintptr_t)pid,sizeof *pid)||!native_pm_apart((uintptr_t)hash,32,(uintptr_t)pid,sizeof *pid))return PS_ARGUMENT;
  uint8_t digest[32];for(unsigned j=0;j<32;j++)digest[j]=hash[j];
@@ -238,6 +238,32 @@ static void native_thread_acceptance132(void){
  }
  fail("132-thread-fixture-timeout");
 }
+/* Prove that the actual installed image path consumes an ELF larger than
+ * the old quota from a temporary supervisor workspace, then frees it before
+ * the first user slice. This remains a disposable CI-only workload. */
+static void native_large_image132(void){
+ const size_t bytes=512u*1024u, data_offset=bytes-4096u;
+ uint8_t *elf=s132_pool_package_allocate(bytes);
+ if(!elf||s132_pool_package_allocate(bytes))fail("132-large-image-workspace");
+ for(size_t i=0;i<bytes;i++)if(elf[i])fail("132-large-image-zero");
+ for(size_t i=0;i<176;i++)elf[i]=capacity_elf[i];
+ const uint8_t code[]={0xbb,0x00,0x00,0x00,0x12,0x48,0xff,0x03,0xeb,0xfb};
+ for(size_t i=0;i<sizeof code;i++)elf[4096+i]=code[i];
+ capacity_wr(elf+64+32,data_offset-4096,8);capacity_wr(elf+64+40,data_offset-4096,8);
+ capacity_wr(elf+120+8,data_offset,8);capacity_wr(elf+120+32,16,8);capacity_wr(elf+120+40,64,8);
+ elf[data_offset]=7;
+ uint8_t hash[32];nte_sha256(elf,bytes,hash);uint32_t pid=0;
+ if(s875_native_launch_image(elf,bytes,hash,1,"CI-large-image",&pid)!=PS_OK||
+    !s132_pool_package_release(elf,bytes))fail("132-large-image-admit");
+ s865_executor_poll(native_audit,native_release,0);
+ S865_PROCESS_READ(p,pr_global(),pid);uint64_t value=0;
+ if(!p||p->state!=PR_READY||!p->cpu_ticks||!s865_native_copy_data(0,pid,p->scheduler_handle,p->page_root,S846_DATA,&value,sizeof value)||
+    value<=7||s865_native_stop(pid,p->scheduler_handle,true)!=PS_OK||!native_accounting())fail("132-large-image-return");
+ elf=s132_pool_package_allocate(bytes);if(!elf)fail("132-large-image-reacquire");
+ for(size_t i=0;i<bytes;i++)if(elf[i])fail("132-large-image-residue");
+ if(!s132_pool_package_release(elf,bytes))fail("132-large-image-release");
+ arch_puts("STYLEOS PM132 LARGE ELF WORKSPACE PASS\n");
+}
 static void native_pm_capacity_acceptance(void){
  enum {N=40};uint32_t pids[N]={0};uint64_t generations[N]={0};
  struct pm132_stats before,after;
@@ -278,6 +304,7 @@ static void native_pm_capacity_acceptance(void){
  if(!native_accounting()||native_bank132->capacity||rt862_capacity(&bank862)||ps_capacity(&runtime860->dispatcher)||
     !s132_pool_native_stats(&after)||before.used!=after.used)fail("132-capacity-reclaim");
  native_thread_acceptance132();
+ native_large_image132();
  /* Real mapped supervisor backing beyond the entire previous 70 MiB
   * reservation. Touch both ends and prove owner release; no test in ISO. */
  const size_t big=UINT64_C(80)*1024*1024;

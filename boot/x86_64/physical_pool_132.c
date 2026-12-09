@@ -35,6 +35,12 @@ static bool boot_layout_committed;
 static bool admitted,started;
 static uint64_t active_root;
 static struct pm132_lease auth_lease;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Reuse the already reserved supervisor-only transient workspace when
+ * no authentication operation is active. Separate ledger owner, exact
+ * allocation, no native-pool alias and no simultaneous crypto use. */
+static struct pm132_table_store package_store;
+#endif
 static struct pm132 allocator;
 static struct pm132_region region;
 /* The KDF retains its full exclusive contiguous capacity. The unused tail
@@ -378,6 +384,9 @@ static bool start_owned(const struct pg_plan *plan,uint64_t root){
 #endif
  if(!pm132_init(&allocator,&region,1)||
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    !pm132_table_start_shared(&package_store,&allocator,0x132a0002u)||
+#endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
     !pm132_init_lazy_many(&session_pool,session_regions,nregions,session_marks)||
 #else
     !pm132_init(&session_pool,&session_region,1)||
@@ -444,6 +453,9 @@ static bool auth_context(void){
 }
 bool s132_pool_crypto_begin(struct ac132_crypto *out){
  if(!out||!auth_context()||auth_lease.generation)return false;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!pm132_table_matches(&package_store,0,0))return false;
+#endif
  if(!pm132_acquire(&allocator,0x132a0001u,AC132_WORK_BYTES/P,&auth_lease))return false;
  *out=(struct ac132_crypto){(void*)(uintptr_t)auth_lease.pa,AC132_WORK_BYTES,0,0};return true;
 }
@@ -452,6 +464,15 @@ bool s132_pool_crypto_end(void){
  auth_lease=(struct pm132_lease){0};return true;
 }
 
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+void *s132_pool_package_allocate(size_t n){
+ if(!auth_context()||auth_lease.generation||!styleos_package_size_valid(n)||!pm132_table_matches(&package_store,0,0))return 0;
+ return pm132_table_allocate(&package_store,n);
+}
+bool s132_pool_package_release(void *p,size_t n){
+ return auth_context()&&!auth_lease.generation&&pm132_table_matches(&package_store,p,n)&&pm132_table_release(&package_store,p,n);
+}
+#endif
 void *s132_pool_session_allocate(size_t n){
  return auth_context()?pm132_table_allocate(&session_store,n):0;
 }

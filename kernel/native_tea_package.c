@@ -43,13 +43,13 @@ static enum ntp_status parse_member(const uint8_t *p,size_t n,size_t *index,
     return NTP_OK;
 }
 
-static enum ntp_status open_bounded105(size_t max,const uint8_t *p,size_t n,const uint8_t pkg_sha[32],
+static enum ntp_status open_bounded105(bool extended,const uint8_t *p,size_t n,const uint8_t pkg_sha[32],
                          const uint8_t elf_sha[32],const uint8_t *manifest,
                          size_t manifest_bytes,struct ntp_payload *out)
 {
     if(!p || !pkg_sha || !elf_sha || !manifest || !manifest_bytes || !out)
         return NTP_ARGUMENT;
-    if(n<22 || n>max) return NTP_BOUNDS;
+    if(n<22||n>UINTPTR_MAX-(uintptr_t)p||(extended?!styleos_package_size_valid(n):n>NTP_MAX_PACKAGE))return NTP_BOUNDS;
     uint8_t digest[32];nte_sha256(p,n,digest);
     if(!eq(digest,pkg_sha,32))return NTP_HASH;
     size_t end=n-22;
@@ -66,7 +66,7 @@ static enum ntp_status open_bounded105(size_t max,const uint8_t *p,size_t n,cons
     if(rc!=NTP_OK)return rc;
     if(it!=end || a.start!=0 || a.end!=b.start || b.end!=dir ||
        a.size!=manifest_bytes || !eq(a.data,manifest,manifest_bytes))return NTP_FORMAT;
-    if(max==NTP105_MAX_PACKAGE&&b.size>NTP105_MAX_ELF)return NTP_BOUNDS;
+    if(extended&&!styleos_elf_size_valid(b.size))return NTP_BOUNDS;
     nte_sha256(b.data,b.size,digest);
     if(!eq(digest,elf_sha,32))return NTP_HASH;
     *out=(struct ntp_payload){b.data,b.size};
@@ -75,12 +75,12 @@ static enum ntp_status open_bounded105(size_t max,const uint8_t *p,size_t n,cons
 
 enum ntp_status ntp_open(const uint8_t *p,size_t n,const uint8_t pkg_sha[32],
  const uint8_t elf_sha[32],const uint8_t *manifest,size_t manifest_bytes,struct ntp_payload *out){
- return open_bounded105(NTP_MAX_PACKAGE,p,n,pkg_sha,elf_sha,manifest,manifest_bytes,out);
+ return open_bounded105(false,p,n,pkg_sha,elf_sha,manifest,manifest_bytes,out);
 }
 enum ntp_status ntp105_open(const uint8_t *p,size_t n,const uint8_t pkg_sha[32],
  const uint8_t elf_sha[32],const uint8_t *manifest,size_t manifest_bytes,struct ntp_payload *out){
  if(manifest_bytes>NTR104_MANIFEST)return NTP_BOUNDS;
- return open_bounded105(NTP105_MAX_PACKAGE,p,n,pkg_sha,elf_sha,manifest,manifest_bytes,out);
+ return open_bounded105(true,p,n,pkg_sha,elf_sha,manifest,manifest_bytes,out);
 }
 enum ntp_status ntp_disk_header(const uint8_t h[NTP_SECTOR_BYTES],
                                 const uint8_t expected[32],uint32_t *n)
@@ -171,7 +171,7 @@ enum ntr104_status ntr104_register(struct ntr104_registry *r,const struct nts_pi
  const char *title,bool wait_input,unsigned *slot){
  if(!pin||!title||!slot||!ntr104_external(r,pin,sizeof *pin)||
     !ntr104_external(r,slot,sizeof *slot)||!apart104(pin,sizeof *pin,slot,sizeof *slot)||
-    pin->package_bytes<22||pin->package_bytes>NTP105_MAX_PACKAGE||
+    !styleos_package_size_valid(pin->package_bytes)||
     !pin->manifest_bytes||pin->manifest_bytes>NTR104_MANIFEST||
     !ntr104_external(r,pin->package_sha,32)||!ntr104_external(r,pin->elf_sha,32)||
     !ntr104_external(r,pin->manifest,pin->manifest_bytes)||
@@ -210,7 +210,7 @@ bool ntr104_pin(const struct ntr104_registry *r,unsigned i,struct nts_pin *out){
  return true;
 }
 enum ntr104_status ntr104_match(const struct ntr104_registry *r,const uint8_t *p,size_t n,unsigned *slot){
- if(n<22||n>NTP105_MAX_PACKAGE||!ntr104_external(r,p,n)||
+ if(!styleos_package_size_valid(n)||!ntr104_external(r,p,n)||
     !ntr104_external(r,slot,sizeof *slot)||!apart104(p,n,slot,sizeof *slot))return NTR104_INVALID;
  uint8_t digest[32];nte_sha256(p,n,digest);
  for(unsigned i=0;i<ntr104_capacity(r);++i){

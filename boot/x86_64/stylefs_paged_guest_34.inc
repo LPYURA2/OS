@@ -973,15 +973,25 @@ bool s43_read_text(const struct po64_row *row,char *out,size_t cap,size_t *bytes
 }
 /* Separate principal for an explicit, exact-revision package read.
  * Scratch never belongs to Explorer or a user process. */
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+static uint8_t *tea_scratch_acquire(size_t n){return s132_pool_package_allocate(n);}
+static void tea_scratch_release(uint8_t *p,size_t n){if(!s132_pool_package_release(p,n))fail("132-package-scratch-release");}
+#else
 static uint8_t s69_package_scratch[NTP105_MAX_PACKAGE];
+static uint8_t *tea_scratch_acquire(size_t n){return n&&n<=sizeof s69_package_scratch?s69_package_scratch:0;}
+static void tea_scratch_release(uint8_t *p,size_t n){(void)p;(void)n;}
+#endif
 bool s104_use_tea_file(const struct po64_row *row,const struct ntr104_registry *registry,
  nts104_consumer consumer,void *ctx){
  if(!s41_root_view()||!row||!registry||row->entry.kind!=SD64_FILE||
-    row->bytes<22||row->bytes>NTP105_MAX_PACKAGE)return false;
+    !styleos_package_size_valid(row->bytes))return false;
  struct po64_service *s=&s34_work.volume.objects;
+ size_t bytes=(size_t)row->bytes;uint8_t *scratch=tea_scratch_acquire(bytes);
+ if(!scratch)return false;
  uint64_t token=0;
- if(po64_grant(s,404,&row->entry.key,row->entry.target,row->revision,&token)!=PO64_OK)return false;
- enum ntsfs_status status=nts104_use(s,404,token,(size_t)row->bytes,registry,s69_package_scratch,sizeof s69_package_scratch,consumer,ctx);
+ if(po64_grant(s,404,&row->entry.key,row->entry.target,row->revision,&token)!=PO64_OK){tea_scratch_release(scratch,bytes);return false;}
+ enum ntsfs_status status=nts104_use(s,404,token,bytes,registry,scratch,bytes,consumer,ctx);
+ tea_scratch_release(scratch,bytes);
  if(s->active){
   if(po64_revoke(s,404,token)!=PO64_OK)fail("tea104-stylefs-revoke");
  }else (void)pv64_close(&s34_work.volume);
@@ -993,8 +1003,11 @@ enum po64_status s106_install_tea_file(const struct po64_row *row,const struct n
  if(!s41_root_view())return PO64_STALE;
  struct po64_service *s=&s34_work.volume.objects;
  uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first;
- enum po64_status rc=nts106_install(s,registry,406,row,apps_parent,
-    s69_package_scratch,sizeof s69_package_scratch,slot);
+ if(!row||row->entry.kind!=SD64_FILE||!styleos_package_size_valid(row->bytes))return PO64_INVALID;
+ size_t bytes=(size_t)row->bytes;uint8_t *scratch=tea_scratch_acquire(bytes);
+ if(!scratch)return PO64_FULL;
+ enum po64_status rc=nts106_install(s,registry,406,row,apps_parent,scratch,bytes,slot);
+ tea_scratch_release(scratch,bytes);
  if(rc==PO64_OK){
 #ifdef STYLEOS_INSTALLED_STYLEFS
   installed_refresh(parent,first);
@@ -1011,8 +1024,12 @@ enum po64_status s106_resolve_tea_file(const struct ntr104_registry *registry,
  unsigned slot,uint64_t apps_parent,struct po64_row *row){
  if(!s41_root_view())return PO64_STALE;
  struct po64_service *s=&s34_work.volume.objects;
- enum po64_status rc=nts106_resolve(s,registry,406,slot,apps_parent,
-    s69_package_scratch,sizeof s69_package_scratch,row);
+ const struct ntr104_record *record=ntr104_at(registry,slot);
+ if(!record||!styleos_package_size_valid(record->bytes))return PO64_DENIED;
+ size_t bytes=record->bytes;uint8_t *scratch=tea_scratch_acquire(bytes);
+ if(!scratch)return PO64_FULL;
+ enum po64_status rc=nts106_resolve(s,registry,406,slot,apps_parent,scratch,bytes,row);
+ tea_scratch_release(scratch,bytes);
  if(!s->active)(void)pv64_close(&s34_work.volume);
  return rc;
 }
@@ -1021,9 +1038,12 @@ bool s69_use_tea_file(const struct po64_row *row,const struct nts_pin *pin,
  if(!s41_root_view()||!row||!pin||row->entry.kind!=SD64_FILE||
     row->bytes!=pin->package_bytes)return false;
  struct po64_service *s=&s34_work.volume.objects;
+ if(pin->package_bytes<22||pin->package_bytes>NTP_MAX_PACKAGE)return false;
+ uint8_t *scratch=tea_scratch_acquire(NTP_MAX_PACKAGE);if(!scratch)return false;
  uint64_t token=0;
- if(po64_grant(s,404,&row->entry.key,row->entry.target,row->revision,&token)!=PO64_OK)return false;
- enum ntsfs_status status=ntsfs_use(s,404,token,pin,s69_package_scratch,consumer,ctx);
+ if(po64_grant(s,404,&row->entry.key,row->entry.target,row->revision,&token)!=PO64_OK){tea_scratch_release(scratch,NTP_MAX_PACKAGE);return false;}
+ enum ntsfs_status status=ntsfs_use(s,404,token,pin,scratch,consumer,ctx);
+ tea_scratch_release(scratch,NTP_MAX_PACKAGE);
  if(s->active){
   if(po64_revoke(s,404,token)!=PO64_OK)fail("tea69-stylefs-revoke");
  }else (void)pv64_close(&s34_work.volume);

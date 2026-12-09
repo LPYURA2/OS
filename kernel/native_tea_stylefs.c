@@ -30,8 +30,7 @@ enum ntsfs_status ntsfs_use(struct po64_service *s,uint64_t principal,uint64_t t
 
 enum ntsfs_status nts104_use(struct po64_service *s,uint64_t principal,uint64_t token,size_t bytes,
  const struct ntr104_registry *registry,uint8_t *scratch,size_t capacity,nts104_consumer use,void *ctx){
- if(!s||!principal||!token||!registry||!scratch||!use||bytes<22||
-    bytes>NTP105_MAX_PACKAGE||bytes>capacity||bytes>UINTPTR_MAX-(uintptr_t)scratch||
+ if(!s||!principal||!token||!registry||!scratch||!use||!styleos_package_size_valid(bytes)||bytes>capacity||bytes>UINTPTR_MAX-(uintptr_t)scratch||
     !ntr104_external(registry,scratch,bytes))
   return NTSFS_ARGUMENT;
  wipe_n105(scratch,bytes);
@@ -71,7 +70,7 @@ static bool verify106_use(void *ctx,const uint8_t *p,size_t n,unsigned slot){
 }
 static enum po64_status verify106_row(struct po64_service *s,const struct ntr104_registry *r,
  uint64_t principal,const struct po64_row *row,uint8_t *scratch,size_t cap,unsigned *slot){
- if(row->entry.kind!=SD64_FILE||row->bytes<22||row->bytes>NTP105_MAX_PACKAGE||row->bytes>cap)
+ if(row->entry.kind!=SD64_FILE||!styleos_package_size_valid(row->bytes)||row->bytes>cap)
   return PO64_INVALID;
  uint64_t token=0;enum po64_status rc=po64_grant(s,principal,&row->entry.key,row->entry.target,row->revision,&token);
  if(rc!=PO64_OK)return rc;
@@ -95,7 +94,7 @@ static enum po64_status find106(struct po64_service *s,struct po64_snapshot snap
 }
 static bool args106(struct po64_service *s,const struct ntr104_registry *r,uint64_t principal,
  uint64_t parent,uint8_t *scratch,size_t cap,const void *out,size_t out_bytes){
- return s&&r&&principal&&parent>1&&scratch&&cap&&cap<=NTP105_MAX_PACKAGE&&
+ return s&&r&&principal&&parent>1&&scratch&&styleos_package_size_valid(cap)&&
  external106(s,r,sizeof *r)&&external106(s,scratch,cap)&&external106(s,out,out_bytes)&&
  ntr104_external(r,scratch,cap)&&ntr104_external(r,out,out_bytes)&&
  distinct106(scratch,cap,out,out_bytes);

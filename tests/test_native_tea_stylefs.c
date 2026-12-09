@@ -2,8 +2,13 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-enum {D=130,I=130,F=300,N=2+D+I+F};
-static uint8_t disk[N][512],durable[N][512],package[NTP_MAX_PACKAGE],bad[NTP_MAX_PACKAGE],scratch[NTP_MAX_PACKAGE];
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/native_app_image_75.h>
+enum {D=130,I=130,F=8192,N=2+D+I+F, FILE_CAP=600*1024};
+#else
+enum {D=130,I=130,F=300,N=2+D+I+F, FILE_CAP=NTP_MAX_PACKAGE};
+#endif
+static uint8_t disk[N][512],durable[N][512],package[FILE_CAP],bad[FILE_CAP],scratch[NTP_MAX_PACKAGE];
 static uint8_t manifest[4096],hash[32],elfhash[32];
 static struct bs_service b;
 static struct pp64_layout l;
@@ -34,7 +39,7 @@ static struct sd64_key key(char name){struct sd64_key k={.parent=1,.length=1};k.
 
 #ifdef STYLEOS_TEA106_TEST
 static struct ntr104_registry approved106;
-static uint8_t scratch106[NTP105_MAX_PACKAGE];
+static uint8_t scratch106[FILE_CAP];
 static void attach106(void){
  memset(&b,0,sizeof b);uint64_t g;
  struct bs_backend be={0,1,N,true,false,rd,wr,fl};
@@ -67,39 +72,40 @@ static void install106(const struct nts_pin *pin){
  assert(po64_child_at(&service,snap,1,1,&good)==PO64_OK&&good.entry.target==3);
  assert(po64_child_at(&service,snap,1,2,&wrong)==PO64_OK&&wrong.entry.target==4);
  unsigned slot=99,before=writes;
- assert(nts106_install(&service,&approved106,406,&good,2,scratch106,sizeof scratch106,&slot)==PO64_DENIED&&slot==99&&writes==before);
+ assert(nts106_install(&service,&approved106,406,&good,2,scratch106,size-1,&slot)==PO64_INVALID&&slot==99&&writes==before);
+ assert(nts106_install(&service,&approved106,406,&good,2,scratch106,size,&slot)==PO64_DENIED&&slot==99&&writes==before);
  assert(ntr104_register(&approved106,pin,"Test app",false,&slot)==NTR104_OK&&slot==0);
- assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,sizeof scratch106,&installed)==PO64_END);
- assert(nts106_install(&service,&approved106,406,&wrong,2,scratch106,sizeof scratch106,&slot)==PO64_DENIED&&writes==before);
- assert(nts106_install(&service,&approved106,406,&good,3,scratch106,sizeof scratch106,&slot)==PO64_DENIED&&writes==before);
+ assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,size,&installed)==PO64_END);
+ assert(nts106_install(&service,&approved106,406,&wrong,2,scratch106,size,&slot)==PO64_DENIED&&writes==before);
+ assert(nts106_install(&service,&approved106,406,&good,3,scratch106,size,&slot)==PO64_DENIED&&writes==before);
  fail_write=writes+1;
- enum po64_status rc=nts106_install(&service,&approved106,406,&good,2,scratch106,sizeof scratch106,&slot);
+ enum po64_status rc=nts106_install(&service,&approved106,406,&good,2,scratch106,size,&slot);
  assert(rc!=PO64_OK&&!service.active);
  cold106();
- assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,sizeof scratch106,&installed)==PO64_END);
- assert(nts106_install(&service,&approved106,406,&good,2,scratch106,sizeof scratch106,&slot)==PO64_OK&&slot==0);
+ assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,size,&installed)==PO64_END);
+ assert(nts106_install(&service,&approved106,406,&good,2,scratch106,size,&slot)==PO64_OK&&slot==0);
  assert(service.pair.id_floor==5);
  before=writes;
- assert(nts106_install(&service,&approved106,406,&good,2,scratch106,sizeof scratch106,&slot)==PO64_DENIED&&writes==before);
+ assert(nts106_install(&service,&approved106,406,&good,2,scratch106,size,&slot)==PO64_DENIED&&writes==before);
  assert(po64_unmount(&service)==PO64_OK);cold106();
- assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,sizeof scratch106,&installed)==PO64_OK);
+ assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,size,&installed)==PO64_OK);
  assert(installed.entry.target==5&&installed.revision==1&&installed.bytes==size&&installed.entry.key.length==68);
  /* Disk installation cannot create a trust root on the next boot. */
  memset(&approved106,0,sizeof approved106);
- assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,sizeof scratch106,&installed)==PO64_DENIED);
+ assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,size,&installed)==PO64_DENIED);
  assert(ntr104_register(&approved106,pin,"Test app",false,&slot)==NTR104_OK);
- assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,sizeof scratch106,&installed)==PO64_OK);
+ assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,size,&installed)==PO64_OK);
  assert(po64_snapshot(&service,&snap)==PO64_OK);
  assert(po64_change_file(&service,snap,&good,0)==PO64_OK);
  assert(po64_unmount(&service)==PO64_OK);cold106();
- assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,sizeof scratch106,&installed)==PO64_OK);
+ assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,size,&installed)==PO64_OK);
  /* A valid filesystem rewrite with wrong contents is still unapproved. */
  uint64_t token=0;
  assert(po64_grant_access(&service,406,&installed.entry.key,5,1,PO64_WRITE,&token)==PO64_OK);
- assert(po64_write(&service,406,token,size,src,bad)==PO64_OK);
+ enum po64_status tamper=po64_write(&service,406,token,size,src,bad);if(tamper!=PO64_OK)fprintf(stderr,"tamper status=%d\n",tamper);assert(tamper==PO64_OK);
  assert(po64_unmount(&service)==PO64_OK);cold106();
  before=writes;
- assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,sizeof scratch106,&installed)==PO64_DENIED&&writes==before);
+ assert(nts106_resolve(&service,&approved106,406,0,2,scratch106,size,&installed)==PO64_DENIED&&writes==before);
  for(size_t i=0;i<sizeof scratch106;++i)assert(!scratch106[i]);
  assert(po64_unmount(&service)==PO64_OK);
  puts("TEA106 durable install PASS: external trust, atomic copy, injected failure, cold restore, source deletion and tamper refusal");
@@ -108,7 +114,7 @@ static void install106(const struct nts_pin *pin){
 int main(int argc,char **argv){
  assert(argc==3);size=readfile(argv[1],package,sizeof package);
  size_t m=readfile(argv[2],manifest,sizeof manifest);
- assert(size>30+m&&size<NTP_MAX_PACKAGE);
+ assert(size>30+m&&size<=sizeof package);
  size_t at=30+package[26]+((size_t)package[27]<<8)+m;
  assert(at+30<size&&le32(package+at)==0x04034b50u);
  size_t start=at+30+package[at+26]+((size_t)package[at+27]<<8),len=le32(package+at+18);
@@ -116,6 +122,18 @@ int main(int argc,char **argv){
  nte_sha256(package,size,hash);nte_sha256(package+start,len,elfhash);
  struct nts_pin pin={hash,elfhash,manifest,m,(uint32_t)size};
  memcpy(bad,package,size);bad[size/2]^=1;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(size>NTP105_MAX_PACKAGE){
+  struct ntp_payload view={0};struct nai75_layout plan={0};
+  assert(ntp_open(package,size,hash,elfhash,manifest,m,&view)==NTP_BOUNDS&&!view.elf);
+  assert(ntp105_open(package,size,hash,elfhash,manifest,m,&view)==NTP_OK&&view.elf_bytes==512*1024);
+  assert(nai75_inspect(view.elf,view.elf_bytes,elfhash,1,&plan)==NTE_OK&&plan.code_pages==126&&plan.data_pages==1);
+  assert(!styleos_package_size_valid(UINT64_C(0x100000000))&&!styleos_elf_size_valid(UINT64_C(0x100000000)));
+  install106(&pin);
+  puts("PM132 large 512 KiB ELF / .tea exact read/install/resolve, cold persistence, hash denial and scrub PASS");return 0;
+ }
+#endif
+ assert(size<NTP_MAX_PACKAGE);
  uint64_t g;struct bs_backend be={0,1,N,true,false,rd,wr,fl};
  assert(bs_attach(&b,&be,&g)==BS_OK);
  l=(struct pp64_layout){.owner=7,.dir_sectors=D,.inode_sectors=I,.data_sectors=F,.data_start=1};

@@ -31,6 +31,10 @@ bool s132_pool_start(const struct pg_plan *,uint64_t expected_root);
 struct ac132_crypto;
 bool s132_pool_crypto_begin(struct ac132_crypto *);
 bool s132_pool_crypto_end(void);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+void *s132_pool_package_allocate(size_t);
+bool s132_pool_package_release(void *,size_t);
+#endif
 /* Dynamic supervisor-only session backing, independent of KDF and app RAM. */
 void *s132_pool_session_allocate(size_t);
 bool s132_pool_session_release(void *,size_t);

@@ -429,14 +429,14 @@ enum ps_status s865_native_launch_tea(const uint8_t *package,size_t bytes,
  struct ws_bounds bounds,struct s865_window_launch *out)
 {
  if(!package||!pin||!out||!title||!session||bytes!=pin->package_bytes||
-    bytes<22u||bytes>NTP105_MAX_PACKAGE||!pin->package_sha||!pin->elf_sha||
+    !styleos_package_size_valid(bytes)||!pin->package_sha||!pin->elf_sha||
     !pin->manifest||!pin->manifest_bytes||pin->manifest_bytes>4096u)
   return PS_ARGUMENT;
  if(!native_ready||!s865_executor_idle()||!native_audit(0))return PS_STATE;
  struct ntp_payload view={0};
  if(ntp105_open(package,bytes,pin->package_sha,pin->elf_sha,pin->manifest,
              pin->manifest_bytes,&view)!=NTP_OK)return PS_EVIDENCE;
- if(view.elf_bytes<120u||view.elf_bytes>NTP105_MAX_ELF)return PS_EVIDENCE;
+ if(view.elf_bytes<120u||!styleos_elf_size_valid(view.elf_bytes))return PS_EVIDENCE;
  /* The audited expanded image path validates the exact two PT_LOAD
   * layout and all page limits, without the legacy sector scratch cap. */
  if(view.elf[56]==2&&view.elf[57]==0)
@@ -1094,7 +1094,7 @@ enum po64_status s106_install_approved(const struct po64_row *row,uint64_t apps_
  return s106_install_tea_file(row,&approved104,apps_parent,slot);
 }
 bool s865_launch_native_file(const struct po64_row *row){
- if(!row||row->entry.kind!=SD64_FILE||row->bytes<22||row->bytes>NTP105_MAX_PACKAGE||
+ if(!row||row->entry.kind!=SD64_FILE||!styleos_package_size_valid(row->bytes)||
     !native_ready||!s865_executor_idle()||!native_audit(0))return false;
  struct sample69_file_launch c={0};
  if(!s104_use_tea_file(row,&approved104,sample104_consume_file,&c))return false;

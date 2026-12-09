@@ -20,7 +20,7 @@ static enum nte_status segment(const uint8_t *ph,size_t bytes,uint64_t floor,
 }
 enum nte_status nai75_inspect(const uint8_t *elf,size_t bytes,const uint8_t hash[32],
  unsigned stack,struct nai75_layout *out){
- if(bytes<176||bytes>NAI75_MAX_ELF||!stack||stack>STYLEOS_RUNTIME_STACK_PAGES||
+ if(bytes<176||!styleos_elf_size_valid(bytes)||!stack||stack>STYLEOS_RUNTIME_STACK_PAGES||
     !span(elf,bytes)||!span(hash,32)||!out||
     (uintptr_t)out%_Alignof(struct nai75_layout)||
     !apart(out,sizeof *out,elf,bytes)||!apart(out,sizeof *out,hash,32))return NTE_ARGUMENT;
