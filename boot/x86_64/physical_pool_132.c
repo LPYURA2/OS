@@ -9,6 +9,7 @@
 #include <styleos/native_runtime_865.h>
 #endif
 #include <styleos/arch.h>
+#include <styleos/native_pool_owners_132.h>
 #include <styleos/boot_root_storage_132.h>
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 #include "cpu_inventory_132.h"
@@ -50,7 +51,7 @@ static struct pm132_region region;
 static struct pm132 session_pool;
 static struct pm132_region session_region;
 static struct pm132_table_store session_store,device_store,grant_store,volume_store;
-static struct pm132_table_store file_store[4];
+static struct pm132_table_store file_store[PM132_FILE_OWNER_COUNT];
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
 static struct pm132_table_store runtime_store[15];
 static void *wave_storage;static size_t wave_bytes;
@@ -73,7 +74,7 @@ static struct vm134_bank native_vm134;
 static struct nr132_bank native_roots132;
 /* Three independently owned arrays for each of the two devices of the
  * attested legacy ATA channel. No per-volume byte quota. */
-static struct pm132_table_store stylefs_store[6];
+static struct pm132_table_store stylefs_store[PM132_STYLEFS_OWNER_COUNT];
 #endif
 /* Round the required data+ledger capacity to one large-page boundary.
  * No fixed image allocation and no speculative writes to firmware RAM. */
@@ -396,9 +397,9 @@ static bool start_owned(const struct pg_plan *plan,uint64_t root){
     !pm132_table_start_shared(&device_store,&session_pool,0x13270003u)||
     !pm132_table_start_shared(&grant_store,&session_pool,0x13270004u)||
     !pm132_table_start_shared(&volume_store,&session_pool,0x13270005u))return false;
- for(unsigned i=0;i<sizeof file_store/sizeof *file_store;i++)if(!pm132_table_start_shared(&file_store[i],&session_pool,0x13271010u+i))return false;
+ for(unsigned i=0;i<sizeof file_store/sizeof *file_store;i++)if(!pm132_table_start_shared(&file_store[i],&session_pool,PM132_FILE_OWNER_BASE+i))return false;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- for(unsigned i=0;i<sizeof stylefs_store/sizeof *stylefs_store;i++)if(!pm132_table_start_shared(&stylefs_store[i],&session_pool,0x13271004u+i))return false;
+ for(unsigned i=0;i<sizeof stylefs_store/sizeof *stylefs_store;i++)if(!pm132_table_start_shared(&stylefs_store[i],&session_pool,PM132_STYLEFS_OWNER_BASE+i))return false;
 #endif
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
  for(unsigned i=0;i<15;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
@@ -580,9 +581,9 @@ bool s132_pool_root_release(unsigned id){
 /* Actual admitted supervisor pool; independent exact owners. */
 struct nr132_bank *s132_pool_native_open(void){
  if(!auth_context()||native_roots132.backing||!s132_pool_roots_match()||root_receipts.capacity||
-    !nb132_init_shared(&native_backing132,&session_pool,0x13271001u,0x13271002u)||
-    !nr132_bank_open(&native_roots132,&native_backing132,0x13271003u)||
-    !vm134_open(&native_vm134,&session_pool,0x13271004u,0x13271005u,0x13271006u,0x13271007u))return 0;
+    !nb132_init_shared(&native_backing132,&session_pool,PM132_NATIVE_IMAGE_OWNER,PM132_NATIVE_METADATA_OWNER)||
+    !nr132_bank_open(&native_roots132,&native_backing132,PM132_NATIVE_ROOT_OWNER)||
+    !vm134_open(&native_vm134,&session_pool,PM132_VM_OWNER,PM132_VM_METADATA_OWNER,PM132_VM_RECEIPTS_OWNER,PM132_VM_SCRATCH_OWNER))return 0;
  native_backing132.image_source=&package_store;native_backing132.vm=&native_vm134;
  return &native_roots132;
 }
@@ -590,11 +591,11 @@ bool s132_pool_native_matches(const struct nr132_bank *b){
  return auth_context()&&b==&native_roots132&&b->backing==&native_backing132&&
     native_backing132.backing==&session_pool&&native_backing132.metadata.pool==&session_pool&&
     native_backing132.image_source==&package_store&&native_backing132.vm==&native_vm134&&
-    native_vm134.pool==&session_pool&&native_vm134.owner==0x13271004u&&native_vm134.metadata.owner==0x13271005u&&
-    native_vm134.receipts.owner==0x13271006u&&native_vm134.scratch.owner==0x13271007u&&
+    native_vm134.pool==&session_pool&&native_vm134.owner==PM132_VM_OWNER&&native_vm134.metadata.owner==PM132_VM_METADATA_OWNER&&
+    native_vm134.receipts.owner==PM132_VM_RECEIPTS_OWNER&&native_vm134.scratch.owner==PM132_VM_SCRATCH_OWNER&&
     !native_backing132.excluded.start&&!native_backing132.excluded.end&&
-    native_backing132.owner==0x13271001u&&native_backing132.metadata.owner==0x13271002u&&
-    b->store.owner==0x13271003u&&b->store.pool==&session_pool&&
+    native_backing132.owner==PM132_NATIVE_IMAGE_OWNER&&native_backing132.metadata.owner==PM132_NATIVE_METADATA_OWNER&&
+    b->store.owner==PM132_NATIVE_ROOT_OWNER&&b->store.pool==&session_pool&&
     !root_receipts.capacity&&s132_pool_roots_match();
 }
 #ifdef STYLEOS_PM132_NATIVE_ACCEPTANCE

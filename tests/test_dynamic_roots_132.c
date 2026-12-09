@@ -8,6 +8,7 @@
 #include <styleos/native_app_image_75.h>
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 #include <styleos/native_vm_134.h>
+#include <styleos/native_pool_owners_132.h>
 #endif
 #define N 65u
 #define P UINT64_C(4096)
@@ -148,7 +149,18 @@ static uint64_t *vm_test_leaf(struct vm134_bank *b,const struct pg_plan *p,uint6
 }
 static void vm_fragmented(void){
  struct pm132_region r[]={make(0x2000000,512),make(0x4000000,512),make(0x8000000,512)};
- struct pm132 p={0};struct vm134_bank b={0};assert(pm132_init(&p,r,3)&&vm134_open(&b,&p,61,62,63,64));
+ struct pm132 p={0};struct vm134_bank b={0};assert(pm132_init(&p,r,3));
+ /* Reproduce installed ordering: StyleFS holds all six workspaces before
+  * opening native VM. The old owner overlaps and must be refused. */
+ struct pm132_table_store storage[PM132_STYLEFS_OWNER_COUNT]={0};
+ unsigned char *workspace[PM132_STYLEFS_OWNER_COUNT]={0};
+ for(unsigned i=0;i<PM132_STYLEFS_OWNER_COUNT;i++){
+  assert(pm132_table_start_shared(&storage[i],&p,PM132_STYLEFS_OWNER_BASE+i));
+  workspace[i]=pm132_table_allocate(&storage[i],P);assert(workspace[i]);workspace[i][0]=(unsigned char)(i+1);
+ }
+ struct vm134_bank rejected={0};
+ assert(!vm134_open(&rejected,&p,PM132_STYLEFS_OWNER_BASE,PM132_VM_METADATA_OWNER,PM132_VM_RECEIPTS_OWNER,PM132_VM_SCRATCH_OWNER));
+ assert(vm134_open(&b,&p,PM132_VM_OWNER,PM132_VM_METADATA_OWNER,PM132_VM_RECEIPTS_OWNER,PM132_VM_SCRATCH_OWNER));
  assert(vm134_exclude(&b,(struct boot_range){UINT64_C(1)<<39,(UINT64_C(1)<<39)+P}));
  struct pg_plan a={.arch=PG_X86,.pa_bits=48,.tables=extra_base[0],.tables_pa=0x100000,.capacity=4,.count=1,.probe=PG_PROBE,.maps={{0x200000,0x200000,P,PG_EXEC}}};
  struct pg_plan peer=a;peer.tables=extra_base[1];peer.tables_pa=0x110000;
@@ -178,6 +190,11 @@ static void vm_fragmented(void){
  assert(!vm_test_leaf(&b,&a,av)||!*vm_test_leaf(&b,&a,av));
  assert(vm134_release(&b,&a,7,av)==VM134_INVALID&&vm134_clear(&b,&peer,8)==VM134_OK&&!b.capacity);
  for(size_t i=0;i<n;i++)assert(pm132_release(&p,65,held[i]));
+ for(unsigned i=0;i<PM132_STYLEFS_OWNER_COUNT;i++){
+  assert(workspace[i][0]==i+1&&pm132_table_matches(&storage[i],workspace[i],P));
+  assert(pm132_table_release(&storage[i],workspace[i],P));
+ }
+ puts("VM2 installed owner ranges: live StyleFS workspaces, old collision refused, VM coexistence and unchanged data PASS");
  assert(pm132_stats(&p,&st)&&!st.used);for(unsigned i=0;i<3;i++)clean(r[i]);
  puts("VM2 runtime: fragmented 700-page region, distinct roots, guards, NX/RW/RO, OOM rollback and no-allocation release under full pool PASS");
 }
