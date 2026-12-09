@@ -74,6 +74,18 @@ static inline const struct pg_mapping *pg_plan_map(const struct pg_plan *p,size_
 #endif
     return &p->maps[i];
 }
+/* Exact writable supervisor identity coverage in an independently audited plan.
+ * Ordinary borrowed mappings and the inline tail are equivalent; private large
+ * mappings, executable pages, devices and aliases are not admitted. */
+static inline bool pg_plan_writable_identity(const struct pg_plan *p,uint64_t x,uint64_t n){
+    if(!n||n-1>UINT64_MAX-x)return false;
+    size_t count=pg_plan_count(p);
+    for(size_t i=0;i<count;i++){
+        const struct pg_mapping *m=pg_plan_map(p,i);
+        if(m->va==m->pa&&m->flags==PG_WRITE&&x>=m->va&&x-m->va<m->bytes&&n<=m->bytes-(x-m->va))return true;
+    }
+    return false;
+}
 struct pg_result { uint64_t root; size_t used; enum pg_error error; };
 struct pg_lookup { uint64_t pa; unsigned flags; };
 /* Detached x64 geometry only: exact number of occupied table prefixes,

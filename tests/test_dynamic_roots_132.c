@@ -428,6 +428,20 @@ int main(void){
  assert(nr132_bank_create(&same_pool,&safe,&c,0,extent,&g));
  assert(nr132_bank_read(&same_pool,&safe,&c,0,&g,&copy));
  assert(copy.root.plan.ordinary_prefix==ordinary&&copy.root.plan.ordinary_count==65);
+ /* The same predicate used by installed FX binding and executor admission. */
+ assert(pg_plan_writable_identity(&copy.root.plan,ordinary[0].va,ordinary[0].bytes));
+ assert(!pg_plan_writable_identity(&copy.root.plan,ordinary[1].va,P));
+ assert(pg_plan_writable_identity(&copy.root.plan,ordinary[64].va+32,512));
+ assert(!pg_plan_writable_identity(&copy.root.plan,ordinary[64].va+P-32,64));
+ assert(!pg_plan_writable_identity(&copy.root.plan,ordinary[64].va+P,1));
+ assert(!pg_plan_writable_identity(&copy.root.plan,r[0].pa,P));
+ assert(!pg_plan_writable_identity(&safe.plan,prefix[0].va,P));
+ assert(!pg_plan_writable_identity(&copy.root.plan,UINT64_MAX-8,16));
+ assert(!pg_plan_writable_identity(&copy.root.plan,ordinary[0].va,0));
+ struct pg_plan inline_only={.count=1,.maps={{0x1000,0x1000,P,PG_WRITE}}};
+ assert(pg_plan_writable_identity(&inline_only,0x1000,P));
+ inline_only.maps[0].pa=0x2000;assert(!pg_plan_writable_identity(&inline_only,0x1000,P));
+ puts("PM132 FX/executor shared identity admission: ordinary prefix, inline, private/alias/execute/hole/overflow denial PASS");
  for(size_t i=2;i<65;i++){
   assert(*leaf(&copy,ordinary[i].va)==(ordinary[i].pa|3|NX));
   assert(absent(&copy,ordinary[i].va+P));

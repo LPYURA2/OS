@@ -522,12 +522,7 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
 }
 
 static bool child_writable(const struct s846_root *r,uint64_t x,uint64_t n){
- if(!r||!r->ready||!pg_plan_count(&r->plan))return false;
- for(size_t i=0;i<pg_plan_count(&r->plan);i++){
-  const struct pg_mapping *m=pg_plan_map(&r->plan,i);
-  if(m->va==m->pa&&m->flags==PG_WRITE&&x>=m->va&&x-m->va<m->bytes&&n<=m->bytes-(x-m->va))return true;
- }
- return false;
+ return r&&r->ready&&pg_plan_writable_identity(&r->plan,x,n);
 }
 enum ps_status s865_executor_launch(unsigned id,const struct s846_root *child,
  const struct s844_arena *arena,const struct s844_lease *lease,const struct rt865_launch_request *request,

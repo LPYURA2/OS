@@ -22,7 +22,7 @@ static uint32_t u32(const uint8_t *b){return (uint32_t)b[0]|((uint32_t)b[1]<<8)|
 static uint64_t u64(const uint8_t *b){return u32(b)|((uint64_t)u32(b+4)<<32);}
 #endif
 static void field(const char *k,uint64_t x){arch_putc(' ');arch_puts(k);arch_puts("=0x");for(int i=60;i>=0;i-=4)arch_putc("0123456789abcdef"[(x>>(unsigned)i)&15]);}
-static bool mapped(const struct s846_root *r,const void *v,size_t n){uint64_t x=(uintptr_t)v;for(size_t i=0;i<r->plan.count;i++){const struct pg_mapping *m=&r->plan.maps[i];if(m->va==m->pa&&m->flags==PG_WRITE&&x>=m->va&&x-m->va<m->bytes&&n<=m->bytes-(x-m->va))return true;}return false;}
+static bool mapped(const struct s846_root *r,const void *v,size_t n){return r&&r->ready&&pg_plan_writable_identity(&r->plan,(uintptr_t)v,n);}
 static void scrub(void *p,size_t n){volatile uint8_t *b=p;while(n--)*b++=0;}
 static bool allzero(const void *p,size_t n){const uint8_t *b=p;while(n--)if(*b++)return false;return true;}
 #ifdef STYLEOS_INTEGRATED_RUNTIME_864
