@@ -6,6 +6,7 @@
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 #include <styleos/native_cpu_entry_132.h>
 #include <styleos/native_ap_132.h>
+#include <styleos/user_copy_772.h>
 #endif
 #endif
 #if defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
@@ -186,7 +187,8 @@ unsigned s848_dispatch_raw(struct s847_raw *f,uint64_t cr2,uint64_t root){
 static uint64_t entry_msr132(uint32_t n){uint32_t a,d;__asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(n));return ((uint64_t)d<<32)|a;}
 static void entry_write_msr132(uint32_t n,uint64_t v){__asm__ volatile("wrmsr"::"c"(n),"a"((uint32_t)v),"d"((uint32_t)(v>>32)):"memory");}
 static void cpu_run132(const struct up_context *ctx,uint64_t child,uint64_t safe){
- struct s132_cpu_entry *e=&bsp_entry132;
+ struct s132_cpu_entry *e=trap_lane132?(void *)(uintptr_t)s132_ap_entry_address(trap_lane132):&bsp_entry132;
+ if(!e)fail848("132-cpu-entry-address");
  if(e->self||e->saved_sp||e->receipt||s849_live!=1||root848()!=safe||(flags848()&0x200))fail848("132-cpu-entry-busy");
  *e=(struct s132_cpu_entry){.self=(uintptr_t)e,.safe_root=safe,.child_root=child,
   .ist_base=s132_ist_base(trap_lane132),.context=*ctx,.user_fp=s849_user_restore};
@@ -208,10 +210,9 @@ static void cpu_run132(const struct up_context *ctx,uint64_t child,uint64_t safe
 struct ap_slice132 {const struct up_context *ctx;const struct desc848 *g,*d;
  uint64_t child,safe,cr0,cr4;uint16_t cs,ss,tr;};
 static void put_ap64(uint8_t *p,uint64_t v){for(unsigned i=0;i<8;i++)p[i]=(uint8_t)(v>>(8*i));}
-static void run_ap_slice132(size_t lane,void *opaque){
- const struct ap_slice132 *s=opaque;
+static void prepare_ap132(size_t lane,const struct ap_slice132 *s){
  const uint64_t desc=s132_ap_descriptor(lane),ist=s132_ist_base(lane);
- if(!desc||!ist||lane!=trap_lane132||root848()!=s->safe||(flags848()&0x200)||
+ if(!desc||!ist||root848()!=s->safe||(flags848()&0x200)||
     s->g->limit>=4096||!s->tr||(s->tr&7)||s->tr+16u>s->g->limit+1u||
     (s->cr4&UINT64_C(0x30080)))fail848("132-ap-slice-origin");
  uint8_t *gdt=(void *)(uintptr_t)desc,*tss=gdt+4096;uint16_t tr=0;
@@ -237,6 +238,10 @@ static void run_ap_slice132(size_t lane,void *opaque){
     live.tr!=s->tr||live.cs!=s->cs||live.cr0!=s->cr0||live.cr4!=s->cr4||gdt[s->tr+5]!=0x8b||
     rd848(0x320)!=(BIT|V)||rd848(0x3e0)!=3||rd848(0x380)||rd848(0x390)||pending848(0x100)||pending848(0x200))
   fail848("132-ap-slice-descriptors");
+}
+static void run_ap_slice132(size_t lane,void *opaque){
+ const struct ap_slice132 *s=opaque;if(lane!=trap_lane132)fail848("132-ap-slice-lane");
+ prepare_ap132(lane,s);
  armed848=true;wr848(0x320,V);wr848(0x380,COUNT);
  cpu_run132(s->ctx,s->child,s->safe);
  if(armed848||!receipt860||root848()!=s->safe||rd848(0x390)||rd848(0x320)!=(BIT|V)||pending848(0x100)||!timer_only865(0x200))fail848("132-ap-slice-return");
@@ -253,118 +258,9 @@ static bool admitted_slot865(unsigned id){
  return id<S846_ROOT_COUNT;
 #endif
 }
-struct rt865_slice run865(const struct rt862_selection *ticket,
- const struct up_context *ctx,const struct desc848 *g0,const struct desc848 *i0,
- const struct desc848 *g,const struct desc848 *d,
- const struct rt858_live *original,bool (*audit)(void *),void *opaque){
- if(!ticket||!ctx||!g0||!i0||!g||!d||!original||!audit)fail848("865-dispatch-argument");
- const uint64_t safe=ticket->safe_root;
- const unsigned id=ticket->slot;
- if(!active848||!runtime860||!admitted_slot865(id)||root848()!=safe||
-    flags848()&0x200||receipt860||frame860||cr2862||armed848||trap_ticket.dispatch||
-    rd848(0x320)!=(BIT|V)||rd848(0x390)||pending848(0x100)||pending848(0x200))
-  fail848("865-dispatch-boundary");
- /* Re-derive the context from the authenticated bank, never trust a
-  * caller-provided replacement PC/register file. */
- struct up_context expected={0};
- if(!rt862_bank_enter(&bank862,runtime860,ticket,safe,&expected)||
-    ctx->pc!=expected.pc||ctx->sp!=expected.sp||ctx->status!=expected.status||
-    ctx->cs!=expected.cs||ctx->ss!=expected.ss)fail848("865-dispatch-ticket");
- for(unsigned i=0;i<15;i++)if(ctx->gpr[i]!=expected.gpr[i])fail848("865-dispatch-register");
- S865_PROCESS_READ(running,runtime860->dispatcher.registry,ticket->pid);
- if(!running||running->state!=PR_RUNNING||running->scheduler_handle!=ticket->handle||
-    running->page_root!=ticket->child_root)fail848("865-dispatch-owner");
- struct rt858_live boundary=live848();
- if(boundary.root!=safe||boundary.gdt!=original->gdt||boundary.idt!=original->idt||
-    boundary.gdt_limit!=original->gdt_limit||boundary.idt_limit!=original->idt_limit||
-    boundary.tr!=original->tr||boundary.cs!=original->cs||!audit(opaque)||
-    g->base!=g0->base||g->limit!=g0->limit+16u||
-    d->base!=(uintptr_t)idt848||d->limit!=sizeof idt848-1)fail848("865-dispatch-descriptors");
- const uint64_t before=running->cpu_ticks;
- const uint64_t resident=running->resident_bytes;
- trap_ticket=*ticket;trap_extent=rt862_extent(&bank862,id);trap_cs=bank862.cs;trap_ss=bank862.ss;
- __asm__ volatile("lgdt %0;lidt %1"::"m"(*g),"m"(*d):"memory");
- if(!s849_guest_dispatch(id,ticket->child_root))fail848("fx-dispatch");
-#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- size_t cpus=s132_pool_cpu_count();if(!cpus)fail848("132-roster-missing");
- trap_lane132=(ticket->dispatch-1u)%cpus;
- if(!trap_lane132){armed848=true;wr848(0x320,V);wr848(0x380,COUNT);}
-#else
- armed848=true;wr848(0x320,V);wr848(0x380,COUNT);
-#endif
- uint64_t sp0,sp1;
- __asm__ volatile("mov %%rsp,%0":"=r"(sp0));
-#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(trap_lane132){
-  uint16_t ss;__asm__ volatile("mov %%ss,%0":"=r"(ss));
-  struct ap_slice132 ap={&expected,g,d,ticket->child_root,safe,boundary.cr0,boundary.cr4,original->cs,ss,original->tr};
-  if(!s132_ap_run(trap_lane132,run_ap_slice132,&ap))fail848("132-ap-delegate");
-  arch_puts("STYLEOS PM132 AP NATIVE RETURN");fld848("lane",trap_lane132);fld848("pid",ticket->pid);
-  fld848("dispatch",ticket->dispatch);fld848("vector",pending860.vector);fld848("frame",frame860);arch_putc('\n');
- }else cpu_run132(&expected,ticket->child_root,safe);
-#else
- s847_enter(&expected,ticket->child_root,safe);
-#endif
- __asm__ volatile("mov %%rsp,%0":"=r"(sp1));
- if(root848()!=safe||(flags848()&0x200)||sp0!=sp1||armed848||!receipt860||
-    rd848(0x390)||rd848(0x320)!=(BIT|V)||pending848(0x100)||!timer_only865(0x200))
-  fail848("865-safe-return");
- /* No registry access on child CR3. Re-read the authoritative record
-  * while serialized on safe CR3, before draining/committing the event. */
- const struct ps_slot *returned_owner=ps_slot_const(&runtime860->dispatcher,id);
- const struct rt862_bank_slot *returned_context=rt862_slot_const(&bank862,id);
- S865_PROCESS_READ(returned_process,runtime860->dispatcher.registry,ticket->pid);
- if(trap_ticket.slot!=id||trap_ticket.dispatch!=ticket->dispatch||trap_ticket.pid!=ticket->pid||
-    trap_ticket.handle!=ticket->handle||trap_ticket.child_root!=ticket->child_root||trap_ticket.safe_root!=safe||
-    runtime860->dispatcher.current!=(int)id||
-    runtime860->dispatcher.safe_root!=safe||bank862.safe!=safe||
-    returned_owner->pid!=ticket->pid||returned_owner->handle!=ticket->handle||
-    returned_owner->user_root!=ticket->child_root||
-    returned_context->pid!=ticket->pid||returned_context->handle!=ticket->handle||
-    returned_context->root!=ticket->child_root||!returned_process||
-    returned_process->state!=PR_RUNNING||returned_process->type!=PR_NATIVE_USER||
-    returned_process->scheduler_handle!=ticket->handle||returned_process->page_root!=ticket->child_root||
-    returned_process->cpu_ticks!=before||returned_process->resident_bytes!=resident)
-  fail848("865-safe-return-owner");
-#ifdef STYLEOS_DYNAMIC_RUNTIME_132
- if(ticket->dispatch==1){arch_puts("STYLEOS PM132 SAFE RETURN OWNER VERIFIED\n");}
-#endif
-#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(!trap_lane132){
-#endif
- if(pending860.vector!=V){if(!drain865(safe,original->cs,id))fail848("865-timer-drain");}
- else if(pending848(0x200))fail848("865-irq-duplicate");
-#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- }
- enum rt865_frame_kind kind=s132_classify_cpu_frame(&pending860,frame860,cr2862,
-     ticket->child_root,safe,bank862.cs,bank862.ss,pending860.vector==V,rt862_extent(&bank862,id),trap_lane132);
- /* The legacy serialized bank still addresses the logical BSP trap slot.
-  * Authenticate the actual AP frame above, then translate only its IST
-  * offset for the old single-ticket bank. Raw GPR/CR2/vector are unchanged. */
- uint64_t legacy_frame=frame860-(s132_ist_base(trap_lane132)-S846_IST);
-#else
- enum rt865_frame_kind kind=s875_classify_native_frame(&pending860,frame860,cr2862,
-     ticket->child_root,safe,bank862.cs,bank862.ss,pending860.vector==V,rt862_extent(&bank862,id));
- uint64_t legacy_frame=frame860;
-#endif
- if(kind==RT865_INVALID)fail848("865-receipt-kind");
-#ifdef STYLEOS_DYNAMIC_RUNTIME_132
- if(!s849_guest_suspend(id,ticket->child_root,kind==RT865_TERMINAL||kind==RT865_USER_FAULT))fail848("fx-safe-suspend");
- if(ticket->dispatch==1)arch_puts("STYLEOS PM132 FX SAFE COMMIT VERIFIED\n");
-#endif
- trap_ticket=(struct rt862_selection){0};trap_extent=(struct s846_extent){0};trap_cs=trap_ss=0;
- enum pr_state state=kind==RT865_USER_FAULT?PR_FAULTED:kind==RT865_TERMINAL?(pending860.vector==128?PR_EXITED:PR_FAULTED):PR_READY;
- __asm__ volatile("lidt %0;lgdt %1"::"m"(*i0),"m"(*g0):"memory");
- struct rt858_live returned=live848();
- if(returned.root!=safe||returned.gdt!=original->gdt||returned.idt!=original->idt||
-    returned.gdt_limit!=original->gdt_limit||returned.idt_limit!=original->idt_limit||
-    returned.tr!=original->tr||returned.cs!=original->cs||(returned.rflags&0x200)||
-    !audit||!audit(opaque))fail848("861-timer-restore");
- struct rt860_tick t={.slot=id,.dispatch=ticket->dispatch,.pid=ticket->pid,
-  .handle=ticket->handle,.child_root=ticket->child_root,.safe_root=root848(),
-  .frame_va=legacy_frame,.vector=pending860.vector,.isr=pending860.vector==V,
-  .eoi=pending860.vector==V,.safe_flags=flags848(),.frame=pending860};
- if(rt863_bank_event(&bank862,runtime860,ticket,safe,&t,cr2862)!=PS_OK)fail848("863-event-commit");
+static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum rt865_frame_kind kind,enum pr_state state){
+ const unsigned id=ticket->slot;const uint64_t safe=ticket->safe_root;
+ (void)id;(void)safe;(void)kind;
 #ifdef STYLEOS_OWNED_SHELL_865
  /* Only after actual CPL3 trap, safe-root return, scheduler commit and
   * full mapping audit. Never accept caller-supplied PID/root/generation. */
@@ -589,6 +485,121 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  fld848("vector",pending860.vector);fld848("error",pending860.error);fld848("rip",pending860.rip);
  fld848("sp",pending860.rsp);fld848("flags",pending860.rflags);fld848("rax",pending860.gpr[0]);fld848("state",state);arch_putc('\n');
 #endif
+ return state;
+}
+struct rt865_slice run865(const struct rt862_selection *ticket,
+ const struct up_context *ctx,const struct desc848 *g0,const struct desc848 *i0,
+ const struct desc848 *g,const struct desc848 *d,
+ const struct rt858_live *original,bool (*audit)(void *),void *opaque){
+ if(!ticket||!ctx||!g0||!i0||!g||!d||!original||!audit)fail848("865-dispatch-argument");
+ const uint64_t safe=ticket->safe_root;
+ const unsigned id=ticket->slot;
+ if(!active848||!runtime860||!admitted_slot865(id)||root848()!=safe||
+    flags848()&0x200||receipt860||frame860||cr2862||armed848||trap_ticket.dispatch||
+    rd848(0x320)!=(BIT|V)||rd848(0x390)||pending848(0x100)||pending848(0x200))
+  fail848("865-dispatch-boundary");
+ /* Re-derive the context from the authenticated bank, never trust a
+  * caller-provided replacement PC/register file. */
+ struct up_context expected={0};
+ if(!rt862_bank_enter(&bank862,runtime860,ticket,safe,&expected)||
+    ctx->pc!=expected.pc||ctx->sp!=expected.sp||ctx->status!=expected.status||
+    ctx->cs!=expected.cs||ctx->ss!=expected.ss)fail848("865-dispatch-ticket");
+ for(unsigned i=0;i<15;i++)if(ctx->gpr[i]!=expected.gpr[i])fail848("865-dispatch-register");
+ S865_PROCESS_READ(running,runtime860->dispatcher.registry,ticket->pid);
+ if(!running||running->state!=PR_RUNNING||running->scheduler_handle!=ticket->handle||
+    running->page_root!=ticket->child_root)fail848("865-dispatch-owner");
+ struct rt858_live boundary=live848();
+ if(boundary.root!=safe||boundary.gdt!=original->gdt||boundary.idt!=original->idt||
+    boundary.gdt_limit!=original->gdt_limit||boundary.idt_limit!=original->idt_limit||
+    boundary.tr!=original->tr||boundary.cs!=original->cs||!audit(opaque)||
+    g->base!=g0->base||g->limit!=g0->limit+16u||
+    d->base!=(uintptr_t)idt848||d->limit!=sizeof idt848-1)fail848("865-dispatch-descriptors");
+ const uint64_t before=running->cpu_ticks;
+ const uint64_t resident=running->resident_bytes;
+ trap_ticket=*ticket;trap_extent=rt862_extent(&bank862,id);trap_cs=bank862.cs;trap_ss=bank862.ss;
+ __asm__ volatile("lgdt %0;lidt %1"::"m"(*g),"m"(*d):"memory");
+ if(!s849_guest_dispatch(id,ticket->child_root))fail848("fx-dispatch");
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ size_t cpus=s132_pool_cpu_count();if(!cpus)fail848("132-roster-missing");
+ trap_lane132=(ticket->dispatch-1u)%cpus;
+ if(!trap_lane132){armed848=true;wr848(0x320,V);wr848(0x380,COUNT);}
+#else
+ armed848=true;wr848(0x320,V);wr848(0x380,COUNT);
+#endif
+ uint64_t sp0,sp1;
+ __asm__ volatile("mov %%rsp,%0":"=r"(sp0));
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(trap_lane132){
+  uint16_t ss;__asm__ volatile("mov %%ss,%0":"=r"(ss));
+  struct ap_slice132 ap={&expected,g,d,ticket->child_root,safe,boundary.cr0,boundary.cr4,original->cs,ss,original->tr};
+  if(!s132_ap_run(trap_lane132,run_ap_slice132,&ap))fail848("132-ap-delegate");
+  arch_puts("STYLEOS PM132 AP NATIVE RETURN");fld848("lane",trap_lane132);fld848("pid",ticket->pid);
+  fld848("dispatch",ticket->dispatch);fld848("vector",pending860.vector);fld848("frame",frame860);arch_putc('\n');
+ }else cpu_run132(&expected,ticket->child_root,safe);
+#else
+ s847_enter(&expected,ticket->child_root,safe);
+#endif
+ __asm__ volatile("mov %%rsp,%0":"=r"(sp1));
+ if(root848()!=safe||(flags848()&0x200)||sp0!=sp1||armed848||!receipt860||
+    rd848(0x390)||rd848(0x320)!=(BIT|V)||pending848(0x100)||!timer_only865(0x200))
+  fail848("865-safe-return");
+ /* No registry access on child CR3. Re-read the authoritative record
+  * while serialized on safe CR3, before draining/committing the event. */
+ const struct ps_slot *returned_owner=ps_slot_const(&runtime860->dispatcher,id);
+ const struct rt862_bank_slot *returned_context=rt862_slot_const(&bank862,id);
+ S865_PROCESS_READ(returned_process,runtime860->dispatcher.registry,ticket->pid);
+ if(trap_ticket.slot!=id||trap_ticket.dispatch!=ticket->dispatch||trap_ticket.pid!=ticket->pid||
+    trap_ticket.handle!=ticket->handle||trap_ticket.child_root!=ticket->child_root||trap_ticket.safe_root!=safe||
+    runtime860->dispatcher.current!=(int)id||
+    runtime860->dispatcher.safe_root!=safe||bank862.safe!=safe||
+    returned_owner->pid!=ticket->pid||returned_owner->handle!=ticket->handle||
+    returned_owner->user_root!=ticket->child_root||
+    returned_context->pid!=ticket->pid||returned_context->handle!=ticket->handle||
+    returned_context->root!=ticket->child_root||!returned_process||
+    returned_process->state!=PR_RUNNING||returned_process->type!=PR_NATIVE_USER||
+    returned_process->scheduler_handle!=ticket->handle||returned_process->page_root!=ticket->child_root||
+    returned_process->cpu_ticks!=before||returned_process->resident_bytes!=resident)
+  fail848("865-safe-return-owner");
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(ticket->dispatch==1){arch_puts("STYLEOS PM132 SAFE RETURN OWNER VERIFIED\n");}
+#endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!trap_lane132){
+#endif
+ if(pending860.vector!=V){if(!drain865(safe,original->cs,id))fail848("865-timer-drain");}
+ else if(pending848(0x200))fail848("865-irq-duplicate");
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ }
+ enum rt865_frame_kind kind=s132_classify_cpu_frame(&pending860,frame860,cr2862,
+     ticket->child_root,safe,bank862.cs,bank862.ss,pending860.vector==V,rt862_extent(&bank862,id),trap_lane132);
+ /* The legacy serialized bank still addresses the logical BSP trap slot.
+  * Authenticate the actual AP frame above, then translate only its IST
+  * offset for the old single-ticket bank. Raw GPR/CR2/vector are unchanged. */
+ uint64_t legacy_frame=frame860-(s132_ist_base(trap_lane132)-S846_IST);
+#else
+ enum rt865_frame_kind kind=s875_classify_native_frame(&pending860,frame860,cr2862,
+     ticket->child_root,safe,bank862.cs,bank862.ss,pending860.vector==V,rt862_extent(&bank862,id));
+ uint64_t legacy_frame=frame860;
+#endif
+ if(kind==RT865_INVALID)fail848("865-receipt-kind");
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!s849_guest_suspend(id,ticket->child_root,kind==RT865_TERMINAL||kind==RT865_USER_FAULT))fail848("fx-safe-suspend");
+ if(ticket->dispatch==1)arch_puts("STYLEOS PM132 FX SAFE COMMIT VERIFIED\n");
+#endif
+ trap_ticket=(struct rt862_selection){0};trap_extent=(struct s846_extent){0};trap_cs=trap_ss=0;
+ enum pr_state state=kind==RT865_USER_FAULT?PR_FAULTED:kind==RT865_TERMINAL?(pending860.vector==128?PR_EXITED:PR_FAULTED):PR_READY;
+ __asm__ volatile("lidt %0;lgdt %1"::"m"(*i0),"m"(*g0):"memory");
+ struct rt858_live returned=live848();
+ if(returned.root!=safe||returned.gdt!=original->gdt||returned.idt!=original->idt||
+    returned.gdt_limit!=original->gdt_limit||returned.idt_limit!=original->idt_limit||
+    returned.tr!=original->tr||returned.cs!=original->cs||(returned.rflags&0x200)||
+    !audit||!audit(opaque))fail848("861-timer-restore");
+ struct rt860_tick t={.slot=id,.dispatch=ticket->dispatch,.pid=ticket->pid,
+  .handle=ticket->handle,.child_root=ticket->child_root,.safe_root=root848(),
+  .frame_va=legacy_frame,.vector=pending860.vector,.isr=pending860.vector==V,
+  .eoi=pending860.vector==V,.safe_flags=flags848(),.frame=pending860};
+ if(rt863_bank_event(&bank862,runtime860,ticket,safe,&t,cr2862)!=PS_OK)fail848("863-event-commit");
+ state=commit_brokers865(ticket,kind,state);
  receipt860=false;frame860=0;cr2862=0;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  trap_lane132=0;
@@ -631,10 +642,14 @@ static bool pm132_executor_bind(unsigned id,const struct nr132_root *child,bool 
  if(!s865_executor_idle()||runtime860->dispatcher.current!=-1||rt862_slot_const(&bank862,id)->pid||
     !child||!audit||!audit(opaque))return false;
  struct rt858_live live=live848();
- return rt861_dispatcher(&live)==runtime860&&child_writable(&child->root,lapic848,4096)&&
-  child_writable(&child->root,live.gdt,4096)&&child_writable(&child->root,(uintptr_t)idt848,sizeof idt848)&&
-  child_writable(&child->root,(uintptr_t)&bsp_entry132,sizeof bsp_entry132)&&
-  s865_fx_guest_bind(id,&child->root,&child->root.lease,bank862.safe);
+ if(rt861_dispatcher(&live)!=runtime860||!child_writable(&child->root,lapic848,4096)||
+    !child_writable(&child->root,live.gdt,4096)||!child_writable(&child->root,(uintptr_t)idt848,sizeof idt848)||
+    !child_writable(&child->root,(uintptr_t)&bsp_entry132,sizeof bsp_entry132))return false;
+ for(size_t lane=1;lane<s132_pool_cpu_count();lane++){
+  uint64_t address=s132_ap_entry_address(lane);
+  if(!address||!child_writable(&child->root,address,sizeof(struct s132_cpu_entry)))return false;
+ }
+ return s865_fx_guest_bind(id,&child->root,&child->root.lease,bank862.safe);
 }
 enum ps_status s132_executor_admit(unsigned id,const struct s842_root *base,const struct s842_cache *cache,
  const struct nb132_bank *backing,const struct s846_guard *guard,const struct nr132_root *child,
@@ -725,6 +740,9 @@ void s865_retire_terminal(const struct rt862_selection *t,bool (*audit)(void *),
  * root. Never arm the timer or enable IF while executing the shell. */
 static struct desc848 native_g0,native_i0,native_g,native_d;
 static struct rt858_live native_original;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include "native_wave_132.inc"
+#endif
 extern void s847_bad_entry(void),s848_irq_entry(void),s864_ud_entry(void),s864_gp_entry(void);
 extern void s865_de_entry(void),s865_db_entry(void);
 static uint8_t native_in(uint16_t p){uint8_t x;__asm__ volatile("inb %1,%0":"=a"(x):"Nd"(p));return x;}
@@ -778,11 +796,17 @@ bool s865_executor_boot(uint64_t safe,uint64_t lapic,bool (*audit)(void *),void 
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
  if(!s132_pool_scheduler_bind(&runtime860->dispatcher,&bank862))return false;
  arch_puts("STYLEOS PM132 SCHEDULER BOUND\n");
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!wave_open132())return false;
+#endif
 #endif
  active848=true;
  return s865_executor_idle()&&audit(opaque);
 }
 bool s865_executor_idle(void){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(runtime860&&runtime860->dispatcher.lanes)return false;
+#endif
  if(!active848||!runtime860||root848()!=bank862.safe||(flags848()&0x200)||
     receipt860||frame860||cr2862||armed848||trap_ticket.dispatch||rd848(0x320)!=(BIT|V)||
     rd848(0x380)||rd848(0x390)||pending848(0x100)||pending848(0x200))return false;
@@ -909,6 +933,9 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
    fail848("70-input-wake");
   arch_puts("STYLEOS TEA70 WAKE");fld848("pid",s->pid);fld848("gen",s->handle);arch_putc('\n');
  }
+#endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(wave_poll132(audit,retire,opaque))return;
 #endif
  unsigned id;uint32_t pid;
  enum ps_status status=dpr_dispatch(runtime860,&id,&pid);

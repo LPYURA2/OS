@@ -209,4 +209,12 @@ bool s849_smp_unbind(struct s849_bank *b){
  for(unsigned i=0;i<s849_capacity(b);i++)if(s849_slots_const(b)[i].live)return false;
  b->smp=0;return true;
 }
+bool s849_smp_wave_unbind(struct s849_bank *b){
+ if(!smp_fx_ready(b)||!b->smp->wave)return false;
+ for(size_t i=0;i<b->smp->lane_count;i++)if(b->smp->lanes[i].active.serial)return false;
+ for(unsigned i=0;i<s849_capacity(b);i++)if(s849_slots_const(b)[i].active_serial||s849_slots_const(b)[i].active_cpu)return false;
+ for(unsigned i=0;i<s849_capacity(b);i++)s849_slots(b)[i].last_serial=0;
+ b->smp=0;return true;
+}
+
 #endif

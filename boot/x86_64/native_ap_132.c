@@ -6,6 +6,8 @@
 #include "physical_pool_132.h"
 #include <styleos/native_ap_132.h>
 #include <styleos/process_entry_847.h>
+#include <styleos/ap_work_132.h>
+#include <styleos/native_cpu_entry_132.h>
 #include <styleos/acpi_madt_806.h>
 #include <styleos/arch.h>
 #include <stdatomic.h>
@@ -28,12 +30,13 @@ static uint64_t low,stacks,stack_bytes,ticks_per_ms,boot_pat,apic_pa,active_root
 static size_t count,parked;
 static bool staged;
 static _Atomic uint64_t receipt;
-/* Serialized migration: only the BSP publishes a command, only its exact
- * target consumes it. Release/acquire pins all inputs until completion. */
-static _Atomic size_t ap_command;
-static void (*ap_work)(size_t,void *);
-static void *ap_arg;
-static uint64_t ap_expected_root;
+/* The descriptor allocation already owns a page for each CPU's TSS.
+ * The remaining supervisor-only bytes store its mailbox and entry record.
+ * TSS occupies the first 104 bytes. No new fixed-sized global roster. */
+#define AP_WORK_OFFSET 128u
+#define AP_ENTRY_OFFSET 256u
+_Static_assert(AP_WORK_OFFSET%_Alignof(struct ap132_work)==0&&AP_WORK_OFFSET+sizeof(struct ap132_work)<=AP_ENTRY_OFFSET,"AP mailbox layout");
+_Static_assert(AP_ENTRY_OFFSET%_Alignof(struct s132_cpu_entry)==0&&AP_ENTRY_OFFSET+sizeof(struct s132_cpu_entry)<=P,"AP entry layout");
 static uint32_t expected_id;
 static uint64_t expected_lo,expected_hi;
 static volatile uint32_t *lapic;
@@ -46,6 +49,10 @@ static void pause_cpu(void){__asm__ volatile("pause":::"memory");}
 static uint64_t stack_lo(size_t lane){return stacks+(lane-1)*STRIDE+P;}
 static uint64_t stack_hi(size_t lane){return stack_lo(lane)+STACK_PAGES*P;}
 uint64_t s132_ap_descriptor(size_t lane){return lane&&lane<count?stack_hi(lane)+P:0;}
+static struct ap132_work *work_for(size_t lane){uint64_t d=s132_ap_descriptor(lane);return d?(void *)(uintptr_t)(d+P+AP_WORK_OFFSET):0;}
+uint64_t s132_ap_entry_address(size_t lane){uint64_t d=s132_ap_descriptor(lane);return d?d+P+AP_ENTRY_OFFSET:0;}
+static bool work_idle(void){for(size_t i=1;i<count;i++)if(!ap132_idle(work_for(i)))return false;return true;}
+
 static uint64_t ist_pa(size_t lane,unsigned i){return s132_ap_descriptor(lane)+(2u+i)*P;}
 static bool delay(uint64_t us){if(!ticks_per_ms||us>UINT64_MAX/ticks_per_ms)return false;uint64_t start=tsc(),ticks=ticks_per_ms*us/1000;while(tsc()-start<ticks)pause_cpu();return true;}
 static bool icr_ready(void){uint64_t start=tsc();while(lapic[0x300/4]&(1u<<12)){if(tsc()-start>=ticks_per_ms*1000)return false;pause_cpu();}return true;}
@@ -93,6 +100,7 @@ bool s132_ap_stage(struct pg_experiment *x,struct pg_mapping *out,size_t n){
  for(size_t i=1;i<count;i++){
   const size_t j=2+5*(i-1);uint64_t base=s132_ist_base(i),desc=s132_ap_descriptor(i);
   if(!base||!desc)return false;
+  atomic_init(&work_for(i)->state,AP132_IDLE);
   out[j]=(struct pg_mapping){stack_lo(i),stack_lo(i),STACK_PAGES*P,PG_WRITE};
   out[j+1]=(struct pg_mapping){desc,desc,2*P,PG_WRITE};
   for(unsigned k=0;k<3;k++)out[j+2+k]=(struct pg_mapping){base+3*k*P,ist_pa(i,k),P,PG_WRITE};
@@ -113,14 +121,17 @@ static _Noreturn void ap_entry(uint64_t lane){
  for(unsigned reg=0x320;reg<=0x370;reg+=16)if(!(local[reg/4]&(1u<<16)))s132_ap_halt();
  if(max>=6&&!(local[0x2f0/4]&(1u<<16)))s132_ap_halt();
  atomic_store_explicit(&receipt,lane,memory_order_release);
+ struct ap132_work *m=work_for(lane);
+ if(!m)s132_ap_halt();
  for(;;){
-  while(atomic_load_explicit(&ap_command,memory_order_acquire)!=lane)pause_cpu();
-  uint32_t cpu;if(!s132_pool_cpu_id(lane,&cpu)||cpu!=live_id()||live_root()!=active_root||
-     !irq_off()||ap_expected_root!=active_root||!ap_work)s132_ap_halt();
-  ap_work(lane,ap_arg);
-  if(live_root()!=active_root||!irq_off())s132_ap_halt();
-  atomic_store_explicit(&ap_command,0,memory_order_release);
+  while(atomic_load_explicit(&m->state,memory_order_acquire)!=AP132_READY)pause_cpu();
+  uint32_t cpu;struct ap132_work_ticket t={0};
+  if(!s132_pool_cpu_id(lane,&cpu)||cpu!=live_id()||live_root()!=active_root||!irq_off()||
+     !ap132_claim(m,lane,active_root,&t))s132_ap_halt();
+  m->work(lane,m->arg);
+  if(live_root()!=active_root||!irq_off()||!ap132_complete(m,t))s132_ap_halt();
  }
+
 
 }
 static bool mapped(const struct pg_plan *p,uint64_t a,unsigned flags){struct pg_lookup v;return pg_lookup_sized(p,a,&v)==PG_OK&&v.pa==a&&v.flags==flags;}
@@ -138,7 +149,7 @@ bool s132_ap_start(const struct pg_plan *p,uint64_t root){
   struct pg_lookup hole;if(pg_lookup_sized(p,stack_lo(i)-P,&hole)==PG_OK||pg_lookup_sized(p,stack_hi(i),&hole)==PG_OK)return false;
   for(uint64_t a=stack_lo(i);a<stack_hi(i);a+=P)if(!mapped(p,a,PG_WRITE))return false;
   uint64_t desc=s132_ap_descriptor(i),base=s132_ist_base(i);
-  if(!base||!mapped(p,desc,PG_WRITE)||!mapped(p,desc+P,PG_WRITE))return false;
+  if(!base||!mapped(p,desc,PG_WRITE)||!mapped(p,desc+P,PG_WRITE)||!ap132_idle(work_for(i)))return false;
   for(unsigned k=0;k<3;k++){
    uint64_t va=base+3*k*P;struct pg_lookup v;
    if(pg_lookup_sized(p,va,&v)!=PG_OK||v.pa!=ist_pa(i,k)||v.flags!=PG_WRITE||
@@ -163,20 +174,36 @@ bool s132_ap_start(const struct pg_plan *p,uint64_t root){
  arch_puts("STYLEOS PM132 AP STARTED");field("count",parked);arch_puts(" dispatch=disabled\n");return true;
 }
 bool s132_ap_parked(size_t n){return n>0&&parked==n&&(!count?n==1:count==n&&staged);}
-bool s132_ap_bsp_exclusive(void){
+static bool bsp_owner(void){
  size_t n=s132_pool_cpu_count();uint32_t bsp;
- return !atomic_load_explicit(&ap_command,memory_order_acquire)&&s132_ap_parked(n)&&s132_pool_cpu_id(0,&bsp)&&
+ return s132_ap_parked(n)&&s132_pool_cpu_id(0,&bsp)&&
   s132_ap_exclusive_evidence(n,parked,bsp,live_id(),live_root(),active_root,irq_off());
 }
-
-bool s132_ap_run(size_t lane,void (*work)(size_t,void *),void *arg){
- if(!lane||lane>=count||!work||!arg||!s132_ap_bsp_exclusive())return false;
- ap_work=work;ap_arg=arg;ap_expected_root=active_root;
- atomic_store_explicit(&ap_command,lane,memory_order_release);
- uint64_t start=tsc();while(atomic_load_explicit(&ap_command,memory_order_acquire)){
+bool s132_ap_wave_idle(void){return bsp_owner()&&work_idle();}
+bool s132_ap_bsp_exclusive(void){return s132_ap_wave_idle();}
+bool s132_ap_submit(size_t lane,void (*work)(size_t,void *),void *arg,struct ap132_work_ticket *t){
+ return bsp_owner()&&lane&&lane<count&&ap132_publish(work_for(lane),lane,active_root,work,arg,t);
+}
+bool s132_ap_join(struct ap132_work_ticket t){
+ if(!bsp_owner()||!t.lane||t.lane>=count||t.root!=active_root||!t.serial)return false;
+ struct ap132_work *m=work_for(t.lane);
+ if(m->serial!=t.serial||m->lane!=t.lane||ap132_idle(m))return false;
+ uint64_t start=tsc();while(!ap132_collect(m,t)){
   if(tsc()-start>=ticks_per_ms*10000){arch_puts("STYLEOS PM132 AP FAIL slice-timeout\n");arch_halt();}
   pause_cpu();
  }
- ap_work=0;ap_arg=0;ap_expected_root=0;
- return s132_ap_bsp_exclusive();
+ return true;
+}
+bool s132_ap_wait_ready(const _Atomic unsigned *ready,unsigned n){
+ if(!bsp_owner()||!ready||n>=count)return false;
+ uint64_t start=tsc();
+ while(atomic_load_explicit(ready,memory_order_acquire)!=n){
+  if(tsc()-start>=ticks_per_ms*10000)return false;
+  pause_cpu();
+ }
+ return true;
+}
+bool s132_ap_run(size_t lane,void (*work)(size_t,void *),void *arg){
+ struct ap132_work_ticket t={0};
+ return s132_ap_bsp_exclusive()&&s132_ap_submit(lane,work,arg,&t)&&s132_ap_join(t)&&s132_ap_bsp_exclusive();
 }

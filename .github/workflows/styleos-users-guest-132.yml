@@ -33,6 +33,8 @@ jobs:
             args: "--disk-bytes 1000000000000 --shared-1tb"
           - scenario: capacity
             args: "--capacity-only"
+          - scenario: capacity-8cpu
+            args: "--capacity-only --memory-mib 16384 --cpus 8"
           - scenario: capacity-16g
             args: "--capacity-only --memory-mib 16384"
           - scenario: capacity-64g

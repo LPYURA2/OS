@@ -15,6 +15,7 @@ struct s132_cpu_entry {
  struct up_context context;
  struct s847_raw frame;
  struct s849_image kernel_fp,user_fp;
+ uint64_t drain_lapic,drain_seen,enter_tsc,return_tsc;
 };
 _Static_assert(offsetof(struct s132_cpu_entry,self)==0,"cpu entry self");
 _Static_assert(offsetof(struct s132_cpu_entry,saved_sp)==8,"cpu entry stack");
@@ -30,11 +31,16 @@ _Static_assert(offsetof(struct s132_cpu_entry,context)==80,"cpu entry context");
 _Static_assert(offsetof(struct s132_cpu_entry,frame)==368,"cpu entry frame");
 _Static_assert(offsetof(struct s132_cpu_entry,kernel_fp)==544,"cpu entry kernel FP");
 _Static_assert(offsetof(struct s132_cpu_entry,user_fp)==1056,"cpu entry user FP");
-_Static_assert(sizeof(struct s132_cpu_entry)==1568,"cpu entry size");
+_Static_assert(offsetof(struct s132_cpu_entry,drain_lapic)==1568,"cpu drain lapic");
+_Static_assert(offsetof(struct s132_cpu_entry,drain_seen)==1576,"cpu drain receipt");
+_Static_assert(offsetof(struct s132_cpu_entry,enter_tsc)==1584,"cpu entry tsc");
+_Static_assert(offsetof(struct s132_cpu_entry,return_tsc)==1592,"cpu return tsc");
+_Static_assert(sizeof(struct s132_cpu_entry)==1600,"cpu entry size");
 /* MS x64 calling convention in the installed EFI kernel. The bridge
  * returns with IF clear, original safe root/stack, and a complete receipt.
  * Caller MUST authenticate receipt and retire timer before scheduler commit.
  * A failed hardware invariant is fail-stop, not an ordinary syscall error. */
 void s132_cpu_enter(struct s132_cpu_entry *);
+void s132_cpu_drain_wait(void),s132_cpu_drain_cli(void),s132_cpu_drain_entry(void);
 void s132_cpu_call(void),s132_cpu_timer(void),s132_cpu_pf(void),s132_cpu_gp(void),s132_cpu_ud(void),s132_cpu_de(void),s132_cpu_db(void);
 #endif

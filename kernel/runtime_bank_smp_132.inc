@@ -18,11 +18,13 @@ static struct rt862_bank_slot *smp_bank_owner(struct rt862_bank *b,struct dpr_se
  else if(s->wait_serial||s->wait_cpu||c->wait.kind||c->wait.token)return 0;
  return c;
 }
-enum ps_status rt132_smp_bind(struct rt862_bank *b,struct dpr_service *d,struct ps_lane *lanes,size_t n){
+static enum ps_status wave_bind(struct rt862_bank *b,struct dpr_service *d,struct ps_lane *lanes,size_t n,bool wave){
  if(!n||!s132_ist_base(n-1)||n>SIZE_MAX/sizeof *lanes||!layout(b,d,lanes,n*sizeof *lanes,_Alignof(struct ps_lane),0,0,1)||!binding(b,d)||
     !kr132_enabled(&b->dynamic_slots)||d->dispatcher.lanes)return PS_EVIDENCE;
- return ps_smp_bind(&d->dispatcher,lanes,n);
+ return wave?ps_smp_wave_bind(&d->dispatcher,lanes,n):ps_smp_bind(&d->dispatcher,lanes,n);
 }
+enum ps_status rt132_smp_bind(struct rt862_bank *b,struct dpr_service *d,struct ps_lane *lanes,size_t n){return wave_bind(b,d,lanes,n,false);}
+enum ps_status rt132_smp_wave_bind(struct rt862_bank *b,struct dpr_service *d,struct ps_lane *lanes,size_t n){return wave_bind(b,d,lanes,n,true);}
 enum ps_status rt132_smp_admit_context(struct rt862_bank *b,struct dpr_service *d,uint64_t live,
  unsigned slot,uint64_t handle,uint64_t child,const char *name,struct s846_extent e,const struct up_context *initial,uint32_t *pid){
  if(!smp_bank_shape(b,d)||live!=b->safe||!handle||!root(child)||child==live||!name||

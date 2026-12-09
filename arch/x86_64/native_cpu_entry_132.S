@@ -71,6 +71,11 @@ s132_cpu_enter:
     pushq 336(%r11)
     movq 24(%r11),%rax
     movq %rax,%cr3
+    lfence
+    rdtsc
+    shlq $32,%rdx
+    orq %rdx,%rax
+    movq %rax,1584(%r11)
     movq 80(%r11),%rax
     movq 88(%r11),%rbx
     movq 96(%r11),%rcx
@@ -169,6 +174,11 @@ err s132_cpu_pf,14
 .Lcpu_no_cr2:
     movq %rax,48(%rbx)
     movq %rsp,56(%rbx)
+    lfence
+    rdtsc
+    shlq $32,%rdx
+    orq %rdx,%rax
+    movq %rax,1592(%rbx)
     movq %rsp,%rsi
     leaq 368(%rbx),%rdi
     movl $22,%ecx
@@ -193,6 +203,48 @@ err s132_cpu_pf,14
     popq %rbp
     popq %rbx
     ret
+/* CPU-local drain of an already pending timer interrupt under SAFE CR3.
+ * All CPUs use the same immutable drain IDT; GS identifies the exact record.
+ * No global drain variables or mutation of the native IDT. */
+.globl s132_cpu_drain_wait,s132_cpu_drain_cli,s132_cpu_drain_entry
+s132_cpu_drain_wait:
+    sti
+    nop
+s132_cpu_drain_cli:
+    cli
+    ret
+s132_cpu_drain_entry:
+    pushq %rax
+    pushq %r10
+    pushq %r11
+    leaq s132_cpu_drain_cli(%rip),%rax
+    cmpq %rax,24(%rsp)
+    jne .Lcpu_bad
+    testq $3,32(%rsp)
+    jnz .Lcpu_bad
+    testq $0x200,40(%rsp)
+    jz .Lcpu_bad
+    movq %cr3,%rax
+    cmpq %gs:16,%rax
+    jne .Lcpu_bad
+    cmpq $1,%gs:64
+    jne .Lcpu_bad
+    cmpq $0,%gs:1576
+    jne .Lcpu_bad
+    movq %gs:1568,%r10
+    testq %r10,%r10
+    jz .Lcpu_bad
+    cmpl $0x10000,0x120(%r10)
+    jne .Lcpu_bad
+    cmpl $0,0x220(%r10)
+    jne .Lcpu_bad
+    movl $0,0xb0(%r10)
+    movq $1,%gs:1576
+    andq $-513,40(%rsp)
+    popq %r11
+    popq %r10
+    popq %rax
+    iretq
 .Lcpu_bad:
     cli
 .Lcpu_halt:

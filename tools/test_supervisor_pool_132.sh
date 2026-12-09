@@ -7,6 +7,8 @@ for cc in gcc clang; do
  flags=(-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude)
  "$cc" "${flags[@]}" -Iboot/x86_64 tests/test_cpu_inventory_132.c kernel/acpi_madt_806.c -o "$out/$cc-cpu-inventory"
  "$out/$cc-cpu-inventory" | tee "$out/$cc-cpu-inventory.log"
+ "$cc" "${flags[@]}" -pthread tests/test_ap_work_132.c -o "$out/$cc-ap-work"
+ "$out/$cc-ap-work" | tee "$out/$cc-ap-work.log"
  "$cc" "${flags[@]}" tests/test_acpi_madt_806.c kernel/acpi_madt_806.c -o "$out/$cc-acpi-root"
  "$out/$cc-acpi-root" | tee "$out/$cc-acpi-root.log"
  "$cc" "${flags[@]}" -Wno-misleading-indentation -ffunction-sections -fdata-sections -Wl,--gc-sections -DSTYLEOS_CLEAN_INSTALLED_130 -Iboot/x86_64 tests/test_acpi_capture_132.c boot/x86_64/acpi_madt_806.c kernel/acpi_madt_806.c -o "$out/$cc-acpi-capture"

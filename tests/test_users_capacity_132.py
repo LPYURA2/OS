@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_users_guest_132 import (PAGE, MIB, root_lifecycle,
                                   verify_memory_budget, verify_region_access, verify_regions,
-                                  single_volume_capacity, pool_sizes, TB_BYTES, verify_claim_accounting, verify_cpu_roster, verify_ap_start, verify_ap_native_returns)
+                                  single_volume_capacity, pool_sizes, TB_BYTES, verify_claim_accounting, verify_cpu_roster, verify_ap_start, verify_ap_native_returns, verify_native_waves)
 
 
 def region(index, address):
@@ -21,6 +21,13 @@ class CapacityReceiptTests(unittest.TestCase):
         self.out = contextlib.redirect_stdout(io.StringIO())
         self.out.__enter__()
         self.addCleanup(self.out.__exit__, None, None, None)
+
+    def test_native_wave_overlap(self):
+        header=b"STYLEOS PM132 NATIVE WAVE count=0x8 first=0x1"
+        rows=[f"STYLEOS PM132 WAVE RETURN lane=0x{i:x} pid=0x{i+1:x} dispatch=0x{i+1:x} vector=0x50 begin=0x{100+i:x} end=0x{200+i:x}".encode() for i in range(8)]
+        verify_native_waves([header,*rows],8)
+        for bad in ([header,*rows[:-1]], [header,*rows[:7],rows[0]], [header,*[r.replace(b"end=0xc8",b"end=0x65") for r in rows]], [header,*rows[:7],rows[7].replace(b"pid=0x8",b"pid=0x1")]):
+            with self.assertRaises(RuntimeError):verify_native_waves(bad,8)
 
     def test_budget(self):
         for size in (4096, 6144, 16384, 65536):

@@ -4,6 +4,13 @@
 #include <styleos/fx_context_849.h>
 #ifdef STYLEOS_INTEGRATED_RUNTIME_864
 bool s865_fx_guest_open(uint64_t);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+bool s132_fx_wave_bind(struct ps_dispatcher *);
+bool s132_fx_wave_dispatch(struct ps_ticket,struct s849_image *);
+bool s132_fx_wave_suspend(struct ps_ticket,const struct s849_image *);
+bool s132_fx_wave_unbind(void);
+uint32_t s132_fx_wave_mask(void);
+#endif
 bool s865_fx_guest_bind(unsigned,const struct s846_root *,const struct s844_lease *,uint64_t);
 #ifdef STYLEOS_NATIVE_EXECUTOR_OBSERVERS
 bool s865_fx_guest_test_stale(unsigned,uint64_t,uint64_t);

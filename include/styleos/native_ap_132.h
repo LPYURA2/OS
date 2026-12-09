@@ -23,5 +23,13 @@ bool s132_ap_bsp_exclusive(void);
 /* BSP delegates one bounded hardware slice, waits for safe return before
  * touching broker state. Not parallel dispatch. No user-supplied callback. */
 uint64_t s132_ap_descriptor(size_t lane);
+uint64_t s132_ap_entry_address(size_t lane);
 bool s132_ap_run(size_t lane,void (*work)(size_t,void *),void *arg);
+/* Only the BSP wave owner may publish independent hardware jobs. No device
+ * services, logging, allocator or registry mutation while APs execute. */
+#include <styleos/ap_work_132.h>
+bool s132_ap_submit(size_t,void (*)(size_t,void *),void *,struct ap132_work_ticket *);
+bool s132_ap_join(struct ap132_work_ticket);
+bool s132_ap_wave_idle(void);
+bool s132_ap_wait_ready(const _Atomic unsigned *,unsigned);
 #endif

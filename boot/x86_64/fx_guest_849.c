@@ -44,6 +44,14 @@ bool s865_fx_guest_open(uint64_t safe){
 #endif
  safe849=safe;arch_puts("STYLEOS S849 READY");field("mask",bank.mxcsr_mask);field("safe",safe);arch_putc('\n');return true;
 }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+static bool wave_fx_context(void){return safe849&&cr3_849()==safe849&&!(flags849()&0x200)&&!s849_live&&s132_pool_fx_matches(&bank);}
+bool s132_fx_wave_bind(struct ps_dispatcher *d){return wave_fx_context()&&d&&d->wave&&s849_smp_bind(&bank,d);}
+bool s132_fx_wave_dispatch(struct ps_ticket t,struct s849_image *out){return wave_fx_context()&&s849_smp_dispatch(&bank,t,out);}
+bool s132_fx_wave_suspend(struct ps_ticket t,const struct s849_image *in){return wave_fx_context()&&s849_smp_suspend(&bank,t,in);}
+bool s132_fx_wave_unbind(void){return wave_fx_context()&&s849_smp_wave_unbind(&bank);}
+uint32_t s132_fx_wave_mask(void){return wave_fx_context()?bank.mxcsr_mask:0;}
+#endif
 bool s865_fx_guest_bind(unsigned id,const struct s846_root *child,const struct s844_lease *lease,uint64_t safe){
  if(!safe849||safe!=safe849||cr3_849()!=safe||(flags849()&0x200)||s849_live||
     !child||!lease||

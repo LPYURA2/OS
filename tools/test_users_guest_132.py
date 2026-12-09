@@ -632,7 +632,31 @@ def verify_ap_native_returns(lines, cpus):
                 "invalid AP native return identity or real IST")
         seen.add(lane);last=dispatch
     require(seen==set(range(1,cpus)),"not every AP executed an actual application slice")
-    print(f"GUEST132 {len(seen)} APs returned real native application slices; serialized execution only",flush=True)
+    print(f"GUEST132 {len(seen)} APs returned real native application slices; overlap verified separately",flush=True)
+
+def verify_native_waves(lines, cpus):
+    groups=[]
+    for line in lines:
+        if line.startswith(b"STYLEOS PM132 NATIVE WAVE "):
+            h=re.fullmatch(rb"STYLEOS PM132 NATIVE WAVE count=0x([0-9a-f]+) first=0x([0-9a-f]+)",line)
+            require(h is not None,"malformed native wave header")
+            n,first=(int(x,16) for x in h.groups())
+            require(2<=n<=cpus and first>0,"invalid native wave size")
+            groups.append((n,first,[]))
+        elif line.startswith(b"STYLEOS PM132 WAVE RETURN "):
+            r=re.fullmatch(rb"STYLEOS PM132 WAVE RETURN lane=0x([0-9a-f]+) pid=0x([0-9a-f]+) dispatch=0x([0-9a-f]+) vector=0x([0-9a-f]+) begin=0x([0-9a-f]+) end=0x([0-9a-f]+)",line)
+            require(groups and r is not None,"orphan or malformed native wave return")
+            groups[-1][2].append(tuple(int(x,16) for x in r.groups()))
+    overlap=False;last=0
+    for n,first,rows in groups:
+        require(len(rows)==n and first>last and len({r[1] for r in rows})==n,"incomplete or duplicate wave")
+        for k,(lane,pid,dispatch,vector,begin,end) in enumerate(rows):
+            require(pid and dispatch==first+k and lane==(dispatch-1)%cpus and vector in (0,1,6,13,14,128,0x50) and 0<begin<end,"invalid native wave identity or interval")
+        last=first+n-1
+        if n==cpus and all(r[3]==0x50 for r in rows) and max(r[4] for r in rows)<min(r[5] for r in rows):
+            overlap=True
+    require(overlap,"no full CPU wave with overlapping timer-delimited native intervals")
+    print(f"GUEST132 {cpus} CPU native wave overlap PASS (QEMU TSC evidence)",flush=True)
 
 def verify_regions(lines, require_multiple=False, memory_mib=None):
     headers = [re.fullmatch(rb"STYLEOS PM132 REGIONS count=0x([0-9a-f]+) unmapped-pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGIONS ")]
@@ -999,6 +1023,9 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         with guest(out / "capacity", disk, protected, memory_mib, cpus=cpus) as d:
             wait(d, b"STYLEOS PM132 CAPACITY PASS", seconds=900)
             lines = complete_serial_lines(d.uart.read_bytes())
+            if cpus>1:
+                verify_ap_native_returns(lines,cpus)
+                verify_native_waves(lines,cpus)
             spans = verify_no_legacy_arena(lines, memory_mib)
             require(len(spans) >= 2, "multiple physical regions required")
             verify_region_access(lines, spans)

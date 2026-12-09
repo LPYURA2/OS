@@ -46,6 +46,7 @@ struct ps_dispatcher {
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
     struct ps_lane *lanes;
     size_t lane_count;
+    bool wave; /* temporary CPL3-only batch; no supervisor broker calls */
     uint64_t ticket_serial;
 #endif
 };
@@ -81,6 +82,10 @@ enum ps_status ps_reap(struct ps_dispatcher *, unsigned slot,
  * Registry records do not pin hardware mappings or TLB entries. */
 enum ps_status ps_smp_bind(struct ps_dispatcher *,struct ps_lane *,size_t);
 enum ps_status ps_smp_unbind(struct ps_dispatcher *);
+/* A quiescent legacy dispatcher may bind for a hardware execution wave.
+ * Existing legacy waiters remain untouched; new waits are committed only
+ * after all lanes and FP contexts have returned and the wave is unbound. */
+enum ps_status ps_smp_wave_bind(struct ps_dispatcher *,struct ps_lane *,size_t);
 /* Kernel-only online admission and metadata retirement. Caller owns valid,
  * unique hardware contexts and roots until safe architecture reclamation.
  * No global drain required; output remains unchanged on refusal. */

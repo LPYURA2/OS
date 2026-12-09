@@ -79,5 +79,6 @@ bool s849_smp_dispatch(struct s849_bank *,struct ps_ticket,struct s849_image *);
 bool s849_smp_suspend(struct s849_bank *,struct ps_ticket,const struct s849_image *);
 bool s849_smp_retire(struct s849_bank *,unsigned,uint64_t,uint64_t);
 bool s849_smp_unbind(struct s849_bank *);
+bool s849_smp_wave_unbind(struct s849_bank *);
 #endif
 #endif

@@ -259,10 +259,10 @@ static struct ps_lane *find_lane(struct ps_dispatcher *d,uint32_t cpu){
     for(size_t i=0;i<d->lane_count;i++)if(d->lanes[i].cpu_id==cpu)return &d->lanes[i];
     return 0;
 }
-static enum ps_status bind_locked(struct ps_dispatcher *d,struct ps_lane *lanes,size_t n){
+static enum ps_status bind_locked(struct ps_dispatcher *d,struct ps_lane *lanes,size_t n,bool wave){
     if(!shape(d)||!n||n>SIZE_MAX/sizeof *lanes||!lane_storage(d,lanes,n*sizeof *lanes)||
        (uintptr_t)lanes%_Alignof(struct ps_lane))return PS_ARGUMENT;
-    if(!smp_safe(d)||parallel(d)||d->lane_count||d->current!=-1)return PS_STATE;
+    if(!smp_safe(d)||parallel(d)||d->lane_count||d->wave||d->current!=-1)return PS_STATE;
     for(size_t i=0;i<n;i++){
         if(!ticket_empty(&lanes[i].active))return PS_STATE;
         for(size_t j=0;j<i;j++)if(lanes[i].cpu_id==lanes[j].cpu_id)return PS_EVIDENCE;
@@ -271,12 +271,15 @@ static enum ps_status bind_locked(struct ps_dispatcher *d,struct ps_lane *lanes,
         const struct ps_slot *s=ps_slot_const(d,i);struct pr_entry copy;
         if(!s->pid)continue;
         const struct pr_entry *p=verified(d,s,&copy);
-        if(!p||p->state==PR_RUNNING||p->state==PR_WAITING||s->wait_serial||s->wait_cpu)return PS_EVIDENCE;
+        if(!p||p->state==PR_RUNNING||(!wave&&p->state==PR_WAITING)||s->wait_serial||s->wait_cpu)return PS_EVIDENCE;
     }
-    d->lanes=lanes;d->lane_count=n;return PS_OK;
+    d->lanes=lanes;d->lane_count=n;d->wave=wave;return PS_OK;
 }
 enum ps_status ps_smp_bind(struct ps_dispatcher *d,struct ps_lane *lanes,size_t n){
-    uintptr_t flags=ps_enter();enum ps_status rc=bind_locked(d,lanes,n);ps_leave(flags);return rc;
+    uintptr_t flags=ps_enter();enum ps_status rc=bind_locked(d,lanes,n,false);ps_leave(flags);return rc;
+}
+enum ps_status ps_smp_wave_bind(struct ps_dispatcher *d,struct ps_lane *lanes,size_t n){
+    uintptr_t flags=ps_enter();enum ps_status rc=bind_locked(d,lanes,n,true);ps_leave(flags);return rc;
 }
 static enum ps_status unbind_locked(struct ps_dispatcher *d){
     if(!smp_shape(d))return PS_STATE;
@@ -285,7 +288,7 @@ static enum ps_status unbind_locked(struct ps_dispatcher *d){
         const struct ps_slot *s=ps_slot_const(d,i);
         if(s->wait_serial||s->wait_cpu)return PS_STATE;
     }
-    d->lanes=0;d->lane_count=0;return PS_OK;
+    d->lanes=0;d->lane_count=0;d->wave=false;return PS_OK;
 }
 enum ps_status ps_smp_unbind(struct ps_dispatcher *d){
     uintptr_t flags=ps_enter();enum ps_status rc=unbind_locked(d);ps_leave(flags);return rc;
@@ -303,11 +306,12 @@ static enum ps_status next_locked(struct ps_dispatcher *d,uint32_t cpu,struct ps
         if(!s->pid)continue;
         const struct pr_entry *p=verified(d,s,&copy);
         if(!p)return PS_EVIDENCE;
-        if((p->state==PR_WAITING)!=(s->wait_serial!=0)||(!s->wait_serial&&s->wait_cpu))return PS_EVIDENCE;
+        if(d->wave?(s->wait_serial||s->wait_cpu):((p->state==PR_WAITING)!=(s->wait_serial!=0)||(!s->wait_serial&&s->wait_cpu)))return PS_EVIDENCE;
         if(p->state!=PR_READY)continue;
-        if(d->ticket_serial==UINT64_MAX)return PS_EXHAUSTED;
+        if(d->ticket_serial==UINT64_MAX||(d->wave&&d->dispatches==UINT_MAX))return PS_EXHAUSTED;
         if(pr_transition_from(d->registry,s->pid,s->handle,PR_READY,PR_RUNNING)!=PR_OK)return PS_REGISTRY_ERROR;
         lane->active=(struct ps_ticket){.serial=++d->ticket_serial,.handle=s->handle,.user_root=s->user_root,.cpu_id=cpu,.pid=s->pid,.slot=i};
+        if(d->wave)++d->dispatches;
         d->next=(i+1u)%cap;*out=lane->active;return PS_OK;
     }
     return PS_EMPTY;
@@ -380,7 +384,7 @@ bool ps_smp_ticket_live(struct ps_dispatcher *d,struct ps_ticket t){
     ps_leave(flags);return ok;
 }
 static enum ps_status complete_locked(struct ps_dispatcher *d,uint32_t cpu,struct ps_ticket t,uint64_t child,uint64_t safe,enum pr_state target,bool tick){
-    if(!smp_shape(d))return PS_STATE;
+    if(!smp_shape(d)||(d->wave&&target==PR_WAITING))return PS_STATE;
     struct ps_lane *lane=find_lane(d,cpu);
     if(!lane||!t.serial||t.cpu_id!=cpu||!ticket_equal(lane->active,t)||t.slot>=ps_capacity(d)||child!=t.user_root||safe!=d->safe_root)return PS_EVIDENCE;
     struct ps_slot *s=&ps_records(d)[t.slot];struct pr_entry copy;

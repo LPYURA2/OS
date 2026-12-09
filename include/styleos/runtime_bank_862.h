@@ -73,6 +73,7 @@ enum ps_status rt865_bank_wait_event(struct rt862_bank *,struct dpr_service *,
  * A syscall broker supplies its result only after validating the exact
  * caller and event; a wait is published without an intermediate READY. */
 enum ps_status rt132_smp_bind(struct rt862_bank *,struct dpr_service *,struct ps_lane *,size_t);
+enum ps_status rt132_smp_wave_bind(struct rt862_bank *,struct dpr_service *,struct ps_lane *,size_t);
 /* Trusted already audited detached mapping and FP context; caller owns
  * exact slot and the external supervisor gate. No raw user pointers. */
 enum ps_status rt132_smp_admit_context(struct rt862_bank *,struct dpr_service *,uint64_t,
