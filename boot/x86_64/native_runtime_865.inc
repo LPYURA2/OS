@@ -265,7 +265,7 @@ enum ps_status s865_native_launch(const struct rt865_launch_request *request,uin
  while(id<S846_ROOT_COUNT&&native_leases[id].generation)++id;
  if(id==S846_ROOT_COUNT)return PS_FULL;
  if(!s844_acquire(native_arena,S846_OWNER_A+id,3,&native_leases[id]))return PS_FULL;
- native_extents[id]=(struct s846_extent){1,1,1};
+ native_extents[id]=(struct s846_extent){.code=1,.data=1,.stack=1};
  if(!native_tables_acquire(id)){
   if(!s844_release(native_arena,native_leases[id].owner,native_leases[id]))fail("132-root-memory-rollback");
   native_wipe(&native_leases[id],sizeof native_leases[id]);
@@ -333,7 +333,7 @@ enum ps_status s875_native_launch_image(const uint8_t *elf,size_t bytes,const ui
  if(id==S846_ROOT_COUNT)return PS_FULL;
  if(!s844_acquire(native_arena,S846_OWNER_A+id,plan.total_pages,&native_leases[id]))
     return PS_FULL;
- native_extents[id]=(struct s846_extent){plan.code_pages,plan.data_pages,plan.stack_pages};
+ native_extents[id]=(struct s846_extent){.code=plan.code_pages,.data=plan.data_pages,.stack=plan.stack_pages};
  if(!native_tables_acquire(id)){native_discard_image(id);return PS_FULL;}
  if(nai75_stage(native_arena,native_leases[id],elf,bytes,hash,stack,&staged)!=NTE_OK||
     staged.entry!=plan.entry||staged.code_pages!=plan.code_pages||

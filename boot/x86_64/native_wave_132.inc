@@ -137,8 +137,8 @@ static bool wave_poll132(bool (*audit)(void *),bool (*retire)(void *,unsigned,ui
    const struct th132_record *r=&th132_rows(&threads132)[k];
    if(!th132_same(r->owner,o)||r->active||r->done||r->wait.kind)continue;
    if(!s849_image_valid(&r->fp,mask)||r->ctx.cs!=bank862.cs||r->ctx.ss!=bank862.ss||
-      r->ctx.pc<S846_CODE||r->ctx.pc>=S846_CODE+carrier->extent.code*4096u||
-      r->ctx.sp<=S846_STACK||r->ctx.sp>S846_STACK+carrier->extent.stack*4096u||
+      r->ctx.pc<s846_code(carrier->extent)||r->ctx.pc>=s846_code(carrier->extent)+carrier->extent.code*S846_PAGE||
+      r->ctx.sp<=s846_stack(carrier->extent)||r->ctx.sp>s846_stack(carrier->extent)+carrier->extent.stack*S846_PAGE||
       !(r->ctx.status&2)||(r->ctx.status&~UINT64_C(0x8d7)))fail848("132-wave-thread-context");
    struct wave132_job *j=&wave_jobs132[n];*j=(struct wave132_job){0};
    j->t=carrier->t;j->dispatch=carrier->dispatch;j->lane=(first+n)%wave_cpus132;
@@ -174,7 +174,7 @@ static bool wave_poll132(bool (*audit)(void *),bool (*retire)(void *,unsigned,ui
   uint64_t result=UC772_BAD,value=j->frame.gpr[3];
   if(j->kind==RT865_SYSCALL){
    if(j->frame.gpr[0]==S847_CALL_YIELD)result=0;
-   else if(j->frame.gpr[0]==S847_CALL_RANGE){size_t off=0;result=uc772_plan(j->t.user_root,j->t.user_root,S846_DATA,j->frame.gpr[1],j->frame.gpr[2],&off);}
+   else if(j->frame.gpr[0]==S847_CALL_RANGE){size_t off=0;result=uc772_plan(j->t.user_root,j->t.user_root,s846_data(j->extent),j->frame.gpr[1],j->frame.gpr[2],&off);}
   }
   if(rt132_smp_return(&bank862,runtime860,j->t.cpu_id,j->t,bank862.safe,j->flags,&j->frame,j->frame_va,j->cr2,j->frame.vector==V,RT865_WAIT_NONE,0,result,value)!=PS_OK)fail848("132-wave-context-commit");
  }
@@ -222,7 +222,7 @@ static bool wave_poll132(bool (*audit)(void *),bool (*retire)(void *,unsigned,ui
      if(w->kind==RT865_SYSCALL){
       uint64_t result=UC772_BAD;
       if(w->frame.gpr[0]==S847_CALL_YIELD)result=0;
-      else if(w->frame.gpr[0]==S847_CALL_RANGE){size_t off=0;result=uc772_plan(ticket.child_root,ticket.child_root,S846_DATA,w->frame.gpr[1],w->frame.gpr[2],&off);}
+      else if(w->frame.gpr[0]==S847_CALL_RANGE){size_t off=0;result=uc772_plan(ticket.child_root,ticket.child_root,s846_data(w->extent),w->frame.gpr[1],w->frame.gpr[2],&off);}
       ctx->gpr[0]=result;
      }
      if(w->kind==RT865_TICK)++extra_ticks;

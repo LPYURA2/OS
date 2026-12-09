@@ -7,22 +7,22 @@ static bool span(const void *p,size_t n){return p&&n&&n<=UINTPTR_MAX-(uintptr_t)
 static bool apart(const void *a,size_t n,const void *b,size_t m){
  return span(a,n)&&span(b,m)&&((uintptr_t)a+n<=(uintptr_t)b||(uintptr_t)b+m<=(uintptr_t)a);
 }
-struct segment {uint32_t offset,file,mem,pages;};
+struct segment {uint32_t offset,file,pages;uint64_t mem;};
 static enum nte_status segment(const uint8_t *ph,size_t bytes,uint64_t floor,
  uint64_t va,unsigned flags,unsigned max,struct segment *out){
  const uint64_t off=u64(ph+8),file=u64(ph+32),mem=u64(ph+40);
  if(u32(ph)!=1||u32(ph+4)!=flags||u64(ph+16)!=va||u64(ph+48)!=NTE_PAGE||
     !mem||mem>(uint64_t)max*NTE_PAGE||file>mem||(flags==5&&!file))return NTE_RIGHTS;
  if(off<floor||off>bytes||file>bytes-off||(off&(NTE_PAGE-1u)))return NTE_BOUNDS;
- *out=(struct segment){(uint32_t)off,(uint32_t)file,(uint32_t)mem,
-                        (uint32_t)((mem+NTE_PAGE-1u)/NTE_PAGE)};
+ *out=(struct segment){.offset=(uint32_t)off,.file=(uint32_t)file,.mem=mem,
+                        .pages=(uint32_t)((mem+NTE_PAGE-1u)/NTE_PAGE)};
  return NTE_OK;
 }
 enum nte_status nai75_inspect(const uint8_t *elf,size_t bytes,const uint8_t hash[32],
  unsigned stack,struct nai75_layout *out){
- if(bytes<176||!styleos_elf_size_valid(bytes)||stack>STYLEOS_RUNTIME_STACK_PAGES||
+ if(bytes<176||!styleos_elf_size_valid(bytes)||
 #ifndef STYLEOS_PM132_NATIVE_EXECUTOR
-    !stack||
+    !stack||stack>STYLEOS_RUNTIME_STACK_PAGES||
 #endif
     !span(elf,bytes)||!span(hash,32)||!out||
     (uintptr_t)out%_Alignof(struct nai75_layout)||
@@ -30,6 +30,14 @@ enum nte_status nai75_inspect(const uint8_t *elf,size_t bytes,const uint8_t hash
  if(elf[0]!=127||elf[1]!='E'||elf[2]!='L'||elf[3]!='F'||elf[4]!=2||elf[5]!=1||
     elf[6]!=1||u16(elf+16)!=2||u16(elf+18)!=62||u32(elf+20)!=1||
     u16(elf+52)!=64||u16(elf+54)!=56)return NTE_FORMAT;
+ const bool vm2=elf[7]==NAI75_VM2_OSABI&&elf[8]==NAI75_VM2_ABIVERSION;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(elf[7]==NAI75_VM2_OSABI&&!vm2)return NTE_FORMAT;
+#else
+ if(elf[7]==NAI75_VM2_OSABI)return NTE_FORMAT;
+#endif
+ const unsigned stack_max=vm2?UINT32_MAX:STYLEOS_RUNTIME_STACK_PAGES;
+ if(stack>stack_max)return NTE_ARGUMENT;
  unsigned headers=u16(elf+56);
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  if(headers!=2&&headers!=3)return NTE_FORMAT;
@@ -44,30 +52,35 @@ enum nte_status nai75_inspect(const uint8_t *elf,size_t bytes,const uint8_t hash
   uint64_t requested=u64(ph+40);
   /* Optional final non-executable PT_GNU_STACK, no file payload. */
   if(u32(ph)!=0x6474e551u||u32(ph+4)!=6||u64(ph+8)||u64(ph+16)||u64(ph+24)||u64(ph+32)||
-     !requested||requested>(uint64_t)STYLEOS_RUNTIME_STACK_PAGES*NTE_PAGE||u64(ph+48)!=NTE_PAGE)return NTE_RIGHTS;
+     !requested||requested>(uint64_t)stack_max*NTE_PAGE||u64(ph+48)!=NTE_PAGE)return NTE_RIGHTS;
   unsigned pages=(unsigned)((requested+NTE_PAGE-1)/NTE_PAGE);
   if(stack&&stack!=pages)return NTE_RIGHTS;
   stack=pages;
  }
  if(!stack)stack=STYLEOS_RUNTIME_DEFAULT_STACK_PAGES;
 #endif
+ const uint64_t cv=vm2?u64(elf+(size_t)phoff+16):NTE_USER_CODE_VA;
+ const uint64_t dv=vm2?u64(elf+(size_t)phoff+56+16):NAI75_DATA_VA;
  struct segment code,data;
  enum nte_status st=segment(elf+(size_t)phoff,bytes,phoff+header_bytes,
-  NTE_USER_CODE_VA,5,STYLEOS_RUNTIME_CODE_PAGES,&code);
+  cv,5,vm2?UINT32_MAX:STYLEOS_RUNTIME_CODE_PAGES,&code);
  if(st!=NTE_OK)return st;
  st=segment(elf+(size_t)phoff+56,bytes,phoff+header_bytes,
-  NAI75_DATA_VA,6,STYLEOS_RUNTIME_DATA_PAGES,&data);
+  dv,6,vm2?UINT32_MAX:STYLEOS_RUNTIME_DATA_PAGES,&data);
  if(st!=NTE_OK)return st;
- if(entry<NTE_USER_CODE_VA||entry-NTE_USER_CODE_VA>=code.file)return NTE_RIGHTS;
+ if(entry<cv||entry-cv>=code.file)return NTE_RIGHTS;
+ const uint64_t sv=vm2?S846_USER_END-S846_PAGE-(uint64_t)stack*NTE_PAGE:0;
+ struct s846_extent e={.code=code.pages,.data=data.pages,.stack=stack,.code_va=vm2?cv:0,.data_va=vm2?dv:0,.stack_va=sv};
+ if(!s846_extent_valid(e))return NTE_RIGHTS;
  /* Canonical ordered file extents; no header alias, shared payload, or
   * overlapping segment bytes, including the empty BSS-only data case. */
  if(data.offset<(uint64_t)code.offset+code.file)return NTE_BOUNDS;
  uint8_t actual[32];nte_sha256(elf,bytes,actual);
  unsigned diff=0;for(unsigned i=0;i<32;++i)diff|=actual[i]^hash[i];
  if(diff)return NTE_HASH;
- *out=(struct nai75_layout){entry,code.pages,data.pages,stack,
-  code.pages+data.pages+stack,code.offset,code.file,code.mem,
-  data.offset,data.file,data.mem};
+ *out=(struct nai75_layout){.entry=entry,.code_pages=code.pages,.data_pages=data.pages,.stack_pages=stack,
+  .total_pages=code.pages+data.pages+stack,.code_offset=code.offset,.code_file=code.file,.code_mem=code.mem,
+  .data_offset=data.offset,.data_file=data.file,.data_mem=data.mem,.code_va=e.code_va,.data_va=e.data_va,.stack_va=e.stack_va};
  return NTE_OK;
 }
 static void stage_bytes(volatile uint8_t *dst,const uint8_t *elf,struct nai75_layout plan){
@@ -88,7 +101,7 @@ enum nte_status nai75_stage(const struct s844_arena *arena,struct s844_lease lea
  struct nai75_layout plan;
  enum nte_status st=nai75_inspect(elf,bytes,hash,stack,&plan);
  if(st!=NTE_OK)return st;
- if(lease.pages!=plan.total_pages)return NTE_BOUNDS;
+ if(s846_explicit(nai75_extent(&plan))||lease.pages!=plan.total_pages)return NTE_BOUNDS;
  /* All refusal points precede any detached lease writes. Exact live lease
   * is independently established; publishing a PID/CR3 is out of scope. */
  stage_bytes((void *)(uintptr_t)lease.pa,elf,plan);

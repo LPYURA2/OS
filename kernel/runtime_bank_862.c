@@ -15,9 +15,9 @@ static bool layout(const struct rt862_bank *b,const struct dpr_service *d,const 
  }
  return true;
 }
-static bool extent_valid(struct s846_extent e){return e.code&&e.code<=STYLEOS_RUNTIME_CODE_PAGES&&e.data&&e.data<=STYLEOS_RUNTIME_DATA_PAGES&&e.stack&&e.stack<=STYLEOS_RUNTIME_STACK_PAGES;}
+static bool extent_valid(struct s846_extent e){return s846_extent_valid(e);}
 static bool context(const struct rt862_bank *b,const struct up_context *c,struct s846_extent e){
- if(!extent_valid(e)||c->cs!=b->cs||c->ss!=b->ss||!(c->status&2)||(c->status&~UINT64_C(0x8d7))||c->pc<S846_CODE||c->pc>=S846_CODE+e.code*PAGE||c->sp<=S846_STACK||c->sp>S846_STACK+e.stack*PAGE)return false;
+ if(!extent_valid(e)||c->cs!=b->cs||c->ss!=b->ss||!(c->status&2)||(c->status&~UINT64_C(0x8d7))||c->pc<s846_code(e)||c->pc>=s846_code(e)+e.code*PAGE||c->sp<=s846_stack(e)||c->sp>s846_stack(e)+e.stack*PAGE)return false;
  for(unsigned i=15;i<31;i++)if(c->gpr[i])return false;
  return true;
 }
@@ -127,13 +127,13 @@ bool rt862_bank_enter(const struct rt862_bank *b,const struct dpr_service *d,con
 enum ps_status rt862_bank_tick(struct rt862_bank *b,struct dpr_service *d,const struct rt862_selection *t,uint64_t live,const struct rt860_tick *r){
  if(!layout(b,d,t,sizeof *t,_Alignof(struct rt862_selection),r,sizeof *r,_Alignof(struct rt860_tick))||!ticket(b,d,t,live)||r->slot!=t->slot||r->dispatch!=t->dispatch||r->pid!=t->pid||r->handle!=t->handle||r->safe_root!=live||r->child_root!=t->child_root)return PS_EVIDENCE;
  struct s846_extent e=rt862_extent(b,t->slot);
- struct rt860_bounds bounds={{S846_CODE,S846_CODE+e.code*PAGE},{S846_STACK,S846_STACK+e.stack*PAGE},{S846_IST,S846_IST+PAGE},b->cs,b->ss};struct s847_raw saved;
+ struct rt860_bounds bounds={{s846_code(e),s846_code(e)+e.code*PAGE},{s846_stack(e),s846_stack(e)+e.stack*PAGE},{S846_IST,S846_IST+PAGE},b->cs,b->ss};struct s847_raw saved;
  enum ps_status status=dpr_tick_860(d,&bounds,r,&saved);if(status!=PS_OK)return status;
  struct up_context c={.pc=saved.rip,.sp=saved.rsp,.cs=saved.cs,.ss=saved.ss,.status=saved.rflags&~IF};for(unsigned i=0;i<15;i++)c.gpr[i]=saved.gpr[i];
  rt862_records(b)[t->slot].context=c;return PS_OK;
 }
 enum ps_status rt862_bank_finish(struct rt862_bank *b,struct dpr_service *d,const struct rt862_selection *t,uint64_t live,uint64_t safe_flags,const struct s847_raw *f,uint64_t va,uint64_t cr2){
- if(!layout(b,d,t,sizeof *t,_Alignof(struct rt862_selection),f,sizeof *f,_Alignof(struct s847_raw))||!ticket(b,d,t,live)||(safe_flags&~UINT64_C(0x8d7))||!(safe_flags&2)||(f->rflags&0x202)!=0x202||f->rsp<=S846_STACK)return PS_EVIDENCE;
+ if(!layout(b,d,t,sizeof *t,_Alignof(struct rt862_selection),f,sizeof *f,_Alignof(struct s847_raw))||!ticket(b,d,t,live)||(safe_flags&~UINT64_C(0x8d7))||!(safe_flags&2)||(f->rflags&0x202)!=0x202||f->rsp<=s846_stack(rt862_extent(b,t->slot)))return PS_EVIDENCE;
  struct s847_raw normalized=*f;normalized.rflags&=~IF;struct up_context decoded;struct up_event event;
  if(!s875_decode(&normalized,va,cr2,t->child_root,b->cs,b->ss,rt862_extent(b,t->slot),&decoded,&event))return PS_EVIDENCE;
  enum ps_event end;
@@ -184,7 +184,7 @@ enum ps_status rt862_bank_admit(struct rt862_bank *b,struct dpr_service *d,uint6
  uint32_t assigned=0;enum ps_status status=dpr_admit(d,slot,handle,child,0,label,&assigned);
  if(status!=PS_OK){if(grew)kr132_reclaim(&b->dynamic_slots,sizeof(struct rt862_bank_slot));return status;}
  rt862_records(b)[slot]=(struct rt862_bank_slot){.pid=assigned,.handle=handle,.root=child,.context={.pc=S846_CODE,.sp=S846_STACK+PAGE,.status=2,.cs=b->cs,.ss=b->ss}};
- if(kr132_enabled(&b->dynamic_slots))rt862_records(b)[slot].extent=(struct s846_extent){1,1,1};
+ if(kr132_enabled(&b->dynamic_slots))rt862_records(b)[slot].extent=(struct s846_extent){.code=1,.data=1,.stack=1};
  *pid=assigned;return PS_OK;
 }
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -283,7 +283,7 @@ enum ps_status rt863_bank_admit_initial(struct rt862_bank *b,struct dpr_service 
     !binding(b,d)||live!=b->safe||d->dispatcher.current!=-1||
     !slot_admissible(b,d,slot))return PS_EVIDENCE;
  const struct up_context proposed=*initial;
- if(!context(b,&proposed,(struct s846_extent){1,1,1})||proposed.status!=2||(proposed.sp&15u))
+ if(!context(b,&proposed,(struct s846_extent){.code=1,.data=1,.stack=1})||proposed.status!=2||(proposed.sp&15u))
     return PS_EVIDENCE;
  uint32_t assigned=0;
  enum ps_status status=rt862_bank_admit(b,d,live,slot,handle,child,name,&assigned);
@@ -331,9 +331,8 @@ enum ps_status rt132_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
  if(!apart(pid,sizeof *pid,safe->plan.tables,safe->plan.capacity*PAGE))return PS_ARGUMENT;
  const struct s846_extent e=child->extent;
  struct nai75_layout image;
- if(nai75_inspect(elf,bytes,hash,e.stack,&image)!=NTE_OK||image.code_pages!=e.code||image.data_pages!=e.data||
-    image.stack_pages!=e.stack||image.total_pages!=child->backing.image.pages||
-    initial->pc!=image.entry||initial->sp!=S846_STACK+e.stack*PAGE||initial->status!=2||!context(b,initial,e))return PS_EVIDENCE;
+ if(nai75_inspect(elf,bytes,hash,e.stack,&image)!=NTE_OK||!s846_same_extent(nai75_extent(&image),e)||image.total_pages!=child->backing.image.pages||
+    initial->pc!=image.entry||initial->sp!=s846_stack(e)+e.stack*PAGE||initial->status!=2||!context(b,initial,e))return PS_EVIDENCE;
  const uint8_t *staged=nb132_image_alias(backing,slot,child->backing);if(!staged)return PS_EVIDENCE;
  size_t data_start=(size_t)e.code*PAGE;
  for(size_t i=0;i<(size_t)image.total_pages*PAGE;i++){
@@ -412,7 +411,8 @@ enum ps_status rt875_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
     !root(lease->pa)||lease->owner!=S846_OWNER_A+slot||!lease->generation||
     child->lease.pa!=lease->pa||child->lease.owner!=lease->owner||
     child->lease.pages!=lease->pages||child->lease.generation!=lease->generation)return PS_EVIDENCE;
- struct s846_extent e={image->code_pages,image->data_pages,image->stack_pages};
+ struct s846_extent e=nai75_extent(image);
+ if(s846_explicit(e))return PS_EVIDENCE;
  if(!extent_valid(e)||lease->pages!=e.code+e.data+e.stack||image->total_pages!=lease->pages||
     lease->pa>(UINT64_C(1)<<47)-lease->pages*PAGE||
     !image->code_file||image->code_file>image->code_mem||
@@ -420,7 +420,7 @@ enum ps_status rt875_bank_admit_image(struct rt862_bank *b,struct dpr_service *d
     !image->data_mem||image->data_file>image->data_mem||
     image->data_mem>e.data*PAGE||image->data_mem<=(e.data-1u)*PAGE||
     image->entry<S846_CODE||image->entry-S846_CODE>=image->code_file||
-    initial->pc!=image->entry||initial->sp!=S846_STACK+e.stack*PAGE||
+    initial->pc!=image->entry||initial->sp!=s846_stack(e)+e.stack*PAGE||
     initial->status!=2||!context(b,initial,e))return PS_EVIDENCE;
  const uint64_t vas[3]={S846_CODE,S846_DATA,S846_STACK};
  const unsigned pages[3]={e.code,e.data,e.stack};
@@ -503,7 +503,7 @@ enum ps_status rt863_bank_syscall(struct rt862_bank *b,struct dpr_service *d,
  const struct s847_raw *f,uint64_t va,uint64_t cr2){
  if(!layout(b,d,t,sizeof *t,_Alignof(struct rt862_selection),f,sizeof *f,_Alignof(struct s847_raw))||
     !ticket(b,d,t,live)||(safe_flags&~UINT64_C(0x8d7))||!(safe_flags&2)||
-    (f->rflags&0x202)!=0x202||f->rsp<=S846_STACK||cr2||f->vector!=128||
+    (f->rflags&0x202)!=0x202||f->rsp<=s846_stack(rt862_extent(b,t->slot))||cr2||f->vector!=128||
     f->gpr[0]==S847_CALL_EXIT)return PS_EVIDENCE;
  struct s847_raw normalized=*f;normalized.rflags&=~IF;
  struct up_context saved;struct up_event event;
@@ -513,7 +513,7 @@ enum ps_status rt863_bank_syscall(struct rt862_bank *b,struct dpr_service *d,
  uint64_t result=UC772_BAD;
  if(f->gpr[0]==S847_CALL_YIELD)result=0;
  else if(f->gpr[0]==S847_CALL_RANGE){size_t offset=0;
-    result=uc772_plan(event.active_root,t->child_root,S846_DATA,f->gpr[1],f->gpr[2],&offset);}
+    result=uc772_plan(event.active_root,t->child_root,s846_data(rt862_extent(b,t->slot)),f->gpr[1],f->gpr[2],&offset);}
  saved.gpr[0]=result;
  enum ps_status status=dpr_observe(d,t->slot,t->handle,t->child_root,live,PS_YIELD);
  if(status!=PS_OK)return status;
@@ -534,15 +534,15 @@ enum ps_status rt863_coop_commit(struct rt862_bank *b,struct dpr_service *d,
  const struct rt862_selection *t,uint64_t live,uint64_t flags,
  const struct s847_raw *f,uint64_t va,uint64_t cr2){
  if(!layout(b,d,t,sizeof *t,_Alignof(struct rt862_selection),f,sizeof *f,_Alignof(struct s847_raw))||
-    !ticket(b,d,t,live)||(flags&~UINT64_C(0x8d7))||!(flags&2)||f->rsp<=S846_STACK)return PS_EVIDENCE;
+    !ticket(b,d,t,live)||(flags&~UINT64_C(0x8d7))||!(flags&2)||f->rsp<=s846_stack(rt862_extent(b,t->slot)))return PS_EVIDENCE;
  struct up_context saved;struct up_event event;
- if(!s847_decode(f,va,cr2,t->child_root,b->cs,b->ss,&saved,&event)||!context(b,&saved,(struct s846_extent){1,1,1}))return PS_EVIDENCE;
+ if(!s847_decode(f,va,cr2,t->child_root,b->cs,b->ss,&saved,&event)||!context(b,&saved,(struct s846_extent){.code=1,.data=1,.stack=1}))return PS_EVIDENCE;
  enum ps_event kind=PS_YIELD;
  if(event.kind==UP_FAULT)kind=PS_FAULT;
  else if(cr2)return PS_EVIDENCE;
  else if(f->gpr[0]==S847_CALL_EXIT)kind=PS_EXIT;
  else if(f->gpr[0]==S847_CALL_YIELD)saved.gpr[0]=0;
- else if(f->gpr[0]==S847_CALL_RANGE){size_t off=0;saved.gpr[0]=uc772_plan(event.active_root,t->child_root,S846_DATA,f->gpr[1],f->gpr[2],&off);}
+ else if(f->gpr[0]==S847_CALL_RANGE){size_t off=0;saved.gpr[0]=uc772_plan(event.active_root,t->child_root,s846_data(rt862_extent(b,t->slot)),f->gpr[1],f->gpr[2],&off);}
  else saved.gpr[0]=UC772_BAD;
  enum ps_status status=dpr_observe(d,t->slot,t->handle,t->child_root,live,kind);
  if(status!=PS_OK)return status;

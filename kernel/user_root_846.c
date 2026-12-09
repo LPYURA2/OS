@@ -12,10 +12,10 @@ static bool separate(const void *a,size_t n,const void *b,size_t m){return ptr_r
  * exactly three pages. All three user ranges stay within their respective
  * 2 MiB subtree, so existing ancestor U/S classification remains exact. */
 static struct s846_extent extent(const struct s846_extent *e,unsigned i){
- return e?e[i]:(struct s846_extent){1,1,1};
+ return e?e[i]:(struct s846_extent){.code=1,.data=1,.stack=1};
 }
 static bool extent_ok(struct s846_extent e){
- return e.code&&e.code<=STYLEOS_NATIVE_CODE_PAGES&&e.data&&e.data<=STYLEOS_NATIVE_DATA_PAGES&&e.stack&&e.stack<=STYLEOS_NATIVE_STACK_PAGES;
+ return !s846_explicit(e)&&e.code&&e.code<=STYLEOS_NATIVE_CODE_PAGES&&e.data&&e.data<=STYLEOS_NATIVE_DATA_PAGES&&e.stack&&e.stack<=STYLEOS_NATIVE_STACK_PAGES;
 }
 static bool owner_ok(const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,bool sparse,const struct s846_extent *extents){
  unsigned count,total=0;
@@ -315,7 +315,7 @@ static bool nr132_same(struct pm132_lease a,struct pm132_lease b){
  return a.pa==b.pa&&a.generation==b.generation&&a.owner==b.owner&&a.pages==b.pages;
 }
 static bool nr132_extent_ok(struct s846_extent e){
- return e.code&&e.code<=STYLEOS_RUNTIME_CODE_PAGES&&e.data&&e.data<=STYLEOS_RUNTIME_DATA_PAGES&&e.stack&&e.stack<=STYLEOS_RUNTIME_STACK_PAGES;
+ return s846_extent_valid(e);
 }
 static bool nr132_plan(const struct s842_root *safe,const struct s842_cache *c,const struct nb132_bank *b,size_t slot,struct s846_extent e,const struct s846_guard *g,struct pg_plan *p,struct nb132_pair *v){
  if(!safe||!c||!b||!nr132_extent_ok(e)||!s842_audit(safe,c)||!nr132_hidden(safe,b->backing)||!nr132_hidden(safe,b->metadata.pool))return false;
@@ -374,11 +374,16 @@ static bool nr132_plan(const struct s842_root *safe,const struct s842_cache *c,c
   }
  }
  const unsigned lengths[]={e.code,e.data,e.stack};uint64_t image_pa=v?v->image.pa:0;
- for(size_t j=0;j<pg_plan_count(p);j++){const struct pg_mapping *m=pg_plan_map(p,j);if(overlap(S846_STACK-P,(e.stack+2u)*P,m->va,m->bytes))return false;}
+ const uint64_t va[]={s846_code(e),s846_data(e),s846_stack(e)};
+ for(size_t j=0;j<pg_plan_count(p);j++){
+  const struct pg_mapping *m=pg_plan_map(p,j);
+  if(overlap(va[2]-P,((uint64_t)e.stack+2)*P,m->va,m->bytes))return false;
+  if(s846_explicit(e))for(unsigned k=0;k<2;k++)if(overlap(va[k]-P,((uint64_t)lengths[k]+2)*P,m->va,m->bytes))return false;
+ }
  for(unsigned i=0;i<3;i++){
   uint64_t bytes=lengths[i]*P;
-  for(size_t j=0;j<pg_plan_count(p);j++){const struct pg_mapping *m=pg_plan_map(p,j);if(overlap(user_va[i],bytes,m->va,m->bytes))return false;}
-  p->maps[p->count++]=(struct pg_mapping){user_va[i],image_pa,bytes,i?PG_WRITE:PG_EXEC};image_pa+=bytes;
+  for(size_t j=0;j<pg_plan_count(p);j++){const struct pg_mapping *m=pg_plan_map(p,j);if(overlap(va[i],bytes,m->va,m->bytes))return false;}
+  p->maps[p->count++]=(struct pg_mapping){va[i],image_pa,bytes,i?PG_WRITE:PG_EXEC};image_pa+=bytes;
  }
  return true;
 }

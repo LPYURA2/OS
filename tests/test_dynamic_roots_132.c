@@ -49,6 +49,77 @@ static void fixture(void){
  memset(elf+NTE_PAGE,0x90,16);memset(elf+2*NTE_PAGE,0x5a,16);nte_sha256(elf,sizeof elf,digest);
 }
 static bool absent(struct nr132_root *r,uint64_t va){uint64_t *e=leaf(r,va);return !e||!*e;}
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* The VM2 image uses actual detached memory, not a raised v1 constant.
+ * Both code and initial stack exceed the old 16 MiB boundary. A separate
+ * header-only test verifies a >4 GiB BSS without pretending to allocate it. */
+static void vm2_layout(void){
+ const unsigned pages=4352; /* 17 MiB */
+ const uint64_t cv=UINT64_C(0x180000000),dv=UINT64_C(0x2000000000);
+ const uint64_t sv=S846_USER_END-P-(uint64_t)pages*P;
+ fixture();elf[7]=NAI75_VM2_OSABI;elf[8]=NAI75_VM2_ABIVERSION;
+ wr(elf+24,cv,8);wr(elf+64+16,cv,8);wr(elf+64+40,pages*P,8);
+ wr(elf+120+16,dv,8);wr(elf+120+40,(UINT64_C(1)<<32)+P,8);
+ nte_sha256(elf,sizeof elf,digest);struct nai75_layout l={0};
+ assert(nai75_inspect(elf,sizeof elf,digest,pages,&l)==NTE_OK);
+ assert(l.data_mem==(UINT64_C(1)<<32)+P&&l.data_pages==1048577&&l.stack_va==sv);
+ /* Verify exact guard separation, canonical addresses, total receipt width. */
+ wr(elf+120+16,cv+pages*P,8);nte_sha256(elf,sizeof elf,digest);
+ assert(nai75_inspect(elf,sizeof elf,digest,pages,&l)==NTE_RIGHTS);
+ wr(elf+120+16,S846_USER_END,8);nte_sha256(elf,sizeof elf,digest);
+ assert(nai75_inspect(elf,sizeof elf,digest,pages,&l)==NTE_RIGHTS);
+ wr(elf+120+16,dv,8);wr(elf+120+40,(uint64_t)UINT32_MAX*P,8);nte_sha256(elf,sizeof elf,digest);
+ assert(nai75_inspect(elf,sizeof elf,digest,pages,&l)==NTE_RIGHTS);
+ wr(elf+120+40,P,8);nte_sha256(elf,sizeof elf,digest);
+ assert(nai75_inspect(elf,sizeof elf,digest,pages,&l)==NTE_OK);
+ struct s846_extent e=nai75_extent(&l);assert(s846_code(e)==cv&&s846_data(e)==dv&&s846_stack(e)==sv);
+ struct pm132_region memory_region=make(UINT64_C(0x800000000),12288),metadata=make(UINT64_C(0x2000000),512);
+ struct pm132 p={0},m={0};struct nb132_bank backing={0};struct nr132_bank bank={0};
+ assert(pm132_init(&p,&memory_region,1)&&pm132_init(&m,&metadata,1)&&nb132_init(&backing,&p,&m,41,42));
+ struct pg_plan plan={.arch=PG_X86,.pa_bits=48,.tables=safe_tables,.tables_pa=0x200000,.capacity=PG_TABLE_PAGES,.count=5,.probe=PG_PROBE,
+  .maps={{0x200000,0x200000,0x63000,PG_WRITE},{0x400000,0x400000,P,PG_EXEC},
+   {UINT64_C(0x800000000),UINT64_C(0x800000000),12288*P,PG_WRITE|PG_KERNEL_LARGE},
+   {0x2000000,0x2000000,512*P,PG_WRITE|PG_KERNEL_LARGE},{0x3000000,0x3000000,16*P,PG_WRITE}}};
+ struct boot_memory_map memory={.ram={{0x100000,0x8000000}},.nr_ram=1};
+ struct s842_cache c={.pat=0x0007040600070406,.cap=1,.def=0x806,.count=1,.bits=48,.pairs={{0x80000000,0xffff80000800}}};
+ struct s846_guard g={{0x260000,0x261000,0x262000}};
+ assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
+ assert(nr132_bank_open(&bank,&backing,43));
+ struct s846_extent bad=e;bad.code_va=0x400000;assert(!nr132_bank_create(&bank,&safe,&c,0,bad,&g));
+ bad=e;bad.data_va=S846_IST;assert(!nr132_bank_create(&bank,&safe,&c,0,bad,&g));
+ assert(nr132_bank_create(&bank,&safe,&c,0,e,&g));struct nr132_root image={0};
+ assert(nr132_bank_read(&bank,&safe,&c,0,&g,&image));
+ assert(nai75_stage_pm132(&backing,0,image.backing,elf,sizeof elf,digest,pages,&l)==NTE_OK);
+ assert(image.backing.image.pages==2*pages+1);
+ uint64_t pa=image.backing.image.pa;
+ assert(*leaf(&image,cv+(pages-1)*P)==((pa+(pages-1)*P)|5));
+ assert(*leaf(&image,dv)==((pa+pages*P)|7|NX));
+ assert(*leaf(&image,sv+(pages-1)*P)==((pa+2*pages*P)|7|NX));
+ assert(absent(&image,cv-P)&&absent(&image,cv+pages*P)&&absent(&image,dv-P)&&absent(&image,dv+P));
+ assert(absent(&image,sv-P)&&absent(&image,sv+pages*P)&&absent(&image,pa));
+ static struct pr_table pr;static struct ws_service ws;static struct dpr_service d;static struct rt862_bank b;
+ struct pm132_table_store stores[3]={0};for(unsigned i=0;i<3;i++)assert(pm132_table_start_shared(&stores[i],&m,44+i));
+ pr_init(&pr);ws_init(&ws);uint64_t sr=safe.built.root;assert(dpr_start(&d,&pr,&ws,sr)==DPR_OK&&rt862_bank_open(&b,&d,sr,0x5b,0x63));
+ assert(kr132_configure(&pr.dynamic_processes,allocator(&stores[0]))&&ps_configure(&d.dispatcher,allocator(&stores[1]))&&rt862_bank_configure(&b,&d,allocator(&stores[2])));
+ struct up_context init={.pc=cv,.sp=sv+pages*P,.status=2,.cs=0x5b,.ss=0x63};uint32_t pid=0;
+ struct up_context wrong=init;wrong.sp=S846_STACK+P;
+ assert(rt132_bank_admit_image(&b,&d,sr,0,&safe,&c,&backing,&g,&image,elf,sizeof elf,digest,"VM2",&wrong,&pid)==PS_EVIDENCE);
+ assert(rt132_bank_admit_image(&b,&d,sr,0,&safe,&c,&backing,&g,&image,elf,sizeof elf,digest,"VM2",&init,&pid)==PS_OK);
+ assert(s846_same_extent(rt862_extent(&b,0),e));
+ uint64_t gen=image.backing.image.generation,child=image.root.built.root;unsigned slot;uint32_t active;
+ assert(dpr_dispatch(&d,&slot,&active)==PS_OK&&slot==0&&active==pid);
+ struct rt862_selection t={0,d.dispatcher.dispatches,pid,gen,child,sr};struct up_context entered={0};
+ assert(rt862_bank_enter(&b,&d,&t,sr,&entered)&&entered.pc==cv&&entered.sp==sv+pages*P);
+ struct rt860_tick tick={.slot=0,.dispatch=t.dispatch,.pid=pid,.handle=gen,.child_root=child,.safe_root=sr,
+  .frame_va=S846_IST+P-16-sizeof(struct s847_raw),.vector=0x50,.isr=1,.eoi=1,.safe_flags=2,
+  .frame={.rip=cv+(pages-1)*P,.rsp=sv+P,.cs=entered.cs,.ss=entered.ss,.rflags=entered.status,.vector=0x50}};
+ assert(rt862_bank_tick(&b,&d,&t,sr,&tick)==PS_OK);
+ assert(rt865_bank_stop_ready(&b,&d,sr,0,pid,gen,child,true)==PS_OK&&rt862_bank_release(&b,&d,sr,0,pid,gen,child)==PS_OK);
+ assert(nr132_bank_retire(&bank,&safe,&c,0,&g,image.backing,child));
+ struct pm132_stats st;assert(pm132_stats(&p,&st)&&!st.used&&pm132_stats(&m,&st)&&!st.used);clean(memory_region);clean(metadata);
+ puts("VM2: real detached 17 MiB RX and 17 MiB stack at independently chosen VAs, >4 GiB BSS header, guards, foreign supervisor refusal, context/tick and reclaim PASS (host model)");
+}
+#endif
 int main(void){
  struct pm132_region r[]={make(0x800000,1024),make(UINT64_C(0x100000000),2048)},m=make(0x2000000,512);
  struct pm132 p={0},meta={0};uint64_t marks[2];struct nb132_bank bank={0};assert(pm132_init_lazy_many(&p,r,2,marks)&&pm132_init(&meta,&m,1)&&nb132_init(&bank,&p,&meta,10,11));
@@ -59,7 +130,7 @@ int main(void){
  struct boot_memory_map memory={.ram={{0x100000,0x8000000}},.nr_ram=1};
  struct s842_cache c={.pat=0x0007040600070406,.cap=1,.def=0x806,.count=1,.bits=48,.pairs={{0x80000000,0xffff80000800}}};
  struct s846_guard g={{0x260000,0x261000,0x262000}};
- struct s846_extent extent={1,1,1};struct nb132_pair v[N];unsigned high=0;
+ struct s846_extent extent={.code=1,.data=1,.stack=1};struct nb132_pair v[N];unsigned high=0;
  assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
  fixture();struct nai75_layout loaded={0};
  for(unsigned i=0;i<N;i++){
@@ -243,7 +314,7 @@ int main(void){
  assert(!nr132_audit(&safe,&c,&bank,64,&g,a));
  plan.count=6;assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
  assert(nr132_audit(&safe,&c,&bank,64,&g,a));
- struct nr132_root vacant={0};assert(!nr132_build(&safe,&c,&bank,64,(struct s846_extent){2,1,1},&g,&vacant)&&!vacant.root.ready);
+ struct nr132_root vacant={0};assert(!nr132_build(&safe,&c,&bank,64,(struct s846_extent){.code=2,.data=1,.stack=1},&g,&vacant)&&!vacant.root.ready);
  assert(!nr132_build(&safe,&c,&bank,64,extent,&g,(struct nr132_root*)a->root.plan.tables));
  assert(nb132_retire(&bank,64,v[64])&& !nr132_audit(&safe,&c,&bank,64,&g,a));
  struct nb132_pair stale=v[64];
@@ -258,7 +329,7 @@ int main(void){
  struct nb132_pair wide;struct nr132_root wide_root={0};
  assert(nb132_reserve(&bank,0,6,&wide));
  assert(nai75_stage_pm132(&bank,0,wide,elf,sizeof elf,digest,2,&loaded)==NTE_OK&&loaded.total_pages==6);
- assert(nr132_build(&safe,&c,&bank,0,(struct s846_extent){2,2,2},&g,&wide_root));
+ assert(nr132_build(&safe,&c,&bank,0,(struct s846_extent){.code=2,.data=2,.stack=2},&g,&wide_root));
  uint64_t wide_pa=wide_root.root.built.root,wide_gen=wide.image.generation;
  assert(s865_fx_bind(&fp,0,wide_pa,wide_gen));
  struct up_context initial={.pc=S846_CODE,.sp=S846_STACK+P,.status=2,.cs=0x5b,.ss=0x63};uint32_t wide_pid=999;
@@ -291,8 +362,8 @@ int main(void){
  assert(nai75_inspect(elf,sizeof elf,digest,pages,&full_layout)==NTE_RIGHTS);
  wr(elf+64+56+40,pages*P,8);nte_sha256(elf,sizeof elf,digest);
  struct nr132_bank large_records={0};assert(nr132_bank_open(&large_records,&bank,32));
- assert(!nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){STYLEOS_RUNTIME_CODE_PAGES+1,1,1},&g));
- assert(nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){pages,pages,pages},&g));
+ assert(!nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){.code=STYLEOS_RUNTIME_CODE_PAGES+1,.data=1,.stack=1},&g));
+ assert(nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){.code=pages,.data=pages,.stack=pages},&g));
  struct nr132_root full={0};assert(nr132_bank_read(&large_records,&safe,&c,0,&g,&full));
  assert(full.backing.image.pages==3*pages);
  assert(nai75_stage_pm132(&bank,0,full.backing,elf,sizeof elf,digest,pages,&full_layout)==NTE_OK);
@@ -333,7 +404,7 @@ int main(void){
  assert(pkg&&peer);fixture();memcpy(pkg+32,elf,sizeof elf);
  assert(nb132_image_source(&bank,pkg+32,sizeof elf)&&!nb132_external(&bank,pkg+32,sizeof elf,1));
  assert(!nb132_image_source(&bank,pkg+n-1,2)&&!nb132_image_source(&bank,pkg+n,1)&&!nb132_image_source(&bank,peer,n));
- assert(nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){1,1,STYLEOS_RUNTIME_DEFAULT_STACK_PAGES},&g));
+ assert(nr132_bank_create(&large_records,&safe,&c,0,(struct s846_extent){.code=1,.data=1,.stack=STYLEOS_RUNTIME_DEFAULT_STACK_PAGES},&g));
  full=(struct nr132_root){0};assert(nr132_bank_read(&large_records,&safe,&c,0,&g,&full));
  assert(nai75_stage_pm132(&bank,0,full.backing,pkg+32,sizeof elf,digest,0,&full_layout)==NTE_OK);
  expanded.sp=S846_STACK+STYLEOS_RUNTIME_DEFAULT_STACK_PAGES*P;full_pid=0;
@@ -500,5 +571,8 @@ int main(void){
  puts("PM132 ordinary supervisor vector: 65 entries, W^X, hole/peer protection, mutation/alias/overflow refusal, exact reclaim PASS (host model)");
 #endif
  clean(r[0]);clean(r[1]);clean(m);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ vm2_layout();
+#endif
  printf("PM132 detached roots: %u exact roots, %u with backing above 4 GiB, cross-root and stale denial, W^X, guards, full reclaim PASS (host model)\n",N,high);
 }

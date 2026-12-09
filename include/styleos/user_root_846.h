@@ -22,7 +22,35 @@ struct s846_guard { uint64_t pa[3]; };
 #endif
 /* Trusted detached layout. A zero triple denotes a vacant slot in the
  * expanded sparse API. Fixed VAs and physical order code/data/stack. */
-struct s846_extent { unsigned code,data,stack; };
+/* The three zero bases encode the original native ABI. A marked VM2 ELF
+ * carries an independently validated code/data layout and a guarded stack
+ * at the top of the supported lower canonical address space. The geometry
+ * is copied by value through scheduler, FP and CPU-return transactions. */
+struct s846_extent { unsigned code,data,stack; uint64_t code_va,data_va,stack_va; };
+#define S846_USER_END (UINT64_C(1)<<47)
+#define S846_PAGE UINT64_C(4096)
+static inline bool s846_explicit(struct s846_extent e){return e.code_va||e.data_va||e.stack_va;}
+static inline uint64_t s846_code(struct s846_extent e){return s846_explicit(e)?e.code_va:S846_CODE;}
+static inline uint64_t s846_data(struct s846_extent e){return s846_explicit(e)?e.data_va:S846_DATA;}
+static inline uint64_t s846_stack(struct s846_extent e){return s846_explicit(e)?e.stack_va:S846_STACK;}
+static inline bool s846_same_extent(struct s846_extent a,struct s846_extent b){
+ return a.code==b.code&&a.data==b.data&&a.stack==b.stack&&a.code_va==b.code_va&&a.data_va==b.data_va&&a.stack_va==b.stack_va;
+}
+static inline bool s846_extent_valid(struct s846_extent e){
+ if(!e.code||!e.data||!e.stack||(uint64_t)e.code+e.data+e.stack>UINT32_MAX)return false;
+ if(!s846_explicit(e))return e.code<=STYLEOS_RUNTIME_CODE_PAGES&&e.data<=STYLEOS_RUNTIME_DATA_PAGES&&e.stack<=STYLEOS_RUNTIME_STACK_PAGES;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ const uint64_t va[]={e.code_va,e.data_va,e.stack_va};
+ const uint64_t bytes[]={e.code*S846_PAGE,e.data*S846_PAGE,e.stack*S846_PAGE};
+ for(unsigned i=0;i<3;i++){
+  if(va[i]<2*S846_PAGE||(va[i]& (S846_PAGE-1))||va[i]>=S846_USER_END-S846_PAGE||bytes[i]>S846_USER_END-S846_PAGE-va[i])return false;
+  for(unsigned j=0;j<i;j++)if(va[i]-S846_PAGE<va[j]+bytes[j]+S846_PAGE&&va[j]-S846_PAGE<va[i]+bytes[i]+S846_PAGE)return false;
+ }
+ return true;
+#else
+ return false;
+#endif
+}
 /* Three contiguous pages per process: code, data, stack. Both leases must
  * be live, distinct, and owned by their respective process. Caller has
  * admitted the scratch table storage and serialized against allocation.

@@ -42,7 +42,7 @@ static bool native_audit(void *unused){
   if(slot->pid){
    struct s846_extent e=rt862_extent(&bank862,i);
    if(slot->handle!=r.backing.image.generation||slot->root!=r.root.built.root||
-      e.code!=r.extent.code||e.data!=r.extent.data||e.stack!=r.extent.stack)return false;
+      !s846_same_extent(e,r.extent))return false;
   }
  }
  return true;
@@ -64,14 +64,14 @@ static bool native_accounting(void){
  return count==pr_snapshot(pr_global(),0,0,true);
 }
 volatile uint8_t *s865_native_data_span(unsigned id,uint32_t pid,uint64_t gen,uint64_t root,uint64_t va,size_t bytes){
- if(!native_ready||!bytes||va<S846_DATA||!runtime860||runtime860->dispatcher.current!=-1||!native_audit(0))return 0;
+ if(!native_ready||!bytes||!runtime860||runtime860->dispatcher.current!=-1||!native_audit(0))return 0;
  S865_PROCESS_READ(p,pr_global(),pid);const struct rt862_bank_slot *s=rt862_slot_const(&bank862,id);
  struct nr132_root r;
  if(!p||p->state!=PR_READY||p->scheduler_handle!=gen||p->page_root!=root||s->pid!=pid||s->handle!=gen||s->root!=root||
     !nr132_bank_copy_audited(native_bank132,id,&r)||r.backing.image.generation!=gen||r.root.built.root!=root||
-    bytes>(size_t)r.extent.data*4096u||va-S846_DATA>(size_t)r.extent.data*4096u-bytes)return 0;
+    va<s846_data(r.extent)||bytes>(size_t)r.extent.data*4096u||va-s846_data(r.extent)>(size_t)r.extent.data*4096u-bytes)return 0;
  volatile uint8_t *alias=nb132_image_alias(native_bank132->backing,id,r.backing);
- return alias?alias+(size_t)r.extent.code*4096u+(va-S846_DATA):0;
+ return alias?alias+(size_t)r.extent.code*4096u+(va-s846_data(r.extent)):0;
 }
 bool s865_native_copy_data(unsigned id,uint32_t pid,uint64_t gen,uint64_t root,uint64_t va,void *out,size_t bytes){
  if(!out)return false;
@@ -113,6 +113,15 @@ static bool native_boot(struct pg_experiment *p,const struct s842_cache *cache,c
  arch_puts("STYLEOS PM132 LEGACY ARENA ABSENT\n");return true;
 }
 static bool native_pm_new(struct s846_extent e,unsigned *id,struct nr132_root *r){
+ /* The desktop GOP mapping is absent from the child template. Refuse an
+  * explicit image that would collide with it before acquiring a lease. */
+ if(!s846_extent_valid(e))return false;
+ const struct pg_mapping *g=&composed.gop.mapping;
+ if(s846_explicit(e)){
+  const uint64_t va[]={s846_code(e),s846_data(e),s846_stack(e)};
+  const unsigned pages[]={e.code,e.data,e.stack};
+  for(unsigned j=0;j<3;j++)if(!native_pm_apart(g->va,g->bytes,va[j]-S846_PAGE,((uint64_t)pages[j]+2)*S846_PAGE))return false;
+ }
  unsigned i=0;while(i<native_pm_capacity()&&(native_pm_present(i)||rt862_slot_const(&bank862,i)->pid))++i;
  if(i>=INT32_MAX||!nr132_bank_create(native_bank132,base861,&native_cache,i,e,&native_guard))return false;
  if(!native_audit(0)||!nr132_bank_copy_audited(native_bank132,i,r))fail("132-native-new-audit");
@@ -134,7 +143,7 @@ enum ps_status s865_native_launch(const struct rt865_launch_request *request,uin
  unsigned len=0;while(len<sizeof copy.name&&copy.name[len])++len;
  if(!len||len==sizeof copy.name||!copy.source.read)return PS_ARGUMENT;
  unsigned id;struct nr132_root r;
- if(!native_pm_new((struct s846_extent){1,1,1},&id,&r))return PS_FULL;
+ if(!native_pm_new((struct s846_extent){.code=1,.data=1,.stack=1},&id,&r))return PS_FULL;
  uint8_t *alias=nb132_image_alias(native_bank132->backing,id,r.backing);
  struct nte_loaded image={0};uint32_t assigned=0;
  enum nte_status load=alias?nte_load_x64_reader(copy.source.read,copy.source.opaque,copy.source.lba,copy.source.sectors,copy.source.bytes,copy.source.sha256,native_scratch,sizeof native_scratch,alias,4096,&image):NTE_ARGUMENT;
@@ -155,7 +164,7 @@ enum ps_status s875_native_launch_image(const uint8_t *elf,size_t bytes,const ui
  if(!n||n==sizeof label)return PS_ARGUMENT;
  struct nai75_layout plan={0},staged={0};if(nai75_inspect(elf,bytes,digest,stack,&plan)!=NTE_OK)return PS_EVIDENCE;
  unsigned id;struct nr132_root r;
- if(!native_pm_new((struct s846_extent){plan.code_pages,plan.data_pages,plan.stack_pages},&id,&r))return PS_FULL;
+ if(!native_pm_new(nai75_extent(&plan),&id,&r))return PS_FULL;
  uint32_t assigned=0;
  enum ps_status status=nai75_stage_pm132(native_bank132->backing,id,r.backing,elf,bytes,digest,stack,&staged)==NTE_OK?
   s132_executor_admit(id,base861,&native_cache,native_bank132->backing,&native_guard,&r,elf,bytes,digest,&staged,label,native_audit,0,&assigned):PS_EVIDENCE;
@@ -269,6 +278,37 @@ static void native_large_image132(void){
  if(!s132_pool_package_release(elf,big)||!native_accounting())fail("132-package-beyond-old-release");
  arch_puts("STYLEOS PM132 MULTI-PT AND SHARED PACKAGE PASS\n");
 }
+/* CI-only: execute an instruction beyond the old 16 MiB RX boundary,
+ * touch a separately placed 17 MiB stack near its low end, then write an
+ * independent RW virtual address above 4 GiB. Not present in clean ISO. */
+static void native_vm2_acceptance(void){
+ const uint64_t code_va=UINT64_C(0x180000000),data_va=UINT64_C(0x2000000000);
+ const unsigned pages=4352;const size_t rx=(size_t)pages*4096u,data_off=rx+4096u,bytes=data_off+16;
+ const uint64_t stack_va=S846_USER_END-S846_PAGE-rx;
+ uint8_t *elf=s132_pool_package_allocate(bytes);if(!elf)fail("132-vm2-workspace");
+ for(size_t i=0;i<176;i++)elf[i]=capacity_elf[i];
+ elf[7]=NAI75_VM2_OSABI;elf[8]=NAI75_VM2_ABIVERSION;
+ capacity_wr(elf+24,code_va,8);capacity_wr(elf+64+16,code_va,8);
+ capacity_wr(elf+64+32,rx,8);capacity_wr(elf+64+40,rx,8);
+ capacity_wr(elf+120+8,data_off,8);capacity_wr(elf+120+16,data_va,8);
+ capacity_wr(elf+120+32,16,8);capacity_wr(elf+120+40,4096,8);
+ /* movabs rax,far RX address; jmp rax */
+ uint8_t *entry=elf+4096;entry[0]=0x48;entry[1]=0xb8;capacity_wr(entry+2,code_va+rx-4096,8);entry[10]=0xff;entry[11]=0xe0;
+ /* movabs rsp,stack low + 8192; push/pop; movabs rbx,data; inc [rbx]; loop */
+ uint8_t *far=elf+rx;far[0]=0x48;far[1]=0xbc;capacity_wr(far+2,stack_va+8192,8);
+ far[10]=0x50;far[11]=0x58;far[12]=0x48;far[13]=0xbb;capacity_wr(far+14,data_va,8);
+ far[22]=0x48;far[23]=0xff;far[24]=0x03;far[25]=0xeb;far[26]=0xfb;
+ uint8_t hash[32];nte_sha256(elf,bytes,hash);uint32_t pid=0;
+ if(s875_native_launch_image(elf,bytes,hash,pages,"CI-VM2",&pid)!=PS_OK||!s132_pool_package_release(elf,bytes))fail("132-vm2-launch");
+ uint64_t value=0;bool worked=false;
+ for(unsigned i=0;i<8;i++){
+  s865_executor_poll(native_audit,native_release,0);S865_PROCESS_READ(p,pr_global(),pid);
+  if(!p||p->state!=PR_READY||!s865_native_copy_data(0,pid,p->scheduler_handle,p->page_root,data_va,&value,sizeof value))fail("132-vm2-return");
+  if(value&&p->cpu_ticks){if(s865_native_stop(pid,p->scheduler_handle,true)!=PS_OK||!native_accounting())fail("132-vm2-reclaim");worked=true;break;}
+ }
+ if(!worked)fail("132-vm2-no-progress");
+ arch_puts("STYLEOS PM132 VM2 LARGE RX STACK AND HIGH DATA PASS\n");
+}
 static void native_pm_capacity_acceptance(void){
  enum {N=40};uint32_t pids[N]={0};uint64_t generations[N]={0};
  struct pm132_stats before,after;
@@ -310,6 +350,7 @@ static void native_pm_capacity_acceptance(void){
     !s132_pool_native_stats(&after)||before.used!=after.used)fail("132-capacity-reclaim");
  native_thread_acceptance132();
  native_large_image132();
+ native_vm2_acceptance();
  /* Real mapped supervisor backing beyond the entire previous 70 MiB
   * reservation. Touch both ends and prove owner release; no test in ISO. */
  const size_t big=UINT64_C(80)*1024*1024;

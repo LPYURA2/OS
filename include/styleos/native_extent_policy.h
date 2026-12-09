@@ -2,9 +2,8 @@
 #define STYLEOS_NATIVE_EXTENT_POLICY_H
 #include <stdbool.h>
 #include <stdint.h>
-/* Bounded native ABI v1. Fixed virtual segments remain in separate 2 MiB
- * subtrees. Total physical arena capacity is unchanged; allocation can fail.
- * Legacy single-page loader still uses its own stricter contract. */
+/* Historical native ABI v1 compatibility. Fixed virtual bases and legacy
+ * loader limits are not the VM2 address-space policy. */
 /* Maxima are admission policy, not reserved per-app allocations.
  * A smaller executable still receives only its declared rounded extents. */
 #define STYLEOS_NATIVE_CODE_PAGES 24u

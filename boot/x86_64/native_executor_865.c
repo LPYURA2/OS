@@ -717,7 +717,7 @@ enum ps_status s132_executor_admit(unsigned id,const struct s842_root *base,cons
  const uint8_t *elf,size_t bytes,const uint8_t hash[32],const struct nai75_layout *image,
  const char *name,bool (*audit)(void *),void *opaque,uint32_t *pid){
  if(!image||!pid||!nr132_audit(base,cache,backing,id,guard,child)||!pm132_executor_bind(id,child,audit,opaque))return PS_EVIDENCE;
- const struct up_context initial={.pc=image->entry,.sp=S846_STACK+(uint64_t)image->stack_pages*4096u,.status=2,.cs=bank862.cs,.ss=bank862.ss};
+ const struct up_context initial={.pc=image->entry,.sp=s846_stack(child->extent)+(uint64_t)image->stack_pages*4096u,.status=2,.cs=bank862.cs,.ss=bank862.ss};
  enum ps_status status=rt132_bank_admit_image(&bank862,runtime860,bank862.safe,id,base,cache,backing,guard,child,elf,bytes,hash,name,&initial,pid);
  if(status!=PS_OK&&!s865_fx_retire(id,child->root.built.root,child->backing.image.generation,bank862.safe))fail848("132-pm-launch-fp-rollback");
  return status;

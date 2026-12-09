@@ -43,8 +43,8 @@ static void verify(struct s846_root *r,unsigned id){
 int main(void){
  uint64_t pa=(uintptr_t)mem;
  CHECK(s844_init(&arena,pa));
- sizes[0]=(struct s846_extent){NAI75_CODE_PAGES,16,4};
- sizes[1]=(struct s846_extent){1,1,1};
+ sizes[0]=(struct s846_extent){.code=NAI75_CODE_PAGES,.data=16,.stack=4};
+ sizes[1]=(struct s846_extent){.code=1,.data=1,.stack=1};
  CHECK(s844_acquire(&arena,S846_OWNER_A,NAI75_CODE_PAGES+20,&leases[0]));
  CHECK(s844_acquire(&arena,S846_OWNER_B,3,&leases[1]));
  struct pg_plan p={.arch=PG_X86,.pa_bits=48,.tables=st,.tables_pa=0x200000,

@@ -11,7 +11,7 @@ static void release(void *unused,void *ptr,size_t bytes){(void)unused;(void)byte
 static void waits(void){
  struct th132_bank b={0};assert(kr132_configure(&b.records,(struct kr132_allocator){0,alloc,release,0}));
  struct th132_owner a={1,0x2000,7},foreign={2,0x3000,8};
- struct s846_extent e={2,1,4};
+ struct s846_extent e={.code=2,.data=1,.stack=4};
  struct up_context ctx={.pc=S846_CODE,.sp=S846_STACK+4*4096,.status=2,.cs=0x5b,.ss=0x63};
  struct s849_image fp;assert(s849_image_reset(&fp,0xffbf));
  struct th132_request q={S846_CODE+32,77,S846_STACK,S846_STACK+4096,S846_STACK+3*4096};
@@ -51,7 +51,7 @@ static void waits(void){
 static void joined_wave(void){
  struct th132_bank b={0};assert(kr132_configure(&b.records,(struct kr132_allocator){0,alloc,release,0}));
  struct th132_owner a={1,0x2000,7},foreign={2,0x3000,8};
- struct s846_extent e={2,1,4};struct up_context ctx={.pc=S846_CODE,.sp=S846_STACK+4*4096,.status=2,.cs=0x5b,.ss=0x63};
+ struct s846_extent e={.code=2,.data=1,.stack=4};struct up_context ctx={.pc=S846_CODE,.sp=S846_STACK+4*4096,.status=2,.cs=0x5b,.ss=0x63};
  struct s849_image fp;assert(s849_image_reset(&fp,0xffbf));fp.bytes[160]=17;
  struct th132_request q={S846_CODE+32,77,S846_STACK,S846_STACK+4096,S846_STACK+3*4096};
  uint64_t a1=0,a2=0,out=0;
@@ -74,7 +74,7 @@ int main(void){
  waits();joined_wave();
  struct th132_bank b={0};assert(kr132_configure(&b.records,(struct kr132_allocator){0,alloc,release,0}));
  struct th132_owner a={1,0x2000,7},peer={2,0x3000,8},stale={1,0x2000,6};
- struct s846_extent e={2,1,128};
+ struct s846_extent e={.code=2,.data=1,.stack=128};
  struct up_context ctx={.pc=S846_CODE,.sp=S846_STACK+128*4096,.status=2,.cs=0x5b,.ss=0x63};
  struct s849_image fp;assert(s849_image_reset(&fp,0xffbf));fp.bytes[160]=1;
  struct th132_request q={S846_CODE+32,77,S846_STACK,S846_STACK+4096,S846_STACK+127*4096};

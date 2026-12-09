@@ -10,7 +10,7 @@ static enum rt865_frame_kind check(struct s847_raw f,uint64_t va,uint64_t cr2,bo
 }
 static void cpu_ist_test(void){
  struct s847_raw f={.vector=128,.rip=S846_CODE+1,.rsp=S846_STACK+128,.cs=0x5b,.ss=0x63,.rflags=0x202};
- struct s846_extent e={1,1,1};
+ struct s846_extent e={.code=1,.data=1,.stack=1};
  CHECK(!s132_ist_base(SIZE_MAX));
  for(size_t lane=0;lane<257;lane++){
   uint64_t base=s132_ist_base(lane),va=base+4096-16-sizeof f;

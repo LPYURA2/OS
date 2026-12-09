@@ -38,7 +38,7 @@ static inline struct s846_extent rt862_extent(const struct rt862_bank *b,unsigne
 #else
  (void)b;(void)slot;
 #endif
- return (struct s846_extent){1,1,1};
+ return (struct s846_extent){.code=1,.data=1,.stack=1};
 }
 bool rt862_bank_init(struct rt862_bank *,struct dpr_service *,uint64_t,uint16_t,uint16_t);
 bool rt862_bank_enter(const struct rt862_bank *,const struct dpr_service *,const struct rt862_selection *,uint64_t,struct up_context *);

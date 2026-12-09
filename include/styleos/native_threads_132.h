@@ -40,9 +40,9 @@ static inline enum th132_status th132_create(struct th132_bank *b,struct th132_o
     !kr132_separate(&b->records,sizeof(struct th132_record),q,sizeof *q)||
     !kr132_separate(&b->records,sizeof(struct th132_record),id,sizeof *id)||
     !kr132_separate(&b->records,sizeof(struct th132_record),current,sizeof *current)||
-    !e.code||!e.stack||e.code>STYLEOS_RUNTIME_CODE_PAGES||e.stack>STYLEOS_RUNTIME_STACK_PAGES)return TH132_INVALID;
- const uint64_t end=S846_STACK+(uint64_t)e.stack*4096;
- if(q->entry<S846_CODE||q->entry>=S846_CODE+(uint64_t)e.code*4096||q->low<S846_STACK||q->low>=q->high||
+    !s846_extent_valid(e))return TH132_INVALID;
+ const uint64_t end=s846_stack(e)+(uint64_t)e.stack*4096;
+ if(q->entry<s846_code(e)||q->entry>=s846_code(e)+(uint64_t)e.code*4096||q->low<s846_stack(e)||q->low>=q->high||
     (q->low&4095)||(q->high&4095)||(q->main_low&4095)||q->high>q->main_low||q->main_low>=end||b->serial==UINT64_MAX)return TH132_INVALID;
  struct th132_record *active=th132_active(b,o);bool first=!active;
  if(first&&(current->sp<=q->main_low||current->sp>end))return TH132_INVALID;

@@ -35,6 +35,42 @@ def validate_elf(blob,arch):
             raise TeaError('invalid load segment')
         if flags&1 and vaddr<=entry<vaddr+memsz:can_execute=True
     if not can_execute:raise TeaError('entry outside executable segment')
+    if blob[7]==255:validate_vm2(blob,arch)
+
+def validate_vm2(blob,arch):
+    """Match the installed VM2 loader's static geometry contract."""
+    if arch!='x86_64' or len(blob)<176 or blob[7:9]!=b'\xff\x02':
+        raise TeaError('VM2 requires marked x86-64 ELF64')
+    typ,machine,version,entry,phoff=struct.unpack_from('<HHIQQ',blob,16)
+    ehsize,phsize,count=struct.unpack_from('<HHH',blob,52)
+    if (typ,machine,version,ehsize,phsize)!=(2,62,1,64,56) or blob[6]!=1 or count not in (2,3) or phoff<64 or phoff+56*count>len(blob):
+        raise TeaError('invalid VM2 ELF header')
+    page=4096;limit=1<<47;maxpages=(1<<32)-1
+    rounded=lambda n:(n+page-1)//page*page
+    regions=[];last=phoff+56*count
+    for i,rights in enumerate((5,6)):
+        kind,flags,off,va,_,files,mem,align=struct.unpack_from('<IIQQQQQQ',blob,phoff+56*i)
+        if (kind,flags,align)!=(1,rights,page) or off<last or off%page or off+files>len(blob) or not 0<mem<=maxpages*page or files>mem:
+            raise TeaError('invalid VM2 load segment')
+        if i==0 and not (files and va<=entry<va+files):
+            raise TeaError('VM2 entry outside file-backed RX')
+        regions.append((va,rounded(mem)));last=off+files
+    stack=16*page
+    if count==3:
+        kind,flags,off,va,pa,files,mem,align=struct.unpack_from('<IIQQQQQQ',blob,phoff+112)
+        if (kind,flags,off,va,pa,files,align)!=(0x6474e551,6,0,0,0,0,page) or not 0<mem<=maxpages*page:
+            raise TeaError('invalid VM2 stack request')
+        stack=rounded(mem)
+    regions.append((limit-page-stack,stack))
+    if sum(n//page for _,n in regions)>maxpages:
+        raise TeaError('VM2 page receipt overflow')
+    for i,(va,n) in enumerate(regions):
+        if va<2*page or va%page or va+n>limit-page:
+            raise TeaError('VM2 noncanonical or unaligned region')
+        for b,m in regions[:i]:
+            if va-page<b+m+page and b-page<va+n+page:
+                raise TeaError('VM2 region/guard overlap')
+
 
 def validate_manifest(m):
     if not isinstance(m,dict) or set(m)!={'format','schema_version','id','name','version','architecture','entry','sha256','permissions'}:
@@ -89,9 +125,13 @@ def inspect(path):
         validate_elf(data,arch)
         return m
 
-def pack(path,elf,app_id,name,version,arch):
+def pack(path,elf,app_id,name,version,arch,vm2=False):
     if Path(path).suffix!='.tea':raise TeaError('output must end .tea')
     data=Path(elf).read_bytes()
+    if vm2:
+        if len(data)<64 or data[:6]!=b'\x7fELF\x02\x01' or data[7:9] not in (b'\0\0',b'\xff\x02'):
+            raise TeaError('VM2 marking requires ELF64 with compatible ABI')
+        data=data[:7]+b'\xff\x02'+data[9:]
     if len(data)>MAX_ELF:raise TeaError('ELF too large')
     validate_elf(data,arch)
     m={'format':'styleos.tea','schema_version':1,'id':app_id,'name':name,
@@ -114,7 +154,8 @@ if __name__=='__main__':
     q=sp.add_parser('pack')
     for key in ('out','elf','id','name','version','arch'):
         q.add_argument('--'+key,required=True)
+    q.add_argument('--vm2',action='store_true',help='mark and validate independently placed VM2 image')
     s=sp.add_parser('verify');s.add_argument('package')
     a=p.parse_args()
-    result=pack(a.out,a.elf,a.id,a.name,a.version,a.arch) if a.cmd=='pack' else inspect(a.package)
+    result=pack(a.out,a.elf,a.id,a.name,a.version,a.arch,a.vm2) if a.cmd=='pack' else inspect(a.package)
     print(json.dumps(result,ensure_ascii=False,indent=2))
