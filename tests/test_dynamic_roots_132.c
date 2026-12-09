@@ -6,6 +6,9 @@
 #include <styleos/runtime_bank_862.h>
 #include <styleos/fx_context_849.h>
 #include <styleos/native_app_image_75.h>
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/native_vm_134.h>
+#endif
 #define N 65u
 #define P UINT64_C(4096)
 #define NX (UINT64_C(1)<<63)
@@ -85,6 +88,7 @@ static void vm2_layout(void){
  struct s846_guard g={{0x260000,0x261000,0x262000}};
  assert(s842_build(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
  assert(nr132_bank_open(&bank,&backing,43));
+ struct vm134_bank vm={0};assert(vm134_open(&vm,&p,51,52,53,54));backing.vm=&vm;
  struct s846_extent bad=e;bad.code_va=0x400000;assert(!nr132_bank_create(&bank,&safe,&c,0,bad,&g));
  bad=e;bad.data_va=S846_IST;assert(!nr132_bank_create(&bank,&safe,&c,0,bad,&g));
  assert(nr132_bank_create(&bank,&safe,&c,0,e,&g));struct nr132_root image={0};
@@ -114,10 +118,68 @@ static void vm2_layout(void){
   .frame_va=S846_IST+P-16-sizeof(struct s847_raw),.vector=0x50,.isr=1,.eoi=1,.safe_flags=2,
   .frame={.rip=cv+(pages-1)*P,.rsp=sv+P,.cs=entered.cs,.ss=entered.ss,.rflags=entered.status,.vector=0x50}};
  assert(rt862_bank_tick(&b,&d,&t,sr,&tick)==PS_OK);
+ uint64_t heap=0;assert(vm134_allocate(&vm,&image.root.plan,gen,33*P,&heap)==VM134_OK&&heap);
+ assert(vm134_resident(&vm,child,gen)==33*P&&nr132_bank_audit(&bank,&safe,&c,&g));
+ assert(!nr132_bank_retire(&bank,&safe,&c,0,&g,image.backing,child));
+ assert(vm134_protect(&vm,&image.root.plan,gen,heap,false)==VM134_OK&&nr132_bank_audit(&bank,&safe,&c,&g));
+ assert(vm134_release(&vm,&image.root.plan,gen,heap+P)==VM134_INVALID);
+ assert(vm134_release(&vm,&image.root.plan,gen,heap)==VM134_OK&&!vm.capacity&&nr132_bank_audit(&bank,&safe,&c,&g));
+ puts("VM2 runtime: stable process root with audited supplementary heap, protect, interior refusal, retire pin and exact reclaim PASS");
  assert(rt865_bank_stop_ready(&b,&d,sr,0,pid,gen,child,true)==PS_OK&&rt862_bank_release(&b,&d,sr,0,pid,gen,child)==PS_OK);
  assert(nr132_bank_retire(&bank,&safe,&c,0,&g,image.backing,child));
  struct pm132_stats st;assert(pm132_stats(&p,&st)&&!st.used&&pm132_stats(&m,&st)&&!st.used);clean(memory_region);clean(metadata);
  puts("VM2: real detached 17 MiB RX and 17 MiB stack at independently chosen VAs, >4 GiB BSS header, guards, foreign supervisor refusal, context/tick and reclaim PASS (host model)");
+}
+/* Fragmented backing and stable root tests. The data allocation must span
+ * multiple physical runs, while hardware receives contiguous virtual pages. */
+static _Alignas(4096) uint64_t extra_base[2][4][512];
+static uint64_t *vm_test_leaf(struct vm134_bank *b,const struct pg_plan *p,uint64_t va){
+ uint64_t *t=p->tables[0];
+ for(unsigned level=4;level>1;level--){
+  uint64_t e=t[(va>>(12+9*(level-1)))&511u];if(!e)return 0;
+  uint64_t pa=e&UINT64_C(0x000ffffffffff000);t=0;
+  for(size_t j=0;j<b->pool->count;j++){
+   const struct pm132_region *r=b->pool->regions+j;
+   if(pa>=r->pa&&(pa-r->pa)/P<r->pages)t=(void *)((uint8_t*)r->mapping+(pa-r->pa));
+  }
+  assert(t);
+ }
+ return t+((va>>12)&511u);
+}
+static void vm_fragmented(void){
+ struct pm132_region r[]={make(0x2000000,512),make(0x4000000,512),make(0x8000000,512)};
+ struct pm132 p={0};struct vm134_bank b={0};assert(pm132_init(&p,r,3)&&vm134_open(&b,&p,61,62,63,64));
+ assert(vm134_exclude(&b,(struct boot_range){UINT64_C(1)<<39,(UINT64_C(1)<<39)+P}));
+ struct pg_plan a={.arch=PG_X86,.pa_bits=48,.tables=extra_base[0],.tables_pa=0x100000,.capacity=4,.count=1,.probe=PG_PROBE,.maps={{0x200000,0x200000,P,PG_EXEC}}};
+ struct pg_plan peer=a;peer.tables=extra_base[1];peer.tables_pa=0x110000;
+ assert(pg_build_sized(&a).error==PG_OK&&pg_build_sized(&peer).error==PG_OK);
+ uint64_t av=0,bv=0,other=0,out=999,mask[4];struct pm132_stats st;
+ assert(vm134_allocate(&b,&a,7,700*P-1,&av)==VM134_OK&&av>=(UINT64_C(2)<<39));
+ assert(vm134_resident(&b,a.tables_pa,7)==700*P&&vm134_root_check(&b,&a,7,mask));
+ assert(!vm_test_leaf(&b,&a,av-P)||!*vm_test_leaf(&b,&a,av-P));
+ assert(!vm_test_leaf(&b,&a,av+700*P)||!*vm_test_leaf(&b,&a,av+700*P));
+ uint64_t first=*vm_test_leaf(&b,&a,av),last=*vm_test_leaf(&b,&a,av+699*P);
+ assert((first&7)==7&&(last&7)==7&&(first&NX)&&(last&NX));
+ assert((last&UINT64_C(0x000ffffffffff000))!=(first&UINT64_C(0x000ffffffffff000))+699*P);
+ assert(!vm_test_leaf(&b,&peer,av)||!*vm_test_leaf(&b,&peer,av));
+ assert(vm134_release(&b,&peer,8,av)==VM134_INVALID);
+ assert(vm134_allocate(&b,&peer,8,400*P,&bv)==VM134_OK&&vm134_root_check(&b,&peer,8,mask));
+ assert(*vm_test_leaf(&b,&peer,bv)!=first);
+ assert(vm134_allocate(&b,&a,7,3*P,&other)==VM134_OK&&other>=av+702*P);
+ assert(vm134_allocate(&b,&a,7,1024*P,&out)==VM134_NO_MEMORY&&out==999&&vm134_audit(&b));
+ /* No spare physical pages: free/protect are in-place and need no allocation. */
+ struct pm132_lease held[16]={0};size_t n=0;
+ while(pm132_stats(&p,&st)&&st.free){assert(n<16&&st.largest_run<=UINT32_MAX);assert(pm132_acquire(&p,65,(uint32_t)st.largest_run,&held[n++]));}
+ assert(!st.free&&vm134_protect(&b,&a,7,av,false)==VM134_OK&&(*vm_test_leaf(&b,&a,av)&7)==5);
+ assert(vm134_protect(&b,&a,7,av,true)==VM134_OK&&(*vm_test_leaf(&b,&a,av)&7)==7);
+ assert(vm134_release(&b,&a,7,av)==VM134_OK&&vm134_present(&b,a.tables_pa,7)&&vm134_root_check(&b,&a,7,mask)&&vm134_root_check(&b,&peer,8,mask));
+ assert((*vm_test_leaf(&b,&a,other)&7)==7&&vm134_resident(&b,a.tables_pa,7)==3*P);
+ assert(vm134_release(&b,&a,7,other)==VM134_OK&&!vm134_present(&b,a.tables_pa,7));
+ assert(!vm_test_leaf(&b,&a,av)||!*vm_test_leaf(&b,&a,av));
+ assert(vm134_release(&b,&a,7,av)==VM134_INVALID&&vm134_clear(&b,&peer,8)==VM134_OK&&!b.capacity);
+ for(size_t i=0;i<n;i++)assert(pm132_release(&p,65,held[i]));
+ assert(pm132_stats(&p,&st)&&!st.used);for(unsigned i=0;i<3;i++)clean(r[i]);
+ puts("VM2 runtime: fragmented 700-page region, distinct roots, guards, NX/RW/RO, OOM rollback and no-allocation release under full pool PASS");
 }
 #endif
 int main(void){
@@ -572,7 +634,7 @@ int main(void){
 #endif
  clean(r[0]);clean(r[1]);clean(m);
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- vm2_layout();
+ vm2_layout();vm_fragmented();
 #endif
  printf("PM132 detached roots: %u exact roots, %u with backing above 4 GiB, cross-root and stale denial, W^X, guards, full reclaim PASS (host model)\n",N,high);
 }

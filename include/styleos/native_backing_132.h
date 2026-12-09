@@ -21,6 +21,7 @@ struct nb132_bank {
  struct boot_range excluded;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
  const struct pm132_table_store *image_source;
+ struct vm134_bank *vm;
 #endif
 };
 bool nb132_init(struct nb132_bank *,struct pm132 *backing,struct pm132 *metadata,uint32_t owner,uint32_t metadata_owner);

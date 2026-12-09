@@ -147,16 +147,17 @@ static bool expected(const struct pg_plan *p,const struct s842_root *safe,uint64
  }
  return false;
 }
-static bool walk(const struct pg_plan *p,const struct s842_root *safe,size_t used,size_t t,unsigned level,uint64_t prefix,size_t *seen,uint64_t *leaves){
+static bool walk(const struct pg_plan *p,const struct s842_root *safe,size_t used,size_t t,unsigned level,uint64_t prefix,size_t *seen,uint64_t *leaves,const uint64_t *extra){
  if(t>=used||*seen>=used)return false;
  ++*seen;
  uint64_t m=mask(p);unsigned shift=12+9*(level-1);
  for(unsigned i=0;i<512;i++){
+  if(level==4&&i<256&&extra&&(extra[i/64]&(UINT64_C(1)<<(i%64))))continue;
   uint64_t e=p->tables[t][i],va=prefix|((uint64_t)i<<shift);
   if(!e)continue;
   if(level==1){uint64_t want;if(!expected(p,safe,va,&want)||(e&~UINT64_C(0x60))!=want)return false;(*leaves)++;}
   else {uint64_t pa=e&m,bits=3u|(user_subtree(p,va,shift)?4u:0u);
-   if((e&~(m|UINT64_C(0x20)))!=bits||pa<p->tables_pa||pa-p->tables_pa>=used*P||!walk(p,safe,used,(size_t)((pa-p->tables_pa)/P),level-1,va,seen,leaves))return false;
+   if((e&~(m|UINT64_C(0x20)))!=bits||pa<p->tables_pa||pa-p->tables_pa>=used*P||!walk(p,safe,used,(size_t)((pa-p->tables_pa)/P),level-1,va,seen,leaves,extra))return false;
   }
  }
  return true;
@@ -179,7 +180,7 @@ static bool audit_root(const struct s842_root *safe,const struct s842_cache *c,c
  if(!match(r->lease,l[id]))return false;
 #endif
  size_t seen=0;uint64_t leaves=0,n=0;for(size_t i=0;i<pg_plan_count(&p);i++)n+=pg_plan_map(&p,i)->bytes/P;
- return pg_x64_table_order(&p,r->built.used)&&walk(&p,safe,r->built.used,0,4,0,&seen,&leaves)&&seen==r->built.used&&leaves==n;
+ return pg_x64_table_order(&p,r->built.used)&&walk(&p,safe,r->built.used,0,4,0,&seen,&leaves,0)&&seen==r->built.used&&leaves==n;
 }
 static bool build_root(const struct s842_root *safe,const struct s842_cache *c,const struct s844_arena *a,const struct s844_lease l[S846_ROOT_COUNT],unsigned id,const struct s846_guard *g,uint64_t (*tables)[512],uint64_t pa,struct s846_root *out,bool sparse,const struct s846_extent *extents,size_t table_pages){
  if(!table_pages||table_pages>PG_TABLE_PAGES)return false;
@@ -291,6 +292,9 @@ bool s846_audit_set(const struct s842_root *safe,const struct s842_cache *c,
  * RW/NX identity mapping. s842_audit rejects overlapping physical maps.
  * Child construction drops ALL such large mappings, not merely the lease
  * belonging to the selected process. No new firmware ownership is implied. */
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include "native_vm_134.inc"
+#endif
 static bool nr132_hidden(const struct s842_root *safe,const struct pm132 *pool){
  for(size_t i=0;i<pool->count;i++){
   const struct pm132_region *r=&pool->regions[i];bool covered=false;
@@ -406,8 +410,11 @@ bool nr132_audit(const struct s842_root *safe,const struct s842_cache *c,const s
  if(!match(r->root.lease,(struct s844_lease){v.image.pa,v.image.generation,v.image.owner,v.image.pages}))return false;
 #endif
  size_t seen=0;uint64_t leaves=0,n=0;for(size_t i=0;i<pg_plan_count(&p);i++)n+=pg_plan_map(&p,i)->bytes/P;
- size_t used=r->root.built.used;
- return pg_x64_table_order(&p,used)&&walk(&p,safe,used,0,4,0,&seen,&leaves)&&seen==used&&leaves==n;
+ size_t used=r->root.built.used;uint64_t extra[4]={0};
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(b->vm&&!vm134_root_check(b->vm,&p,v.image.generation,extra))return false;
+#endif
+ return pg_x64_table_order(&p,used)&&walk(&p,safe,used,0,4,0,&seen,&leaves,extra)&&seen==used&&leaves==n;
 }
 bool nr132_build(const struct s842_root *safe,const struct s842_cache *c,const struct nb132_bank *b,size_t slot,struct s846_extent e,const struct s846_guard *g,struct nr132_root *out){
  struct nr132_root r={.extent=e};
@@ -450,6 +457,16 @@ static bool nr132_bank_shape(const struct nr132_bank *b){
    for(size_t j=0;j<sizeof *r;j++)if(p[j])return false;
   }
  }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(b->backing->vm){
+  const struct vm134_bank *v=b->backing->vm;
+  if(v->pool!=b->backing->backing||!vm134_audit(v))return false;
+  for(size_t j=0;j<v->capacity;j++)if(v->rows[j].kind){
+   bool found=false;for(size_t i=0;i<b->capacity;i++)if(b->records[i].root.ready&&b->records[i].root.built.root==v->rows[j].root&&b->records[i].backing.image.generation==v->rows[j].gen){found=true;break;}
+   if(!found)return false;
+  }
+ }
+#endif
  return true;
 }
 bool nr132_bank_open(struct nr132_bank *b,struct nb132_bank *backing,uint32_t owner){
@@ -540,6 +557,9 @@ bool nr132_bank_retire(struct nr132_bank *b,const struct s842_root *safe,const s
  struct nr132_root r={0};
  if(!nr132_bank_read(b,safe,c,slot,g,&r)||root!=r.root.built.root||
     !nr132_same(pair.image,r.backing.image)||!nr132_same(pair.tables,r.backing.tables)||
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    (b->backing->vm&&vm134_present(b->backing->vm,root,pair.image.generation))||
+#endif
     !nb132_retire(b->backing,slot,pair))return false;
  volatile unsigned char *p=(volatile unsigned char*)(b->records+slot);
  for(size_t i=0;i<sizeof r;i++)p[i]=0;

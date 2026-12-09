@@ -13,6 +13,7 @@
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 #include "cpu_inventory_132.h"
 #include <styleos/native_threads_132.h>
+#include <styleos/native_vm_134.h>
 #endif
 #define P BOOT_MEMORY_PAGE
 static struct pm132_claim receipt;
@@ -68,6 +69,7 @@ static unsigned runtime_last_capacity[4];
 #define ROOT_TABLE_OWNER UINT32_C(0x13270006)
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 static struct nb132_bank native_backing132;
+static struct vm134_bank native_vm134;
 static struct nr132_bank native_roots132;
 /* Three independently owned arrays for each of the two devices of the
  * attested legacy ATA channel. No per-volume byte quota. */
@@ -579,14 +581,17 @@ bool s132_pool_root_release(unsigned id){
 struct nr132_bank *s132_pool_native_open(void){
  if(!auth_context()||native_roots132.backing||!s132_pool_roots_match()||root_receipts.capacity||
     !nb132_init_shared(&native_backing132,&session_pool,0x13271001u,0x13271002u)||
-    !nr132_bank_open(&native_roots132,&native_backing132,0x13271003u))return 0;
- native_backing132.image_source=&package_store;
+    !nr132_bank_open(&native_roots132,&native_backing132,0x13271003u)||
+    !vm134_open(&native_vm134,&session_pool,0x13271004u,0x13271005u,0x13271006u,0x13271007u))return 0;
+ native_backing132.image_source=&package_store;native_backing132.vm=&native_vm134;
  return &native_roots132;
 }
 bool s132_pool_native_matches(const struct nr132_bank *b){
  return auth_context()&&b==&native_roots132&&b->backing==&native_backing132&&
     native_backing132.backing==&session_pool&&native_backing132.metadata.pool==&session_pool&&
-    native_backing132.image_source==&package_store&&
+    native_backing132.image_source==&package_store&&native_backing132.vm==&native_vm134&&
+    native_vm134.pool==&session_pool&&native_vm134.owner==0x13271004u&&native_vm134.metadata.owner==0x13271005u&&
+    native_vm134.receipts.owner==0x13271006u&&native_vm134.scratch.owner==0x13271007u&&
     !native_backing132.excluded.start&&!native_backing132.excluded.end&&
     native_backing132.owner==0x13271001u&&native_backing132.metadata.owner==0x13271002u&&
     b->store.owner==0x13271003u&&b->store.pool==&session_pool&&

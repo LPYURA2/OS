@@ -230,13 +230,13 @@ static bool wave_poll132(bool (*audit)(void *),bool (*retire)(void *,unsigned,ui
      if(commit_brokers865(&ticket,w->kind,PR_READY)!=PR_READY)fail848("132-wave-thread-broker");
      receipt860=false;frame860=0;cr2862=0;
     }
-    if(extra_ticks&&pr_account(d->registry,ticket.pid,ticket.handle,extra_ticks,j->resident)!=PR_OK)fail848("132-wave-thread-account");
+    if(extra_ticks&&pr_account(d->registry,ticket.pid,ticket.handle,extra_ticks,s865_vm_resident(ticket.slot,ticket.child_root,ticket.handle))!=PR_OK)fail848("132-wave-thread-account");
     thread_batch132=false;state=thread_turn132(&ticket);
    }
   }
   volatile uint8_t *wipe=(void *)&pending860;for(size_t z=0;z<sizeof pending860;z++)wipe[z]=0;
   S865_PROCESS_READ(after,d->registry,ticket.pid);
-  if(!after||after->state!=state||after->cpu_ticks!=j->before+(j->kind==RT865_TICK)+extra_ticks||after->resident_bytes!=j->resident)fail848("132-wave-broker-state");
+  if(!after||after->state!=state||after->cpu_ticks!=j->before+(j->kind==RT865_TICK)+extra_ticks||after->resident_bytes!=s865_vm_resident(ticket.slot,ticket.child_root,ticket.handle))fail848("132-wave-broker-state");
   if(state==PR_EXITED||state==PR_FAULTED){
    (void)usr_reconcile((struct usr_runtime *)usr_global());(void)nwc_reconcile((struct nwc_service *)nwc_global());native_drop_reconcile();
 #ifdef STYLEOS_LIVE_VOLUME_39

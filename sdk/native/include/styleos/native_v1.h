@@ -41,6 +41,14 @@ struct sty_event {
  * caller. Buffers passed to it MUST reside in the mapped private DATA
  * extent, not stack, code or foreign pages. Window 0 means unique port. */
 struct sty_reply sty_call(uint64_t op,uint64_t arg,uint64_t address,uint64_t length);
+/* Dynamically committed anonymous RW/NX memory, exact base release,
+ * and whole-region read-only/RW permission changes. A successful allocation
+ * returns a zero-filled region, rounded up to a page. No executable mapping.
+ * Broker buffers still require the initial DATA extent. */
+enum sty_vm_status {STY_VM_OK,STY_VM_INVALID,STY_VM_NO_MEMORY};
+static inline struct sty_reply sty_vm_alloc(uint64_t bytes){return sty_call(0x170,bytes,0,0);}
+static inline struct sty_reply sty_vm_release(void *base){return sty_call(0x171,(uintptr_t)base,0,0);}
+static inline struct sty_reply sty_vm_protect(void *base,bool writable){return sty_call(0x172,(uintptr_t)base,writable?1:0,0);}
 static inline struct sty_reply sty_thread_create(const struct sty_thread_request *q){return sty_call(0x160,0,(uintptr_t)q,sizeof *q);}
 static inline struct sty_reply sty_thread_join(uint64_t id){return sty_call(0x162,id,0,0);}
 /* A worker terminates itself; main retains process ownership. On an older

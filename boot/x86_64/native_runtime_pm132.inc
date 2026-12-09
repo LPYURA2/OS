@@ -1,5 +1,6 @@
 /* Installed runtime: single safe-root owner of PM132 images and roots.
  * No fixed process slot array or historical S844 firmware reservation. */
+#include <styleos/native_vm_134.h>
 static struct nr132_bank *native_bank132;
 static uint8_t native_scratch[8192];
 static bool native_pm_present(size_t id){return id<native_bank132->capacity&&native_bank132->records[id].root.ready;}
@@ -29,6 +30,8 @@ static bool native_audit(void *unused){
  if(!native_evidence||!native_bank132||read_cr3()!=composed.built.root||(flags()&0x200)||
     !same_cache(&native_cache)||!native_session_storage()||!s132_pool_runtime_matches()||
     !s132_pool_native_matches(native_bank132)||
+    native_bank132->backing->vm->excluded.start!=composed.gop.mapping.va||
+    native_bank132->backing->vm->excluded.end!=composed.gop.mapping.va+composed.gop.mapping.bytes||
     !s850_desktop_audit_frozen_861(base861,&native_cache,&frozen861,native_evidence,&native_guard,&composed)||
     !nr132_bank_audit(native_bank132,base861,&native_cache,&native_guard)||native_pm_capacity()>INT32_MAX)return false;
  for(unsigned i=0;i<native_pm_capacity();i++){
@@ -58,10 +61,32 @@ static bool native_accounting(void){
   if(!s->pid||!nr132_bank_copy_audited(native_bank132,i,&r))return false;
   S865_PROCESS_READ(p,pr_global(),s->pid);
   if(!p||p->type!=PR_NATIVE_USER||(p->state!=PR_READY&&p->state!=PR_WAITING)||
-     p->scheduler_handle!=s->handle||p->page_root!=s->root||p->resident_bytes!=(uint64_t)r.backing.image.pages*4096u)return false;
+     p->scheduler_handle!=s->handle||p->page_root!=s->root||p->resident_bytes!=(uint64_t)r.backing.image.pages*4096u+vm134_resident(native_bank132->backing->vm,s->root,s->handle))return false;
   ++count;
  }
  return count==pr_snapshot(pr_global(),0,0,true);
+}
+uint64_t s865_vm_resident(unsigned id,uint64_t root,uint64_t gen){
+ if(!native_pm_present(id))return 0;
+ const struct nr132_root *r=native_bank132->records+id;
+ if(r->root.built.root!=root||r->backing.image.generation!=gen)return 0;
+ return (uint64_t)r->backing.image.pages*4096u+vm134_resident(native_bank132->backing->vm,root,gen);
+}
+unsigned s865_vm_call(const struct rt862_selection *t,uint64_t op,uint64_t arg,uint64_t address,uint64_t length,uint64_t *value){
+ if(!t||!value||!native_ready||!s132_ap_bsp_exclusive()||runtime860->dispatcher.current!=-1||!native_audit(0))fail("134-vm-boundary");
+ const struct rt862_bank_slot *slot=rt862_slot_const(&bank862,t->slot);
+ S865_PROCESS_READ(p,pr_global(),t->pid);struct nr132_root r;
+ if(!p||p->state!=PR_READY||p->scheduler_handle!=t->handle||p->page_root!=t->child_root||slot->pid!=t->pid||slot->handle!=t->handle||slot->root!=t->child_root||
+    !nr132_bank_copy_audited(native_bank132,t->slot,&r)||r.root.built.root!=t->child_root||r.backing.image.generation!=t->handle)fail("134-vm-owner");
+ *value=0;if(length||pr_global()->change_serial>UINT64_MAX-128u)return VM134_INVALID;
+ struct vm134_bank *b=native_bank132->backing->vm;enum vm134_status st=VM134_INVALID;
+ if(op==S865_VM_ALLOC&&!address)st=vm134_allocate(b,&r.root.plan,t->handle,arg,value);
+ else if(op==S865_VM_RELEASE&&!address)st=vm134_release(b,&r.root.plan,t->handle,arg);
+ else if(op==S865_VM_PROTECT&&address<=1)st=vm134_protect(b,&r.root.plan,t->handle,arg,address!=0);
+ if(st==VM134_INTEGRITY)fail("134-vm-integrity");
+ if(st==VM134_OK&&pr_account(pr_global(),t->pid,t->handle,0,s865_vm_resident(t->slot,t->child_root,t->handle))!=PR_OK)fail("134-vm-account");
+ if(!native_audit(0))fail("134-vm-post-audit");
+ return st;
 }
 volatile uint8_t *s865_native_data_span(unsigned id,uint32_t pid,uint64_t gen,uint64_t root,uint64_t va,size_t bytes){
  if(!native_ready||!bytes||!runtime860||runtime860->dispatcher.current!=-1||!native_audit(0))return 0;
@@ -87,7 +112,8 @@ static void native_pm_receipt(const char *event,unsigned id,struct pm132_lease l
 static bool native_release(void *unused,unsigned id,uint64_t root,uint64_t generation){
  (void)unused;struct nr132_root r;
  if(!native_audit(0)||!nr132_bank_copy_audited(native_bank132,id,&r)||r.root.built.root!=root||
-    r.backing.image.generation!=generation||!nr132_bank_retire(native_bank132,base861,&native_cache,id,&native_guard,r.backing,root))return false;
+    r.backing.image.generation!=generation||
+    (vm134_present(native_bank132->backing->vm,root,generation)&&vm134_clear(native_bank132->backing->vm,&r.root.plan,generation)!=VM134_OK)||!nr132_bank_retire(native_bank132,base861,&native_cache,id,&native_guard,r.backing,root))return false;
  native_pm_receipt("RELEASE",id,r.backing.tables);return native_audit(0);
 }
 static bool session_alloc_context(void *ctx){return ctx==native_bank132&&native_ready&&runtime860&&runtime860->dispatcher.current==-1&&read_cr3()==composed.built.root&&!(flags()&0x200);}
@@ -102,7 +128,7 @@ static bool native_boot(struct pg_experiment *p,const struct s842_cache *cache,c
  if(!s132_pool_approval_bind(&approved104))return false;
 #endif
  native_bank132=s132_pool_native_open();
- if(!native_bank132)return false;
+ if(!native_bank132||!vm134_exclude(native_bank132->backing->vm,(struct boot_range){composed.gop.mapping.va,composed.gop.mapping.va+composed.gop.mapping.bytes}))return false;
  arch_puts("STYLEOS PM132 DYNAMIC SERVICES BOUND\n");
  if(!native_audit(0)||!s865_executor_boot(composed.built.root,base861->lapic,native_audit,0))return false;
  native_ready=true;
@@ -309,6 +335,56 @@ static void native_vm2_acceptance(void){
  if(!worked)fail("132-vm2-no-progress");
  arch_puts("STYLEOS PM132 VM2 LARGE RX STACK AND HIGH DATA PASS\n");
 }
+/* CI-only: actual CPL3 anonymous memory calls, page permissions, refusal,
+ * zero-fill and process exit while an allocation remains live. */
+static void native_vm_heap_acceptance(void){
+ static const uint8_t code[]={
+  0xb8,0x70,0x01,0x00,0x00,0xbb,0x00,0x10,0x20,0x00,0x31,0xc9,0x31,0xd2,0xcd,0x80,
+  0x48,0x85,0xc0,0x0f,0x85,0x64,0x01,0x00,0x00,0x48,0x85,0xd2,0x0f,0x84,0x5b,0x01,
+  0x00,0x00,0x49,0x89,0xd4,0x49,0x83,0x3c,0x24,0x00,0x0f,0x85,0x4d,0x01,0x00,0x00,
+  0x49,0x83,0xbc,0x24,0xf8,0x0f,0x20,0x00,0x00,0x0f,0x85,0x3e,0x01,0x00,0x00,0x49,
+  0xc7,0x04,0x24,0x34,0x12,0x00,0x00,0x49,0xc7,0x84,0x24,0xf8,0x0f,0x20,0x00,0x78,
+  0x56,0x00,0x00,0xb8,0x70,0x01,0x00,0x00,0xbb,0x00,0x30,0x00,0x00,0x31,0xc9,0x31,
+  0xd2,0xcd,0x80,0x48,0x85,0xc0,0x0f,0x85,0x11,0x01,0x00,0x00,0x49,0x89,0xd5,0x4d,
+  0x39,0xe5,0x0f,0x84,0x05,0x01,0x00,0x00,0x49,0xc7,0x45,0x00,0xbc,0x9a,0x00,0x00,
+  0xb8,0x72,0x01,0x00,0x00,0x4c,0x89,0xe3,0x31,0xc9,0x31,0xd2,0xcd,0x80,0x48,0x85,
+  0xc0,0x0f,0x85,0xe6,0x00,0x00,0x00,0x49,0x81,0xbc,0x24,0xf8,0x0f,0x20,0x00,0x78,
+  0x56,0x00,0x00,0x0f,0x85,0xd4,0x00,0x00,0x00,0xb8,0x72,0x01,0x00,0x00,0x4c,0x89,
+  0xe3,0xb9,0x01,0x00,0x00,0x00,0x31,0xd2,0xcd,0x80,0x48,0x85,0xc0,0x0f,0x85,0xba,
+  0x00,0x00,0x00,0x49,0xc7,0x04,0x24,0x76,0x98,0x00,0x00,0xb8,0x71,0x01,0x00,0x00,
+  0x49,0x8d,0x9c,0x24,0x00,0x10,0x00,0x00,0x31,0xc9,0x31,0xd2,0xcd,0x80,0x48,0x83,
+  0xf8,0x01,0x0f,0x85,0x95,0x00,0x00,0x00,0x49,0x81,0x3c,0x24,0x76,0x98,0x00,0x00,
+  0x0f,0x85,0x87,0x00,0x00,0x00,0xb8,0x70,0x01,0x00,0x00,0x48,0xbb,0x00,0x00,0x00,
+  0x00,0x00,0x01,0x00,0x00,0x31,0xc9,0x31,0xd2,0xcd,0x80,0x48,0x83,0xf8,0x02,0x75,
+  0x6c,0xb8,0x71,0x01,0x00,0x00,0x4c,0x89,0xe3,0x31,0xc9,0x31,0xd2,0xcd,0x80,0x48,
+  0x85,0xc0,0x75,0x59,0x49,0x81,0x7d,0x00,0xbc,0x9a,0x00,0x00,0x75,0x4f,0xb8,0x70,
+  0x01,0x00,0x00,0xbb,0x00,0x10,0x20,0x00,0x31,0xc9,0x31,0xd2,0xcd,0x80,0x48,0x85,
+  0xc0,0x75,0x3a,0x49,0x89,0xd4,0x49,0x83,0x3c,0x24,0x00,0x75,0x30,0x49,0x83,0xbc,
+  0x24,0xf8,0x0f,0x20,0x00,0x00,0x75,0x25,0xb8,0x71,0x01,0x00,0x00,0x4c,0x89,0xeb,
+  0x31,0xc9,0x31,0xd2,0xcd,0x80,0x48,0x85,0xc0,0x75,0x12,0xbb,0x00,0x00,0x00,0x12,
+  0x4c,0x89,0x63,0x08,0x48,0xc7,0x03,0x34,0x41,0x13,0x00,0xeb,0xfe,0xbb,0x00,0x00,
+  0x00,0x12,0x48,0xc7,0x03,0xad,0x0b,0x00,0x00,0xeb,0xfe,
+ };
+ struct pm132_stats before,after;
+ if(!native_accounting()||!s132_pool_native_stats(&before))fail("134-vm-fixture-start");
+ for(size_t i=4096;i<sizeof capacity_elf;i++)capacity_elf[i]=0;
+ capacity_wr(capacity_elf+64+32,sizeof code,8);capacity_wr(capacity_elf+64+40,sizeof code,8);
+ capacity_wr(capacity_elf+120+32,16,8);capacity_wr(capacity_elf+120+40,16,8);
+ for(size_t i=0;i<sizeof code;i++)capacity_elf[4096+i]=code[i];
+ uint8_t hash[32];nte_sha256(capacity_elf,sizeof capacity_elf,hash);uint32_t pid=0;
+ if(s875_native_launch_image(capacity_elf,sizeof capacity_elf,hash,1,"CI-VM-heap",&pid)!=PS_OK)fail("134-vm-fixture-launch");
+ for(unsigned i=0;i<96;i++){
+  s865_executor_poll(native_audit,native_release,0);S865_PROCESS_READ(p,pr_global(),pid);uint64_t result[2]={0};
+  if(!p||p->state!=PR_READY||!s865_native_copy_data(0,pid,p->scheduler_handle,p->page_root,S846_DATA,result,sizeof result)||result[0]==0xbad)fail("134-vm-fixture-return");
+  if(result[0]==0x134134){
+   if(!result[1]||p->resident_bytes!=3*4096u+0x201000u||!native_accounting()||
+      s865_native_stop(pid,p->scheduler_handle,true)!=PS_OK||!native_accounting()||native_bank132->backing->vm->capacity||
+      !s132_pool_native_stats(&after)||before.used!=after.used)fail("134-vm-fixture-reclaim");
+   arch_puts("STYLEOS PM132 VM HEAP LIVE ALLOC PROTECT FREE RECLAIM PASS\n");return;
+  }
+ }
+ fail("134-vm-fixture-timeout");
+}
 static void native_pm_capacity_acceptance(void){
  enum {N=40};uint32_t pids[N]={0};uint64_t generations[N]={0};
  struct pm132_stats before,after;
@@ -351,6 +427,7 @@ static void native_pm_capacity_acceptance(void){
  native_thread_acceptance132();
  native_large_image132();
  native_vm2_acceptance();
+ native_vm_heap_acceptance();
  /* Real mapped supervisor backing beyond the entire previous 70 MiB
   * reservation. Touch both ends and prove owner release; no test in ISO. */
  const size_t big=UINT64_C(80)*1024*1024;

@@ -307,6 +307,11 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
  const unsigned id=ticket->slot;const uint64_t safe=ticket->safe_root;
  (void)id;(void)safe;(void)kind;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(kind==RT865_SYSCALL&&(pending860.gpr[0]==S865_VM_ALLOC||pending860.gpr[0]==S865_VM_RELEASE||pending860.gpr[0]==S865_VM_PROTECT)){
+  uint64_t value=0;unsigned status=s865_vm_call(ticket,pending860.gpr[0],pending860.gpr[1],pending860.gpr[2],pending860.gpr[3],&value);
+  struct up_context *ctx=&rt862_records(&bank862)[id].context;
+  ctx->gpr[0]=status;ctx->gpr[3]=value;return thread_batch132?state:thread_turn132(ticket);
+ }
  if(kind==RT865_SYSCALL&&thread_call132(ticket))return thread_batch132?state:thread_turn132(ticket);
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -668,7 +673,12 @@ struct rt865_slice run865(const struct rt862_selection *ticket,
  volatile unsigned char *wipe=(void *)&pending860;
  for(size_t j=0;j<sizeof pending860;j++)wipe[j]=0;
  S865_PROCESS_READ(after,runtime860->dispatcher.registry,ticket->pid);
- if(!after||after->state!=state||after->resident_bytes!=resident||
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ const uint64_t expected_resident=s865_vm_resident(id,ticket->child_root,ticket->handle);
+#else
+ const uint64_t expected_resident=resident;
+#endif
+ if(!after||after->state!=state||after->resident_bytes!=expected_resident||
     after->cpu_ticks!=before+(kind==RT865_TICK)||runtime860->dispatcher.current!=-1)
   fail848("865-committed-state");
  return (struct rt865_slice){kind==RT865_USER_FAULT?RT865_TERMINAL:kind,state,before};

@@ -10,6 +10,13 @@
  * Current native ABI: one code page, one data page, one stack page. */
 #ifdef STYLEOS_OWNED_SHELL_865
 struct rt865_launch_request;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#define S865_VM_ALLOC 0x170u
+#define S865_VM_RELEASE 0x171u
+#define S865_VM_PROTECT 0x172u
+uint64_t s865_vm_resident(unsigned,uint64_t,uint64_t);
+unsigned s865_vm_call(const struct rt862_selection *,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t *);
+#endif
 enum ps_status s865_native_launch(const struct rt865_launch_request *,uint32_t *);
 /* Trusted immutable, pre-authorized ELF only. No caller from CPL3 or
  * arbitrary file execution. Exact digest originates in supervisor policy.
