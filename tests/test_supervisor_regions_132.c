@@ -2,6 +2,7 @@
  * primary metadata storage; other physical addresses are never dereferenced. */
 #define _GNU_SOURCE
 #include "../boot/x86_64/physical_pool_132.h"
+#include "../boot/x86_64/cpu_inventory_132.h"
 #include <styleos/boot_root_storage_132.h>
 #include <assert.h>
 #include <stdio.h>
@@ -82,7 +83,20 @@ int main(int argc,char **argv){
   fw[nr++]=(struct efi_memory_descriptor){.type=6,.physical_start=UINT64_C(0x500000000)+i*P,.number_of_pages=1,.attribute=UINT64_C(0x8000000000000008)};
  struct efi_boot_services bs={.allocate_pages=(void*)alloc,.free_pages=(void*)release,.get_memory_map=getmap,.allocate_pool=alloc_pool,.free_pool=free_pool};
  if(exhaust_map){assert(s132_pool_reserve(&bs)==EFI_ABORTED&&allocations==1&&growths>1&&alloc_buffers==free_buffers);puts("PM132 map growth exhaustion: fatal partial reservation, no duplicate primary PASS");return 0;}
- assert(s132_pool_reserve(&bs)==EFI_SUCCESS&&allocations==3+(fragmented?EXTRA_FRAGMENTS:0)&&alloc_buffers==free_buffers);
+ bool roster_case=argc>1&&!strcmp(argv[1],"roster");
+ const size_t cpu_n=4096;
+ uint32_t id=999;
+ assert(!s132_pool_cpu_count()&&!s132_pool_cpu_id(0,&id)&&id==999);
+ if(roster_case){
+  struct cpu132_info *v=calloc(cpu_n+1,sizeof *v);assert(v);
+  struct cpu132_summary sum={.present=cpu_n+1,.enabled=cpu_n,.healthy_enabled=cpu_n,.bsp_id=17*17+2};
+  for(size_t i=0;i<=cpu_n;i++)v[i]=(struct cpu132_info){.id=17*i+2,.flags=i==cpu_n?4:i==17?7:6};
+  v[1].id=v[0].id;assert(s132_pool_reserve_roster(&bs,v,&sum)==EFI_INVALID_PARAMETER&&!allocations);v[1].id=19;
+  v[1].flags=2;assert(s132_pool_reserve_roster(&bs,v,&sum)==EFI_INVALID_PARAMETER&&!allocations);v[1].flags=6;
+  assert(s132_pool_reserve_roster(&bs,v,&sum)==EFI_SUCCESS);memset(v,0,(cpu_n+1)*sizeof *v);free(v);
+ }else assert(s132_pool_reserve(&bs)==EFI_SUCCESS);
+ assert(allocations==3+(fragmented?EXTRA_FRAGMENTS:0)&&alloc_buffers==free_buffers);
+ assert(!s132_pool_cpu_count()&&!s132_pool_cpu_id(0,&id)&&id==999);
  assert(grow_map?(growths==1&&alloc_buffers==2):growths==0);
  assert(fw[0].number_of_pages==256*MIB/P&&fw[1].number_of_pages==(fragmented?192:128)*MIB/P&&fw[2].number_of_pages==80*MIB/P);
  if(large_map)puts("PM132 >8 MiB firmware scratch allocation and exact claims PASS");
@@ -100,6 +114,12 @@ int main(int argc,char **argv){
  assert(s132_pool_admit_more(&e,&boot,&experiment,&more,&n)&&n==2+(fragmented?EXTRA_FRAGMENTS:0)&&more[0].start==fw[1].physical_start&&more[1].start==fw[2].physical_start);
  assert(more[0].end-more[0].start==(fragmented?192:128)*MIB&&more[1].end-more[1].start==80*MIB);
  assert(!s132_pool_admit_more(&e,&boot,&experiment,&more,&n));
+ if(roster_case){
+  assert(s132_pool_cpu_count()==cpu_n&&s132_pool_cpu_id(0,&id)&&id==17*17+2);
+  for(size_t i=1;i<cpu_n;i++)assert(s132_pool_cpu_id(i,&id)&&id==17*(i<=17?i-1:i)+2);
+  assert(!s132_pool_cpu_id(cpu_n,&id)&&!s132_pool_cpu_id(0,0));
+  puts("PM132 CPU roster: 4096 enabled sparse IDs, BSP first, disabled/duplicate/unhealthy refusal, copied before EBS and admitted afterwards PASS (host model)");
+ }else assert(!s132_pool_cpu_count());
  unsigned before=inherited_checks;inherited_allowed=false;
  assert(!s132_pool_boot_layout_get(&layout));
  assert(!s132_pool_boot_layout(&experiment,48,54,false,&layout)&&inherited_checks==before+1);

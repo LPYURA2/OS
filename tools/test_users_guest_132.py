@@ -581,6 +581,21 @@ def root_lifecycle(lines, minimum_peak, spans):
     return launches, peak
 
 
+def verify_cpu_roster(lines):
+    fw = [x for x in lines if x.startswith(b"STYLEOS HW132 CPU ")]
+    roster = [re.fullmatch(rb"STYLEOS PM132 CPU ROSTER count=0x([0-9a-f]+) bsp=0x([0-9a-f]+)", x)
+              for x in lines if x.startswith(b"STYLEOS PM132 CPU ROSTER ")]
+    require(len(fw)==len(roster)==1 and roster[0], "missing CPU roster receipt")
+    fields = dict(re.findall(rb"([a-z-]+)=0x([0-9a-f]+)", fw[0]))
+    count, bsp = (int(x,16) for x in roster[0].groups())
+    require(all(fields.get(k)==b"0000000000000001" for k in (b"madt-known",b"madt-ids",b"live-bsp")) and
+            fields.get(b"mp-status")==b"0000000000000000" and count>0 and
+            all(k in fields and int(fields[k],16)==count for k in (b"enabled",b"healthy-enabled",b"madt-enabled")) and
+            b"bsp-id" in fields and int(fields[b"bsp-id"],16)==bsp,
+            "owned CPU roster differs from firmware evidence")
+    return count
+
+
 def verify_regions(lines, require_multiple=False, memory_mib=None):
     headers = [re.fullmatch(rb"STYLEOS PM132 REGIONS count=0x([0-9a-f]+) unmapped-pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGIONS ")]
     require(len(headers) == 1 and headers[0], "missing region inventory")
@@ -607,20 +622,22 @@ def verify_regions(lines, require_multiple=False, memory_mib=None):
     print(f"GUEST132 PM132 regions={count} total={sum(pages for _,pages in spans)*4096//1048576} MiB unmapped={excluded} pages PASS", flush=True)
     if memory_mib is not None:
         verify_memory_budget(spans, excluded, memory_mib)
-        verify_claim_accounting(lines, spans, excluded, apic, apic_pages+desktop_pages, memory_mib)
+        verify_claim_accounting(lines, spans, excluded, apic, apic_pages+desktop_pages, memory_mib, verify_cpu_roster(lines))
         if memory_mib >= 65536:
             require(apic_pages > 32 and desktop_pages > 32, "64 GiB did not exercise the expanded boot roots")
     return spans
 
 
-def verify_claim_accounting(lines, spans, excluded, apic, table_pages, memory_mib):
+def verify_claim_accounting(lines, spans, excluded, apic, table_pages, memory_mib, cpu_count=0):
     prefix=b"STYLEOS PM132 CLAIM "
     rows=[re.fullmatch(rb"pa=0x([0-9a-f]+) pages=0x([0-9a-f]+) control=0x([0-9a-f]+) ledger=0x([0-9a-f]+) auth=0x([0-9a-f]+) tables=0x([0-9a-f]+) managed=0x([0-9a-f]+) unmapped=0x([0-9a-f]+)",x[len(prefix):])
           for x in lines if x.startswith(prefix)]
     require(rows and all(rows),"missing or malformed physical claim accounting")
     claims=[tuple(int(x,16) for x in row.groups()) for row in rows]
     managed=[];claimed=controls=ledgers=auths=tables=lost=0
-    expected_control=(48+97*(len(claims)-1)+PAGE-1)//PAGE
+    # Control includes the ordinary mapping vector, both alignment slacks,
+    # and exactly one uint32 APIC ID per admitted firmware processor.
+    expected_control=(48+16*32+14+4*cpu_count+97*(len(claims)-1)+PAGE-1)//PAGE
     for i,(pa,pages,control,ledger,auth,table,usable,unmapped) in enumerate(claims):
         require(pa and pa%(2*MIB)==0 and pages and pages*PAGE%(2*MIB)==0 and pa+pages*PAGE<=2**64-1,
                 "invalid firmware claim geometry")

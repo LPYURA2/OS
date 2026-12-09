@@ -10,6 +10,9 @@
 #endif
 #include <styleos/arch.h>
 #include <styleos/boot_root_storage_132.h>
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include "cpu_inventory_132.h"
+#endif
 #define P BOOT_MEMORY_PAGE
 static struct pm132_claim receipt;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
@@ -18,6 +21,8 @@ static struct pm132_claim receipt;
 static struct boot_range *extra_ranges;
 static struct pg_mapping *extra_maps,*ordinary_maps;
 static size_t ordinary_capacity,ordinary_used;
+static uint32_t *cpu_ids;
+static size_t cpu_count;
 static struct pm132_region *session_regions;
 static uint64_t *session_marks;
 static bool *selected;
@@ -75,10 +80,24 @@ static uint64_t reserved_bytes(void){return receipt.range.end-receipt.range.star
 /* Firmware identity contract before EBS: AllocateAddress owns this primary
  * LoaderData range. Pack exact-count metadata, then independently re-attest
  * its final descriptor and inherited writable identity before post-EBS use. */
-static bool pack_claims(const struct pm132_claim *v,size_t n){
+static bool roster_valid(const struct cpu132_info *v,const struct cpu132_summary *s){
+ if(!v||!s||!s->present||s->present>SIZE_MAX/sizeof *v||!s->enabled||s->enabled>s->present||
+    s->healthy_enabled!=s->enabled||s->bsp_id>UINT32_MAX)return false;
+ size_t n=0,bsp=0;
+ for(size_t i=0;i<s->present;i++){
+  if(v[i].flags&~7u||(i&&v[i-1].id>=v[i].id))return false;
+  if(v[i].flags&1u){if(v[i].id!=s->bsp_id||(v[i].flags&6u)!=6u)return false;++bsp;}
+  if(v[i].flags&2u){if(!(v[i].flags&4u)||v[i].id>UINT32_MAX)return false;++n;}
+ }
+ return n==s->enabled&&bsp==1;
+}
+static bool pack_claims(const struct pm132_claim *v,size_t n,const struct cpu132_info *cpus,const struct cpu132_summary *summary){
  _Static_assert(sizeof(struct boot_range)==16&&sizeof(struct pg_mapping)==32&&sizeof(struct pm132_region)==40&&sizeof(uint64_t)==8&&sizeof(bool)==1,"PM132 control receipt ABI");
  size_t each=sizeof(struct boot_range)+sizeof(struct pg_mapping)+sizeof(struct pm132_region)+sizeof(uint64_t)+sizeof(bool);
  size_t fixed=sizeof(struct pm132_region)+sizeof(uint64_t)+PG_MAX_MAPS*sizeof(struct pg_mapping)+_Alignof(struct pg_mapping)-1;
+ size_t count=summary?(size_t)summary->enabled:0;
+ if(count>(SIZE_MAX-fixed-_Alignof(struct pg_mapping))/sizeof(uint32_t))return false;
+ fixed+=count*sizeof(uint32_t)+_Alignof(struct pg_mapping)-1;
  if(n>(SIZE_MAX-fixed-(P-1))/each)return false;
  size_t bytes=(fixed+n*each+P-1)&~(size_t)(P-1);
  if(!receipt.held||reserved_bytes()<minimum_reserve_bytes()||bytes>reserved_bytes()-minimum_reserve_bytes())return false;
@@ -92,6 +111,14 @@ static bool pack_claims(const struct pm132_claim *v,size_t n){
  session_marks=(void*)at;at+=(n+1)*sizeof *session_marks;
  selected=(void*)at;at+=n*sizeof *selected;
  at=(void*)(((uintptr_t)at+_Alignof(struct pg_mapping)-1)&~(uintptr_t)(_Alignof(struct pg_mapping)-1));
+ cpu_ids=count?(void*)at:0;cpu_count=count;
+ if(count){
+  cpu_ids[0]=(uint32_t)summary->bsp_id;size_t j=1;
+  for(size_t i=0;i<summary->present;i++)if((cpus[i].flags&2u)&&!(cpus[i].flags&1u))cpu_ids[j++]=(uint32_t)cpus[i].id;
+  if(j!=count)return false;
+ }
+ at+=count*sizeof(uint32_t);
+ at=(void*)(((uintptr_t)at+_Alignof(struct pg_mapping)-1)&~(uintptr_t)(_Alignof(struct pg_mapping)-1));
  ordinary_maps=(void*)at;ordinary_capacity=(bytes-(size_t)(at-(uint8_t*)(uintptr_t)receipt.range.start))/sizeof *ordinary_maps;
  for(size_t i=0;i<n;i++){
   if(!v[i].held)return false;
@@ -100,7 +127,12 @@ static bool pack_claims(const struct pm132_claim *v,size_t n){
  return true;
 }
 #endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+EFI_STATUS s132_pool_reserve_roster(struct efi_boot_services *bs,const struct cpu132_info *cpus,const struct cpu132_summary *summary){
+ if((cpus||summary)&&!roster_valid(cpus,summary))return EFI_INVALID_PARAMETER;
+#else
 EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
+#endif
  if(!bs||!bs->allocate_pool||!bs->free_pool||!bs->get_memory_map||receipt.held)return EFI_INVALID_PARAMETER;
  UINTN size=0,key=0,stride=0;uint32_t version=0;
  EFI_STATUS rc=bs->get_memory_map(&size,0,&key,&stride,&version);
@@ -145,7 +177,9 @@ EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
    /* Keep at least one control page in the minimum fallback, rounded to
     * the actual large-page allocation granularity. */
-   minimum+=PG_LARGE_PAGE;
+   uint64_t roster_bytes=summary?summary->enabled*sizeof(uint32_t):0;
+   if(roster_bytes>UINT64_MAX-minimum-2*PG_LARGE_PAGE){rc=EFI_OUT_OF_RESOURCES;break;}
+   minimum+=PG_LARGE_PAGE+(roster_bytes>P?((roster_bytes+PG_LARGE_PAGE-1)&~(PG_LARGE_PAGE-1)):0);
 #endif
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
    rc=pm132_efi_claim_global_with_index(bs,&receipt,minimum,PG_LARGE_PAGE,FIRMWARE_KEEP,map,&size,index,index_count);
@@ -172,7 +206,7 @@ EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
     break;
    }
   }
-  if(rc==EFI_SUCCESS&&!pack_claims(held,extra_count))rc=EFI_ABORTED;
+  if(rc==EFI_SUCCESS&&!pack_claims(held,extra_count,cpus,summary))rc=EFI_ABORTED;
   if(rc!=EFI_BUFFER_TOO_SMALL)break;
 #else
   EFI_STATUS freed=bs->free_pool(map);
@@ -187,6 +221,9 @@ EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){
 #endif
  return receipt.held?EFI_ABORTED:rc==EFI_BUFFER_TOO_SMALL?EFI_OUT_OF_RESOURCES:rc;
 }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+EFI_STATUS s132_pool_reserve(struct efi_boot_services *bs){return s132_pool_reserve_roster(bs,0,0);}
+#endif
 bool s132_pool_admit(const struct boot_memory_evidence *e,const struct boot_info *b,struct boot_range *out){
  if(!out||admitted||started)return false;
  if(!receipt.held){*out=(struct boot_range){0};return true;}
@@ -207,6 +244,11 @@ bool s132_pool_admit_more(const struct boot_memory_evidence *e,const struct boot
   for(size_t j=0;j<i;j++)if(v.start<extra_ranges[j].end&&extra_ranges[j].start<v.end)return false;
  }
  more_admitted=true;*ranges=extra_ranges;*count=extra_count;return true;
+}
+size_t s132_pool_cpu_count(void){return more_admitted?cpu_count:0;}
+bool s132_pool_cpu_id(size_t i,uint32_t *out){
+ if(!out||i>=s132_pool_cpu_count()||!cpu_ids)return false;
+ *out=cpu_ids[i];return true;
 }
 struct pg_mapping *s132_pool_large_maps(void){return more_admitted&&!started?extra_maps:0;}
 struct pg_mapping *s132_pool_ordinary_maps(size_t n){
@@ -350,6 +392,9 @@ static bool start_owned(const struct pg_plan *plan,uint64_t root){
     )return false;
  active_root=root;started=true;arch_puts("STYLEOS PM132 SUPERVISOR POOL READY\n");
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ arch_puts("STYLEOS PM132 CPU ROSTER count=");paging_hex(s132_pool_cpu_count());
+ if(cpu_count){arch_puts(" bsp=");paging_hex(cpu_ids[0]);}
+ arch_putc('\n');
  arch_puts("STYLEOS PM132 BOOT TABLES apic=");paging_hex(boot_layout.apic.start);
  arch_puts(" apic-pages=");paging_hex((boot_layout.apic.end-boot_layout.apic.start)/P);
  arch_puts(" desktop=");paging_hex(boot_layout.desktop.start);

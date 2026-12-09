@@ -63,10 +63,13 @@ static inline enum cpu132_match cpu132_match_madt(struct cpu132_info *v,size_t n
 /* Caller supplies the already captured MADT only while boot services are live.
  * On successful MP observation, compare complete enabled APIC identity sets,
  * rather than accepting two equal counts with different processors. */
-static inline EFI_STATUS cpu132_read_checked(struct efi_boot_services *bs,struct cpu132_summary *out,
-    const uint8_t *madt,size_t length,enum cpu132_match *match){
+/* Optional retained scratch is for the boot allocator only, before EBS.
+ * Return a sorted, independently reconciled roster only on exact evidence.
+ * Caller MUST free it after copying into owned, attested kernel memory. */
+static inline EFI_STATUS cpu132_read_retained(struct efi_boot_services *bs,struct cpu132_summary *out,
+    const uint8_t *madt,size_t length,enum cpu132_match *match,struct cpu132_info **retained){
     struct efi_guid guid={0x3fdda605,0xa76e,0x4f46,{0xad,0x29,0x12,0xf4,0x53,0x1b,0x3d,0x08}};
-    if(!out||!match)return EFI_INVALID_PARAMETER;
+    if(!out||!match||(retained&&*retained))return EFI_INVALID_PARAMETER;
     *match=CPU132_UNKNOWN;
     enum cpu132_match ids=CPU132_UNKNOWN;
     if(!bs||bs->hdr.header_size<sizeof(struct cpu132_services)||!bs->allocate_pool||!bs->free_pool)return EFI_UNSUPPORTED;
@@ -116,10 +119,18 @@ static inline EFI_STATUS cpu132_read_checked(struct efi_boot_services *bs,struct
     rc=mp->number(mp,&again,&again_enabled);
     if(rc==EFI_SUCCESS&&(again!=s.present||again_enabled!=s.enabled))rc=EFI_ABORTED;
 done:
-    /* Do not retain boot-service pointers or the temporary allocation. */
+    if(rc==EFI_SUCCESS&&retained&&ids==CPU132_EXACT&&s.healthy_enabled==s.enabled){
+        cpu132_sort(v,(size_t)s.present,false);
+        *out=s;*match=ids;*retained=v;return EFI_SUCCESS;
+    }
+    /* Do not retain firmware scratch on missing/conflicting evidence. */
     if(bs->free_pool(storage)!=EFI_SUCCESS)return EFI_ABORTED;
     if(rc==EFI_SUCCESS){*out=s;*match=ids;}
     return rc;
+}
+static inline EFI_STATUS cpu132_read_checked(struct efi_boot_services *bs,struct cpu132_summary *out,
+    const uint8_t *madt,size_t length,enum cpu132_match *match){
+    return cpu132_read_retained(bs,out,madt,length,match,0);
 }
 static inline EFI_STATUS cpu132_read(struct efi_boot_services *bs,struct cpu132_summary *out){
     enum cpu132_match match;return cpu132_read_checked(bs,out,0,0,&match);

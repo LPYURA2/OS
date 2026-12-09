@@ -10,6 +10,15 @@
 EFI_STATUS s132_pool_reserve(struct efi_boot_services *);
 bool s132_pool_admit(const struct boot_memory_evidence *,const struct boot_info *,struct boot_range *);
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+struct cpu132_info;
+struct cpu132_summary;
+/* Consume a temporary, validated pre-EBS roster without retaining its pointer.
+ * The caller remains responsible for freeing the firmware scratch. */
+EFI_STATUS s132_pool_reserve_roster(struct efi_boot_services *,const struct cpu132_info *,const struct cpu132_summary *);
+/* After reserved-memory proof, retrieve an exact APIC ID by ordinal.
+ * Ordinal zero is BSP. Not evidence of an online CPU. */
+size_t s132_pool_cpu_count(void);
+bool s132_pool_cpu_id(size_t,uint32_t *);
 bool s132_pool_admit_more(const struct boot_memory_evidence *,const struct boot_info *,struct pg_experiment *,const struct boot_range **,size_t *);
 struct pg_mapping *s132_pool_large_maps(void);
 struct pg_mapping *s132_pool_ordinary_maps(size_t);

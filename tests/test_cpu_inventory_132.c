@@ -53,13 +53,19 @@ static void matching_tests(struct cpu132_services *s){
     assert(!acpi806_madt(m,n,&t)&&acpi806_madt_full(m,n,&t)&&t.enabled_lapics==enabled);
     struct cpu132_summary out={0};enum cpu132_match match=CPU132_UNKNOWN;
     assert(cpu132_read_checked(&s->prefix,&out,m,n,&match)==EFI_SUCCESS&&match==CPU132_EXACT&&out.enabled==enabled);
+    struct cpu132_info *roster=0;queries=0;
+    assert(cpu132_read_retained(&s->prefix,&out,m,n,&match,&roster)==EFI_SUCCESS&&match==CPU132_EXACT&&roster);
+    assert(allocated==freed+1);
+    for(size_t i=0;i<ncpu;i++)assert(roster[i].id==i*7+1&&!!(roster[i].flags&2u)==(i<enabled));
+    assert(s->prefix.free_pool(roster)==EFI_SUCCESS);roster=0;
+    queries=0;assert(cpu132_read_retained(&s->prefix,&out,0,0,&match,&roster)==EFI_SUCCESS&&match==CPU132_UNKNOWN&&!roster);
     /* Equal count, wrong ID; duplicated ID; disabled CPU substituted for an
      * enabled one; invalid checksum and malformed entry all fail closed. */
     uint8_t *first=m+72;uint32_t original=(uint32_t)((ncpu-2)*7+1);
     const uint32_t bad[]={0xf1234567u,1,(uint32_t)((ncpu-1)*7+1)};
     for(size_t i=0;i<sizeof bad/sizeof *bad;i++){
         le32_put(first+4,bad[i]);madt_checksum(m,n);queries=0;
-        assert(cpu132_read_checked(&s->prefix,&out,m,n,&match)==EFI_SUCCESS&&match==CPU132_CONFLICT);
+        assert(cpu132_read_retained(&s->prefix,&out,m,n,&match,&roster)==EFI_SUCCESS&&match==CPU132_CONFLICT&&!roster);
     }
     le32_put(first+4,original);madt_checksum(m,n);m[9]^=1;queries=0;
     assert(cpu132_read_checked(&s->prefix,&out,m,n,&match)==EFI_SUCCESS&&match==CPU132_CONFLICT);

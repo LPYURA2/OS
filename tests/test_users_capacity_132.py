@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_users_guest_132 import (PAGE, MIB, root_lifecycle,
                                   verify_memory_budget, verify_region_access, verify_regions,
-                                  single_volume_capacity, pool_sizes, TB_BYTES, verify_claim_accounting)
+                                  single_volume_capacity, pool_sizes, TB_BYTES, verify_claim_accounting, verify_cpu_roster)
 
 
 def region(index, address):
@@ -76,6 +76,16 @@ class CapacityReceiptTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):single_volume_capacity([cat,row(bad)],pid,TB_BYTES)
         for lines in ([cat],[row(valid)],[cat.replace(b"0001",b"0002"),row(valid)],[cat,row(valid)+b"extra"]):
             with self.assertRaises(RuntimeError):single_volume_capacity(lines,pid,TB_BYTES)
+
+    def test_owned_cpu_roster(self):
+        fw=b"STYLEOS HW132 CPU "+b" ".join(f"{k}=0x{v:016x}".encode() for k,v in (
+            ("mp-status",0),("madt-known",1),("madt-ids",1),("live-bsp",1),
+            ("enabled",8),("healthy-enabled",8),("madt-enabled",8),("bsp-id",17)))+b" smp=disabled"
+        receipt=b"STYLEOS PM132 CPU ROSTER count=0x8 bsp=0x11"
+        self.assertEqual(verify_cpu_roster([fw,receipt]),8)
+        for rows in ([fw], [receipt], [fw,receipt,receipt], [fw,receipt.replace(b"0x8",b"0x9")],
+                     [fw,receipt.replace(b"0x11",b"0x10")], [fw.replace(b"madt-ids=0x0000000000000001",b"madt-ids=0x0000000000000002"),receipt]):
+            with self.assertRaises(RuntimeError):verify_cpu_roster(rows)
 
     def test_claim_accounting(self):
         start=0x200000;pages=32768;tables=30;auth=16384

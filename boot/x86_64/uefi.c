@@ -49,6 +49,9 @@ const struct iu_boot_ticket *installed_trial_ticket(void){
 
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 static struct cpu132_inventory cpu132_snapshot;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+static struct cpu132_info *cpu132_temp;
+#endif
 const struct cpu132_inventory *cpu132_boot_inventory(void){return &cpu132_snapshot;}
 static void cpu132_field(const char *name,uint64_t value){
     arch_putc(' ');arch_puts(name);arch_puts("=0x");
@@ -75,7 +78,11 @@ static bool cpu132_live_apic(uint32_t *id){
 static void cpu132_report(struct efi_boot_services *bs,const uint8_t *raw,size_t length){
     struct cpu132_summary cpu={0};struct acpi806_topology madt={0};
     enum cpu132_match ids=CPU132_UNKNOWN,bsp=CPU132_UNKNOWN;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    EFI_STATUS rc=cpu132_read_retained(bs,&cpu,raw,length,&ids,&cpu132_temp);
+#else
     EFI_STATUS rc=cpu132_read_checked(bs,&cpu,raw,length,&ids);
+#endif
     uint32_t live=0;
     if(rc==EFI_SUCCESS&&cpu132_live_apic(&live))bsp=cpu.bsp_id==live?CPU132_EXACT:CPU132_CONFLICT;
     bool acpi=acpi806_copy_capture(&madt)!=0;
@@ -317,7 +324,17 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
     if(status!=EFI_SUCCESS){arch_puts("STYLEOS S844 FAIL EFI reserve\n");arch_halt();}
 #endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    bool exact=cpu132_temp&&cpu132_snapshot.madt_known&&cpu132_snapshot.madt_ids==CPU132_EXACT&&
+        cpu132_snapshot.live_bsp==CPU132_EXACT&&cpu132_snapshot.mp.enabled==cpu132_snapshot.madt_enabled;
+    status=s132_pool_reserve_roster(table->boot_services,exact?cpu132_temp:0,exact?&cpu132_snapshot.mp:0);
+    if(cpu132_temp){
+        if(table->boot_services->free_pool(cpu132_temp)!=EFI_SUCCESS)arch_halt();
+        cpu132_temp=0;
+    }
+#else
     status=s132_pool_reserve(table->boot_services);
+#endif
     if(status==EFI_OUT_OF_RESOURCES)arch_puts("STYLEOS PM132 pool unavailable\n");
     else if(status!=EFI_SUCCESS){arch_puts("STYLEOS PM132 EFI reservation failed\n");arch_halt();}
 #endif
