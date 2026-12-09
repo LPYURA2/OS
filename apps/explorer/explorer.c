@@ -5,6 +5,7 @@
 #include <styleos/explorer_v1.h>
 #include <styleos/graphics_v1.h>
 #include <styleos/theme_v1.h>
+#include <styleos/deep_drop_memory_v1.h>
 enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=27,TILE_COLS=3,TILE_W=148,TILE_H=104,DISK_ROWS=4 };
 struct path_entry {uint64_t ordinal,id;uint32_t len;uint8_t name[256];};
 struct view {
@@ -920,6 +921,16 @@ static bool context_menu,context_selected;
 /* Only explicit search input accepts text. Never interpret received
  * content as a path, command, file authority or automatic mutation. */
 static uint64_t drop_pending;
+static struct sty_drop_memory_sender drop_sender;
+static uint8_t drop_snapshot[STY_EX_VERIFY_MAX];
+static void drop_snapshot_wipe(void){
+ for(size_t i=0;i<sizeof drop_snapshot;i++)drop_snapshot[i]=0;
+}
+static bool drop_send_step(void){
+ if(!drop_sender.id)return false;
+ if(!sty_drop_memory_step(&drop_sender,drop_snapshot,sizeof drop_snapshot))return false;
+ drop_snapshot_wipe();return true;
+}
 static uint8_t drop_text[SEARCH_MAX];
 static bool drop_decide(bool accept){
  uint64_t id=drop_pending;drop_pending=0;
@@ -942,10 +953,20 @@ static bool drop_event(const struct sty_event *ev){
  if(ev->kind!=STY_DROP||ev->size!=8)return false;
  uint64_t id=sty_ex_le64(ev->bytes);if(!id)return false;
  if(ev->code==STY_DROP_REQUEST_TEXT){
-  if(preview.active&&preview.status==STY_F_OK&&!preview.image&&!preview.hex&&
-     preview.content.count&&preview.content.count==preview.content.total&&preview.content.count<=STY_DROP_TEXT_MAX)
-   (void)sty_drop_offer(id,preview.content.data,preview.content.count);
-  return false;
+  if(!drop_sender.id&&preview.active&&preview.status==STY_F_OK&&
+     preview.content.count&&preview.content.count==preview.content.total&&
+     preview.content.count<=sizeof drop_snapshot&&!preview.content.image_width&&!preview.content.image_height){
+   size_t n=preview.content.count;
+   if(!preview.image&&!preview.hex&&n<=STY_DROP_TEXT_MAX){
+    if(!sty_drop_offer(id,preview.content.data,n).status)return false;
+   }else{
+    enum sty_drop_type type=preview.image?STY_DROP_IMAGE:preview.hex?STY_DROP_FILE:STY_DROP_UTF8;
+    for(size_t i=0;i<n;i++)drop_snapshot[i]=preview.content.data[i];
+    if(sty_drop_memory_begin(&drop_sender,id,n,type))return true;
+    drop_snapshot_wipe();
+   }
+  }
+  (void)sty_drop_decline(id);return false;
  }
  if(ev->code==STY_DROP_STREAM_OFFER){(void)sty_drop_control(STY_DROP_CANCEL,id);return false;}
  if(ev->code!=STY_DROP_TEXT_OFFER)return false;
@@ -1183,6 +1204,7 @@ static unsigned breadcrumb(struct sty_text_run *r){
  return at;
 }
 static const char *status(void){
+ if(drop_sender.id)return "Deep Drop: передача / Esc — отменить";
  if(drop_pending)return "Deep Drop: Enter — принять текст / Esc — отклонить";
  if(state_notice&&!preview.active&&!transfer_id&&!edit.op&&!search.active)return "Настройки не сохранены / перезапустите Проводник";
  if(preview.active)return preview.id||preview.confirm?"Проверка / только чтение":preview.status==STY_F_OK?"Проверенный снимок / только чтение":"Снимок / только чтение";
@@ -1796,7 +1818,8 @@ void explorer_main(void){
   if(!preview.active&&!quick&&!actions&&!context_menu&&!drop_pending)(void)state_store();
   if(!render())return;
   for(;;){
-   uint64_t s=sty_window_input(0,input,sizeof input);
+   if(drop_send_step())break;
+   uint64_t s=drop_sender.id?sty_window_poll(0,input,sizeof input):sty_window_input(0,input,sizeof input);
    if(s==STY_EMPTY){if(preview_step()||transfer_step()||search_step())break;
     if(!preview.active&&!quick&&!actions&&!context_menu&&!drop_pending&&state_store())break;
     (void)sty_yield();continue;}
@@ -1805,7 +1828,8 @@ void explorer_main(void){
    if(!sty_decode_event(input,sizeof input,&ev))continue;
    if(ev.kind==STY_DROP){if(drop_event(&ev))break;continue;}
    if(ev.kind==STY_KEY&&ev.down){
-    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!preview.active&&!drop_pending)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT)){if(drop_pending)(void)drop_decide(false);if(!preview.id)(void)state_store();return;}
+    if(drop_sender.id&&ev.code==0x01&&!ev.modifiers){(void)sty_drop_memory_cancel(&drop_sender);drop_snapshot_wipe();break;}
+    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!preview.active&&!drop_pending)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT)){if(drop_pending)(void)drop_decide(false);if(drop_sender.id){(void)sty_drop_memory_cancel(&drop_sender);drop_snapshot_wipe();}if(!preview.id)(void)state_store();return;}
     if(key(ev.code,ev.modifiers))break;
    }
    if(ev.kind==STY_TEXT&&text_event(&ev))break;

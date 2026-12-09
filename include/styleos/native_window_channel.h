@@ -149,6 +149,8 @@ enum nwc_status nwc_publish_tile(struct nwc_service *,uint32_t pid,uint64_t hand
  * or kernel pointers: version, sequence, window, kind, code, modifiers,
  * down, size (8 u32), then 32 bytes. Failed calls do not consume input. */
 #define NWC_CALL_INPUT UINT64_C(0x102)
+/* Same input authority and wire, but do not park on an empty visible port. */
+#define NWC_CALL_INPUT_POLL UINT64_C(0x123)
 /* RAX=0x103, RBX=window (0 unique), RCX=private data VA,
  * RDX=count 1..32; five little-endian u32 per rectangle. Atomic replacement. */
 #define NWC_CALL_FRAME UINT64_C(0x103)

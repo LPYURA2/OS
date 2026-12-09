@@ -225,10 +225,34 @@ int main(void)
     CHECK(dd_ipc_call(&ipc,b,DD_CALL_READ,last,output,DD_TEXT_MAX,tick+3,&n)==DD_OK&&n==sizeof input);
     CHECK(!memcmp(input,output,sizeof input));
     CHECK(dd_ipc_call(&ipc,b,DD_CALL_FINISH,last,0,0,tick+4,&n)==DD_OK);idle();
+    tick+=10;
+    CHECK(dd_ipc_gesture(&ipc,a.window,b.window,tick,20)==DD_OK);
+    g=event(a,DD_REQUEST_TEXT);
+    CHECK(dd_ipc_call(&ipc,wrong,DD_CALL_DECLINE,g,0,0,tick,&n)==DD_DENIED&&!n);
+    CHECK(dd_ipc_call(&ipc,a,DD_CALL_DECLINE,g,input,1,tick,&n)==DD_INVALID&&!n);
+    CHECK(dd_ipc_call(&ipc,a,DD_CALL_DECLINE,g,0,0,tick,&n)==DD_OK&&!n);idle();
+    CHECK(dd_ipc_call(&ipc,a,DD_CALL_DECLINE,g,0,0,tick,&n)==DD_STALE);
+    CHECK(nwc_task_snapshot(&channel,tasks,NWC_PORTS)==3);
+    for(size_t i=0;i<3;i++)if(tasks[i].window_id==b.window)tok=tasks[i];
+    CHECK(nwc_task_set_minimized(&channel,&tok,true)==NWC_OK);tok.minimized=true;
+    CHECK(dd_ipc_task_gesture(&ipc,a.window,&tok,tick+1,20)==DD_OK);
+    CHECK(!ws_find(&windows,b.window)->minimized);
+    g=event(a,DD_REQUEST_TEXT);
+    CHECK(dd_ipc_call(&ipc,a,DD_CALL_STREAM_BEGIN_IMAGE,g,0,2048,tick+1,&last)==DD_OK);
+    CHECK(event(b,DD_STREAM_OFFER)==last);
+    CHECK(dd_ipc_call(&ipc,b,DD_CALL_STREAM_TYPE,last,0,0,tick+1,&n)==DD_OK&&n==DD_TYPE_IMAGE);
+    CHECK(dd_ipc_call(&ipc,b,DD_CALL_ACCEPT,last,0,0,tick+2,&n)==DD_OK);
+    for(unsigned i=0;i<2;i++){
+     memset(input,(int)(i+42),sizeof input);
+     CHECK(dd_ipc_call(&ipc,a,DD_CALL_STREAM_WRITE,last,input,sizeof input,tick+3+2*i,&n)==DD_OK);
+     CHECK(dd_ipc_call(&ipc,b,DD_CALL_STREAM_CHUNK,last,output,DD_TEXT_MAX,tick+4+2*i,&n)==DD_OK&&n==sizeof input);
+     CHECK(!memcmp(input,output,sizeof input));
+    }
+    CHECK(dd_ipc_call(&ipc,b,DD_CALL_FINISH,last,0,0,tick+7,&n)==DD_OK);idle();
     CHECK(ws_close_app(&windows,b.pid,b.window)==WS_OK);
     CHECK(nwc_wait_condition(&channel,b.pid,b.generation,b.root,b.window)==NWC_WAIT_REVOKED);
     CHECK(nwc_wait_condition(&channel,b.pid,b.generation,b.root,0)==NWC_WAIT_REVOKED);
-    CHECK(dd_ipc_task_gesture(&ipc,a.window,&tok,tick+5,20)==DD_DENIED);
+    CHECK(dd_ipc_task_gesture(&ipc,a.window,&tok,tick+8,20)==DD_DENIED);
     CHECK(nwc_task_snapshot(&channel,tasks,NWC_PORTS)==2);
     idle();
     printf("Deep Drop IPC: %u checks PASS; %zu bytes persistent incl. %u payload bytes\n",

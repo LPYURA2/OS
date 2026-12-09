@@ -30,6 +30,8 @@ static bool preview_bad_id,preview_bad_late,bmp_names,preview_mock_cancel;
 static uint64_t preview_mock_total;
 static unsigned patch_count,drop_offers,drop_accepts,drop_finishes,drop_cancels;
 static bool drop_finish_fail;
+static unsigned drop_declines,drop_image_bytes;
+static uint8_t drop_image[70];
 static uint8_t offered_text[STY_DROP_TEXT_MAX];static unsigned offered_count;
 static void put_row(uint8_t *p,unsigned i){
  if(deep_mock){
@@ -175,6 +177,9 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   ++patch_count;return (struct sty_reply){0,2+patch_count};
  }
  if(operation==STY_DROP_OFFER){assert(arg==9&&length<=sizeof offered_text);memcpy(offered_text,p,length);offered_count=(unsigned)length;++drop_offers;return (struct sty_reply){0,10};}
+ if(operation==STY_DROP_DECLINE){assert(arg==9&&!address&&!length);++drop_declines;return (struct sty_reply){0,0};}
+ if(operation==STY_DROP_STREAM_BEGIN_IMAGE){assert(arg==9&&!address&&length==sizeof drop_image);drop_image_bytes=0;return (struct sty_reply){0,11};}
+ if(operation==STY_DROP_STREAM_WRITE){assert(arg==11&&length<=sizeof drop_image-drop_image_bytes);memcpy(drop_image+drop_image_bytes,p,length);drop_image_bytes+=(unsigned)length;return (struct sty_reply){0,0};}
  if(operation==STY_DROP_ACCEPT){assert(arg==10&&!address&&!length);++drop_accepts;return (struct sty_reply){0,0};}
  if(operation==STY_DROP_READ){assert(arg==10&&length==SEARCH_MAX);memcpy(p,"b",1);return (struct sty_reply){0,1};}
  if(operation==STY_DROP_FINISH){assert(arg==10&&!address&&!length);++drop_finishes;return (struct sty_reply){drop_finish_fail?4:0,0};}
@@ -655,7 +660,7 @@ int main(void){
  assert(!preview_step()&&preview.id);
  assert(preview_step()&&!preview.id&&preview.status==STY_F_OK&&preview.content.total==8193&&preview.content.count==4096&&serial==prior_preview+1&&render());
  assert(has_text("Начало файла / PgUp / PgDn / Esc"));
- assert(!drop_event(&gesture)&&drop_offers==1); /* Never export a partial file as full text. */
+ assert(!drop_event(&gesture)&&drop_offers==1&&drop_declines==1); /* Never export a partial file as full text. */
  assert(key(0x01,0));
  /* Empty lines are gaps rather than illegal zero-glyph text runs. */
  preview_mock_len=3;memcpy(preview_mock_data,"\n\nx",3);load();v.selected=1;
@@ -668,6 +673,9 @@ int main(void){
  b[54]=255; b[59]=255; b[63]=255; b[67]=255;
  load();v.selected=1;
  assert(key(0x1c,0)&&preview.image&&render()&&patch_count==16);
+ assert(drop_event(&gesture)&&drop_sender.id==11&&drop_sender.total==70);
+ assert(drop_send_step()&&!drop_sender.id&&drop_sender.outcome==STY_DD_OK&&drop_image_bytes==70&&!memcmp(drop_image,b,70));
+ for(size_t i=0;i<sizeof drop_snapshot;i++)assert(!drop_snapshot[i]);
  assert(bmp_sample(&preview.content,&bmp,0,63)==0x0000ff);
  assert(bmp_sample(&preview.content,&bmp,63,63)==0xff0000);
  assert(bmp_sample(&preview.content,&bmp,0,0)==0x00ff00);

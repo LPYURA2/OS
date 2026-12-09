@@ -416,8 +416,8 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
   }
 #endif
  }
- const bool drop=operation>=DD_CALL_OFFER && operation<=DD_CALL_STREAM_PROGRESS;
- if(kind==RT865_SYSCALL && (drop||pending860.gpr[0]==NWC_CALL_PIXEL||pending860.gpr[0]==NWC_CALL_TILE||pending860.gpr[0]==NWC_CALL_INPUT||pending860.gpr[0]==NWC_CALL_FRAME||operation==NWC_CALL_PATCH||operation==NWC_CALL_FRAME_GEN||operation==NWC_CALL_TEXT)){
+ const bool drop=operation>=DD_CALL_OFFER && operation<=DD_CALL_DECLINE;
+ if(kind==RT865_SYSCALL && (drop||pending860.gpr[0]==NWC_CALL_PIXEL||pending860.gpr[0]==NWC_CALL_TILE||pending860.gpr[0]==NWC_CALL_INPUT||pending860.gpr[0]==NWC_CALL_FRAME||operation==NWC_CALL_PATCH||operation==NWC_CALL_FRAME_GEN||operation==NWC_CALL_TEXT||operation==NWC_CALL_INPUT_POLL)){
   S865_PROCESS_READ(caller,runtime860->dispatcher.registry,ticket->pid);
   struct rt862_bank_slot *slot=&rt862_records(&bank862)[id];
   if(!caller||caller->state!=PR_READY||caller->scheduler_handle!=ticket->handle||
@@ -492,7 +492,7 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
    fld848("first",pixel==NWC_OK?rect[0].rgb:0);arch_putc('\n');
    volatile unsigned char *wipe=(void *)rect;
    for(size_t j=0;j<sizeof rect;++j)wipe[j]=0;
-  }else if(pending860.gpr[0]==NWC_CALL_INPUT){
+  }else if(operation==NWC_CALL_INPUT||operation==NWC_CALL_INPUT_POLL){
    uint8_t wire[NWC_INPUT_BYTES]={0};
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
    bool dst=pending860.gpr[3]==NWC_INPUT_BYTES&&s865_native_buffer(id,ticket->pid,ticket->handle,ticket->child_root,pending860.gpr[2],0,NWC_INPUT_BYTES,true);
@@ -542,6 +542,7 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
 #ifdef STYLEOS_LIVE_VOLUME_39
     if(pixel==NWC_EMPTY)transfer_poll=s131_explorer_poll_input(ticket->pid,ticket->handle,ticket->child_root);
 #endif
+    if(pixel==NWC_EMPTY&&operation==NWC_CALL_INPUT_POLL)transfer_poll=true;
     if(!transfer_poll&&s865_sample_wait_allowed(ticket->pid,ticket->handle,ticket->child_root)){
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
      if(!thread_park132(ticket,RT865_WAIT_INPUT,pending860.gpr[1]))

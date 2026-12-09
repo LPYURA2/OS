@@ -78,6 +78,12 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
     dd_ipc_reconcile(s,now);
     if (!id || !now) return DD_INVALID;
     struct dd_service *b=&s->broker;
+    if(op==DD_CALL_DECLINE){
+        if(span||size)return DD_INVALID;
+        if(id!=s->gesture.id)return DD_STALE;
+        if(!owner(caller,s->gesture.source))return DD_DENIED;
+        s->gesture=(struct dd_gesture){0};return DD_OK;
+    }
     const bool stream=op==DD_CALL_STREAM_BEGIN || (op>=DD_CALL_STREAM_BEGIN_TEXT && op<=DD_CALL_STREAM_BEGIN_IMAGE);
     if (op==DD_CALL_OFFER || stream) {
         struct dd_gesture g=s->gesture;

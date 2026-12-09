@@ -22,6 +22,7 @@
 #define DD_CALL_STREAM_BEGIN_IMAGE 0x11b
 #define DD_CALL_STREAM_TYPE        0x11c
 #define DD_CALL_STREAM_PROGRESS    0x11d
+#define DD_CALL_DECLINE 0x11e /* source rejects an authenticated gesture */
 #define DD_TYPE_BYTES 0
 #define DD_TYPE_UTF8  1
 #define DD_TYPE_FILE  2
