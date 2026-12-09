@@ -72,6 +72,8 @@ struct kr132_table;
 bool s132_pool_thread_bind(struct kr132_table *);
 bool s132_pool_thread_empty(void);
 #endif
+struct dd_service;
+bool s132_pool_drop_bind(struct dd_service *);
 bool s132_pool_runtime_bind(void);
 bool s132_pool_runtime_matches(void);
 struct ps_dispatcher;

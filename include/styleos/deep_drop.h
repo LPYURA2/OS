@@ -2,6 +2,7 @@
 #define STYLEOS_DEEP_DROP_H
 #include <styleos/native_window_channel.h>
 #include <styleos/deep_drop_abi.h>
+#include <styleos/runtime_table_132.h>
 /* Trusted, serialized kernel API behind the CPL3 boundary. */
 enum { DD_TEXT_MAX=DD_TEXT_LIMIT };
 enum dd_status { DD_OK, DD_INVALID, DD_DENIED, DD_BUSY, DD_STALE, DD_CAPACITY, DD_EXHAUSTED };
@@ -18,10 +19,16 @@ struct dd_transfer {
  bool streaming;
  uint8_t text[DD_TEXT_MAX];
 };
-struct dd_service { struct nwc_service *channel; uint64_t last_id; struct dd_transfer active; };
-/* One fixed slot, zero-initialized service, no heap or source pointer retained.
+struct dd_service { struct nwc_service *channel; uint64_t last_id; struct dd_transfer active; struct kr132_table transfers; };
+/* Legacy callers may use the inline slot; installed runtime binds a dynamically
+ * allocated supervisor table. No source pointer retained.
  * now/deadline use a trusted monotonic clock, not caller-provided time.
  * All buffers must be distinct trusted kernel spans. */
+bool dd_configure(struct dd_service *,struct kr132_allocator);
+bool dd_pending(const struct dd_service *);
+bool dd_can_offer(const struct dd_service *);
+/* Trusted ephemeral record; never retain across growth or release. */
+struct dd_transfer *dd_lookup(struct dd_service *,uint64_t id);
 bool dd_endpoint_valid(struct dd_service *,struct dd_endpoint);
 enum dd_status dd_init(struct dd_service *,struct nwc_service *);
 enum dd_status dd_offer(struct dd_service *,struct dd_endpoint,struct dd_endpoint,

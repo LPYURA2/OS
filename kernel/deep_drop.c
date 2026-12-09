@@ -29,21 +29,53 @@ enum dd_status dd_init(struct dd_service *s,struct nwc_service *n){
  if(s->channel||s->last_id||s->active.phase!=DD_IDLE)return DD_BUSY;
  s->channel=n;return DD_OK;
 }
+bool dd_configure(struct dd_service *s,struct kr132_allocator a){
+ return s&&!s->last_id&&s->active.phase==DD_IDLE&&kr132_configure(&s->transfers,a);
+}
+static unsigned count(const struct dd_service *s){return kr132_enabled(&s->transfers)?s->transfers.capacity:1;}
+static struct dd_transfer *records(struct dd_service *s){return kr132_enabled(&s->transfers)?s->transfers.data:&s->active;}
+bool dd_pending(const struct dd_service *s){
+ if(!s)return false;
+ const struct dd_transfer *r=kr132_enabled(&s->transfers)?s->transfers.data:&s->active;
+ for(unsigned i=0;i<count(s);i++)if(r[i].phase!=DD_IDLE)return true;
+ return false;
+}
+bool dd_can_offer(const struct dd_service *s){return s&&(kr132_enabled(&s->transfers)||s->active.phase==DD_IDLE);}
+struct dd_transfer *dd_lookup(struct dd_service *s,uint64_t id){
+ if(!s||!id)return 0;
+ struct dd_transfer *r=records(s);
+ for(unsigned i=0;i<count(s);i++)if(r[i].phase!=DD_IDLE&&r[i].id==id)return &r[i];
+ return 0;
+}
+static struct dd_transfer *reserve(struct dd_service *s){
+ struct dd_transfer *r=records(s);
+ for(unsigned i=0;i<count(s);i++)if(r[i].phase==DD_IDLE)return &r[i];
+ return kr132_grow(&s->transfers,sizeof(struct dd_transfer));
+}
+static void retire(struct dd_service *s,struct dd_transfer *t){
+ wipe(t,sizeof *t);kr132_reclaim(&s->transfers,sizeof *t);
+}
 bool dd_reconcile(struct dd_service *s,uint64_t now){
- if(!s||!s->channel||s->active.phase==DD_IDLE)return false;
- if(s->active.selection_epoch==s->channel->sessions->selection_epoch&&now<s->active.deadline&&dd_endpoint_valid(s,s->active.source)&&dd_endpoint_valid(s,s->active.target))return false;
- wipe(&s->active,sizeof s->active);return true;
+ if(!s||!s->channel)return false;
+ bool cleared=false;struct dd_transfer *r=records(s);
+ for(unsigned i=0;i<count(s);i++){
+  struct dd_transfer *t=&r[i];if(t->phase==DD_IDLE)continue;
+  if(t->selection_epoch==s->channel->sessions->selection_epoch&&now<t->deadline&&dd_endpoint_valid(s,t->source)&&dd_endpoint_valid(s,t->target))continue;
+  wipe(t,sizeof *t);cleared=true;
+ }
+ if(cleared)kr132_reclaim(&s->transfers,sizeof(struct dd_transfer));
+ return cleared;
 }
 enum dd_status dd_offer(struct dd_service *s,struct dd_endpoint a,struct dd_endpoint b,
  const uint8_t *p,size_t n,uint64_t now,uint64_t deadline,bool gesture,uint64_t *id){
  if(!s||!s->channel||!p||!id||!n||n>DD_TEXT_MAX||deadline<=now)return DD_INVALID;
  if(!gesture||a.pid==b.pid||!dd_endpoint_valid(s,a)||!dd_endpoint_valid(s,b))return DD_DENIED;
- if(s->active.phase!=DD_IDLE)return DD_BUSY;
+ if(!dd_can_offer(s))return DD_BUSY;
  if(s->last_id==UINT64_MAX)return DD_EXHAUSTED;
  if(!utf8(p,n))return DD_INVALID;
  /* All refusals precede these stores. Publish the slot last on this
   * serialized boundary, without a second 1 KiB payload on the stack. */
- struct dd_transfer *t=&s->active;
+ struct dd_transfer *t=reserve(s);if(!t)return DD_CAPACITY;
  t->id=++s->last_id;t->deadline=deadline;t->source=a;t->target=b;t->size=n;
  t->selection_epoch=s->channel->sessions->selection_epoch;
  for(size_t i=0;i<n;++i)t->text[i]=p[i];
@@ -51,9 +83,10 @@ enum dd_status dd_offer(struct dd_service *s,struct dd_endpoint a,struct dd_endp
 }
 static enum dd_status target(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,enum dd_phase phase){
  if(!s||!s->channel||!id)return DD_INVALID;
- if(s->active.phase!=phase||s->active.id!=id)return DD_STALE;
- if(!eq(e,s->active.target)||!dd_endpoint_valid(s,e))return DD_DENIED;
- if(s->active.selection_epoch!=s->channel->sessions->selection_epoch||now>=s->active.deadline||!dd_endpoint_valid(s,s->active.source))return DD_STALE;
+ struct dd_transfer *t=dd_lookup(s,id);
+ if(!t||t->phase!=phase)return DD_STALE;
+ if(!eq(e,t->target)||!dd_endpoint_valid(s,e))return DD_DENIED;
+ if(t->selection_epoch!=s->channel->sessions->selection_epoch||now>=t->deadline||!dd_endpoint_valid(s,t->source))return DD_STALE;
  return DD_OK;
 }
 /* Refresh only on receiver acceptance or successful consumption. Polls,
@@ -63,30 +96,31 @@ static void refresh(struct dd_transfer *t,uint64_t now){
 }
 enum dd_status dd_accept(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now){
  enum dd_status r=target(s,e,id,now,DD_OFFERED);
- if(r==DD_OK){s->active.phase=DD_ACCEPTED;refresh(&s->active,now);}
+ if(r==DD_OK){struct dd_transfer *t=dd_lookup(s,id);t->phase=DD_ACCEPTED;refresh(t,now);}
  return r;
 }
 enum dd_status dd_deliver(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,
  uint8_t *out,size_t capacity,size_t *written){
  if(!out||!written)return DD_INVALID;
  enum dd_status r=target(s,e,id,now,DD_ACCEPTED);if(r!=DD_OK)return r;
- if(s->active.streaming)return DD_INVALID;
- if(capacity<s->active.size)return DD_CAPACITY;
- for(size_t i=0;i<s->active.size;++i)out[i]=s->active.text[i];
- *written=s->active.size;wipe(s->active.text,sizeof s->active.text);s->active.phase=DD_DELIVERED;
+ struct dd_transfer *t=dd_lookup(s,id);
+ if(t->streaming)return DD_INVALID;
+ if(capacity<t->size)return DD_CAPACITY;
+ for(size_t i=0;i<t->size;++i)out[i]=t->text[i];
+ *written=t->size;wipe(t->text,sizeof t->text);t->phase=DD_DELIVERED;
  return DD_OK;
 }
 enum dd_status dd_finish(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now){
  enum dd_status r=target(s,e,id,now,DD_DELIVERED);
- if(r==DD_OK)wipe(&s->active,sizeof s->active);
+ if(r==DD_OK)retire(s,dd_lookup(s,id));
  return r;
 }
 enum dd_status dd_cancel(struct dd_service *s,struct dd_endpoint e,uint64_t id){
  if(!s||!s->channel||!id)return DD_INVALID;
- if(s->active.phase==DD_IDLE||s->active.id!=id)return DD_STALE;
- if((!eq(e,s->active.source)&&!eq(e,s->active.target))||!dd_endpoint_valid(s,e))return DD_DENIED;
- if(s->active.selection_epoch!=s->channel->sessions->selection_epoch)return DD_STALE;
- wipe(&s->active,sizeof s->active);return DD_OK;
+ struct dd_transfer *t=dd_lookup(s,id);if(!t)return DD_STALE;
+ if((!eq(e,t->source)&&!eq(e,t->target))||!dd_endpoint_valid(s,e))return DD_DENIED;
+ if(t->selection_epoch!=s->channel->sessions->selection_epoch)return DD_STALE;
+ retire(s,t);return DD_OK;
 }
 
 /* Opaque byte stream. The receiver must stage its result until FINISH succeeds.
@@ -96,9 +130,9 @@ enum dd_status dd_stream_begin(struct dd_service *s,struct dd_endpoint a,struct 
  uint64_t total,uint64_t now,uint64_t deadline,bool gesture,uint64_t *id){
  if(!s||!s->channel||!id||!total||deadline<=now)return DD_INVALID;
  if(!gesture||a.pid==b.pid||!dd_endpoint_valid(s,a)||!dd_endpoint_valid(s,b))return DD_DENIED;
- if(s->active.phase!=DD_IDLE)return DD_BUSY;
+ if(!dd_can_offer(s))return DD_BUSY;
  if(s->last_id==UINT64_MAX)return DD_EXHAUSTED;
- struct dd_transfer *t=&s->active;
+ struct dd_transfer *t=reserve(s);if(!t)return DD_CAPACITY;
  t->id=++s->last_id;t->deadline=deadline;t->source=a;t->target=b;
  t->selection_epoch=s->channel->sessions->selection_epoch;
  t->streaming=true;t->total=total;t->phase=DD_OFFERED;*id=t->id;
@@ -106,23 +140,23 @@ enum dd_status dd_stream_begin(struct dd_service *s,struct dd_endpoint a,struct 
 }
 enum dd_status dd_stream_info(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,uint64_t *total){
  if(!s||!total)return DD_INVALID;
- if(!s->active.streaming||s->active.phase==DD_IDLE)return DD_STALE;
- enum dd_status r=target(s,e,id,now,s->active.phase);
- if(r==DD_OK)*total=s->active.total;
+ struct dd_transfer *t=dd_lookup(s,id);if(!t||!t->streaming)return DD_STALE;
+ enum dd_status r=target(s,e,id,now,t->phase);
+ if(r==DD_OK)*total=t->total;
  return r;
 }
 enum dd_status dd_stream_metadata(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,bool progress,uint64_t *value){
  if(!s||!s->channel||!id||!value)return DD_INVALID;
- struct dd_transfer *t=&s->active;
- if(!t->streaming||t->phase==DD_IDLE||t->id!=id)return DD_STALE;
+ struct dd_transfer *t=dd_lookup(s,id);
+ if(!t||!t->streaming||t->phase==DD_IDLE||t->id!=id)return DD_STALE;
  if((!eq(e,t->target)&&(!progress||!eq(e,t->source)))||!dd_endpoint_valid(s,e))return DD_DENIED;
  if(t->selection_epoch!=s->channel->sessions->selection_epoch||now>=t->deadline||!dd_endpoint_valid(s,t->source)||!dd_endpoint_valid(s,t->target))return DD_STALE;
  *value=progress?t->consumed:t->content_type;return DD_OK;
 }
 enum dd_status dd_stream_write(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,const uint8_t *p,size_t n){
  if(!s||!p||!n||n>DD_TEXT_MAX||!id)return DD_INVALID;
- struct dd_transfer *t=&s->active;
- if(!t->streaming||t->id!=id||t->phase==DD_IDLE||t->phase==DD_DELIVERED)return DD_STALE;
+ struct dd_transfer *t=dd_lookup(s,id);
+ if(!t||!t->streaming||t->id!=id||t->phase==DD_IDLE||t->phase==DD_DELIVERED)return DD_STALE;
  if(!eq(e,t->source)||!dd_endpoint_valid(s,e))return DD_DENIED;
  if(!s->channel||t->selection_epoch!=s->channel->sessions->selection_epoch||now>=t->deadline||!dd_endpoint_valid(s,t->target))return DD_STALE;
  if(t->phase!=DD_ACCEPTED||t->size)return DD_BUSY;
@@ -133,8 +167,8 @@ enum dd_status dd_stream_write(struct dd_service *s,struct dd_endpoint e,uint64_
 enum dd_status dd_stream_chunk(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,uint8_t *out,size_t cap,size_t *written){
  if(!s||!out||!cap||cap>DD_TEXT_MAX||!written)return DD_INVALID;
  enum dd_status r=target(s,e,id,now,DD_ACCEPTED);if(r!=DD_OK)return r;
- struct dd_transfer *t=&s->active;
- if(!t->streaming)return DD_INVALID;
+ struct dd_transfer *t=dd_lookup(s,id);
+ if(!t||!t->streaming)return DD_INVALID;
  if(!t->size)return DD_BUSY;
  if(cap<t->size)return DD_CAPACITY;
  for(size_t i=0;i<t->size;++i)out[i]=t->text[i];

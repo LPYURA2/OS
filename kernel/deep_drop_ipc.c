@@ -36,7 +36,7 @@ enum dd_status dd_ipc_gesture(struct dd_ipc *s,uint32_t from,uint32_t to,
     if (!s || !s->broker.channel || !now || !lifetime || lifetime>UINT64_MAX-now)
         return DD_INVALID;
     dd_ipc_reconcile(s,now);
-    if (s->gesture.id || s->broker.active.phase!=DD_IDLE) return DD_BUSY;
+    if (s->gesture.id || !dd_can_offer(&s->broker)) return DD_BUSY;
     if (s->last_gesture==UINT64_MAX) return DD_EXHAUSTED;
     struct dd_endpoint source=endpoint(s->broker.channel,from);
     struct dd_endpoint target=endpoint(s->broker.channel,to);
@@ -59,7 +59,7 @@ enum dd_status dd_ipc_task_gesture(struct dd_ipc *s,uint32_t from,const struct n
     /* Reconcile before touching visibility, so a busy live transfer cannot
      * activate unrelated windows. Existing visible-only IPC checks stay intact. */
     dd_ipc_reconcile(s,now);
-    if(s->gesture.id||s->broker.active.phase!=DD_IDLE)return DD_BUSY;
+    if(s->gesture.id||!dd_can_offer(&s->broker))return DD_BUSY;
     if(s->last_gesture==UINT64_MAX)return DD_EXHAUSTED;
     enum nwc_status v=nwc_task_set_minimized(s->broker.channel,&observed,false);
     if(v!=NWC_OK)return v==NWC_STALE?DD_STALE:DD_DENIED;
@@ -90,8 +90,9 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
             dd_stream_begin(b,g.source,g.target,size,now,g.deadline,true,&transfer);
         if (status!=DD_OK) return status;
         if(stream){
-            b->active.content_type=op==DD_CALL_STREAM_BEGIN?DD_TYPE_BYTES:op-DD_CALL_STREAM_BEGIN_TEXT+DD_TYPE_UTF8;
-            b->active.idle_ticks=g.lifetime;
+            struct dd_transfer *t=dd_lookup(b,transfer);
+            t->content_type=op==DD_CALL_STREAM_BEGIN?DD_TYPE_BYTES:op-DD_CALL_STREAM_BEGIN_TEXT+DD_TYPE_UTF8;
+            t->idle_ticks=g.lifetime;
         }
         s->gesture=(struct dd_gesture){0};
         if (nwc_send_drop(b->channel,g.target.window,op==DD_CALL_OFFER?DD_TEXT_OFFER:DD_STREAM_OFFER,transfer)!=NWC_OK) {
@@ -103,8 +104,8 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
         return DD_OK;
     }
     if (op!=DD_CALL_READ && op!=DD_CALL_STREAM_WRITE && op!=DD_CALL_STREAM_CHUNK && (span || size)) return DD_INVALID;
-    struct dd_transfer *t=&b->active;
-    if (t->phase==DD_IDLE || id!=t->id) return DD_STALE;
+    struct dd_transfer *t=dd_lookup(b,id);
+    if (!t) return DD_STALE;
     if (owner(caller,t->target)) caller.window=t->target.window;
     else if (owner(caller,t->source)) caller.window=t->source.window;
     else return DD_DENIED;

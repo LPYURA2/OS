@@ -3,6 +3,16 @@
 #include <styleos/native_runtime_865.h>
 
 static struct dd_ipc ipc;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+#include "physical_pool_132.h"
+#endif
+static bool drop_ready(void){
+ if(!ipc.broker.channel&&dd_init(&ipc.broker,(struct nwc_service *)nwc_global())!=DD_OK)return false;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+ if(!kr132_enabled(&ipc.broker.transfers)&&!s132_pool_drop_bind(&ipc.broker))return false;
+#endif
+ return true;
+}
 /* Broker calls are serialized. Lifetime is in TSC ticks, independent of whether
  * either process runs. No promise of a calibrated wall-clock duration. */
 #define DD_LIFETIME_TSC (UINT64_C(1)<<37)
@@ -14,14 +24,14 @@ static uint64_t ticks(void)
 }
 void native_drop_gesture(uint32_t from,uint32_t to)
 {
-    if (!ipc.broker.channel && dd_init(&ipc.broker,(struct nwc_service *)nwc_global())!=DD_OK)
+    if (!drop_ready())
         return;
     if (dd_ipc_gesture(&ipc,from,to,ticks(),DD_LIFETIME_TSC)==DD_OK)
         arch_puts("STYLEOS DD72 GESTURE\n");
 }
 bool native_drop_task_gesture(uint32_t from,const struct nwc_task *target)
 {
-    if (!ipc.broker.channel && dd_init(&ipc.broker,(struct nwc_service *)nwc_global())!=DD_OK)
+    if (!drop_ready())
         return false;
     if (dd_ipc_task_gesture(&ipc,from,target,ticks(),DD_LIFETIME_TSC)!=DD_OK)
         return false;
@@ -30,7 +40,7 @@ bool native_drop_task_gesture(uint32_t from,const struct nwc_task *target)
 }
 void native_drop_reconcile(void)
 {
-    if ((ipc.gesture.id || ipc.broker.active.phase!=DD_IDLE) && dd_ipc_reconcile(&ipc,ticks()))
+    if ((ipc.gesture.id || dd_pending(&ipc.broker)) && dd_ipc_reconcile(&ipc,ticks()))
         arch_puts("STYLEOS DD72 REVOKED\n");
 }
 enum dd_status native_drop_call(const struct rt862_selection *t,unsigned op,uint64_t id,
