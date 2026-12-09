@@ -5,7 +5,8 @@
 #include <styleos/user_processes.h>
 #include <styleos/runtime_bank_862.h>
 /* Process-local preemptible contexts. The existing scheduler still owns one
- * dispatch ticket per address space. All operations run on the quiescent
+ * dispatch ticket per address space; a wave can additionally borrow distinct
+ * ready sibling contexts under that same pinned owner. All mutations run on the quiescent
  * supervisor, after FP and integer return; no user pointer is retained.
  * Stack ranges are agreed within one trust domain, not memory isolation
  * between threads. The caller supplies committed stack space from its ELF. */
@@ -101,9 +102,32 @@ static inline bool th132_ready(struct th132_bank *b,struct th132_owner o){
  }
  return false;
 }
+/* The BSP selects an exact detached ready sibling after all wave CPUs join.
+ * Selection swaps its saved context with the carrier; even a blocked or done
+ * carrier may be replaced. No table pointer may survive a broker call. */
+static inline struct th132_record *th132_find(struct th132_bank *b,struct th132_owner o,uint64_t id){
+ if(!th132_shape(b))return 0;
+ for(unsigned i=0;i<b->records.capacity;i++){
+  struct th132_record *r=&th132_rows(b)[i];
+  if(th132_same(r->owner,o)&&r->id==id)return r;
+ }
+ return 0;
+}
+static inline bool th132_select(struct th132_bank *b,struct th132_owner o,uint64_t id,struct up_context *ctx,struct s849_image *fp,uint32_t mask){
+ if(!th132_shape(b)||!ctx||!fp||!s849_image_valid(fp,mask)||
+    !kr132_separate(&b->records,sizeof(struct th132_record),ctx,sizeof *ctx)||
+    !kr132_separate(&b->records,sizeof(struct th132_record),fp,sizeof *fp))return false;
+ struct th132_record *active=th132_active(b,o),*next=th132_find(b,o,id);
+ if(!active||!next||next->done||next->wait.kind||!s849_image_valid(&next->fp,mask))return false;
+ if(next==active)return false;
+ if(active->done){kr132_zero(&active->ctx,sizeof active->ctx);kr132_zero(&active->fp,sizeof active->fp);}
+ else{active->ctx=*ctx;active->fp=*fp;}
+ active->active=false;*ctx=next->ctx;*fp=next->fp;next->active=true;
+ kr132_zero(&next->ctx,sizeof next->ctx);kr132_zero(&next->fp,sizeof next->fp);return true;
+}
 /* One exact saved context and FP image are in the process bank. Switch to
  * the next ready sibling; terminated siblings retain only their join result.
- * The owning address space never runs on two CPUs at once in this revision. */
+ * All hardware jobs must have joined before rotating the carrier. */
 static inline bool th132_rotate(struct th132_bank *b,struct th132_owner o,struct up_context *ctx,struct s849_image *fp,uint32_t mask){
  if(!th132_shape(b)||!ctx||!fp||!s849_image_valid(fp,mask)||
     !kr132_separate(&b->records,sizeof(struct th132_record),ctx,sizeof *ctx)||

@@ -60,6 +60,12 @@ bool s132_fx_thread_rotate(struct th132_bank *threads,struct th132_owner o,unsig
  if(!s->live||s->root!=o.root||s->generation!=o.generation)return false;
  return th132_rotate(threads,o,ctx,&s->image,bank.mxcsr_mask);
 }
+bool s132_fx_thread_select(struct th132_bank *threads,struct th132_owner o,unsigned id,uint64_t tid,struct up_context *ctx,const struct s849_image *captured){
+ if(!wave_fx_context()||bank.smp||bank.active!=-1||id>=s849_capacity(&bank)||!s849_image_valid(captured,bank.mxcsr_mask))return false;
+ struct s849_slot *s=&s849_slots(&bank)[id];
+ if(!s->live||s->root!=o.root||s->generation!=o.generation||!th132_select(threads,o,tid,ctx,&s->image,bank.mxcsr_mask))return false;
+ s->image=*captured;return true;
+}
 #endif
 bool s865_fx_guest_bind(unsigned id,const struct s846_root *child,const struct s844_lease *lease,uint64_t safe){
  if(!safe849||safe!=safe849||cr3_849()!=safe||(flags849()&0x200)||s849_live||

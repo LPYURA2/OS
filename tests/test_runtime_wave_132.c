@@ -49,7 +49,22 @@ int main(void){
   assert(d.dispatcher.dispatches==(k+1)*N&&pr_copy(&registry,pids[0],&p)&&p.state==PR_WAITING);
  }
  assert(rt865_bank_wait_event(&bank,&d,0x1000,0,pids[0],1,0x2000,RT865_WAIT_INPUT,0,false)==PS_OK);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ const struct up_context *cx=&rt862_slot_const(&bank,0)->context;
+ struct s847_raw fatal={.rip=cx->pc,.rsp=cx->sp,.cs=cx->cs,.ss=cx->ss,.rflags=cx->status|0x200,.vector=6};
+ uint64_t va=s132_ist_base(3)+4*4096-16-sizeof fatal;
+ assert(rt132_bank_thread_terminal(&bank,&d,0x1000,0,pids[0],1,0x2000,&fatal,va,0,2)==PS_EVIDENCE);
+ assert(rt132_bank_thread_terminal(&bank,&d,0x1000,0,pids[0],2,0x2000,&fatal,va,0,3)==PS_EVIDENCE);
+ assert(rt132_bank_thread_terminal(&bank,&d,0x1000,0,pids[0],1,0x2000,&fatal,va,0,3)==PS_OK);
+ struct pr_entry dead;assert(pr_copy(&registry,pids[0],&dead)&&dead.state==PR_FAULTED);
+ assert(rt132_bank_thread_terminal(&bank,&d,0x1000,0,pids[0],1,0x2000,&fatal,va,0,3)==PS_EVIDENCE);
+ assert(s849_retire(&fp,0,0x2000,1)&&rt862_bank_release(&bank,&d,0x1000,0,pids[0],1,0x2000)==PS_OK);
+ puts("Detached sibling fatal return: CPU/frame/owner refusal, faulted process and full retire PASS (host model)");
+#endif
  for(unsigned i=0;i<=N;i++){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+  if(!i)continue;
+#endif
   assert(rt865_bank_stop_ready(&bank,&d,0x1000,i,pids[i],i+1,0x2000+4096*i,true)==PS_OK);
   assert(s849_retire(&fp,i,0x2000+4096*i,i+1));
   assert(rt862_bank_release(&bank,&d,0x1000,i,pids[i],i+1,0x2000+4096*i)==PS_OK);

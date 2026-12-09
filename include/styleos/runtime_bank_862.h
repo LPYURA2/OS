@@ -56,6 +56,9 @@ enum ps_status rt862_bank_admit(struct rt862_bank *,struct dpr_service *,uint64_
  * and quiescence. No fabricated dispatch or trap. READY or WAITING. */
 enum ps_status rt865_bank_stop_ready(struct rt862_bank *,struct dpr_service *,
  uint64_t,unsigned,uint32_t,uint64_t,uint64_t,bool);
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+enum ps_status rt132_bank_thread_terminal(struct rt862_bank *,struct dpr_service *,uint64_t,unsigned,uint32_t,uint64_t,uint64_t,const struct s847_raw *,uint64_t,uint64_t,size_t);
+#endif
 /* Kernel-only saved context transition, exact slot/PID/generation/root.
  * Does not prove or consume a wake event. No user ABI. */
 enum ps_status rt865_bank_wait_state(struct rt862_bank *,struct dpr_service *,

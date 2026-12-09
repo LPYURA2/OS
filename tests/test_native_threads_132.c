@@ -45,8 +45,33 @@ static void waits(void){
  th132_reap(&b,a);assert(!b.records.capacity&&!b.records.data);
  puts("Native thread waits: detached input/file, all blocked, foreign/stale receipt refusal, carrier handoff on exit, independent wake and FP/context persistence PASS (host model)");
 }
+/* A hardware wave borrows detached ready contexts without mutating their
+ * owner. After all returns, select exact IDs, not table indexes or stale
+ * pointers. Broker waits/exit can precede the next sibling's commit. */
+static void joined_wave(void){
+ struct th132_bank b={0};assert(kr132_configure(&b.records,(struct kr132_allocator){0,alloc,release,0}));
+ struct th132_owner a={1,0x2000,7},foreign={2,0x3000,8};
+ struct s846_extent e={2,1,4};struct up_context ctx={.pc=S846_CODE,.sp=S846_STACK+4*4096,.status=2,.cs=0x5b,.ss=0x63};
+ struct s849_image fp;assert(s849_image_reset(&fp,0xffbf));fp.bytes[160]=17;
+ struct th132_request q={S846_CODE+32,77,S846_STACK,S846_STACK+4096,S846_STACK+3*4096};
+ uint64_t a1=0,a2=0,out=0;
+ assert(th132_create(&b,a,e,&ctx,&q,0xffbf,&a1)==TH132_OK);q.low+=4096;q.high+=4096;q.arg=88;
+ assert(th132_create(&b,a,e,&ctx,&q,0xffbf,&a2)==TH132_OK);
+ assert(!th132_select(&b,foreign,a1,&ctx,&fp,0xffbf));assert(!th132_select(&b,a,0,&ctx,&fp,0xffbf));
+ assert(th132_park(&b,a,RT865_WAIT_INPUT,0));
+ assert(th132_select(&b,a,a1,&ctx,&fp,0xffbf)&&ctx.gpr[5]==77&&fp.bytes[160]==0);
+ ctx.gpr[14]=1;fp.bytes[160]=11;assert(th132_exit(&b,a,123)==TH132_OK);
+ assert(!th132_select(&b,a,0,&ctx,&fp,0xffbf));
+ assert(th132_select(&b,a,a2,&ctx,&fp,0xffbf)&&ctx.gpr[5]==88&&fp.bytes[160]==0);
+ assert(!th132_select(&b,a,a1,&ctx,&fp,0xffbf));assert(th132_join(&b,a,a1,&out)==TH132_OK&&out==123);
+ ctx.gpr[14]=2;fp.bytes[160]=22;assert(th132_wake(&b,a,0,RT865_WAIT_INPUT,0));
+ assert(th132_select(&b,a,0,&ctx,&fp,0xffbf)&&fp.bytes[160]==17);
+ assert(th132_select(&b,a,a2,&ctx,&fp,0xffbf)&&ctx.gpr[14]==2&&fp.bytes[160]==22);
+ th132_reap(&b,a);assert(!b.records.capacity&&!b.records.data);
+ puts("Native sibling-wave commit: exact detached ID, wait/exit then next result, independent FP, foreign/active/dead refusal PASS (host model)");
+}
 int main(void){
- waits();
+ waits();joined_wave();
  struct th132_bank b={0};assert(kr132_configure(&b.records,(struct kr132_allocator){0,alloc,release,0}));
  struct th132_owner a={1,0x2000,7},peer={2,0x3000,8},stale={1,0x2000,6};
  struct s846_extent e={2,1,128};

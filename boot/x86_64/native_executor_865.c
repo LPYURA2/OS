@@ -261,6 +261,9 @@ static bool admitted_slot865(unsigned id){
 }
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 static struct th132_bank threads132;
+/* A joined sibling wave commits each broker against its exact context.
+ * Rotation/whole-process wait is deferred until the final sibling commits. */
+static bool thread_batch132;
 static struct th132_owner thread_owner132(const struct rt862_selection *t){return (struct th132_owner){t->pid,t->child_root,t->handle};}
 static bool thread_call132(const struct rt862_selection *t){
  const uint64_t op=pending860.gpr[0];
@@ -304,7 +307,7 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
  const unsigned id=ticket->slot;const uint64_t safe=ticket->safe_root;
  (void)id;(void)safe;(void)kind;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(kind==RT865_SYSCALL&&thread_call132(ticket))return thread_turn132(ticket);
+ if(kind==RT865_SYSCALL&&thread_call132(ticket))return thread_batch132?state:thread_turn132(ticket);
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
  /* Only after actual CPL3 trap, safe-root return, scheduler commit and
@@ -541,7 +544,7 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
  fld848("sp",pending860.rsp);fld848("flags",pending860.rflags);fld848("rax",pending860.gpr[0]);fld848("state",state);arch_putc('\n');
 #endif
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(state==PR_READY)state=thread_turn132(ticket);
+ if(state==PR_READY&&!thread_batch132)state=thread_turn132(ticket);
 #endif
  return state;
 }
@@ -866,7 +869,7 @@ bool s865_executor_boot(uint64_t safe,uint64_t lapic,bool (*audit)(void *),void 
 }
 bool s865_executor_idle(void){
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(runtime860&&runtime860->dispatcher.lanes)return false;
+ if(thread_batch132||(runtime860&&runtime860->dispatcher.lanes))return false;
 #endif
  if(!active848||!runtime860||root848()!=bank862.safe||(flags848()&0x200)||
     receipt860||frame860||cr2862||armed848||trap_ticket.dispatch||rd848(0x320)!=(BIT|V)||

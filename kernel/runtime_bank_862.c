@@ -217,8 +217,8 @@ enum ps_status rt865_bank_wait_event(struct rt862_bank *b,struct dpr_service *d,
  if(kind==RT865_WAIT_NONE||!wait_token_valid(kind,token))return PS_EVIDENCE;
  return wait_state(b,d,live,slot,pid,handle,child,kind,token,waiting);
 }
-enum ps_status rt865_bank_stop_ready(struct rt862_bank *b,struct dpr_service *d,
- uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,bool authorized){
+static enum ps_status finish_ready(struct rt862_bank *b,struct dpr_service *d,
+ uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,bool authorized,enum pr_state target){
  if(!authorized||!layout(b,d,0,0,1,0,0,1)||!binding(b,d)||
     live!=b->safe||slot>=rt862_capacity(b)||!pid||!handle)return PS_EVIDENCE;
  if(d->dispatcher.current!=-1)return PS_STATE;
@@ -227,7 +227,7 @@ enum ps_status rt865_bank_stop_ready(struct rt862_bank *b,struct dpr_service *d,
  if(!p||c->pid!=pid||c->handle!=handle||c->root!=child)return PS_EVIDENCE;
  if(p->state!=PR_READY&&p->state!=PR_WAITING)return PS_STATE;
  if(d->dispatcher.registry->change_serial>UINT64_MAX-2u)return PS_EXHAUSTED;
- if(pr_transition(d->dispatcher.registry,pid,handle,PR_EXITED)!=PR_OK)
+ if(pr_transition_from(d->dispatcher.registry,pid,handle,p->state,target)!=PR_OK)
   return PS_REGISTRY_ERROR;
  c->wait=(struct rt865_wait){0};
  volatile unsigned char *bytes=(void *)&c->context;
@@ -235,6 +235,26 @@ enum ps_status rt865_bank_stop_ready(struct rt862_bank *b,struct dpr_service *d,
  ws_reap_dead_owners(d->windows,d->dispatcher.registry);
  return PS_OK;
 }
+enum ps_status rt865_bank_stop_ready(struct rt862_bank *b,struct dpr_service *d,
+ uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,bool authorized){
+ return finish_ready(b,d,live,slot,pid,handle,child,authorized,PR_EXITED);
+}
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+/* Trusted supervisor authenticates the distinct sibling and actual CPU
+ * return before this call, after all CPUs have joined. Recheck the raw
+ * frame and owning process state here. A fatal sibling ends its process. */
+enum ps_status rt132_bank_thread_terminal(struct rt862_bank *b,struct dpr_service *d,
+ uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child,
+ const struct s847_raw *f,uint64_t va,uint64_t cr2,size_t lane){
+ if(!f||!layout(b,d,f,sizeof *f,_Alignof(struct s847_raw),0,0,1)||!binding(b,d)||
+    slot>=rt862_capacity(b)||live!=b->safe)return PS_EVIDENCE;
+ const struct pr_entry *p=pr_find(d->dispatcher.registry,pid);
+ if(!p||p->state!=PR_READY||p->page_root!=child||p->scheduler_handle!=handle)return PS_EVIDENCE;
+ enum rt865_frame_kind k=s132_classify_cpu_frame(f,va,cr2,child,live,b->cs,b->ss,false,rt862_extent(b,slot),lane);
+ if(k!=RT865_TERMINAL&&k!=RT865_USER_FAULT)return PS_EVIDENCE;
+ return finish_ready(b,d,live,slot,pid,handle,child,true,k==RT865_TERMINAL&&f->vector==128?PR_EXITED:PR_FAULTED);
+}
+#endif
 #endif
 enum ps_status rt862_bank_release(struct rt862_bank *b,struct dpr_service *d,uint64_t live,unsigned slot,uint32_t pid,uint64_t handle,uint64_t child){
  if(!layout(b,d,0,0,1,0,0,1)||!binding(b,d)||live!=b->safe||d->dispatcher.current!=-1||slot>=rt862_capacity(b)||!pid)return PS_EVIDENCE;

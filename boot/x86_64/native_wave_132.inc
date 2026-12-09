@@ -4,6 +4,7 @@
  * operation on APs; the ordinary one-CPU path remains unchanged. */
 struct wave132_job {
  struct ps_ticket t; unsigned dispatch; size_t lane;
+ uint32_t hardware_cpu;uint64_t tid;bool sibling;
  struct up_context ctx; struct s846_extent extent;
  struct s849_image fp;
  struct s847_raw frame;
@@ -59,7 +60,7 @@ static bool wave_timer_return132(struct s132_cpu_entry *e){
 }
 static void wave_run132(size_t lane,void *opaque){
  struct wave132_job *j=opaque;uint32_t cpu;
- if(!j||lane!=j->lane||!s132_pool_cpu_id(lane,&cpu)||j->t.cpu_id!=cpu||root848()!=bank862.safe||(flags848()&0x200))fail848("132-wave-origin");
+ if(!j||lane!=j->lane||!s132_pool_cpu_id(lane,&cpu)||j->hardware_cpu!=cpu||root848()!=bank862.safe||(flags848()&0x200))fail848("132-wave-origin");
  if(lane){
   /* Native kernel stack/data selector is identical to the BSP's admitted GDT. */
   struct ap_slice132 ap={&j->ctx,&native_g,&native_d,j->t.user_root,bank862.safe,native_original.cr0,native_original.cr4,native_original.cs,wave_kernel_ss132,native_original.tr};
@@ -94,7 +95,15 @@ static bool wave_poll132(bool (*audit)(void *),bool (*retire)(void *,unsigned,ui
  for(unsigned i=0;i<ps_capacity(d);i++){
   const struct ps_slot *s=ps_slot_const(d,i);if(!s->pid)continue;
   S865_PROCESS_READ(p,d->registry,s->pid);if(!p)fail848("132-wave-owner");
-  if(p->state==PR_READY&&++ready==2)break;
+  if(p->state==PR_READY){
+   if(++ready==2)break;
+   struct th132_owner o={s->pid,s->user_root,s->handle};
+   for(unsigned k=0;k<threads132.records.capacity;k++){
+    const struct th132_record *r=&th132_rows(&threads132)[k];
+    if(th132_same(r->owner,o)&&!r->active&&!r->done&&!r->wait.kind){++ready;break;}
+   }
+   if(ready>=2)break;
+  }
  }
  if(ready<2)return false; /* ordinary single-runnable path still migrates across CPUs */
  if(!s132_ap_wave_idle()||!audit(opaque)||rt132_smp_wave_bind(&bank862,runtime860,wave_lanes132,wave_cpus132)!=PS_OK||!s132_fx_wave_bind(d))fail848("132-wave-bind");
@@ -102,17 +111,43 @@ static bool wave_poll132(bool (*audit)(void *),bool (*retire)(void *,unsigned,ui
  const uint32_t mask=s132_fx_wave_mask();if(!mask)fail848("132-wave-mask");
  for(size_t k=0;k<wave_cpus132;k++){
   struct wave132_job *j=&wave_jobs132[k];*j=(struct wave132_job){0};
-  j->lane=(first+k)%wave_cpus132;
+  j->lane=(first+k)%wave_cpus132;j->hardware_cpu=wave_lanes132[j->lane].cpu_id;
   enum ps_status rc=rt132_smp_next(&bank862,runtime860,wave_lanes132[j->lane].cpu_id,&j->t,&j->ctx);
   if(rc==PS_EMPTY)break;
   if(rc!=PS_OK||!s132_fx_wave_dispatch(j->t,&j->fp))fail848("132-wave-select");
   j->dispatch=d->dispatches;j->mask=mask;j->extent=rt862_extent(&bank862,j->t.slot);
   S865_PROCESS_READ(p,d->registry,j->t.pid);
   if(!p||p->state!=PR_RUNNING||p->scheduler_handle!=j->t.handle||p->page_root!=j->t.user_root)fail848("132-wave-selected-owner");
-  j->before=p->cpu_ticks;j->resident=p->resident_bytes;++n;
+  j->before=p->cpu_ticks;j->resident=p->resident_bytes;
+  const struct th132_record *r=th132_active(&threads132,(struct th132_owner){j->t.pid,j->t.user_root,j->t.handle});
+  if(r){if(r->done||r->wait.kind)fail848("132-wave-thread-carrier");j->tid=r->id;}
+  ++n;
   if(j->lane)++ap_count;
  }
- if(n<2)fail848("132-wave-count");
+ /* First choose different processes, then fill unused lanes with distinct
+  * siblings. The carrier ticket pins the shared root until all jobs join;
+  * additional jobs have their own lane and exact thread ID, not forged
+  * scheduler tickets or independent root ownership. */
+ const size_t primary=n;
+ for(size_t i=0;i<primary&&n<wave_cpus132;i++){
+  const struct wave132_job *carrier=&wave_jobs132[i];
+  struct th132_owner o={carrier->t.pid,carrier->t.user_root,carrier->t.handle};
+  if(!th132_active(&threads132,o))continue;
+  for(unsigned k=0;k<threads132.records.capacity&&n<wave_cpus132;k++){
+   const struct th132_record *r=&th132_rows(&threads132)[k];
+   if(!th132_same(r->owner,o)||r->active||r->done||r->wait.kind)continue;
+   if(!s849_image_valid(&r->fp,mask)||r->ctx.cs!=bank862.cs||r->ctx.ss!=bank862.ss||
+      r->ctx.pc<S846_CODE||r->ctx.pc>=S846_CODE+carrier->extent.code*4096u||
+      r->ctx.sp<=S846_STACK||r->ctx.sp>S846_STACK+carrier->extent.stack*4096u||
+      !(r->ctx.status&2)||(r->ctx.status&~UINT64_C(0x8d7)))fail848("132-wave-thread-context");
+   struct wave132_job *j=&wave_jobs132[n];*j=(struct wave132_job){0};
+   j->t=carrier->t;j->dispatch=carrier->dispatch;j->lane=(first+n)%wave_cpus132;
+   j->hardware_cpu=wave_lanes132[j->lane].cpu_id;j->sibling=true;j->tid=r->id;
+   j->ctx=r->ctx;j->ctx.status|=0x200;j->fp=r->fp;j->extent=carrier->extent;j->mask=mask;
+   if(j->lane)++ap_count;++n;
+  }
+ }
+ if(n<2||!primary)fail848("132-wave-count");
  __asm__ volatile("mov %%ss,%0":"=r"(wave_kernel_ss132));
  atomic_store_explicit(&wave_ready132,0,memory_order_relaxed);atomic_store_explicit(&wave_go132,0,memory_order_relaxed);
  struct wave132_job *bsp=0;
@@ -128,7 +163,12 @@ static bool wave_poll132(bool (*audit)(void *),bool (*retire)(void *,unsigned,ui
  if(!s132_ap_wave_idle()||!timer_idle132()||!audit(opaque))fail848("132-wave-quiescence");
  /* No live CPU can access a user root now. Commit all exact FP and integer
   * receipts, then unbind before calling the existing serialized brokers. */
- for(size_t i=0;i<n;i++){
+ for(size_t i=primary;i<n;i++){
+  struct wave132_job *j=&wave_jobs132[i];
+  struct th132_record *r=th132_find(&threads132,(struct th132_owner){j->t.pid,j->t.user_root,j->t.handle},j->tid);
+  if(!ps_smp_ticket_live(d,j->t)||!r||r->active||r->done||r->wait.kind||!s849_image_valid(&j->fp,mask))fail848("132-wave-sibling-receipt");
+ }
+ for(size_t i=0;i<primary;i++){
   struct wave132_job *j=&wave_jobs132[i];
   if(!ps_smp_ticket_live(d,j->t)||!s132_fx_wave_suspend(j->t,&j->fp))fail848("132-wave-fp-commit");
   uint64_t result=UC772_BAD,value=j->frame.gpr[3];
@@ -139,22 +179,64 @@ static bool wave_poll132(bool (*audit)(void *),bool (*retire)(void *,unsigned,ui
   if(rt132_smp_return(&bank862,runtime860,j->t.cpu_id,j->t,bank862.safe,j->flags,&j->frame,j->frame_va,j->cr2,j->frame.vector==V,RT865_WAIT_NONE,0,result,value)!=PS_OK)fail848("132-wave-context-commit");
  }
  if(!s132_fx_wave_unbind()||ps_smp_unbind(d)!=PS_OK||!audit(opaque))fail848("132-wave-unbind");
- arch_puts("STYLEOS PM132 NATIVE WAVE");fld848("count",n);fld848("first",wave_jobs132[0].dispatch);arch_putc('\n');
- for(size_t i=0;i<n;i++){
+ if(primary>1){arch_puts("STYLEOS PM132 NATIVE WAVE");fld848("count",primary);fld848("first",wave_jobs132[0].dispatch);arch_putc('\n');}
+ for(size_t i=0;i<primary;i++){
   struct wave132_job *j=&wave_jobs132[i];
-  arch_puts("STYLEOS PM132 WAVE RETURN");fld848("lane",j->lane);fld848("pid",j->t.pid);fld848("dispatch",j->dispatch);fld848("vector",j->frame.vector);fld848("begin",j->begin);fld848("end",j->end);arch_putc('\n');
+  if(primary>1){arch_puts("STYLEOS PM132 WAVE RETURN");fld848("lane",j->lane);fld848("pid",j->t.pid);fld848("dispatch",j->dispatch);fld848("vector",j->frame.vector);fld848("begin",j->begin);fld848("end",j->end);arch_putc('\n');}
   if(j->lane){arch_puts("STYLEOS PM132 AP NATIVE RETURN");fld848("lane",j->lane);fld848("pid",j->t.pid);fld848("dispatch",j->dispatch);fld848("vector",j->frame.vector);fld848("frame",j->frame_va);arch_putc('\n');}
   if(j->dispatch==1){arch_puts("STYLEOS PM132 CPU-LOCAL ENTRY SAFE RETURN\nSTYLEOS PM132 SAFE RETURN OWNER VERIFIED\nSTYLEOS PM132 FX SAFE COMMIT VERIFIED\n");}
   const struct rt862_selection ticket={j->t.slot,j->dispatch,j->t.pid,j->t.handle,j->t.user_root,bank862.safe};
   enum pr_state state=j->kind==RT865_USER_FAULT?PR_FAULTED:j->kind==RT865_TERMINAL?(j->frame.vector==128?PR_EXITED:PR_FAULTED):PR_READY;
   S865_PROCESS_READ(before,d->registry,ticket.pid);
   if(!before||before->scheduler_handle!=ticket.handle||before->page_root!=ticket.child_root||before->state!=state||before->cpu_ticks!=j->before+(j->kind==RT865_TICK)||before->resident_bytes!=j->resident)fail848("132-wave-broker-owner");
-  pending860=j->frame;frame860=j->frame_va;cr2862=j->cr2;receipt860=true;
-  state=commit_brokers865(&ticket,j->kind,state);
-  receipt860=false;frame860=0;cr2862=0;
+  size_t siblings=0;uint64_t extra_ticks=0;
+  for(size_t k=primary;k<n;k++)if(wave_jobs132[k].t.pid==j->t.pid)++siblings;
+  if(siblings){
+   arch_puts("STYLEOS PM132 THREAD WAVE");fld848("pid",j->t.pid);fld848("dispatch",j->dispatch);fld848("count",siblings+1);arch_putc('\n');
+   for(size_t k=0;k<n;k++)if(wave_jobs132[k].t.pid==j->t.pid){
+    const struct wave132_job *w=&wave_jobs132[k];arch_puts("STYLEOS PM132 THREAD RETURN");fld848("lane",w->lane);fld848("tid",w->tid);fld848("vector",w->frame.vector);fld848("begin",w->begin);fld848("end",w->end);arch_putc('\n');
+   }
+  }
+  /* A fatal event in any sibling is process-wide. Do not execute pending
+   * broker requests from a dying address space. All APs are already idle. */
+  if(state==PR_READY)for(size_t k=primary;k<n;k++){
+   struct wave132_job *w=&wave_jobs132[k];if(w->t.pid!=j->t.pid)continue;
+   if(w->kind==RT865_TERMINAL||w->kind==RT865_USER_FAULT){
+    if(rt132_bank_thread_terminal(&bank862,runtime860,bank862.safe,ticket.slot,ticket.pid,ticket.handle,ticket.child_root,&w->frame,w->frame_va,w->cr2,w->lane)!=PS_OK)fail848("132-wave-sibling-terminal");
+    state=w->kind==RT865_TERMINAL&&w->frame.vector==128?PR_EXITED:PR_FAULTED;break;
+   }
+  }
+  if(state==PR_READY){
+   thread_batch132=siblings!=0;
+   pending860=j->frame;frame860=j->frame_va;cr2862=j->cr2;receipt860=true;
+   state=commit_brokers865(&ticket,j->kind,state);
+   receipt860=false;frame860=0;cr2862=0;
+   if(siblings){
+    if(state!=PR_READY)fail848("132-wave-thread-batch-state");
+    for(size_t k=primary;k<n;k++){
+     struct wave132_job *w=&wave_jobs132[k];if(w->t.pid!=j->t.pid)continue;
+     struct up_context *ctx=&rt862_records(&bank862)[ticket.slot].context;
+     if(!s132_fx_thread_select(&threads132,thread_owner132(&ticket),ticket.slot,w->tid,ctx,&w->fp))fail848("132-wave-thread-select");
+     *ctx=(struct up_context){.pc=w->frame.rip,.sp=w->frame.rsp,.status=w->frame.rflags&~UINT64_C(0x200),.cs=w->frame.cs,.ss=w->frame.ss};
+     for(unsigned z=0;z<15;z++)ctx->gpr[z]=w->frame.gpr[z];
+     if(w->kind==RT865_SYSCALL){
+      uint64_t result=UC772_BAD;
+      if(w->frame.gpr[0]==S847_CALL_YIELD)result=0;
+      else if(w->frame.gpr[0]==S847_CALL_RANGE){size_t off=0;result=uc772_plan(ticket.child_root,ticket.child_root,S846_DATA,w->frame.gpr[1],w->frame.gpr[2],&off);}
+      ctx->gpr[0]=result;
+     }
+     if(w->kind==RT865_TICK)++extra_ticks;
+     pending860=w->frame;frame860=w->frame_va;cr2862=w->cr2;receipt860=true;
+     if(commit_brokers865(&ticket,w->kind,PR_READY)!=PR_READY)fail848("132-wave-thread-broker");
+     receipt860=false;frame860=0;cr2862=0;
+    }
+    if(extra_ticks&&pr_account(d->registry,ticket.pid,ticket.handle,extra_ticks,j->resident)!=PR_OK)fail848("132-wave-thread-account");
+    thread_batch132=false;state=thread_turn132(&ticket);
+   }
+  }
   volatile uint8_t *wipe=(void *)&pending860;for(size_t z=0;z<sizeof pending860;z++)wipe[z]=0;
   S865_PROCESS_READ(after,d->registry,ticket.pid);
-  if(!after||after->state!=state||after->cpu_ticks!=j->before+(j->kind==RT865_TICK)||after->resident_bytes!=j->resident)fail848("132-wave-broker-state");
+  if(!after||after->state!=state||after->cpu_ticks!=j->before+(j->kind==RT865_TICK)+extra_ticks||after->resident_bytes!=j->resident)fail848("132-wave-broker-state");
   if(state==PR_EXITED||state==PR_FAULTED){
    (void)usr_reconcile((struct usr_runtime *)usr_global());(void)nwc_reconcile((struct nwc_service *)nwc_global());native_drop_reconcile();
 #ifdef STYLEOS_LIVE_VOLUME_39
@@ -164,6 +246,7 @@ static bool wave_poll132(bool (*audit)(void *),bool (*retire)(void *,unsigned,ui
   }
   volatile uint8_t *clean=(void *)j;for(size_t z=0;z<sizeof *j;z++)clean[z]=0;
  }
+ for(size_t i=primary;i<n;i++){volatile uint8_t *clean=(void *)&wave_jobs132[i];for(size_t z=0;z<sizeof wave_jobs132[i];z++)clean[z]=0;}
  if(!s865_executor_idle()||!audit(opaque))fail848("132-wave-poll-return");
  return true;
 }

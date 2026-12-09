@@ -12,6 +12,7 @@ bool s132_fx_wave_unbind(void);
 uint32_t s132_fx_wave_mask(void);
 struct th132_bank;struct th132_owner;struct up_context;
 bool s132_fx_thread_rotate(struct th132_bank *,struct th132_owner,unsigned,struct up_context *);
+bool s132_fx_thread_select(struct th132_bank *,struct th132_owner,unsigned,uint64_t,struct up_context *,const struct s849_image *);
 #endif
 bool s865_fx_guest_bind(unsigned,const struct s846_root *,const struct s844_lease *,uint64_t);
 #ifdef STYLEOS_NATIVE_EXECUTOR_OBSERVERS

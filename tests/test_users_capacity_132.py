@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from test_users_guest_132 import (PAGE, MIB, root_lifecycle,
                                   verify_memory_budget, verify_region_access, verify_regions,
-                                  single_volume_capacity, pool_sizes, TB_BYTES, verify_claim_accounting, verify_cpu_roster, verify_ap_start, verify_ap_native_returns, verify_native_waves)
+                                  single_volume_capacity, pool_sizes, TB_BYTES, verify_claim_accounting, verify_cpu_roster, verify_ap_start, verify_ap_native_returns, verify_native_waves, verify_thread_waves)
 
 
 def region(index, address):
@@ -21,6 +21,14 @@ class CapacityReceiptTests(unittest.TestCase):
         self.out = contextlib.redirect_stdout(io.StringIO())
         self.out.__enter__()
         self.addCleanup(self.out.__exit__, None, None, None)
+
+    def test_thread_wave_overlap(self):
+        header=b"STYLEOS PM132 THREAD WAVE pid=0x12 dispatch=0x40 count=0x2"
+        a=b"STYLEOS PM132 THREAD RETURN lane=0x0 tid=0x0 vector=0x50 begin=0x10 end=0x30"
+        b=b"STYLEOS PM132 THREAD RETURN lane=0x1 tid=0x1 vector=0x50 begin=0x20 end=0x40"
+        verify_thread_waves([header,a,b],2)
+        for rows in ([header,a], [header,a,a], [header,a,b.replace(b"tid=0x1",b"tid=0x0")], [header,a,b.replace(b"lane=0x1",b"lane=0x0")], [header,a,b.replace(b"begin=0x20",b"begin=0x30")]):
+            with self.assertRaises(RuntimeError):verify_thread_waves(rows,2)
 
     def test_native_wave_overlap(self):
         header=b"STYLEOS PM132 NATIVE WAVE count=0x8 first=0x1"

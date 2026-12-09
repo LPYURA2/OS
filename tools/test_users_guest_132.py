@@ -658,6 +658,30 @@ def verify_native_waves(lines, cpus):
     require(overlap,"no full CPU wave with overlapping timer-delimited native intervals")
     print(f"GUEST132 {cpus} CPU native wave overlap PASS (QEMU TSC evidence)",flush=True)
 
+def verify_thread_waves(lines, cpus):
+    groups=[]
+    for line in lines:
+        if line.startswith(b"STYLEOS PM132 THREAD WAVE "):
+            h=re.fullmatch(rb"STYLEOS PM132 THREAD WAVE pid=0x([0-9a-f]+) dispatch=0x([0-9a-f]+) count=0x([0-9a-f]+)",line)
+            require(h is not None,"malformed thread wave header")
+            pid,dispatch,n=(int(x,16) for x in h.groups())
+            require(pid and dispatch and 2<=n<=cpus,"invalid thread wave owner or size")
+            groups.append((pid,dispatch,n,[]))
+        elif line.startswith(b"STYLEOS PM132 THREAD RETURN "):
+            r=re.fullmatch(rb"STYLEOS PM132 THREAD RETURN lane=0x([0-9a-f]+) tid=0x([0-9a-f]+) vector=0x([0-9a-f]+) begin=0x([0-9a-f]+) end=0x([0-9a-f]+)",line)
+            require(groups and r is not None,"orphan or malformed thread return")
+            groups[-1][3].append(tuple(int(x,16) for x in r.groups()))
+    overlap=False;last=0
+    for pid,dispatch,n,rows in groups:
+        require(dispatch>last and len(rows)==n and len({r[0] for r in rows})==n and len({r[1] for r in rows})==n,"incomplete or duplicate sibling return")
+        last=dispatch
+        for lane,tid,vector,begin,end in rows:
+            require(0<=lane<cpus and vector in (0,1,6,13,14,128,0x50) and 0<begin<end,"invalid sibling interval")
+        if any(max(a[3],b[3])<min(a[4],b[4]) for i,a in enumerate(rows) for b in rows[i+1:]):
+            overlap=True
+    require(overlap,"no overlapping native siblings of one process")
+    print("GUEST132 same-process thread wave overlap PASS (QEMU TSC evidence)",flush=True)
+
 def verify_regions(lines, require_multiple=False, memory_mib=None):
     headers = [re.fullmatch(rb"STYLEOS PM132 REGIONS count=0x([0-9a-f]+) unmapped-pages=0x([0-9a-f]+)", x) for x in lines if x.startswith(b"STYLEOS PM132 REGIONS ")]
     require(len(headers) == 1 and headers[0], "missing region inventory")
@@ -1026,6 +1050,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
             if cpus>1:
                 verify_ap_native_returns(lines,cpus)
                 verify_native_waves(lines,cpus)
+                verify_thread_waves(lines,cpus)
             spans = verify_no_legacy_arena(lines, memory_mib)
             require(len(spans) >= 2, "multiple physical regions required")
             verify_region_access(lines, spans)
