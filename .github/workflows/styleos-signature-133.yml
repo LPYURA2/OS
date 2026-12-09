@@ -22,6 +22,10 @@ jobs:
               build/drop-133/$cc-$test | tee build/drop-133/$cc-$test.log
             done
           done
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Isdk/native/include tests/test_deep_drop_file_133.c -o build/drop-133/$cc-file
+            build/drop-133/$cc-file | tee build/drop-133/$cc-file.log
+          done
           python3 tools/test_native_window_channel.py --output build/drop-133/window
       - uses: actions/upload-artifact@v4
         if: always()
