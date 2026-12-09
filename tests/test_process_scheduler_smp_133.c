@@ -122,6 +122,58 @@ static void online_test(void){
     assert(!dispatcher.dynamic_slots.capacity&&!registry.dynamic_processes.capacity);
     printf("PS133 online lifecycle: %u CPUs, %u admissions across live tickets, %u terminal reaps without global drain, stale/alias refusal PASS\n",N,N*LIVE_BATCH,atomic_load(&retired));
 }
+/* Real concurrent callers: park all processes, then wake on a different
+ * CPU. No parked process may be selected before the exact receipt completes. */
+static struct ps_ticket parked[N];
+static void *waiting_worker(void *opaque){
+    unsigned lane=*(unsigned*)opaque;uint32_t cpu=lanes[lane].cpu_id;
+    struct ps_ticket previous={0};
+    for(unsigned k=0;k<ROUNDS;k++){
+        struct ps_ticket t={0};
+        assert(ps_smp_next(&dispatcher,cpu,&t)==PS_OK);
+        assert(ps_smp_park(&dispatcher,cpu,t,t.user_root+4096,0x1000)==PS_EVIDENCE);
+        assert(ps_smp_park(&dispatcher,lanes[(lane+1)%N].cpu_id,t,t.user_root,0x1000)==PS_EVIDENCE);
+        assert(ps_smp_wake(&dispatcher,t)==PS_EVIDENCE);
+        assert(ps_smp_park(&dispatcher,cpu,t,t.user_root,0x1000)==PS_OK);
+        assert(ps_smp_park(&dispatcher,cpu,t,t.user_root,0x1000)==PS_EVIDENCE);
+        parked[lane]=t;
+        sync_workers();
+        struct pr_entry records[N];assert(pr_snapshot(&registry,records,N,true)==N);
+        for(unsigned j=0;j<N;j++)assert(records[j].state==PR_WAITING);
+        struct ps_ticket unchanged={.serial=99};
+        assert(ps_smp_next(&dispatcher,cpu,&unchanged)==PS_EMPTY&&unchanged.serial==99);
+        assert(ps_smp_unbind(&dispatcher)==PS_STATE);
+        assert(ps_smp_reap_root(&dispatcher,(struct ps_admitted){t.slot,t.pid},t.handle,t.user_root)==PS_EVIDENCE);
+        if(previous.serial)assert(ps_smp_wake(&dispatcher,previous)==PS_EVIDENCE);
+        struct ps_ticket bad=t;bad.cpu_id=lanes[(lane+1)%N].cpu_id;
+        assert(ps_smp_wake(&dispatcher,bad)==PS_EVIDENCE);
+        bad=t;bad.user_root+=4096;assert(ps_smp_stop_waiting(&dispatcher,bad)==PS_EVIDENCE);
+        sync_workers();
+        struct ps_ticket other=parked[(lane+1)%N];
+        assert((k+1==ROUNDS?ps_smp_stop_waiting(&dispatcher,other):ps_smp_wake(&dispatcher,other))==PS_OK);
+        assert(ps_smp_wake(&dispatcher,other)==PS_EVIDENCE);
+        assert(ps_smp_stop_waiting(&dispatcher,other)==PS_EVIDENCE);
+        previous=t;sync_workers();
+    }
+    return 0;
+}
+static void waiting_test(void){
+    for(unsigned i=0;i<N;i++)assert(ps_register(&dispatcher,i,4000+i,0xe00000+i*4096,0,"waiting",pids+i)==PS_OK);
+    /* Do not silently import an old serialized wait without a receipt. */
+    assert(pr_transition_from(&registry,pids[0],4000,PR_READY,PR_WAITING)==PR_OK);
+    assert(ps_smp_bind(&dispatcher,lanes,N)==PS_EVIDENCE);
+    assert(pr_transition_from(&registry,pids[0],4000,PR_WAITING,PR_READY)==PR_OK);
+    lanes[0].cpu_id=0; /* APIC ID zero is valid, not a missing identity. */
+    assert(ps_smp_bind(&dispatcher,lanes,N)==PS_OK);
+    pthread_t workers[N];unsigned ids[N];assert(!pthread_barrier_init(&barrier,0,N));
+    for(unsigned i=0;i<N;i++){ids[i]=i;assert(!pthread_create(&workers[i],0,waiting_worker,ids+i));}
+    for(unsigned i=0;i<N;i++)assert(!pthread_join(workers[i],0));
+    assert(!pthread_barrier_destroy(&barrier));
+    for(unsigned i=0;i<N;i++)assert(ps_smp_reap_root(&dispatcher,(struct ps_admitted){parked[i].slot,parked[i].pid},parked[i].handle,parked[i].user_root)==PS_OK);
+    assert(ps_smp_unbind(&dispatcher)==PS_OK);
+    assert(!dispatcher.dynamic_slots.capacity&&!registry.dynamic_processes.capacity);
+    printf("PS133 waits: %u concurrent callers, %u park/complete cycles, cross-CPU wake/stop, stale/foreign receipt refusal PASS\n",N,N*ROUNDS);
+}
 int main(void){
     assert(ps_smp_root_state_ok(0x1000,0x1000,0));
     assert(!ps_smp_root_state_ok(0x1000,0x2000,0)&&!ps_smp_root_state_ok(0x1000,0x1000,1u<<7)&&!ps_smp_root_state_ok(0x1000,0x1000,1u<<17));
@@ -164,5 +216,6 @@ int main(void){
     assert(ps_smp_accept(&dispatcher,lanes[0].cpu_id,t,t.user_root,0x1000,PS_EXIT)==PS_OK);
     assert(ps_smp_unbind(&dispatcher)==PS_OK);assert(ps_reap(&dispatcher,0,1000)==PS_OK);
     online_test();
+    waiting_test();
     printf("PS133 shared dispatch: %u workers, %u ready contexts, %u concurrent dispatch/return cycles, stale/foreign/alias refusal, drain/reap PASS\n",N,JOBS,N*ROUNDS);
 }

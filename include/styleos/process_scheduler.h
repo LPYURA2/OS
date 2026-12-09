@@ -21,7 +21,14 @@ enum ps_status {
     PS_REGISTRY_ERROR, PS_EXHAUSTED
 };
 enum ps_event { PS_YIELD = 1, PS_EXIT = 2, PS_FAULT = 3 };
-struct ps_slot { uint32_t pid; uint64_t handle, user_root; };
+struct ps_slot { uint32_t pid; uint64_t handle, user_root;
+#ifdef STYLEOS_DYNAMIC_RUNTIME_132
+    /* Nonzero only after an authenticated SMP park. The dispatch serial
+     * is the unique wait receipt, not a broker request ID. */
+    uint64_t wait_serial;
+    uint32_t wait_cpu;
+#endif
+};
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
 /* Caller-owned CPU roster. Architecture supplies the live CPU identity and
  * validated trap/root evidence. A ticket is not a hardware attestation. */
@@ -90,5 +97,16 @@ enum ps_status ps_smp_reap(struct ps_dispatcher *,struct ps_admitted,uint64_t ha
 enum ps_status ps_smp_next(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket *);
 enum ps_status ps_smp_accept(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket,
                              uint64_t observed_user_root,uint64_t observed_safe_root,enum ps_event);
+/* After authenticating a trap, saving the complete user context and
+ * arming an independently validated broker wait, park without exposing
+ * READY to another CPU. The caller must retain the exact dispatch ticket
+ * as its wait receipt. No broker token or context pointer is trusted here.
+ * Wake/stop may be delivered by a different supervisor CPU; callers must
+ * publish syscall results and validate the event before completing a wait.
+ * No simultaneous mutation of saved contexts or mappings is authorized. */
+enum ps_status ps_smp_park(struct ps_dispatcher *,uint32_t cpu_id,struct ps_ticket,
+                           uint64_t observed_user_root,uint64_t observed_safe_root);
+enum ps_status ps_smp_wake(struct ps_dispatcher *,struct ps_ticket);
+enum ps_status ps_smp_stop_waiting(struct ps_dispatcher *,struct ps_ticket);
 #endif
 #endif
