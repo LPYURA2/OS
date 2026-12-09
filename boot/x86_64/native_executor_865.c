@@ -7,6 +7,7 @@
 #include <styleos/native_cpu_entry_132.h>
 #include <styleos/native_ap_132.h>
 #include <styleos/user_copy_772.h>
+#include <styleos/native_threads_132.h>
 #endif
 #endif
 #if defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
@@ -258,9 +259,40 @@ static bool admitted_slot865(unsigned id){
  return id<S846_ROOT_COUNT;
 #endif
 }
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+static struct th132_bank threads132;
+static struct th132_owner thread_owner132(const struct rt862_selection *t){return (struct th132_owner){t->pid,t->child_root,t->handle};}
+static bool thread_call132(const struct rt862_selection *t){
+ const uint64_t op=pending860.gpr[0];
+ if(op!=TH132_CREATE&&op!=TH132_EXIT&&op!=TH132_JOIN)return false;
+ struct rt862_bank_slot *slot=&rt862_records(&bank862)[t->slot];
+ S865_PROCESS_READ(p,runtime860->dispatcher.registry,t->pid);
+ if(!p||p->state!=PR_READY||p->scheduler_handle!=t->handle||p->page_root!=t->child_root||slot->pid!=t->pid||slot->handle!=t->handle||slot->root!=t->child_root||runtime860->dispatcher.current!=-1||!s132_ap_bsp_exclusive())fail848("132-thread-owner");
+ enum th132_status status=TH132_INVALID;uint64_t value=0;
+ struct th132_owner o=thread_owner132(t);
+ if(op==TH132_CREATE){
+  struct th132_request q={0};
+  if(!pending860.gpr[1]&&pending860.gpr[3]==sizeof q&&s865_native_copy_data(t->slot,t->pid,t->handle,t->child_root,pending860.gpr[2],&q,sizeof q))
+   status=th132_create(&threads132,o,rt862_extent(&bank862,t->slot),&slot->context,&q,s132_fx_wave_mask(),&value);
+ }else if(!pending860.gpr[2]&&!pending860.gpr[3]){
+  if(op==TH132_EXIT)status=th132_exit(&threads132,o,pending860.gpr[1]);
+  else status=th132_join(&threads132,o,pending860.gpr[1],&value);
+ }
+ slot->context.gpr[0]=status;slot->context.gpr[3]=value;
+ return true;
+}
+static void thread_turn132(const struct rt862_selection *t){
+ struct th132_owner o=thread_owner132(t);
+ if(!th132_active(&threads132,o))return;
+ if(!s132_ap_bsp_exclusive()||!s132_fx_thread_rotate(&threads132,o,t->slot,&rt862_records(&bank862)[t->slot].context))fail848("132-thread-rotate");
+}
+#endif
 static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum rt865_frame_kind kind,enum pr_state state){
  const unsigned id=ticket->slot;const uint64_t safe=ticket->safe_root;
  (void)id;(void)safe;(void)kind;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(kind==RT865_SYSCALL&&thread_call132(ticket)){thread_turn132(ticket);return state;}
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
  /* Only after actual CPL3 trap, safe-root return, scheduler commit and
   * full mapping audit. Never accept caller-supplied PID/root/generation. */
@@ -484,6 +516,9 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
  arch_puts("STYLEOS NATIVE EVENT");fld848("slot",id);fld848("pid",ticket->pid);fld848("root",ticket->child_root);
  fld848("vector",pending860.vector);fld848("error",pending860.error);fld848("rip",pending860.rip);
  fld848("sp",pending860.rsp);fld848("flags",pending860.rflags);fld848("rax",pending860.gpr[0]);fld848("state",state);arch_putc('\n');
+#endif
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(state==PR_READY)thread_turn132(ticket);
 #endif
  return state;
 }
@@ -721,6 +756,9 @@ static void retire865_identity(const struct rt862_selection *t,bool (*audit)(voi
   fail848("865-terminal-owner");
  for(unsigned i=0;i<ws_capacity(runtime860->windows);i++)if(ws_records_const(runtime860->windows)[i].id&&
     ws_records_const(runtime860->windows)[i].owner_pid==t->pid)fail848("865-terminal-window");
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ th132_reap(&threads132,thread_owner132(t));
+#endif
  if(!s865_fx_retire(id,t->child_root,t->handle,t->safe_root)||
     !retire(opaque,id,t->child_root,t->handle)||
     rt862_bank_release(&bank862,runtime860,t->safe_root,id,t->pid,t->handle,t->child_root)!=PS_OK||
@@ -797,7 +835,7 @@ bool s865_executor_boot(uint64_t safe,uint64_t lapic,bool (*audit)(void *),void 
  if(!s132_pool_scheduler_bind(&runtime860->dispatcher,&bank862))return false;
  arch_puts("STYLEOS PM132 SCHEDULER BOUND\n");
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(!wave_open132())return false;
+ if(!s132_pool_thread_bind(&threads132.records)||!wave_open132())return false;
 #endif
 #endif
  active848=true;

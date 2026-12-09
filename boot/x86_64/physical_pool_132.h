@@ -64,6 +64,9 @@ bool s132_pool_native_matches(const struct nr132_bank *);
 bool s132_pool_native_stats(struct pm132_stats *);
 /* One pinned, exact-size supervisor-only execution-wave table. */
 void *s132_pool_wave_allocate(size_t);
+struct kr132_table;
+bool s132_pool_thread_bind(struct kr132_table *);
+bool s132_pool_thread_empty(void);
 #endif
 bool s132_pool_runtime_bind(void);
 bool s132_pool_runtime_matches(void);

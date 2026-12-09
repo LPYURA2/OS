@@ -1,0 +1,103 @@
+#ifndef STYLEOS_NATIVE_THREADS_132_H
+#define STYLEOS_NATIVE_THREADS_132_H
+#include <styleos/fx_context_849.h>
+#include <styleos/user_root_846.h>
+#include <styleos/user_processes.h>
+/* Process-local preemptible contexts. The existing scheduler still owns one
+ * dispatch ticket per address space. All operations run on the quiescent
+ * supervisor, after FP and integer return; no user pointer is retained.
+ * Stack ranges are agreed within one trust domain, not memory isolation
+ * between threads. The caller supplies committed stack space from its ELF. */
+#define TH132_CREATE UINT64_C(0x160)
+#define TH132_EXIT UINT64_C(0x161)
+#define TH132_JOIN UINT64_C(0x162)
+enum th132_status {TH132_OK,TH132_INVALID,TH132_NO_MEMORY,TH132_BUSY,TH132_MISSING};
+struct th132_request {uint64_t entry,arg,low,high,main_low;};
+_Static_assert(sizeof(struct th132_request)==40,"thread request ABI");
+struct th132_owner {uint32_t pid;uint64_t root,generation;};
+struct th132_record {
+ struct th132_owner owner;
+ uint64_t id,low,high,result;
+ bool active,done;
+ struct up_context ctx;
+ struct s849_image fp;
+};
+struct th132_bank {struct kr132_table records;uint64_t serial;};
+static inline bool th132_same(struct th132_owner a,struct th132_owner b){return a.pid&&a.pid==b.pid&&a.root==b.root&&a.generation==b.generation;}
+static inline struct th132_record *th132_rows(struct th132_bank *b){return b->records.data;}
+static inline bool th132_shape(const struct th132_bank *b){return b&&kr132_enabled(&b->records)&&kr132_shape(&b->records,sizeof(struct th132_record));}
+static inline struct th132_record *th132_active(struct th132_bank *b,struct th132_owner o){
+ if(!th132_shape(b))return 0;
+ for(unsigned i=0;i<b->records.capacity;i++)if(th132_same(th132_rows(b)[i].owner,o)&&th132_rows(b)[i].active)return &th132_rows(b)[i];
+ return 0;
+}
+static inline enum th132_status th132_create(struct th132_bank *b,struct th132_owner o,struct s846_extent e,
+ const struct up_context *current,const struct th132_request *q,uint32_t mask,uint64_t *id){
+ if(!th132_shape(b)||!o.pid||!o.root||(o.root&4095)||!o.generation||!current||!q||!id||
+    !kr132_separate(&b->records,sizeof(struct th132_record),q,sizeof *q)||
+    !kr132_separate(&b->records,sizeof(struct th132_record),id,sizeof *id)||
+    !kr132_separate(&b->records,sizeof(struct th132_record),current,sizeof *current)||
+    !e.code||!e.stack||e.code>STYLEOS_RUNTIME_CODE_PAGES||e.stack>STYLEOS_RUNTIME_STACK_PAGES)return TH132_INVALID;
+ const uint64_t end=S846_STACK+(uint64_t)e.stack*4096;
+ if(q->entry<S846_CODE||q->entry>=S846_CODE+(uint64_t)e.code*4096||q->low<S846_STACK||q->low>=q->high||
+    (q->low&4095)||(q->high&4095)||(q->main_low&4095)||q->high>q->main_low||q->main_low>=end||b->serial==UINT64_MAX)return TH132_INVALID;
+ struct th132_record *active=th132_active(b,o);bool first=!active;
+ if(first&&(current->sp<=q->main_low||current->sp>end))return TH132_INVALID;
+ for(unsigned i=0;i<b->records.capacity;i++){
+  const struct th132_record *r=&th132_rows(b)[i];if(!th132_same(r->owner,o))continue;
+  if(first||(!r->id&&r->low!=q->main_low)||(q->low<r->high&&r->low<q->high))return TH132_INVALID;
+ }
+ struct s849_image clean;if(!s849_image_reset(&clean,mask))return TH132_INVALID;
+ unsigned empty[2],n=0,need=first?2:1;
+ while(n<need){
+  n=0;for(unsigned i=0;i<b->records.capacity&&n<need;i++)if(!th132_rows(b)[i].owner.pid)empty[n++]=i;
+  if(n==need)break;
+  if(!kr132_grow(&b->records,sizeof(struct th132_record))){kr132_reclaim(&b->records,sizeof(struct th132_record));return TH132_NO_MEMORY;}
+ }
+ if(first)th132_rows(b)[empty[0]]=(struct th132_record){.owner=o,.low=q->main_low,.high=end,.active=true};
+ struct th132_record *r=&th132_rows(b)[empty[need-1]];
+ *r=(struct th132_record){.owner=o,.id=++b->serial,.low=q->low,.high=q->high,.ctx={.pc=q->entry,.sp=q->high-8,.status=2,.cs=current->cs,.ss=current->ss},.fp=clean};
+ r->ctx.gpr[5]=q->arg; /* SysV x86-64 first argument; entry MUST call thread_exit. */
+ *id=r->id;return TH132_OK;
+}
+static inline enum th132_status th132_exit(struct th132_bank *b,struct th132_owner o,uint64_t result){
+ struct th132_record *r=th132_active(b,o);if(!r||!r->id||r->done)return TH132_INVALID;
+ r->done=true;r->result=result;return TH132_OK;
+}
+static inline enum th132_status th132_join(struct th132_bank *b,struct th132_owner o,uint64_t id,uint64_t *out){
+ if(!th132_shape(b)||!id||!out||!kr132_separate(&b->records,sizeof(struct th132_record),out,sizeof *out))return TH132_INVALID;
+ for(unsigned i=0;i<b->records.capacity;i++){
+  struct th132_record *r=&th132_rows(b)[i];if(!th132_same(r->owner,o)||r->id!=id)continue;
+  if(!r->done||r->active)return TH132_BUSY;
+  *out=r->result;kr132_zero(r,sizeof *r);kr132_reclaim(&b->records,sizeof *r);return TH132_OK;
+ }
+ return TH132_MISSING;
+}
+/* One exact saved context and FP image are in the process bank. Switch to
+ * the next ready sibling; terminated siblings retain only their join result.
+ * The owning address space never runs on two CPUs at once in this revision. */
+static inline bool th132_rotate(struct th132_bank *b,struct th132_owner o,struct up_context *ctx,struct s849_image *fp,uint32_t mask){
+ if(!th132_shape(b)||!ctx||!fp||!s849_image_valid(fp,mask)||
+    !kr132_separate(&b->records,sizeof(struct th132_record),ctx,sizeof *ctx)||
+    !kr132_separate(&b->records,sizeof(struct th132_record),fp,sizeof *fp))return false;
+ struct th132_record *active=th132_active(b,o),*next=0,*first=0;
+ if(!active)return true;
+ for(unsigned i=0;i<b->records.capacity;i++){
+  struct th132_record *r=&th132_rows(b)[i];if(!th132_same(r->owner,o)||r->done||r->active)continue;
+  if(!first||r->id<first->id)first=r;
+  if(r->id>active->id&&(!next||r->id<next->id))next=r;
+ }
+ if(!next)next=first;
+ if(!next)return !active->done;
+ if(!s849_image_valid(&next->fp,mask))return false;
+ if(active->done){kr132_zero(&active->ctx,sizeof active->ctx);kr132_zero(&active->fp,sizeof active->fp);}
+ else{active->ctx=*ctx;active->fp=*fp;}
+ active->active=false;*ctx=next->ctx;*fp=next->fp;next->active=true;
+ kr132_zero(&next->ctx,sizeof next->ctx);kr132_zero(&next->fp,sizeof next->fp);return true;
+}
+static inline void th132_reap(struct th132_bank *b,struct th132_owner o){
+ if(!th132_shape(b))return;
+ for(unsigned i=0;i<b->records.capacity;i++)if(th132_same(th132_rows(b)[i].owner,o))kr132_zero(&th132_rows(b)[i],sizeof(struct th132_record));
+ kr132_reclaim(&b->records,sizeof(struct th132_record));
+}
+#endif

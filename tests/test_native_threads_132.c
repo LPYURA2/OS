@@ -1,0 +1,48 @@
+#include <styleos/native_threads_132.h>
+#include <assert.h>
+#include <stdlib.h>
+#include <stdio.h>
+static bool refuse;
+static void *alloc(void *unused,size_t bytes){(void)unused;return refuse?0:malloc(bytes);}
+static void release(void *unused,void *ptr,size_t bytes){(void)unused;(void)bytes;free(ptr);}
+int main(void){
+ struct th132_bank b={0};assert(kr132_configure(&b.records,(struct kr132_allocator){0,alloc,release,0}));
+ struct th132_owner a={1,0x2000,7},peer={2,0x3000,8},stale={1,0x2000,6};
+ struct s846_extent e={2,1,128};
+ struct up_context ctx={.pc=S846_CODE,.sp=S846_STACK+128*4096,.status=2,.cs=0x5b,.ss=0x63};
+ struct s849_image fp;assert(s849_image_reset(&fp,0xffbf));fp.bytes[160]=1;
+ struct th132_request q={S846_CODE+32,77,S846_STACK,S846_STACK+4096,S846_STACK+127*4096};
+ uint64_t ids[65],out=99;refuse=true;
+ assert(th132_create(&b,a,e,&ctx,&q,0xffbf,&out)==TH132_NO_MEMORY&&out==99&&!b.records.capacity);refuse=false;
+ for(unsigned i=0;i<65;i++){
+  q.low=S846_STACK+4096*i;q.high=q.low+4096;q.arg=100+i;
+  assert(th132_create(&b,a,e,&ctx,&q,0xffbf,&ids[i])==TH132_OK);
+ }
+ assert(th132_create(&b,a,e,&ctx,&q,0xffbf,&out)==TH132_INVALID&&out==99);
+ q.low=S846_STACK+66*4096;q.high=q.low+4096;q.entry=S846_DATA;
+ assert(th132_create(&b,a,e,&ctx,&q,0xffbf,&out)==TH132_INVALID);q.entry=S846_CODE;
+ assert(th132_create(&b,peer,e,&ctx,&q,0xffbf,&out)==TH132_OK);
+ const uint64_t peer_id=out;
+ assert(th132_join(&b,peer,ids[0],&out)==TH132_MISSING&&out==peer_id);
+ assert(th132_join(&b,stale,ids[0],&out)==TH132_MISSING&&out==peer_id);
+ assert(th132_join(&b,a,ids[0],&out)==TH132_BUSY);
+ assert(th132_exit(&b,a,0)==TH132_INVALID);
+ for(unsigned round=0;round<3;round++){
+  for(unsigned i=0;i<65;i++){
+   assert(th132_rotate(&b,a,&ctx,&fp,0xffbf));
+   assert(th132_active(&b,a)->id==ids[i]&&ctx.gpr[5]==100+i&&ctx.sp==S846_STACK+(i+1)*4096-8);
+   assert(ctx.gpr[14]==round&&fp.bytes[160]==round);ctx.gpr[14]++;fp.bytes[160]++;
+   if(round==2)assert(th132_exit(&b,a,500+i)==TH132_OK);
+  }
+  assert(th132_rotate(&b,a,&ctx,&fp,0xffbf));assert(!th132_active(&b,a)->id&&ctx.sp==S846_STACK+128*4096&&fp.bytes[160]==1);
+ }
+ for(unsigned i=0;i<65;i++){
+  assert(th132_join(&b,a,ids[i],&out)==TH132_OK&&out==500+i);
+  assert(th132_join(&b,a,ids[i],&out)==TH132_MISSING);
+ }
+ q.low=S846_STACK;q.high=q.low+4096;
+ assert(th132_create(&b,a,e,&ctx,&q,0xffbf,&out)==TH132_OK&&out>ids[64]);
+ th132_reap(&b,a);assert(!th132_active(&b,a)&&th132_active(&b,peer));
+ th132_reap(&b,peer);assert(!b.records.capacity&&!b.records.data);
+ puts("Native thread bank: 65 worker contexts + main, 3 rounds, per-thread integer/FP persistence, stack overlap/foreign/stale/refusal checks, join/reuse/reclaim PASS (host model)");
+}

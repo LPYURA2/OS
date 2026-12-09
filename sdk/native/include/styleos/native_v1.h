@@ -21,6 +21,14 @@ enum sty_operation { STY_YIELD=1,STY_EXIT=2,STY_PIXEL=0x100,STY_TILE=0x101,
  STY_STREAM_WFINISH=0x13b,STY_STREAM_RCANCEL=0x13c,STY_STREAM_WCANCEL=0x13d,
  STY_STREAM_RRESULT=0x13e,STY_STREAM_WRESULT=0x13f };
 struct sty_reply { uint64_t status,value; };
+/* Installed PM132 thread ABI. A caller partitions its mapped ELF stack,
+ * then supplies the descriptor in DATA, not on the stack. Entry follows
+ * SysV x86-64 and MUST call sty_thread_exit (no return address is supplied).
+ * Threads share the process's memory and handles. Wait operations currently
+ * park the address space, not an individual thread. Join is nonblocking. */
+enum sty_thread_status {STY_THREAD_OK,STY_THREAD_INVALID,STY_THREAD_NO_MEMORY,STY_THREAD_BUSY,STY_THREAD_MISSING};
+struct sty_thread_request {uint64_t entry,arg,low,high,main_low;};
+_Static_assert(sizeof(struct sty_thread_request)==40,"thread request ABI");
 struct sty_rect { uint32_t x,y,w,h,rgb; };
 _Static_assert(sizeof(struct sty_rect)==20,"rectangle ABI");
 struct sty_event {
@@ -31,6 +39,11 @@ struct sty_event {
  * caller. Buffers passed to it MUST reside in the mapped private DATA
  * extent, not stack, code or foreign pages. Window 0 means unique port. */
 struct sty_reply sty_call(uint64_t op,uint64_t arg,uint64_t address,uint64_t length);
+static inline struct sty_reply sty_thread_create(const struct sty_thread_request *q){return sty_call(0x160,0,(uintptr_t)q,sizeof *q);}
+static inline struct sty_reply sty_thread_join(uint64_t id){return sty_call(0x162,id,0,0);}
+/* A worker terminates itself; main retains process ownership. On an older
+ * kernel or invalid main-thread call this function returns an error. */
+static inline uint64_t sty_thread_exit(uint64_t result){return sty_call(0x161,result,0,0).status;}
 static inline uint32_t sty_le32(const uint8_t *p){
  return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
 }

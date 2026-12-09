@@ -12,6 +12,7 @@
 #include <styleos/boot_root_storage_132.h>
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 #include "cpu_inventory_132.h"
+#include <styleos/native_threads_132.h>
 #endif
 #define P BOOT_MEMORY_PAGE
 static struct pm132_claim receipt;
@@ -43,8 +44,11 @@ static struct pm132_region session_region;
 static struct pm132_table_store session_store,device_store,grant_store,volume_store;
 static struct pm132_table_store file_store[4];
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
-static struct pm132_table_store runtime_store[14];
+static struct pm132_table_store runtime_store[15];
 static void *wave_storage;static size_t wave_bytes;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+static const struct kr132_table *thread_table;
+#endif
 static struct kr132_table root_receipts;
 static const struct ntr104_registry *approval_registry;
 static struct kr132_table approval_live_table;
@@ -387,7 +391,7 @@ static bool start_owned(const struct pg_plan *plan,uint64_t root){
  for(unsigned i=0;i<sizeof stylefs_store/sizeof *stylefs_store;i++)if(!pm132_table_start_shared(&stylefs_store[i],&session_pool,0x13271004u+i))return false;
 #endif
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
- for(unsigned i=0;i<14;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
+ for(unsigned i=0;i<15;i++)if(!pm132_table_start_shared(&runtime_store[i],&session_pool,0x13270007u+i))return false;
 #endif
  struct pm132_stats stats;
  if(!pm132_stats(&allocator,&stats)||stats.used||stats.free!=region.pages||
@@ -585,6 +589,13 @@ bool s132_pool_accept_regions(void){
 bool s132_pool_native_stats(struct pm132_stats *s){return auth_context()&&pm132_stats(&session_pool,s);}
 #endif
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+bool s132_pool_thread_bind(struct kr132_table *t){
+ if(!auth_context()||!t||thread_table||!pm132_table_matches(&runtime_store[14],0,0)||!kr132_configure(t,runtime_allocator(14)))return false;
+ thread_table=t;return true;
+}
+bool s132_pool_thread_empty(void){
+ return auth_context()&&thread_table&&!thread_table->capacity&&!thread_table->data&&pm132_table_matches(&runtime_store[14],0,0);
+}
 void *s132_pool_wave_allocate(size_t bytes){
  if(!auth_context()||!bytes||wave_storage||wave_bytes||!pm132_table_matches(&runtime_store[13],0,0))return 0;
  void *p=pm132_table_allocate(&runtime_store[13],bytes);if(!p)return 0;
@@ -662,7 +673,7 @@ bool s132_pool_runtime_matches(void){
  if(!auth_context()||!u||!n)return false;
  const struct kr132_table *tables[]={&pr_global()->dynamic_processes,&ws_global()->dynamic_windows,&u->dynamic_owners,&n->dynamic_ports,&park_table};
  const size_t widths[]={sizeof(struct pr_entry),sizeof(struct ws_window),sizeof(struct usr_owner),sizeof(struct nwc_port),sizeof(struct ex132_park)};
- struct pm132_table_binding bindings[14];
+ struct pm132_table_binding bindings[15];
  for(unsigned i=0;i<5;i++){
   const struct kr132_table *t=tables[i];
   if(!kr132_shape(t,widths[i])||t->allocator.context!=&runtime_store[i]||
@@ -706,7 +717,14 @@ bool s132_pool_runtime_matches(void){
     input->allocator.allocate!=runtime_allocate||input->allocator.release!=runtime_release||input->allocator.resize!=runtime_resize)return false;
  bindings[12]=(struct pm132_table_binding){&runtime_store[12],input->data,(size_t)input->capacity*sizeof(struct nwc_pending)};
  bindings[13]=(struct pm132_table_binding){&runtime_store[13],wave_storage,wave_bytes};
- if(!pm132_tables_match(&session_pool,bindings,14))return false;
+ #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(thread_table&&(!kr132_shape(thread_table,sizeof(struct th132_record))||thread_table->allocator.context!=&runtime_store[14]||
+    thread_table->allocator.allocate!=runtime_allocate||thread_table->allocator.release!=runtime_release||thread_table->allocator.resize!=runtime_resize))return false;
+ bindings[14]=(struct pm132_table_binding){&runtime_store[14],thread_table?thread_table->data:0,thread_table?(size_t)thread_table->capacity*sizeof(struct th132_record):0};
+#else
+ bindings[14]=(struct pm132_table_binding){&runtime_store[14],0,0};
+#endif
+ if(!pm132_tables_match(&session_pool,bindings,15))return false;
  if(scheduler_table&&(scheduler_last[0]!=scheduler_table->capacity||scheduler_last[1]!=cpu_table->capacity)){
   arch_puts("STYLEOS PM132 SCHEDULER CAP");
   for(unsigned i=0;i<2;i++){

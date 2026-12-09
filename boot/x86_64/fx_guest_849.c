@@ -1,6 +1,9 @@
 /* Isolated diagnostic: no control-register changes, no compiler-generated FP. */
 #include <styleos/fx_guest_849.h>
 #include <styleos/arch.h>
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+#include <styleos/native_threads_132.h>
+#endif
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
 #include "physical_pool_132.h"
 #endif
@@ -51,6 +54,12 @@ bool s132_fx_wave_dispatch(struct ps_ticket t,struct s849_image *out){return wav
 bool s132_fx_wave_suspend(struct ps_ticket t,const struct s849_image *in){return wave_fx_context()&&s849_smp_suspend(&bank,t,in);}
 bool s132_fx_wave_unbind(void){return wave_fx_context()&&s849_smp_wave_unbind(&bank);}
 uint32_t s132_fx_wave_mask(void){return wave_fx_context()?bank.mxcsr_mask:0;}
+bool s132_fx_thread_rotate(struct th132_bank *threads,struct th132_owner o,unsigned id,struct up_context *ctx){
+ if(!wave_fx_context()||bank.smp||bank.active!=-1||id>=s849_capacity(&bank))return false;
+ struct s849_slot *s=&s849_slots(&bank)[id];
+ if(!s->live||s->root!=o.root||s->generation!=o.generation)return false;
+ return th132_rotate(threads,o,ctx,&s->image,bank.mxcsr_mask);
+}
 #endif
 bool s865_fx_guest_bind(unsigned id,const struct s846_root *child,const struct s844_lease *lease,uint64_t safe){
  if(!safe849||safe!=safe849||cr3_849()!=safe||(flags849()&0x200)||s849_live||
