@@ -12,6 +12,7 @@ bool s132_pool_admit(const struct boot_memory_evidence *,const struct boot_info 
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 bool s132_pool_admit_more(const struct boot_memory_evidence *,const struct boot_info *,struct pg_experiment *,const struct boot_range **,size_t *);
 struct pg_mapping *s132_pool_large_maps(void);
+struct pg_mapping *s132_pool_ordinary_maps(size_t);
 #ifdef STYLEOS_PM132_NATIVE_ACCEPTANCE
 bool s132_pool_accept_regions(void);
 #endif

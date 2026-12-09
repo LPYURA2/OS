@@ -16,7 +16,8 @@ static struct pm132_claim receipt;
 /* Exact-count control storage at the start of the already held primary
  * claim. It is never allocator payload or child-root mapped memory. */
 static struct boot_range *extra_ranges;
-static struct pg_mapping *extra_maps;
+static struct pg_mapping *extra_maps,*ordinary_maps;
+static size_t ordinary_capacity,ordinary_used;
 static struct pm132_region *session_regions;
 static uint64_t *session_marks;
 static bool *selected;
@@ -77,7 +78,7 @@ static uint64_t reserved_bytes(void){return receipt.range.end-receipt.range.star
 static bool pack_claims(const struct pm132_claim *v,size_t n){
  _Static_assert(sizeof(struct boot_range)==16&&sizeof(struct pg_mapping)==32&&sizeof(struct pm132_region)==40&&sizeof(uint64_t)==8&&sizeof(bool)==1,"PM132 control receipt ABI");
  size_t each=sizeof(struct boot_range)+sizeof(struct pg_mapping)+sizeof(struct pm132_region)+sizeof(uint64_t)+sizeof(bool);
- size_t fixed=sizeof(struct pm132_region)+sizeof(uint64_t);
+ size_t fixed=sizeof(struct pm132_region)+sizeof(uint64_t)+PG_MAX_MAPS*sizeof(struct pg_mapping)+_Alignof(struct pg_mapping)-1;
  if(n>(SIZE_MAX-fixed-(P-1))/each)return false;
  size_t bytes=(fixed+n*each+P-1)&~(size_t)(P-1);
  if(!receipt.held||reserved_bytes()<minimum_reserve_bytes()||bytes>reserved_bytes()-minimum_reserve_bytes())return false;
@@ -89,7 +90,9 @@ static bool pack_claims(const struct pm132_claim *v,size_t n){
  extra_maps=(void*)at;at+=n*sizeof *extra_maps;
  session_regions=(void*)at;at+=(n+1)*sizeof *session_regions;
  session_marks=(void*)at;at+=(n+1)*sizeof *session_marks;
- selected=(void*)at;
+ selected=(void*)at;at+=n*sizeof *selected;
+ at=(void*)(((uintptr_t)at+_Alignof(struct pg_mapping)-1)&~(uintptr_t)(_Alignof(struct pg_mapping)-1));
+ ordinary_maps=(void*)at;ordinary_capacity=(bytes-(size_t)(at-(uint8_t*)(uintptr_t)receipt.range.start))/sizeof *ordinary_maps;
  for(size_t i=0;i<n;i++){
   if(!v[i].held)return false;
   extra_ranges[i]=v[i].range;
@@ -206,6 +209,10 @@ bool s132_pool_admit_more(const struct boot_memory_evidence *e,const struct boot
  more_admitted=true;*ranges=extra_ranges;*count=extra_count;return true;
 }
 struct pg_mapping *s132_pool_large_maps(void){return more_admitted&&!started?extra_maps:0;}
+struct pg_mapping *s132_pool_ordinary_maps(size_t n){
+ if(!more_admitted||started||ordinary_used||!n||n>ordinary_capacity)return 0;
+ ordinary_used=n;return ordinary_maps;
+}
 bool s132_pool_boot_layout(struct pg_experiment *p,size_t apic,size_t desktop,bool commit,struct pm132_boot_layout *out){
  struct pm132_boot_layout v;
  /* At least the exclusive KDF and its ledger, plus room for a session page.
@@ -256,7 +263,8 @@ static bool start_owned(const struct pg_plan *plan,uint64_t root){
     (boot_layout.desktop.end-boot_layout.desktop.start)/P!=plan->capacity||
     plan->tables!=(uint64_t(*)[512])(uintptr_t)root)return false;
  size_t nregions=1;
- if(!pg_plan_count(plan)||plan->large_count>extra_count||(plan->large_count&&plan->large_prefix!=extra_maps))return false;
+ if(!pg_plan_count(plan)||plan->large_count>extra_count||(plan->large_count&&plan->large_prefix!=extra_maps)||
+    !ordinary_used||plan->ordinary_count!=ordinary_used||plan->ordinary_prefix!=ordinary_maps)return false;
  for(size_t i=0;i<extra_count;i++)selected[i]=false;
  for(size_t i=0;i<pg_plan_count(plan);i++){
   const struct pg_mapping *m=pg_plan_map(plan,i);

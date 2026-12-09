@@ -115,6 +115,11 @@ static bool patch(struct s842_root *r,uint64_t va){
 static bool build(const struct pg_plan *ram,const struct boot_memory_map *memory,const struct s842_cache *cache,uint64_t lapic,uint64_t ioapic,struct s842_root *out,bool sized){
     if(!out)return false;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+    if(ram&&ram->ordinary_count){
+        if(!pg_plan_count(ram)||sizeof *out>UINTPTR_MAX-(uintptr_t)out)return false;
+        uintptr_t a=(uintptr_t)ram->ordinary_prefix,b=(uintptr_t)out;
+        if(overlap(a,a+ram->ordinary_count*sizeof *ram->ordinary_prefix,b,b+sizeof *out))return false;
+    }
     if(ram&&ram->large_count){
         if(!pg_plan_count(ram)||sizeof *out>UINTPTR_MAX-(uintptr_t)out)return false;
         uintptr_t a=(uintptr_t)ram->large_prefix,b=(uintptr_t)out;

@@ -12,8 +12,8 @@ static bool native_pm_cross(const struct nr132_root *r){
  const struct pg_mapping *g=&composed.gop.mapping;
  if(!native_pm_apart(p->tables_pa,p->capacity*4096u,d->tables_pa,d->capacity*4096u)||
     !native_pm_apart((uintptr_t)p->tables,p->capacity*4096u,(uintptr_t)d->tables,d->capacity*4096u))return false;
- for(size_t j=0;j<p->count;j++){
-  const struct pg_mapping *m=&p->maps[j];
+ for(size_t j=0;j<pg_plan_count(p);j++){
+  const struct pg_mapping *m=pg_plan_map(p,j);
   if(!native_pm_apart(g->pa,g->bytes,m->pa,m->bytes)||!native_pm_apart(g->va,g->bytes,m->va,m->bytes))return false;
  }
  return true;

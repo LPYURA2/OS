@@ -13,6 +13,7 @@ bool s844_admit_efi(const struct boot_memory_evidence *,const struct boot_info *
 #include <styleos/boot_root_storage_132.h>
 bool s132_pool_admit_more(const struct boot_memory_evidence *,const struct boot_info *,struct pg_experiment *,const struct boot_range **,size_t *);
 struct pg_mapping *s132_pool_large_maps(void);
+struct pg_mapping *s132_pool_ordinary_maps(size_t);
 static bool root_demand(const struct pg_plan *base,uint64_t lapic,uint64_t io,size_t *apic,size_t *desktop){
  const struct desktop_surface *s=desktop_platform_surface();
  if(!desktop_surface_valid(s)||s->base&(P-1)||base->count>PG_MAX_MAPS-6)return false;
@@ -75,6 +76,14 @@ static bool build_pe(const struct s790_low_request *pe,
   plan=low.plan;
  }
  plan.pa_bits=cache->bits;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(experiment){
+  struct pg_mapping *v=s132_pool_ordinary_maps(plan.count);
+  if(!v)return false;
+  for(size_t i=0;i<plan.count;i++){v[i]=plan.maps[i];plan.maps[i]=(struct pg_mapping){0};}
+  plan.ordinary_prefix=v;plan.ordinary_count=plan.count;plan.count=0;
+ }
+#endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  if(map->uefi_ranges.base){
   struct boot_range r=map->uefi_ranges.backing;

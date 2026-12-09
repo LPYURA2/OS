@@ -113,7 +113,11 @@ int main(int argc,char **argv){
  if(fragmented){
   struct pg_mapping *v=s132_pool_large_maps();assert(v&&n==EXTRA_FRAGMENTS+2);
   for(size_t i=0;i<n;i++)v[i]=(struct pg_mapping){more[i].start,more[i].start,more[i].end-more[i].start,PG_WRITE|PG_KERNEL_LARGE};
+  struct pg_mapping *ordinary=s132_pool_ordinary_maps(2);assert(ordinary&&!s132_pool_ordinary_maps(2));
+  ordinary[0]=(struct pg_mapping){0x400000,0x400000,P,PG_EXEC};
+  ordinary[1]=(struct pg_mapping){0x401000,0x401000,P,PG_WRITE};
   struct pg_plan plan={.arch=PG_X86,.pa_bits=48,.count=1,.probe=PG_PROBE,.large_prefix=v,.large_count=n,
+   .ordinary_prefix=ordinary,.ordinary_count=2,
    .maps={{main.start,main.start,main.end-main.start,PG_WRITE|PG_KERNEL_LARGE}}};
   plan.capacity=54;plan.tables_pa=layout.desktop.start;plan.tables=(void*)(uintptr_t)plan.tables_pa;
   struct pg_result built=pg_build_sized(&plan);assert(built.error==PG_OK&&pg_x64_table_order(&plan,built.used));

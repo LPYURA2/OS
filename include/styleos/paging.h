@@ -37,9 +37,13 @@ struct pg_plan {
      * this owned boot metadata, never mutate it through a copied plan. */
     const struct pg_mapping *large_prefix;
     size_t large_count;
+    /* Pinned ordinary supervisor mappings, independently admitted by the
+     * caller. Kept separate from private large RAM and the mutable tail. */
+    const struct pg_mapping *ordinary_prefix;
+    size_t ordinary_count;
 #endif
 };
-/* Logical order: optional large supervisor prefix, then ordinary inline
+/* Logical order: optional large supervisor prefix, pinned ordinary prefix, then inline
  * image/device/guard mappings. The latter retains its historic small ABI. */
 static inline size_t pg_plan_count(const struct pg_plan *p){
     if(!p||p->count>PG_MAX_MAPS)return 0;
@@ -50,7 +54,13 @@ static inline size_t pg_plan_count(const struct pg_plan *p){
            p->large_count*sizeof(struct pg_mapping)>UINTPTR_MAX-(uintptr_t)p->large_prefix||
            p->large_count>SIZE_MAX-p->count)return 0;
     }else if(p->large_prefix)return 0;
-    return p->count+p->large_count;
+    if(p->ordinary_count){
+        if(!p->ordinary_prefix||(uintptr_t)p->ordinary_prefix%_Alignof(struct pg_mapping)||
+           p->ordinary_count>SIZE_MAX/sizeof(struct pg_mapping)||
+           p->ordinary_count*sizeof(struct pg_mapping)>UINTPTR_MAX-(uintptr_t)p->ordinary_prefix||
+           p->ordinary_count>SIZE_MAX-p->count-p->large_count)return 0;
+    }else if(p->ordinary_prefix)return 0;
+    return p->count+p->large_count+p->ordinary_count;
 #else
     return p->count;
 #endif
@@ -59,6 +69,8 @@ static inline const struct pg_mapping *pg_plan_map(const struct pg_plan *p,size_
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
     if(i<p->large_count)return &p->large_prefix[i];
     i-=p->large_count;
+    if(i<p->ordinary_count)return &p->ordinary_prefix[i];
+    i-=p->ordinary_count;
 #endif
     return &p->maps[i];
 }

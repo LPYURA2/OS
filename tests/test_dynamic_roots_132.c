@@ -415,6 +415,32 @@ int main(void){
  assert(nr132_bank_retire(&same_pool,&safe,&c,0,&g,copy.backing,copy.root.built.root));
  assert(!same_pool.capacity&&!shared.capacity&&pm132_stats(&p,&st)&&!st.used);
  puts("PM132 child root excludes all 129 supervisor prefix mappings, injected prefix refused, full reclaim PASS (host model)");
+ /* More ordinary mappings than the historic inline array can hold. The
+  * PE/guard coverage in the first two entries is borrowed, not copied. */
+ struct pg_mapping ordinary[65];ordinary[0]=plan.maps[0];ordinary[1]=plan.maps[1];
+ for(size_t i=2;i<65;i++){
+  uint64_t pa=UINT64_C(0x4000000)+2*i*P;
+  ordinary[i]=(struct pg_mapping){pa,pa,P,PG_WRITE};
+ }
+ plan.maps[0]=plan.maps[2];plan.count=1;
+ plan.ordinary_prefix=ordinary;plan.ordinary_count=65;
+ assert(s842_build_sized(&plan,&memory,&c,0xfee00000,0xfec00000,&safe));
+ assert(nr132_bank_create(&same_pool,&safe,&c,0,extent,&g));
+ assert(nr132_bank_read(&same_pool,&safe,&c,0,&g,&copy));
+ assert(copy.root.plan.ordinary_prefix==ordinary&&copy.root.plan.ordinary_count==65);
+ for(size_t i=2;i<65;i++){
+  assert(*leaf(&copy,ordinary[i].va)==(ordinary[i].pa|3|NX));
+  assert(absent(&copy,ordinary[i].va+P));
+ }
+ assert(absent(&copy,r[0].pa)&&absent(&copy,r[1].pa));
+ ordinary[64].flags=PG_EXEC;assert(!nr132_bank_audit(&same_pool,&safe,&c,&g));ordinary[64].flags=PG_WRITE;
+ assert(nr132_bank_audit(&same_pool,&safe,&c,&g));
+ assert(nr132_bank_retire(&same_pool,&safe,&c,0,&g,copy.backing,copy.root.built.root));
+ assert(!same_pool.capacity&&!shared.capacity&&pm132_stats(&p,&st)&&!st.used);
+ plan.ordinary_count=SIZE_MAX;assert(!pg_plan_count(&plan));plan.ordinary_count=65;
+ struct pg_mapping *aliased=(void*)plan.tables;plan.ordinary_prefix=aliased;
+ assert(pg_build_sized(&plan).error==PG_CONTEXT);plan.ordinary_prefix=ordinary;
+ puts("PM132 ordinary supervisor vector: 65 entries, W^X, hole/peer protection, mutation/alias/overflow refusal, exact reclaim PASS (host model)");
 #endif
  clean(r[0]);clean(r[1]);clean(m);
  printf("PM132 detached roots: %u exact roots, %u with backing above 4 GiB, cross-root and stale denial, W^X, guards, full reclaim PASS (host model)\n",N,high);

@@ -11,7 +11,8 @@ static uint64_t cache_flags(unsigned i){return ((i&1)?8u:0u)|((i&2)?16u:0u)|((i&
 static bool shape(const struct s842_root *base,const struct s850_gop_plan *g,const struct s846_guard *guard,const struct boot_memory_evidence *e,const struct pg_plan *p){
  if(!base||!g||!g->ready||!p||!pg_plan_count(p)||!pg_plan_count(&base->plan)||base->plan.count>=PG_MAX_MAPS||p->count!=base->plan.count+1+(guard?3:0)||p->count>PG_MAX_MAPS||p->arch!=PG_X86||p->arch!=base->plan.arch||p->pa_bits!=base->plan.pa_bits||p->probe!=base->plan.probe||!p->capacity||p->capacity>SIZE_MAX/P||!p->tables)return false;
  #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(p->large_prefix!=base->plan.large_prefix||p->large_count!=base->plan.large_count)return false;
+ if(p->large_prefix!=base->plan.large_prefix||p->large_count!=base->plan.large_count||
+    p->ordinary_prefix!=base->plan.ordinary_prefix||p->ordinary_count!=base->plan.ordinary_count)return false;
 #endif
  size_t base_count=pg_plan_count(&base->plan);
  uint64_t a=p->tables_pa,ptr=(uintptr_t)p->tables,old=(uintptr_t)base->plan.tables,oldbytes=base->plan.capacity*P,bytes=p->capacity*P;
@@ -105,6 +106,11 @@ bool s850_desktop_build_guarded_sized(const struct s842_root *base,const struct 
  if(base&&base->plan.tables&&base->plan.capacity<=SIZE_MAX/P&&overlaps(op,sizeof *out,(uintptr_t)base->plan.tables,base->plan.capacity*P))return false;
  if(guard&&(!extent((uintptr_t)guard,sizeof *guard)||overlaps(op,sizeof *out,(uintptr_t)guard,sizeof *guard)||(tables&&overlaps(tp,bytes,(uintptr_t)guard,sizeof *guard))))return false;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(base&&base->plan.ordinary_count){
+  if(!pg_plan_count(&base->plan))return false;
+  uintptr_t a=(uintptr_t)base->plan.ordinary_prefix;size_t n=base->plan.ordinary_count*sizeof *base->plan.ordinary_prefix;
+  if(overlaps(op,sizeof *out,a,n)||(tables&&overlaps(tp,bytes,a,n)))return false;
+ }
  if(base&&base->plan.large_count){
   if(!pg_plan_count(&base->plan))return false;
   uintptr_t a=(uintptr_t)base->plan.large_prefix;size_t n=base->plan.large_count*sizeof *base->plan.large_prefix;

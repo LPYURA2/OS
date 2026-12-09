@@ -54,7 +54,7 @@ static enum pg_error validate(const struct pg_plan *p,bool sized,
     if (vector) {
         if (!sized || p->arch != PG_X86 || p->count) return PG_ARGUMENT;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-        if(p->large_count||p->large_prefix)return PG_ARGUMENT;
+        if(p->large_count||p->large_prefix||p->ordinary_count||p->ordinary_prefix)return PG_ARGUMENT;
 #endif
         enum pg_error error=vector_check(maps,count);
         if(error!=PG_OK)return error;
@@ -70,6 +70,14 @@ static enum pg_error validate(const struct pg_plan *p,bool sized,
             size_t bytes=p->large_count*sizeof *p->large_prefix;
             if((a<b+table_bytes&&b<a+bytes)||overlap(a,bytes,(uintptr_t)p,sizeof *p))return PG_CONTEXT;
             for(size_t i=0;i<p->large_count;i++)if(p->large_prefix[i].flags!=(PG_WRITE|PG_KERNEL_LARGE))return PG_RIGHTS;
+        }
+        if(p->ordinary_count){
+            if(!sized||p->arch!=PG_X86)return PG_ARGUMENT;
+            const uintptr_t a=(uintptr_t)p->ordinary_prefix,b=(uintptr_t)p->tables;
+            const size_t bytes=p->ordinary_count*sizeof *p->ordinary_prefix;
+            if(overlap(a,bytes,b,table_bytes)||overlap(a,bytes,(uintptr_t)p,sizeof *p)||
+               (p->large_count&&overlap(a,bytes,(uintptr_t)p->large_prefix,p->large_count*sizeof *p->large_prefix)))return PG_CONTEXT;
+            for(size_t i=0;i<p->ordinary_count;i++)if(p->ordinary_prefix[i].flags&PG_KERNEL_LARGE)return PG_RIGHTS;
         }
 #endif
     }
