@@ -12,4 +12,12 @@ size_t s132_ap_mapping_count(void);
 bool s132_ap_stage(struct pg_experiment *,struct pg_mapping *,size_t);
 bool s132_ap_start(const struct pg_plan *,uint64_t);
 bool s132_ap_parked(size_t);
+/* Transitional exclusive-supervisor mode. A fully parked AP roster permits
+ * BSP device service; a wrong CPU, incomplete roster or wrong root does not.
+ * This is NOT a substitute for an SMP supervisor lock once APs dispatch. */
+static inline bool s132_ap_exclusive_evidence(size_t enabled,size_t parked_count,
+ uint32_t bsp,uint32_t current,uint64_t root,uint64_t active,bool if_clear){
+ return enabled&&enabled==parked_count&&bsp==current&&root&&root==active&&if_clear;
+}
+bool s132_ap_bsp_exclusive(void);
 #endif

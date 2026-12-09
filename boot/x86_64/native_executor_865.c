@@ -654,7 +654,7 @@ bool s865_executor_boot(uint64_t safe,uint64_t lapic,bool (*audit)(void *),void 
  if(!safe||!lapic||active848||runtime860||root848()!=safe||(flags848()&0x200)||
     !audit||!audit(opaque)||!acpi806_copy_capture(&topo)||
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-    !s132_ap_parked(topo.enabled_lapics)||
+    !s132_ap_parked(topo.enabled_lapics)||!s132_ap_bsp_exclusive()||
 #else
     topo.enabled_lapics!=1||
 #endif

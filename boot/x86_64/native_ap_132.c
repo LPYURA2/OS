@@ -103,7 +103,11 @@ static _Noreturn void ap_entry(uint64_t lane){
 static bool mapped(const struct pg_plan *p,uint64_t a,unsigned flags){struct pg_lookup v;return pg_lookup_sized(p,a,&v)==PG_OK&&v.pa==a&&v.flags==flags;}
 bool s132_ap_start(const struct pg_plan *p,uint64_t root){
  if(!p||root!=p->tables_pa||live_root()!=root||!irq_off()||parked)return false;
- if(!count){parked=1;return s132_pool_cpu_count()<=1;}
+ if(!count){
+  uint32_t id;
+  if(s132_pool_cpu_count()!=1||!s132_pool_cpu_id(0,&id)||id!=live_id())return false;
+  active_root=root;parked=1;return true;
+ }
  struct acpi806_topology t={0};uint32_t id;
  if(!staged||!acpi806_copy_capture(&t)||t.enabled_lapics!=count||t.lapic_physical!=apic_pa||s132_pool_cpu_count()!=count||
     !s132_pool_cpu_id(0,&id)||id!=live_id()||msr(0x277)!=boot_pat||!mapped(p,low,PG_EXEC)||!mapped(p,low+P,PG_WRITE)||!mapped(p,low+2*P,PG_WRITE))return false;
@@ -128,3 +132,8 @@ bool s132_ap_start(const struct pg_plan *p,uint64_t root){
  arch_puts("STYLEOS PM132 AP STARTED");field("count",parked);arch_puts(" dispatch=disabled\n");return true;
 }
 bool s132_ap_parked(size_t n){return n>0&&parked==n&&(!count?n==1:count==n&&staged);}
+bool s132_ap_bsp_exclusive(void){
+ size_t n=s132_pool_cpu_count();uint32_t bsp;
+ return s132_ap_parked(n)&&s132_pool_cpu_id(0,&bsp)&&
+  s132_ap_exclusive_evidence(n,parked,bsp,live_id(),live_root(),active_root,irq_off());
+}

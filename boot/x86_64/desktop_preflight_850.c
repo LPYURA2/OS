@@ -82,6 +82,9 @@ struct ata857_live {uint64_t root;unsigned ops;uint32_t bar4,command_status;};
 static bool ata857_live_check(struct ata857_live *x){
  uint16_t cs;__asm__ volatile("mov %%cs,%0":"=r"(cs));
  if(!x||!x->root||read_cr3()!=x->root||(flags()&0x200)||(cs&3)||x->ops>=200000u)return false;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!s132_ap_bsp_exclusive())return false;
+#endif
  ++x->ops;
  const uint32_t bar=x->bar4?x->bar4:UINT32_C(0x60e1);
  if(bar!=UINT32_C(0x60e1)
@@ -340,14 +343,14 @@ static uint64_t live_hash863(const volatile unsigned char *p,size_t n){
 }
 #endif
 #if defined(STYLEOS_DESKTOP_OWNED_ROOT_PREVIEW) || defined(STYLEOS_CLEAN_INSTALLED_130)
-/* This is a CPUID-visible fixture limit, not a general SMP topology proof.
- * Never infer physical CPU count or authorize AP startup from this check. */
+/* Historical CPUID fixture check before startup; after installed AP startup
+ * the exact parked-roster and live BSP receipt authorize one supervisor. */
 static bool preview_single_cpu863(void){
  uint32_t a,b,c,d;
  __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"0"(1),"2"(0));
  unsigned logical=(b>>16)&255u;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(s132_ap_parked(s132_pool_cpu_count()))return true;
+ if(s132_ap_bsp_exclusive())return true;
 #endif
  return logical==1||(!(d&(1u<<28))&&logical==0);
 }
@@ -363,10 +366,13 @@ static bool shell_fixture863(void){
 }
 void s863_shell_guard(void){
  if(!shell_root863||read_cr3()!=shell_root863||(flags()&0x200)||dpr_global_state()!=shell_d863)fail("863-shell-root");
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!s132_ap_bsp_exclusive())fail("132-shell-supervisor-owner");
+#endif
 }
 #if defined(STYLEOS_TEST_DESKTOP_RTC_RUNTIME_863) || (defined(STYLEOS_TEST_DESKTOP_CLOCK_SERVICE_863) || defined(STYLEOS_OWNED_SHELL_865))
-/* Only this opt-in Q35/TCG diagnostic owns CMOS. The runner fixes one vCPU;
- * APs are not started. No other CMOS backend is linked. As in S854 we
+/* Only the admitted kernel supervisor owns CMOS. On the installed profile
+ * the BSP is authenticated and all APs remain parked. No other CMOS backend is linked. As in S854 we
  * establish a NEW masked-NMI index shadow, never infer inherited port 70.
  * This mask is deliberately retained until diagnostic VM exit. */
 /* Own a complete page so the inherited-root attestation can check an
@@ -402,6 +408,9 @@ static bool rtc_observe863(void *ctx,struct rtc_runtime_observation_863 *o)
  uint16_t cs;__asm__ volatile("mov %%cs,%0":"=r"(cs));
  if(ctx!=&rtc_runtime863||!o||!rtc_admitted863||!shell_root863||
     dpr_global_state()!=shell_d863)return false;
+ #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!s132_ap_bsp_exclusive())return false;
+#endif
  *o=(struct rtc_runtime_observation_863){.root=read_cr3(),.epoch=1,
    .rflags=flags(),.cs=cs,.q35_tcg=true,.single_cpu=true,
    .post_ebs=true,.exclusive_cmos=true,.known_shadow=true};
@@ -420,9 +429,14 @@ static bool rtc_data863(void *ctx,uint8_t *v)
 static const struct rtc_runtime_ops_863 rtc_ops863={rtc_observe863,rtc_index863,rtc_data863};
 static void rtc_admit863(void)
 {
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!s132_ap_bsp_exclusive())fail("132-rtc-supervisor-owner");
+#else
  uint32_t a,b,c,d;
  __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"0"(1),"2"(0));
- if(!rtc_preflight863||rtc_admitted863||!shell_fixture863()||((d&(1u<<28))&&((b>>16)&255u)!=1)||
+ if((d&(1u<<28))&&((b>>16)&255u)!=1)fail("863-rtc-cpu");
+#endif
+ if(!rtc_preflight863||rtc_admitted863||!shell_fixture863()||
     read_cr3()!=shell_root863||(flags()&0x200)||
     !identity((uintptr_t)&rtc_page863,PG_WRITE)||
     !identity((uintptr_t)&rtc_page863+sizeof rtc_page863-1,PG_WRITE)||
@@ -775,9 +789,13 @@ static bool large_attach863(void){
 #include "stylefs_paged_guest_34.inc"
 #endif
 static void disk_admit863(void){
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+ if(!s132_ap_bsp_exclusive())fail("132-storage-supervisor-owner");
+#else
  uint32_t a,b,c,d;
  __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"0"(1),"2"(0));
  if((d&(1u<<28))&&((b>>16)&255u)!=1)fail("863-shell-storage-cpu");
+#endif
  s863_shell_guard();
  if(!disk_preflight863||disk863.s.ready||!shell_fixture863()||!same_cache(&shell_cache863)||
     !identity((uintptr_t)&disk863,PG_WRITE)||!identity((uintptr_t)&disk863+4095,PG_WRITE)||

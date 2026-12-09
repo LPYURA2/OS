@@ -1,4 +1,5 @@
 #include "cpu_inventory_132.h"
+#include <styleos/native_ap_132.h>
 #include "acpi_madt_span_132.h"
 #include <assert.h>
 #include <stdio.h>
@@ -102,7 +103,22 @@ static void span_tests(void){
     assert(!acpi132_madt_span(&s,(const uint8_t*)(uintptr_t)(UINTPTR_MAX-10),20));
     puts("CPU132 MADT large-span firmware proof: unordered adjacent ACPI regions, growth, holes/overlap/type/version/free refusal PASS");
 }
+static void exclusive_supervisor_tests(void){
+ const size_t counts[]={1,2,8,64,254};
+ for(size_t i=0;i<sizeof counts/sizeof *counts;i++){
+  const size_t n=counts[i];
+  assert(s132_ap_exclusive_evidence(n,n,7,7,0x1000,0x1000,true));
+  assert(!s132_ap_exclusive_evidence(n,n-1,7,7,0x1000,0x1000,true));
+  assert(!s132_ap_exclusive_evidence(n,n,7,9,0x1000,0x1000,true));
+  assert(!s132_ap_exclusive_evidence(n,n,7,7,0x2000,0x1000,true));
+  assert(!s132_ap_exclusive_evidence(n,n,7,7,0x1000,0x1000,false));
+ }
+ assert(!s132_ap_exclusive_evidence(0,0,0,0,0x1000,0x1000,true));
+ assert(!s132_ap_exclusive_evidence(1,1,0,0,0,0,true));
+ puts("PM132 exclusive supervisor: parked roster, BSP identity, safe root and IF evidence PASS");
+}
 int main(void){
+    exclusive_supervisor_tests();
     struct cpu132_services s={0};s.prefix.hdr.header_size=sizeof s;s.prefix.allocate_pool=alloc;s.prefix.free_pool=release;s.locate=locate;
     const UINTN sizes[]={1,8,512,4096};
     for(size_t i=0;i<sizeof sizes/sizeof *sizes;++i){

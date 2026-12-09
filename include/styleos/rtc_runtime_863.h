@@ -7,6 +7,7 @@
 struct rtc_runtime_observation_863 {
     uint64_t root, epoch, rflags;
     uint16_t cs;
+    /* single_cpu is exclusive supervisor execution, not hardware count. */
     bool q35_tcg, single_cpu, post_ebs, exclusive_cmos, known_shadow;
 };
 struct rtc_runtime_ops_863 {

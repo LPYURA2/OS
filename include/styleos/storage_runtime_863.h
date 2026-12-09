@@ -10,6 +10,8 @@
 struct storage_obs_863 {
     uint64_t root, epoch, device;
     uint32_t sectors;
+    /* single_cpu: only one CPU is authorized to execute supervisor I/O;
+     * installed APs may be present but must be proven parked. */
     bool post_ebs, single_cpu, kernel_context, exclusive_pio, dma_denied;
     bool disposable_data, flush_supported;
 };
