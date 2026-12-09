@@ -917,3 +917,71 @@ enum po64_status nf102_call(struct nf102_service *s,uint32_t pid,uint64_t handle
  default:return PO64_INVALID;
  }
 }
+
+/* No caller-controlled path or revision. Resolve only the grant's exact
+ * object and owner. The supervisor must authenticate the transfer gesture. */
+static bool copy133_grant(struct nf85_service *f,struct nf85_owner e,uint64_t t,unsigned rights,struct po64_handle *out){
+ struct nf85_owner live;
+ if(!owner(f,e.pid,e.handle,e.root,true,&live)||!same(e,live))return false;
+ struct nf85_grant *g=find(f,e,t);
+ if(!g||!(g->rights&rights)||!token_live(f,g))return false;
+ for(unsigned i=0;i<po64_handle_capacity(f->fs);i++){
+  const struct po64_handle *h=po64_handle_at(f->fs,i);
+  if(h->token==t&&h->principal==principal(e.pid)&&(h->rights&rights)){
+   if(out)*out=*h;
+   return true;
+  }
+ }
+ return false;
+}
+static bool copy133_owned(const struct nf133_copy *j){
+ return j&&ready(j->files)&&j->files->fs->copy==&j->cursor&&j->cursor.writer.active;
+}
+static bool copy133_live(struct nf133_copy *j){
+ return j->epoch==j->files->sessions->selection_epoch&&
+  copy133_grant(j->files,j->source,j->read_token,PO64_READ,0)&&
+  copy133_grant(j->files,j->destination,j->write_token,PO64_WRITE,0);
+}
+enum po64_status nf133_copy_begin(struct nf133_copy *j,struct nf85_service *f,
+ struct nf85_owner a,uint64_t at,struct nf85_owner b,uint64_t bt){
+ if(!ready(f)||!j||!external_span(f,j,sizeof *j)||j->files||!at||!bt)return PO64_INVALID;
+ if(f->busy||f->fs->busy)return PO64_BUSY;
+ if(a.pid==b.pid||a.session!=b.session)return PO64_DENIED;
+ struct po64_handle src,dst;
+ if(!copy133_grant(f,a,at,PO64_READ,&src)||!copy133_grant(f,b,bt,PO64_WRITE,&dst)||src.id==dst.id)return PO64_DENIED;
+ struct po64_snapshot snap;enum po64_status rc=po64_snapshot(f->fs,&snap);
+ if(rc!=PO64_OK)return rc;
+ struct po64_row from,to;
+ rc=po159_lookup(f->fs,snap,&src.key,&from);if(rc!=PO64_OK)return rc;
+ rc=po159_lookup(f->fs,snap,&dst.key,&to);if(rc!=PO64_OK)return rc;
+ if(from.entry.target!=src.id||from.revision!=src.revision||to.entry.target!=dst.id||to.revision!=dst.revision)return PO64_STALE;
+ /* Existing transactional copy verifies source CRC before publication.
+  * Do not change filesystem exclusivity or reuse the user's buffer. */
+ rc=po131_file_replace_begin(f->fs,snap,&from,&dst.key,&j->cursor);
+ if(rc==PO64_OK){j->files=f;j->source=a;j->destination=b;j->read_token=at;j->write_token=bt;j->epoch=f->sessions->selection_epoch;j->staged=false;}
+ return rc;
+}
+enum po64_status nf133_copy_cancel(struct nf133_copy *j){
+ if(!copy133_owned(j))return PO64_STALE;
+ enum po64_status rc=po131_file_cancel(j->files->fs,&j->cursor);
+ if(!j->cursor.writer.active)wipe(j,sizeof *j);
+ return rc;
+}
+enum po64_status nf133_copy_step(struct nf133_copy *j,bool *done){
+ if(!copy133_owned(j))return PO64_STALE;
+ if(!done||!external_span(j->files,done,sizeof *done)||!sep(done,sizeof *done,j,sizeof *j))return PO64_INVALID;
+ if(!copy133_live(j))return nf133_copy_cancel(j);
+ if(j->staged){*done=true;return PO64_OK;}
+ enum po64_status rc=po131_file_step(j->files->fs,&j->cursor,done);
+ if(!j->cursor.writer.active)wipe(j,sizeof *j);
+ else if(rc==PO64_OK)j->staged=*done;
+ return rc;
+}
+enum po64_status nf133_copy_commit(struct nf133_copy *j){
+ if(!copy133_owned(j))return PO64_STALE;
+ if(!copy133_live(j))return nf133_copy_cancel(j);
+ if(!j->staged)return PO64_INVALID;
+ enum po64_status rc=po131_file_commit(j->files->fs,&j->cursor);
+ if(!j->cursor.writer.active)wipe(j,sizeof *j);
+ return rc;
+}

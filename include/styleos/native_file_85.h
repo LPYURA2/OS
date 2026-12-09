@@ -204,4 +204,21 @@ enum po64_status nf102_submit(struct nf102_service *,uint32_t,uint64_t,uint64_t,
  enum nf89_op,const uint8_t *,size_t,uint64_t *);
 enum po64_status nf102_call(struct nf102_service *,uint32_t,uint64_t,uint64_t,
  uint64_t op,uint64_t token,uint8_t *packet,uint64_t size,uint64_t *value);
+/* Trusted same-volume transfer for two independently approved file grants.
+ * No syscall: only a supervisor that has authenticated the user gesture
+ * may start it. One exclusive disk transaction; no concurrent cursors,
+ * no full-file buffer. Revalidate both endpoints and selection epoch before
+ * each step and commit. Caller retains job storage until terminal status. */
+struct nf133_copy {
+ struct nf85_service *files;
+ struct nf85_owner source,destination;
+ uint64_t read_token,write_token,epoch;
+ bool staged;
+ struct pp131_copy cursor;
+};
+enum po64_status nf133_copy_begin(struct nf133_copy *,struct nf85_service *,
+ struct nf85_owner,uint64_t,struct nf85_owner,uint64_t);
+enum po64_status nf133_copy_step(struct nf133_copy *,bool *);
+enum po64_status nf133_copy_commit(struct nf133_copy *);
+enum po64_status nf133_copy_cancel(struct nf133_copy *);
 #endif
