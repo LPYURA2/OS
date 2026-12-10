@@ -72,3 +72,77 @@ enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,
     for(unsigned i=0;i<64;i++)m.digest[i]=digest[i];
     *out=m;return SC133_OK;
 }
+
+/* Export only to an unpublished staging object. The first header write is
+ * last: neither an interrupted stream nor a failed signature is a package. */
+static void put_le(uint8_t *p,uint64_t x,unsigned n){
+    for(unsigned i=0;i<n;i++){p[i]=(uint8_t)x;x>>=8;}
+}
+static bool export_name(const struct sc133_entry *e){
+    if(!e->name||!e->name_bytes)return false;
+    unsigned part=0;bool dots=true;
+    for(size_t i=0;i<e->name_bytes;i++){
+        uint8_t c=e->name[i];
+        if(c=='/'){
+            if(e->kind<=SC133_DEPENDENCY||!part||(dots&&part<=2))return false;
+            part=0;dots=true;continue;
+        }
+        if(c<32||c==127||c==92||c==':'||part==SFS_NAME_MAX)return false;
+        part++;if(c!='.')dots=false;
+    }
+    return part&&!(dots&&part<=2);
+}
+static bool stopped(const struct sc133_export_ops *o){
+    return o->cancelled&&o->cancelled(o->authority);
+}
+static enum sc133_status emit(const struct sc133_export_ops *o,crypto_sha512_ctx *sha,
+                             uint64_t *at,const uint8_t *p,size_t n){
+    if(stopped(o))return SC133_CANCELLED;
+    if(n>UINT64_MAX-*at)return SC133_INVALID;
+    if(!o->write(o->stage,*at,p,n))return SC133_IO;
+    crypto_sha512_update(sha,p,n);*at+=n;return SC133_OK;
+}
+enum sc133_status sc133_export(const struct sc133_export_ops *o,uint64_t count,
+                               const uint8_t key[32],struct sc133_manifest *out){
+    uint8_t h[SC133_HEADER]={0},buf[1024],zero[32]={0};
+    if(!o||!o->describe||!o->data||!o->write||!o->readback||!o->sign||!count||!key||!out||same(key,zero,32))return SC133_INVALID;
+    crypto_sha512_ctx sha;crypto_sha512_init(&sha);
+    uint64_t at=SC133_HEADER;unsigned previous=0;
+    for(uint64_t i=0;i<count;i++){
+        if(stopped(o))return SC133_CANCELLED;
+        struct sc133_entry e={0};
+        if(!o->describe(o->source,i,&e))return SC133_IO;
+        if(e.kind<SC133_APP||e.kind>SC133_DATA||e.kind<previous||
+           (i==0?e.kind!=SC133_APP:e.kind==SC133_APP)||
+           (e.kind<=SC133_DEPENDENCY?e.flags||!e.data_bytes:e.flags>SC133_DIRECTORY||(e.flags&&e.data_bytes))||
+           !export_name(&e)||UINT64_MAX-at<SC133_RECORD||
+           e.name_bytes>UINT64_MAX-at-SC133_RECORD||
+           e.data_bytes>UINT64_MAX-at-SC133_RECORD-e.name_bytes)return SC133_INVALID;
+        previous=e.kind;
+        put_le(buf,e.kind,4);put_le(buf+4,e.flags,4);put_le(buf+8,e.name_bytes,8);put_le(buf+16,e.data_bytes,8);
+        enum sc133_status rc=emit(o,&sha,&at,buf,SC133_RECORD);if(rc!=SC133_OK)return rc;
+        for(size_t n=0;n<e.name_bytes;){
+            size_t k=e.name_bytes-n>sizeof buf?sizeof buf:e.name_bytes-n;
+            rc=emit(o,&sha,&at,e.name+n,k);if(rc!=SC133_OK)return rc;n+=k;
+        }
+        for(uint64_t n=0;n<e.data_bytes;){
+            if(stopped(o))return SC133_CANCELLED;
+            size_t k=e.data_bytes-n>sizeof buf?sizeof buf:(size_t)(e.data_bytes-n);
+            if(!o->data(o->source,i,n,buf,k))return SC133_IO;
+            rc=emit(o,&sha,&at,buf,k);if(rc!=SC133_OK)return rc;n+=k;
+        }
+    }
+    if(stopped(o))return SC133_CANCELLED;
+    for(unsigned i=0;i<8;i++)h[i]=(uint8_t)"STYCAP01"[i];
+    put_le(h+8,1,4);put_le(h+12,0x8664,4);put_le(h+16,count,8);put_le(h+24,at-SC133_HEADER,8);
+    crypto_sha512_final(&sha,h+32);
+    if(!o->sign(o->authority,h,h+SC133_SIGNED))return SC133_AUTH;
+    if(stopped(o))return SC133_CANCELLED;
+    if(!o->write(o->stage,0,h,sizeof h))return SC133_IO;
+    struct sc133_manifest m={0};
+    enum sc133_status rc=sc133_verify(o->readback,o->stage,at,key,&m);
+    if(rc!=SC133_OK)return rc;
+    if(stopped(o))return SC133_CANCELLED;
+    if(m.records!=count||m.bytes!=at-SC133_HEADER||!same(m.digest,h+32,64))return SC133_AUTH;
+    *out=m;return SC133_OK;
+}

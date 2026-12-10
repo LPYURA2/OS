@@ -8,8 +8,23 @@
 enum { SC133_SIGNED=96, SC133_HEADER=160, SC133_RECORD=24,
        SC133_APP=1, SC133_DEPENDENCY=2, SC133_SETTINGS=3, SC133_DATA=4,
        SC133_DIRECTORY=1 };
-enum sc133_status { SC133_OK, SC133_INVALID, SC133_AUTH, SC133_IO };
+enum sc133_status { SC133_OK, SC133_INVALID, SC133_AUTH, SC133_IO, SC133_CANCELLED };
 struct sc133_manifest { uint64_t records,bytes; uint8_t digest[64]; };
 typedef bool (*sc133_read)(void *,uint64_t,uint8_t *,size_t);
 enum sc133_status sc133_verify(sc133_read,void *,uint64_t,const uint8_t[32],struct sc133_manifest *);
+/* Supervisor-only export from explicitly admitted, immutable records. The
+ * destination must be a fresh private staging object, never a published file.
+ * Signer holds the key externally. Successful verification authorizes no
+ * publication; caller owns durable commit, cancellation and staging cleanup. */
+struct sc133_entry { uint32_t kind, flags; const uint8_t *name; size_t name_bytes; uint64_t data_bytes; };
+struct sc133_export_ops {
+    void *source, *stage, *authority;
+    bool (*describe)(void *,uint64_t,struct sc133_entry *);
+    bool (*data)(void *,uint64_t,uint64_t,uint8_t *,size_t);
+    bool (*write)(void *,uint64_t,const uint8_t *,size_t);
+    sc133_read readback;
+    bool (*sign)(void *,const uint8_t[SC133_SIGNED],uint8_t[64]);
+    bool (*cancelled)(void *);
+};
+enum sc133_status sc133_export(const struct sc133_export_ops *,uint64_t,const uint8_t[32],struct sc133_manifest *);
 #endif
