@@ -29,3 +29,7 @@ Do not require every future Capsule .tea to have a boot-seeded approval hash. Th
 ## 133.36 — local unsigned software policy
 
 Capsule restore must support ordinary third-party apps without a vendor whitelist, including locally accepted unsigned .tea. Do not copy trust decisions or permissions automatically from the source installation. The destination must independently review and consent to exact packages using the open admission policy; signed Capsule authenticity is distinct from app trust. The new local review/admission and existing StyleFS installer are host-tested together, but Capsule restore/catalog integration remains open. See [TEA_OPEN_ADMISSION_133](TEA_OPEN_ADMISSION_133.md).
+
+## 133.37 — global service and durable installation dependency
+
+Owner confirms Capsule is a system-wide function, not an Explorer feature. All supported application types should share the same service; use the standard installer, per-profile catalog, scoped settings/data and dependency handling without manual internal paths. Do not copy trust, passwords or permissions as installation authority. The new protected durable package catalog is described in [TEA_OPEN_ADMISSION_133.md](TEA_OPEN_ADMISSION_133.md). It is host-tested only and not yet bound to the restore tree, active sessions, UI or SDK. Preserve atomic publication of a complete application with its data; do not silently publish a partial restore.

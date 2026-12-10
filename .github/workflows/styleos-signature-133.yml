@@ -55,6 +55,8 @@ jobs:
           for cc in gcc clang; do
             "$cc" -std=c11 -O0 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -DSTYLEOS_PM132_NATIVE_EXECUTOR -fsanitize=address,undefined -fno-pie -no-pie -ffunction-sections -Wl,--gc-sections -Iinclude tests/test_native_tea_local_install_133.c kernel/{native_tea_local_133,native_tea_stylefs,native_tea_package,native_tea_elf,native_app_image_75,stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c -o build/drop-133/$cc-local-install
             build/drop-133/$cc-local-install build/drop-133/tea-local/local-0.tea | tee build/drop-133/$cc-local-install.log
+            "$cc" -std=c11 -O0 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -DSTYLEOS_PM132_NATIVE_EXECUTOR -fsanitize=address,undefined -fno-pie -no-pie -ffunction-sections -Wl,--gc-sections -Iinclude -Ithird_party/monocypher tests/test_native_tea_catalog_133.c kernel/{native_tea_catalog_133,native_tea_local_133,native_tea_package,native_tea_elf,native_app_image_75,accounts_132,stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c third_party/monocypher/monocypher.c -o build/drop-133/$cc-catalog
+            build/drop-133/$cc-catalog build/drop-133/tea-local/local-0.tea | tee build/drop-133/$cc-catalog.log
           done
           bash tools/test_profile_session_132.sh build/drop-133/profile
           python3 tools/test_native_window_channel.py --output build/drop-133/window

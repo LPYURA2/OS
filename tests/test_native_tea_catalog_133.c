@@ -1,0 +1,93 @@
+#include <styleos/native_tea_catalog_133.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+enum {D=2+16*8,I=2+16*8,F=4096,N=2+D+I+F};
+static uint8_t disk[N][512],durable[N][512];
+static struct bs_service b;static struct pp64_layout l;
+static struct pp64_stream_workspace w;
+static struct dc64_node nodes[128];
+static struct sfs64_run current[128],previous[128];
+static struct pp64_pair pair;
+static unsigned writes,fail;
+static bool rd(void *c,uint64_t n,uint8_t *p){(void)c;if(n>=N)return false;memcpy(p,disk[n],512);return true;}
+static bool wr(void *c,uint64_t n,const uint8_t *p){(void)c;assert(n<N);if(++writes==fail)return false;memcpy(disk[n],p,512);return true;}
+static bool fl(void *c){(void)c;memcpy(durable,disk,sizeof disk);return true;}
+static void attach(void){
+ memset(&b,0,sizeof b);uint64_t g;
+ struct bs_backend be={0,1,N,true,false,rd,wr,fl};assert(bs_attach(&b,&be,&g)==BS_OK);
+ l=(struct pp64_layout){.owner=7,.dir_sectors=D,.inode_sectors=I,.data_sectors=F,.data_start=1};
+ assert(bs_grant_range(&b,g,7,0,2,3,&l.receipt)==BS_OK);
+ assert(bs_grant_range(&b,g,7,2,D,3,&l.dir)==BS_OK);
+ assert(bs_grant_range(&b,g,7,2+D,I,3,&l.inode)==BS_OK);
+ assert(bs_grant_range(&b,g,7,2+D+I,F,3,&l.data)==BS_OK);
+}
+static void reopen(void){
+ memcpy(disk,durable,sizeof disk);writes=fail=0;attach();
+ assert(pp64_mount(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);
+}
+static struct po64_service fs;
+static uint8_t pkg[NTP105_MAX_PACKAGE],scratch[NTP105_MAX_PACKAGE];static size_t bytes;
+static struct po64_snapshot snap(void){struct po64_snapshot s;assert(po64_snapshot(&fs,&s)==PO64_OK);return s;}
+static struct sd64_key key(uint64_t parent,const char *name){struct sd64_key k={.parent=parent,.length=(uint16_t)strlen(name)};memcpy(k.name,name,k.length);return k;}
+static struct po64_row find(const struct sd64_key *k){struct po64_row r;assert(po159_lookup(&fs,snap(),k,&r)==PO64_OK);return r;}
+static uint64_t mkdir(uint64_t p,const char *name){struct sd64_key k=key(p,name);assert(po64_mkdir(&fs,snap(),&k,0)==PO64_OK);return find(&k).entry.target;}
+static void mount(void){assert(po64_mount_rw(&fs,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);}
+static void cold(void){if(fs.active)assert(po64_unmount(&fs)==PO64_OK);reopen();mount();}
+static bool read_pkg(void *ctx,uint64_t at,uint8_t *p,size_t n){(void)ctx;if(at>bytes||n>bytes-at)return false;memcpy(p,pkg+at,n);return true;}
+static void zeroed(void){for(size_t i=0;i<bytes;i++)assert(!scratch[i]);}
+int main(int argc,char **argv){
+ assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
+ struct nta133_review review;assert(nta133_review_local(pkg,bytes,&review)==NTA133_OK);
+ attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);mount();
+ uint64_t system=mkdir(1,"System"),data=mkdir(1,"Data"),users=mkdir(data,"Users");
+ struct ac132_gate gate={0};struct ac132_login alice={"Alice",{0,0}},bob={"Bob",{0,0}};struct ac132_identity a={0},buser={0},authenticated={0};
+ assert(ac132_create(&fs,&gate,0,0,0,&alice,AC132_ADMIN,&a)==PO64_OK);
+ assert(ac132_create(&fs,&gate,1,0,&alice,&bob,AC132_STANDARD,&buser)==PO64_OK);
+ assert(ac132_authenticate(&fs,&gate,2,0,&alice,&authenticated)==PO64_OK&&authenticated.account_id==a.account_id);
+ struct sd64_key src=key(a.profile_id,"External.tea");struct po64_row row;
+ assert(po64_create_file(&fs,snap(),&src,bytes,read_pkg,0,&row)==PO64_OK);row=find(&src);
+ struct nta133_review loaded={0};size_t n=999;
+ assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_END&&n==999);zeroed();
+ assert(nac133_install(&fs,&a,&row,review.package_sha,true,false,scratch,bytes)==PO64_DENIED);
+ assert(nac133_install(&fs,&a,&row,review.package_sha,false,true,scratch,bytes)==PO64_DENIED);
+ assert(nac133_install(&fs,&buser,&row,review.package_sha,true,true,scratch,bytes)!=PO64_OK);
+ struct ac132_identity mixed=a;mixed.profile_id=buser.profile_id;assert(nac133_install(&fs,&mixed,&row,review.package_sha,true,true,scratch,bytes)==PO64_DENIED);
+ uint8_t wrong[32]={0};assert(nac133_install(&fs,&a,&row,wrong,true,true,scratch,bytes)==PO64_DENIED);zeroed();
+ fail=writes+1;assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)!=PO64_OK);cold();row=find(&src);
+ assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_END&&n==999);
+ /* Provision the protected roots through the first successful install, then
+  * force a package transaction failure for the same source after removal. */
+ assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)==PO64_OK);zeroed();
+ assert(nac133_remove(&fs,&a,review.package_sha,true)==PO64_OK);
+ fail=writes+1;assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)!=PO64_OK);cold();row=find(&src);
+ assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_END);
+ assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)==PO64_OK);zeroed();
+ assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)==PO64_DENIED);
+ assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);cold();
+ assert(ac132_authenticate(&fs,&gate,3,0,&alice,&authenticated)==PO64_OK);
+ assert(nac133_load(&fs,&authenticated,review.package_sha,scratch,bytes,&loaded,&n)==PO64_OK&&n==bytes&&!memcmp(scratch,pkg,bytes)&&!memcmp(loaded.package_sha,review.package_sha,32));
+ assert(nac133_load(&fs,&buser,review.package_sha,scratch,bytes,&loaded,&n)==PO64_END);zeroed();
+ struct sd64_key cat=key(system,"InstalledApps.v1");struct po64_row catrow=find(&cat),owner,installed;
+ assert(po64_child_at(&fs,snap(),catrow.entry.target,0,&owner)==PO64_OK);
+ assert(po64_child_at(&fs,snap(),owner.entry.target,0,&installed)==PO64_OK);
+ uint64_t token=0;
+ /* A simulated privileged disk/catalog mutation must not be accepted merely
+  * because the filename still names the previously reviewed SHA. */
+ assert(po64_grant_access(&fs,77,&installed.entry.key,installed.entry.target,installed.revision,PO64_WRITE,&token)==PO64_OK);
+ pkg[bytes-1]^=1;assert(po64_write(&fs,77,token,bytes,read_pkg,0)==PO64_OK);pkg[bytes-1]^=1;cold();
+ assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_DENIED);zeroed();
+ installed=find(&installed.entry.key);
+ assert(po64_grant_access(&fs,77,&installed.entry.key,installed.entry.target,installed.revision,PO64_WRITE,&token)==PO64_OK);
+ assert(po64_write(&fs,77,token,bytes,read_pkg,0)==PO64_OK);cold();
+ assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_OK);
+ assert(po132_restrict_profile(&fs,a.profile_id,users,a.account_id,1)==PO64_OK);
+ assert(po159_lookup(&fs,snap(),&cat,&catrow)==PO64_DENIED);
+ assert(po64_grant_access(&fs,77,&installed.entry.key,installed.entry.target,installed.revision,PO64_READ|PO64_WRITE,&token)==PO64_DENIED);
+ assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_DENIED);
+ assert(nac133_remove(&fs,&a,review.package_sha,true)==PO64_DENIED);cold();
+ assert(nac133_remove(&fs,&a,review.package_sha,false)==PO64_DENIED);
+ assert(nac133_remove(&fs,&a,review.package_sha,true)==PO64_OK);cold();
+ assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_END);zeroed();
+ puts("TEA133 protected persistent catalog: actual accounts, exact local consent, atomic copy, cold read, profile isolation, protected-name tamper, failure and removal PASS");
+}
