@@ -272,6 +272,24 @@ enum po64_status ex132_restore(struct ex112_queue *q,const struct ex132_park *p)
  q->state_loaded=p->state_loaded;q->state_id=p->state_id;q->state_revision=p->state_revision;
  return PO64_OK;
 }
+enum po64_status ex133_catalog_rebind(struct ex112_queue *q,struct pv64_volume *v,struct po64_snapshot old){
+ if(!q||!v||!q->scope.active||!q->volume_count||q->volume_selected>=q->volume_count)return PO64_INVALID;
+ struct ex131_volume_slot *a=&volume_slots(q)[0];struct po64_service *fs=&v->objects;
+ if(a->volume!=v||a->generation!=v->generation||a->mount!=old.mount||a->root!=fs->namespace_root||
+    q->state_fs!=fs||q->state_mount!=old.mount||q->state_root!=a->root||q->state_parent!=a->root||
+    q->scope.owner.session!=fs->namespace_session||!fs->namespace_account||q->state||q->search_poll||q->scope.clip_op||q->cross_clip.active)return PO64_DENIED;
+ struct po64_snapshot now;enum po64_status rc=po64_snapshot(fs,&now);if(rc!=PO64_OK)return rc;
+ if(now.sequence<old.sequence||!ex111_authorized(&q->scope,q->scope.owner.pid,q->scope.owner.handle,q->scope.owner.root))return PO64_STALE;
+ if(!q->volume_selected){
+  if(q->scope.fs!=fs||q->scope.snapshot.mount!=old.mount||q->scope.snapshot.sequence>old.sequence||q->scope.directory_root!=a->root)return PO64_STALE;
+  struct po132_route route;rc=po132_directory_route(fs,now,a->root,q->scope.current,0,&route);
+  if(rc!=PO64_OK||route.depth!=q->scope.depth)return PO64_STALE;
+  /* Never bless a client receipt already stale before the catalog write. */
+  if(q->scope.snapshot.sequence==old.sequence)q->scope.snapshot.sequence=now.sequence;
+  q->scope.snapshot.mount=now.mount;
+ }
+ a->mount=q->state_mount=now.mount;return PO64_OK;
+}
 static bool state_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
  struct ex112_queue *q=ctx;
  if(at!=q->preview_seen||at>EX153_STATE_BYTES||n>EX153_STATE_BYTES-at)return false;

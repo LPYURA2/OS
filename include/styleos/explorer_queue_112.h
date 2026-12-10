@@ -78,6 +78,8 @@ struct ex132_park {
  uint64_t volume_identity; /* device identity, never an old grant or mount */
  bool edit_allowed,state_loaded,selected_edit;
 };
+/* Rebind only after a serialized, catalog-only transaction on the same personal volume. */
+enum po64_status ex133_catalog_rebind(struct ex112_queue *,struct pv64_volume *,struct po64_snapshot);
 enum po64_status ex132_capture(struct ex112_queue *,struct ex132_park *);
 /* Restore only after a fresh authorized root/volume/state admission. */
 enum po64_status ex132_restore(struct ex112_queue *,const struct ex132_park *);

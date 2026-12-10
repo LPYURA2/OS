@@ -19,6 +19,7 @@ from install_stylefs import helper, install_signed_pool, run_image, create_share
 from deep_drop_format_fixtures_133 import make_fixtures
 from sign_installed_generation import sign
 from system_update import raw_public
+from tea_package import pack
 from test import firmware_path
 from test_desktop_v0 import Desktop
 from test_installed_stylefs_guest import complete_serial_lines, require, wait, fnv
@@ -394,6 +395,42 @@ def guest_binary_cross_drop(d, b, protected=False, label="binary"):
     welcome_ordinal(d, 3, 0)
     wait(d, b"STYLEOS SHARED132 RETIRED", seconds=120)
     print(f"GUEST133 {label} cross-volume Deep Drop via real picker and two authenticated receipts PASS",flush=True)
+
+
+def guest_catalog_install(d, b, protected=False):
+    initial_welcome(d); keys(d, "down", "ret")
+    if protected:
+        view(d, "SECRET"); keys(d, "t", "e", "a", "7", "ret")
+    bob = session(wait(d, SESSION, seconds=120))
+    require(bob[:2] == b[:2], "wrong catalog actor")
+    wait(d, b"STYLEOS DESKTOP READY", seconds=120)
+    pid = open_idle_explorer(d, b[1])
+    park = b"STYLEOS TEA70 PARK pid=" + pid + b" "
+    prefix = b"STYLEOS SYSTEM EXPLORER RECEIPT pid=" + pid
+    for op, key in ((0xc, "ctrl-j"), (2, "6")):
+        marker = prefix + f" op=0x{op:016x} status=0x0000000000000000".encode()
+        lines = complete_serial_lines(d.uart.read_bytes())
+        keys(d, key)
+        receipt = wait(d, marker, seconds=120, occurrence=1+sum(l.startswith(marker) for l in lines))
+        lines = complete_serial_lines(d.uart.read_bytes())
+        count = sum(l.startswith(park) for l in lines[:lines.index(receipt)+1])
+        wait(d, park, seconds=120, occurrence=count+1)
+    review = b"STYLEOS TEA133 REVIEW status=0x0000000000000000"
+    install = b"STYLEOS TEA133 INSTALL status="
+    keys(d, "ret"); wait(d, review, seconds=120)
+    d.screen("catalog-review")
+    keys(d, "ret", "esc"); wait(d, b"STYLEOS TEA133 CANCEL", seconds=120)
+    require(not any(l.startswith(install) for l in complete_serial_lines(d.uart.read_bytes())), "cancel or Enter repetition installed package")
+    keys(d, "ret"); wait(d, review, seconds=120, occurrence=2)
+    d.screen("catalog-confirm")
+    keys(d, "ctrl-ret"); wait(d, install+b"0x0000000000000000", seconds=120)
+    d.screen("catalog-installed")
+    keys(d, "esc")
+    before = sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
+    keys(d, "f5"); wait(d, park, seconds=120, occurrence=before+1)
+    keys(d, "ctrl-alt-q"); view(d, "APPS_LOGOUT"); keys(d, "ret")
+    explorer_transition(d, "LOGOUT", pid, bob[2]); welcome_ordinal(d, 3, 0)
+    print("GUEST133 protected catalog UI: review, repeated Enter refusal, cancel, explicit install, logout PASS", flush=True)
 
 
 def guest_text_object_drop(d, b, text, protected=False):
@@ -1477,6 +1514,19 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
                 run_image(program, "check-shared-file", f, name, str(media))
             print(f"GUEST133 format {name}: {media.stat().st_size} bytes, both disks exact, sha256={hashlib.sha256(media.read_bytes()).hexdigest()} PASS",flush=True)
             verify(program, disk, public, pkg)
+    if multi_explorer:
+        external = out / "000-install.tea"
+        pack(external, efi.parent / "system-explorer" / "Explorer.elf", "local.guest133", "Guest test application", "1.0.0", "x86_64")
+        with disk.open("r+b") as f:
+            run_image(program, "put-pool-profile-fixture", f, public, str(external), str(b[1]), external.name)
+        with guest(out / "catalog-install", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
+            guest_catalog_install(d, b, protected)
+            verify_root_lifecycle(d, 1, memory_mib)
+        name = f"{b[0]:016x}-{b[1]:016x}/{hashlib.sha256(external.read_bytes()).hexdigest()}.tea"
+        with disk.open("rb") as f:
+            run_image(program, "check-pool-installed-app", f, public, str(external), str(b[1]), name)
+        print("GUEST133 protected installed package cold exact bytes PASS", flush=True)
+        verify(program, disk, public, pkg)
     with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)
         verify_root_lifecycle(d, 1, memory_mib)

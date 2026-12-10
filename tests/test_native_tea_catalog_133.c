@@ -1,6 +1,7 @@
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/profile_session_132.h>
+#include <styleos/explorer_contexts_133.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,7 +29,8 @@ static void reopen(void){
  memcpy(disk,durable,sizeof disk);writes=fail=0;attach();
  assert(pp64_mount(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);
 }
-static struct po64_service fs;
+static struct pv64_volume volume;
+#define fs (volume.objects)
 static uint8_t pkg[NTP105_MAX_PACKAGE],scratch[NTP105_MAX_PACKAGE];static size_t bytes;
 static struct po64_snapshot snap(void){struct po64_snapshot s;assert(po64_snapshot(&fs,&s)==PO64_OK);return s;}
 static struct sd64_key key(uint64_t parent,const char *name){struct sd64_key k={.parent=parent,.length=(uint16_t)strlen(name)};memcpy(k.name,name,k.length);return k;}
@@ -99,12 +101,33 @@ int main(int argc,char **argv){
  row=find(&src);struct nas133_ticket ticket={0};
  assert(nas133_review(&fs,&u,&row,scratch,bytes,&ticket)==PO64_OK);zeroed();
  struct po64_snapshot prior=snap();
+ /* Real open Explorer scopes across a catalog-only remount. */
+ volume.attached=true;volume.generation=1;
+ static struct ex112_queue explorer,stale;
+ struct pr_admission spec={PR_NATIVE_USER,0,16,65536,4096,"Explorer"};uint32_t pid,other_pid;
+ assert(pr_admit(&processes,&spec,&pid)==PR_OK&&usr_bind(&u,sid,pid,16)==USR_OK);
+ spec.scheduler_handle=17;spec.page_root=69632;
+ assert(pr_admit(&processes,&spec,&other_pid)==PR_OK&&usr_bind(&u,sid,other_pid,17)==USR_OK);
+ assert(ex111_open(&explorer.scope,&fs,&u,pid,16,65536,a.profile_id)==PO64_OK);
+ assert(ex117_bind_volume(&explorer,&volume,0)==PO64_OK&&ex153_bind_state(&explorer,a.profile_id)==PO64_OK);
+ assert(ex111_open(&stale.scope,&fs,&u,other_pid,17,69632,a.profile_id)==PO64_OK);
+ assert(ex117_bind_volume(&stale,&volume,0)==PO64_OK&&ex153_bind_state(&stale,a.profile_id)==PO64_OK);
+ stale.scope.snapshot.sequence--;
+ struct ex132_park park;assert(ex133_context_capture(&explorer,&park)==PO64_OK&&ex133_context_capture(&stale,&park)==PO64_OK);
  assert(nas133_install(&fs,&u,&ticket,true,false,scratch,bytes)==PO64_DENIED&&po64_snapshot_available(&fs,prior));
  assert(po64_grant(&fs,77,&row.entry.key,row.entry.target,row.revision,&token)==PO64_OK);
  assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_BUSY&&po64_snapshot_available(&fs,prior));
  assert(po64_revoke(&fs,77,token)==PO64_OK);
  assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_OK);zeroed();
  assert(!po64_snapshot_available(&fs,prior)&&fs.namespace_root==a.profile_id&&fs.namespace_session==sid);
+ assert(ex133_catalog_rebind(&explorer,&volume,prior)==PO64_OK);
+ assert(ex133_catalog_rebind(&stale,&volume,prior)==PO64_OK);
+ assert(po64_snapshot_available(&fs,explorer.scope.snapshot));
+ assert(stale.scope.snapshot.mount==fs.mount_id&&!po64_snapshot_available(&fs,stale.scope.snapshot));
+ assert(ex133_context_capture(&explorer,&park)==PO64_OK&&ex133_context_capture(&stale,&park)==PO64_OK);
+ assert(ex133_catalog_rebind(&explorer,&volume,prior)==PO64_DENIED);
+ ex112_discard(&explorer);ex112_discard(&stale);
+ assert(pr_transition(&processes,pid,16,PR_EXITED)==PR_OK&&pr_transition(&processes,other_pid,17,PR_EXITED)==PR_OK);(void)usr_reconcile(&u);
  assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_STALE);
  assert(po159_lookup(&fs,snap(),&cat,&catrow)==PO64_DENIED);
  struct nas133_entry entry={0},none={0};

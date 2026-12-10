@@ -703,6 +703,7 @@ def build(arch, output, invalid=False, invalid_map=False, test_exception=False,
             if native_capacity_acceptance:flags.append('-DSTYLEOS_PM132_NATIVE_ACCEPTANCE=1')
             paged_sources += ['kernel/initial_setup_132.c','kernel/system_preferences_132.c',
                               'kernel/accounts_132.c','kernel/profile_session_132.c',
+                              'kernel/native_tea_local_133.c','kernel/native_tea_catalog_133.c','kernel/native_tea_session_133.c',
                               'kernel/physical_memory_132.c','kernel/physical_mapping_132.c',
                               'boot/x86_64/physical_claim_132.c','boot/x86_64/physical_pool_132.c']
         flags += ['-I',str(ROOT / 'third_party/monocypher')]

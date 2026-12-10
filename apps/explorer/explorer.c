@@ -197,7 +197,7 @@ static void refresh(void)
   }
   /* Re-enter the actual approved root and find the exact ID/name again.
    * Inserts/deletes before a folder must not break F5 or open a substitute. */
-  if(root_scope.mount!=v.location.mount||root_scope.directory!=v.root_id){v.status=STY_F_STALE;return;}
+  if(root_scope.directory!=v.root_id||(root_scope.mount!=v.location.mount&&v.active_volume!=0)){v.status=STY_F_STALE;return;}
   v.location=root_scope;v.depth=0;v.first=0;v.properties=false;v.status=STY_F_OK;
   if(v.graph&&old_depth){
    struct sty_ex_path p;
@@ -807,6 +807,14 @@ static bool open_selected(void){
   change_directory(false);return true;
  }
  if(r->kind!=1||v.first>UINT64_MAX-v.selected)return false;
+ if(r->name_bytes>4){
+  const uint8_t *p=r->name+r->name_bytes-4;
+  if(p[0]=='.'&&(p[1]=='t'||p[1]=='T')&&(p[2]=='e'||p[2]=='E')&&(p[3]=='a'||p[3]=='A')){
+   if(!sty_ex_preview_encode(preview_request,sizeof preview_request,v.location,v.first+v.selected,r->id,r->revision))return false;
+   struct sty_reply reply=sty_call(0x14eu,10,(uintptr_t)preview_request,sizeof preview_request);
+   if(reply.status!=STY_F_INVALID){edit.result=reply.status;edit.notice=reply.status!=STY_F_OK;return true;}
+  }
+ }
  preview_close();preview.active=true;preview.hex=false;preview.starts[0]=0;
  if(r->bytes>STY_EX_SNAPSHOT_VERIFY_MAX){
   preview.confirm=true;preview.status=STY_F_BUSY;return true;

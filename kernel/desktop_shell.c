@@ -1007,6 +1007,32 @@ static void drop_picker_draw(void){
  struct desk_box a=drop_picker_button(false),z=drop_picker_button(true);desk_round(a,0x34455e);desk_round(z,0x76572f);
  desk_text(a.x+14,a.y+7,a.x+a.w-4,"Отмена (Esc)",LIGHT);desk_text(z.x+14,z.y+7,z.x+z.w-4,"Сохранить",LIGHT);
 }
+extern unsigned s133_tea_view(char *,size_t);
+extern void s133_tea_decide(bool);
+static unsigned tea133_modal;static bool tea133_capture;static char tea133_title[128];
+static struct desk_box tea133_box(void){int w=min(width-24,480),h=176;return (struct desk_box){(width-w)/2,(work_area().h-h)/2,w,h};}
+static struct desk_box tea133_button(bool yes){struct desk_box b=tea133_box();return (struct desk_box){b.x+(yes?b.w-146:12),b.y+b.h-40,134,30};}
+static void tea133_sync(void){
+ unsigned state=(drop_picker_id||update_visible)?0:s133_tea_view(tea133_title,sizeof tea133_title);
+ if(state!=tea133_modal){tea133_modal=state;shell_refreshed=true;if(state){menu=false;native_drag_cancel();native_input.capture=0;}}
+}
+static void tea133_finish(bool yes){s133_tea_decide(yes);tea133_sync();}
+static void tea133_draw(void){
+ if(!tea133_modal)return;struct desk_box b=tea133_box();desk_round(b,WINDOW);desk_outline(b,GOLD);
+ desk_text(b.x+14,b.y+12,b.x+b.w-14,"Установка приложения",LIGHT);
+ desk_text(b.x+14,b.y+43,b.x+b.w-14,tea133_title,LIGHT);
+ desk_text(b.x+14,b.y+76,b.x+b.w-14,tea133_modal==2?"Издатель не подтверждён":tea133_modal==3?"Пакет сохранён в каталоге":"Установка недоступна",GOLD);
+ if(tea133_modal==2)desk_text(b.x+14,b.y+102,b.x+b.w-14,"Ctrl+Enter или кнопка установки",MUTED);
+ if(tea133_modal==2){struct desk_box a=tea133_button(false);desk_round(a,0x34455e);desk_text(a.x+8,a.y+6,a.x+a.w-4,"Отмена",LIGHT);}
+ struct desk_box z=tea133_button(true);desk_round(z,0x76572f);desk_text(z.x+8,z.y+6,z.x+z.w-4,tea133_modal==2?"Установить":"Закрыть",LIGHT);
+}
+static bool tea133_key(unsigned key,unsigned mods){
+ if(!tea133_modal)return false;
+ /* Opening by Enter and keyboard auto-repeat must not approve installation. */
+ if(!mods&&key==0x01)tea133_finish(false);
+ else if(key==0x1c&&((tea133_modal==2&&mods==DESK_CTRL)||(tea133_modal!=2&&!mods)))tea133_finish(true);
+ return true;
+}
 static bool drop_picker_key(unsigned key,unsigned mods){
  if(!drop_picker_id)return false;
  if(!mods){if(key==0x01)drop_picker_finish(false);else if(key==0x1c)drop_picker_finish(true);
@@ -1028,7 +1054,7 @@ static bool keyboard(unsigned key, unsigned mods)
     last_file_click.at = 0;
     current_file_click.id = -1;
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
-    if(drop_picker_key(key,mods))return true;
+    if(drop_picker_key(key,mods)||tea133_key(key,mods))return true;
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
     if(key==0x41u&&mods==DESK_SHIFT){new_explorer_requested=true;return true;}
 #endif
@@ -1906,7 +1932,7 @@ static void draw(void)
     update_draw();
 #endif
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
-    drop_picker_draw();
+    drop_picker_draw();tea133_draw();
 #endif
     /* Draw a visible cursor last without using any firmware callbacks. */
     for (int i = 0; i < 14; ++i) desk_fill(mx, my + i, i / 2 + 2, 1, 0x0b1018);
@@ -1924,6 +1950,10 @@ static bool mouse(const struct desk_event *event)
     bool down = (event->buttons & 1) != 0;
     bool pressed = down && !mouse_down;
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
+    if(tea133_modal||tea133_capture){
+        if(pressed&&tea133_modal){tea133_capture=true;if(contains(tea133_button(true),mx,my))tea133_finish(true);else if(tea133_modal==2&&contains(tea133_button(false),mx,my))tea133_finish(false);}
+        if(!down)tea133_capture=false;mouse_down=down;return false;
+    }
     if(drop_picker_id||drop_picker_capture){
         if(pressed&&drop_picker_id){drop_picker_capture=true;
             if(contains(drop_picker_button(false),mx,my))drop_picker_finish(false);
@@ -2356,7 +2386,7 @@ static void desktop_shell_step(void *opaque)
     }
 #endif
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
-    drop_picker_sync();
+    drop_picker_sync();tea133_sync();
 #endif
     struct desk_event e;
 #if (defined(STYLEOS_TEST_DESKTOP_INTERACTIVE_863) || defined(STYLEOS_OWNED_SHELL_865))
