@@ -31,6 +31,7 @@ enum { S34_OBJECTS=32,S34_RUNS=32 };
 #include <styleos/native_file_85.h>
 #include <styleos/explorer_queue_112.h>
 #include "native_executor_865.h"
+#include "native_deep_drop.h"
 #endif
 #include <styleos/native_runtime_865.h>
 #ifdef STYLEOS_LIVE_VOLUME_50
@@ -579,6 +580,7 @@ void s90_native_file_pump(void){
    (void)nf102_pump(&s34_work.native_streams);
    if(!q->files->fs->busy)(void)ex112_pump(&s34_work.explorer);
   }
+  native_drop_file_pump(&s34_work.explorer.scope,&s34_work.native_files);
 #ifdef STYLEOS_LIVE_VOLUME_44
   /* All old capabilities and Explorer rows expire after a native save.
    * Rebuild the trusted shell view, without changing the app's durable
@@ -744,6 +746,23 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    return ex131_progress(q,pid,handle,root,token,out,(size_t)size);
   }
   if(op==EX153_STATE){
+   if(token>=7&&token<=9){
+    if(!ex111_authorized(&q->scope,pid,handle,root))return PO64_DENIED;
+    struct nf85_owner o=q->scope.owner;
+    if(token==7){
+     if(!address||size!=64)return PO64_INVALID;
+     if(q->state||q->search_poll)return PO64_BUSY;
+     const uint8_t *packet=S91_SPAN(size);if(!packet)return PO64_INVALID;
+     return native_drop_file_request(&q->scope,&s34_work.native_files,o,packet,(size_t)size);
+    }
+    if(token==8){
+     if(!address||size!=32)return PO64_INVALID;
+     uint8_t *out=S91_SPAN(size);if(!out)return PO64_INVALID;
+     return native_drop_file_take(o,out,(size_t)size);
+    }
+    if(address||!size)return PO64_INVALID;
+    return native_drop_file_cancel(o,size);
+   }
    if(token==2){if(address||size)return PO64_INVALID;return ex154_submit_places(q,pid,handle,root,value);}
    if(token==3){
     if(!address||size!=EX120_EDIT_BYTES)return PO64_INVALID;
@@ -868,7 +887,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
  *value=0;
  if(!address||!size)return s91_native_file_prepared(slot,pid,handle,root,op,token,address,size,value,0);
  if(size>sizeof s91_wire137)return PO64_INVALID;
- bool write=op==EX131_PROGRESS||op==EX113_TAKE||op==NF102_RTAKE||op==NF91_TAKE;
+ bool write=op==EX131_PROGRESS||op==EX113_TAKE||op==NF102_RTAKE||op==NF91_TAKE||(op==EX153_STATE&&token==8);
  uint8_t *wire=(void *)&s91_wire137;
  if(!s865_native_buffer(slot,pid,handle,root,address,0,(size_t)size,write)||
     !s865_native_copy_data(slot,pid,handle,root,address,wire,(size_t)size))return PO64_INVALID;

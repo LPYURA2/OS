@@ -63,6 +63,9 @@ enum po64_status nf85_stream_read(struct nf85_service *,uint32_t pid,uint64_t ha
 enum po64_status nf85_stream_write(struct nf85_service *,uint32_t pid,uint64_t handle,uint64_t root,
  uint64_t token,uint64_t bytes,pp64_source,void *context);
 enum po64_status nf85_close(struct nf85_service *,uint32_t pid,uint64_t handle,uint64_t root,uint64_t token);
+/* Trusted lease retirement: only the exact existing READ grant and mount.
+ * Does not require the old owner to be the selected session. No syscall. */
+enum po64_status nf133_retire_read(struct nf85_service *,struct nf85_owner,uint64_t mount,uint64_t token);
 /* Trusted periodic/termination reconciliation; dead or rebound owners,
  * revoked object grants and remounts are removed. Lock/switch only hides
  * live grants; it does not destroy them. */

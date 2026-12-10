@@ -1,4 +1,6 @@
 #include <styleos/native_file_85.h>
+#include <styleos/explorer_scope_111.h>
+#include <styleos/deep_drop_file_source_133.h>
 #include <styleos/deep_drop_ipc.h>
 #include <styleos/deep_drop_file_sender_v1.h>
 #include <styleos/deep_drop_content_v1.h>
@@ -122,6 +124,75 @@ static void send_case(uint64_t token,uint64_t length,bool success,bool cancel){
  if(success)assert(staged.committed&&!staged.aborted&&send.file_status==STY_F_OK&&send.drop_status==STY_DD_OK&&send.queued==8193);
  else assert(!staged.committed&&staged.aborted&&send.drop_status!=STY_DD_OK&&send.queued<length);
 }
+static void scoped_grant_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other){
+ struct ex111_scope scope={0};
+ assert(ex111_open(&scope,&fs,&users,a.pid,a.handle,a.root,1)==PO64_OK);
+ struct po64_snapshot at=scope.snapshot;uint64_t token=0;
+ assert(ex133_grant_read(&scope,&broker,d.pid,d.handle,d.root,at,1,0,2,1,8193,&token)==PO64_DENIED&&!token);
+ assert(ex133_grant_read(&scope,&broker,a.pid,a.handle,a.root,at,2,0,2,1,8193,&token)==PO64_STALE&&!token);
+ assert(ex133_grant_read(&scope,&broker,a.pid,a.handle,a.root,(struct po64_snapshot){at.mount,at.sequence+1},1,0,2,1,8193,&token)==PO64_STALE&&!token);
+ assert(ex133_grant_read(&scope,&broker,a.pid,a.handle,a.root,at,1,1,2,1,8193,&token)==PO64_STALE&&!token);
+ assert(ex133_grant_read(&scope,&broker,a.pid,a.handle,a.root,at,1,0,2,2,8193,&token)==PO64_STALE&&!token);
+ assert(ex133_grant_read(&scope,&broker,a.pid,a.handle,a.root,at,1,0,2,1,8192,&token)==PO64_STALE&&!token);
+ assert(usr_select(&users,other)==USR_OK);
+ assert(ex133_grant_read(&scope,&broker,a.pid,a.handle,a.root,at,1,0,2,1,8193,&token)==PO64_DENIED&&!token);
+ assert(usr_select(&users,a.session)==USR_OK);
+ assert(ex133_grant_read(&scope,&broker,a.pid,a.handle,a.root,at,1,0,2,1,8193,&token)==PO64_OK&&token);
+ bool found=false;for(unsigned i=0;i<nf85_grant_capacity(&broker);i++){
+  const struct nf85_grant *g=nf85_grant_at(&broker,i);if(g->token==token){assert(g->rights==PO64_READ&&g->owner.pid==a.pid);found=true;}
+ }assert(found);
+ send_case(token,8193,true,false);
+ assert(nf85_close(&broker,a.pid,a.handle,a.root,token)==PO64_OK);
+ send_case(token,8193,false,false);
+ ex111_close(&scope);
+ assert(ex133_grant_read(&scope,&broker,a.pid,a.handle,a.root,at,1,0,2,1,8193,&token)==PO64_DENIED);
+ puts("Deep Drop scoped grant PASS: exact row, snapshot, owner, rights, session, stream and revocation");
+}
+static void gesture_grant_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other){
+ struct ex111_scope scope={0};struct dd133_file_source job={0};
+ assert(ex111_open(&scope,&fs,&users,a.pid,a.handle,a.root,1)==PO64_OK);
+ struct dd133_file_request r={0,scope.snapshot.mount,scope.snapshot.sequence,scope.current,0,2,1,8193};
+ r.gesture=1;assert(dd133_file_submit(&job,&ipc,&scope,&broker,a,r,now)==PO64_DENIED);
+ struct nwc_task tasks[NWC_PORTS],target={0};size_t count=nwc_task_snapshot(&channel,tasks,NWC_PORTS);
+ for(size_t i=0;i<count;i++)if(tasks[i].window_id==dst.window)target=tasks[i];
+ assert(target.window_id==dst.window&&nwc_task_set_minimized(&channel,&target,true)==NWC_OK);target.minimized=true;
+ assert(dd_ipc_task_gesture(&ipc,src.window,&target,++now,10000)==DD_OK&&!ws_find(&windows,dst.window)->minimized);
+ r.gesture=event_id(src,DD_REQUEST_TEXT);
+ assert(dd133_file_submit(&job,&ipc,&scope,&broker,d,r,now)==PO64_DENIED);
+ assert(dd133_file_submit(&job,&ipc,&scope,&broker,a,r,now)==PO64_OK);
+ struct dd133_file_receipt receipt={0};
+ assert(dd133_file_take(&job,&ipc,a,&receipt,now)==PO64_BUSY&&!receipt.grant);
+ assert(dd133_file_pump(&job,&ipc,&scope,&broker,++now));
+ assert(dd133_file_take(&job,&ipc,d,&receipt,now)==PO64_DENIED&&!receipt.grant);
+ assert(dd133_file_take(&job,&ipc,a,&receipt,now)==PO64_OK&&receipt.grant&&receipt.transfer&&receipt.bytes==8193&&receipt.gesture==r.gesture);
+ struct dd133_file_receipt duplicate={0};assert(dd133_file_take(&job,&ipc,a,&duplicate,now)==PO64_DENIED&&!duplicate.grant);
+ struct sty_drop_file_sender send={0};struct sty_drop_content_receiver recv={0};struct staged_file staged={0};
+ caller=src;assert(sty_drop_file_send_adopt(&send,receipt.transfer,receipt.grant,receipt.bytes));
+ caller=dst;assert(event_id(dst,DD_STREAM_OFFER)==receipt.transfer);
+ assert(sty_drop_content_receive(&recv,STY_DROP_STREAM_OFFER,receipt.transfer,(struct sty_dc_sink){&staged,receive_prepare,receive_stage,receive_validate,receive_commit,receive_abort}));
+ assert(sty_drop_content_confirm(&recv));
+ for(unsigned i=0;i<1000&&(send.phase!=STY_DFS_DONE||recv.phase!=STY_DC_DONE);i++){
+  ++now;caller=src;(void)sty_drop_file_send_step(&send);(void)nf102_pump(&streams);
+  caller=dst;(void)sty_drop_content_step(&recv);(void)dd133_file_pump(&job,&ipc,&scope,&broker,now);
+ }
+ assert(send.phase==STY_DFS_DONE&&recv.phase==STY_DC_DONE&&staged.committed&&send.drop_status==STY_DD_OK&&!job.grant&&!dd_pending(&ipc.broker));
+ send_case(receipt.grant,8193,false,false);
+ /* Pending cancellation, invalidated source row, and session revocation. */
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);r.gesture=event_id(src,DD_REQUEST_TEXT);
+ assert(dd133_file_submit(&job,&ipc,&scope,&broker,a,r,now)==PO64_OK);
+ assert(dd133_file_cancel(&job,&ipc,d,r.gesture,now)==PO64_DENIED);
+ assert(dd133_file_cancel(&job,&ipc,a,r.gesture,now)==PO64_OK&&!job.pending&&!job.grant&&!ipc.gesture.id);
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);r.gesture=event_id(src,DD_REQUEST_TEXT);r.revision=2;
+ assert(dd133_file_submit(&job,&ipc,&scope,&broker,a,r,now)==PO64_OK&&dd133_file_pump(&job,&ipc,&scope,&broker,now));
+ assert(dd133_file_take(&job,&ipc,a,&duplicate,now)==PO64_STALE&&!job.grant&&!ipc.gesture.id);r.revision=1;
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);r.gesture=event_id(src,DD_REQUEST_TEXT);
+ assert(dd133_file_submit(&job,&ipc,&scope,&broker,a,r,now)==PO64_OK&&dd133_file_pump(&job,&ipc,&scope,&broker,now));
+ uint64_t revoked=job.grant;assert(revoked);(void)event_id(dst,DD_STREAM_OFFER);
+ assert(usr_select(&users,other)==USR_OK&&dd133_file_pump(&job,&ipc,&scope,&broker,++now)&&!job.grant);
+ assert(usr_select(&users,a.session)==USR_OK);send_case(revoked,8193,false,false);
+ ex111_close(&scope);
+ puts("Deep Drop scoped gesture PASS: real host source worker, exact grant, one-shot receipt, taskbar restore, 8193 bytes, automatic retire, cancel, session revoke");
+}
 static void file_sender_cases(struct nf85_owner a,struct nf85_owner d,uint64_t grant_token,uint64_t wrong){
  assert(nf89_start(&queue,&broker)==PO64_OK&&nf102_start(&streams,&queue)==PO64_OK);
  src=open_window(a);dst=open_window(d);
@@ -146,6 +217,8 @@ int main(void){
  assert(nf85_start(&broker,&fs,&users)==PO64_OK);
  uint64_t r=grant(a,'a',2,1,PO64_READ),t=grant(d,'b',3,1,PO64_WRITE),wrong=grant(d,'b',3,1,PO64_READ);
  file_sender_cases(a,d,r,wrong);
+ scoped_grant_cases(a,d,other);
+ gesture_grant_cases(a,d,other);
  unsigned before=writes;
  assert(nf133_copy_begin(&job,&broker,bad,r,d,t)==PO64_DENIED);
  assert(nf133_copy_begin(&job,&broker,a,r,d,wrong)==PO64_DENIED);

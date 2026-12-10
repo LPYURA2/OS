@@ -245,3 +245,20 @@ enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,u
  unsigned ancestor,const uint8_t *name,size_t name_bytes){
  return ex131_edit_start(s,pid,handle,root,op,ordinal,expected_id,expected_revision,ancestor,name,name_bytes,0,0,false);
 }
+
+/* Resolve through the existing visible-row policy before granting access.
+ * The scope and broker must refer to the same mounted service and session. */
+enum po64_status ex133_grant_read(struct ex111_scope *s,struct nf85_service *f,
+ uint32_t pid,uint64_t handle,uint64_t root,struct po64_snapshot at,uint64_t directory,
+ uint64_t ordinal,uint64_t id,uint64_t revision,uint64_t bytes,uint64_t *token){
+ if(!s||!f||!token||!id||!revision||!directory||!at.mount||!at.sequence||
+    !separated(s,sizeof *s,token,sizeof *token))return PO64_INVALID;
+ if(!ex111_authorized(s,pid,handle,root)||!f->ready||f->fs!=s->fs||f->sessions!=s->users)return PO64_DENIED;
+ if(at.mount!=s->snapshot.mount||at.sequence!=s->snapshot.sequence||directory!=s->current)return PO64_STALE;
+ struct po64_row row;
+ enum po64_status rc=ex111_row(s,pid,handle,root,ordinal,&row);
+ if(rc!=PO64_OK)return rc;
+ if(row.entry.kind!=SD64_FILE||row.entry.key.parent!=directory)return PO64_DENIED;
+ if(row.entry.target!=id||row.revision!=revision||row.bytes!=bytes)return PO64_STALE;
+ return nf85_grant_read(f,pid,handle,root,&row.entry.key,id,revision,token);
+}

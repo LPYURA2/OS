@@ -51,5 +51,12 @@ enum po64_status ex111_restore_path(struct ex111_scope *,const struct ex111_path
 enum po64_status ex161_follow_path(struct ex111_scope *,const struct ex111_path *);
 /* Query the actual visible directory entry at the current cursor. */
 enum po64_status ex161_path_label(struct ex111_scope *,struct po64_row *,uint64_t *ordinal);
+/* Trusted worker only: exact visible file in the admitted directory, with
+ * the caller's observed snapshot and identity. No arbitrary path, WRITE
+ * permission, cross-volume delegation or gesture authorization here.
+ * Supervisor must authenticate the drag and retire the returned grant. */
+enum po64_status ex133_grant_read(struct ex111_scope *,struct nf85_service *,
+ uint32_t,uint64_t,uint64_t,struct po64_snapshot,uint64_t directory,
+ uint64_t ordinal,uint64_t id,uint64_t revision,uint64_t bytes,uint64_t *token);
 void ex111_close(struct ex111_scope *);
 #endif

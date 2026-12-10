@@ -277,6 +277,19 @@ enum po64_status nf85_close(struct nf85_service *s,uint32_t pid,uint64_t handle,
  return rc;
 }
 
+enum po64_status nf133_retire_read(struct nf85_service *s,struct nf85_owner o,uint64_t mount,uint64_t token){
+ if(!ready(s)||!token||!mount)return PO64_INVALID;
+ if(s->busy||s->fs->busy)return PO64_BUSY;
+ struct nf85_grant *g=find(s,o,token);
+ if(!g)return PO64_STALE;
+ if(g->rights!=PO64_READ||g->mount!=mount)return PO64_DENIED;
+ if(token_live(s,g)){
+  enum po64_status rc=po64_revoke(s->fs,principal(o.pid),token);
+  if(rc!=PO64_OK)return rc;
+ }
+ wipe(g,sizeof *g);grant_reclaim(s);return PO64_OK;
+}
+
 /* Deferred requests use independent bounded storage, never retain user
  * virtual addresses, and revalidate the grant when the worker executes. */
 static bool qready(const struct nf89_queue *q){return q&&ready(q->files);}

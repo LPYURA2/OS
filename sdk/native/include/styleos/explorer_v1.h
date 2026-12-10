@@ -130,6 +130,22 @@ static inline void sty_ex_put64(uint8_t *p,uint64_t v){
  sty_put32(p,(uint32_t)v);sty_put32(p+4,(uint32_t)(v>>32));
 }
 /* Exact current-scope name query, private DATA buffer, metadata only. */
+/* Selected-file source: trusted worker authenticates gesture and exact row.
+ * Private DATA packet 64 bytes request / 32 bytes one-shot result. */
+static inline struct sty_reply sty_ex_drop_file_request(uint8_t *p,uint64_t gesture,struct sty_ex_receipt at,uint64_t ordinal,const struct sty_explorer_row *row){
+ if(!p||!gesture||!at.mount||!at.sequence||!at.directory||!row||row->kind!=1||row->id<2||!row->revision||!row->bytes)return (struct sty_reply){STY_F_INVALID,0};
+ sty_ex_put64(p,gesture);sty_ex_put64(p+8,at.mount);sty_ex_put64(p+16,at.sequence);sty_ex_put64(p+24,at.directory);
+ sty_ex_put64(p+32,ordinal);sty_ex_put64(p+40,row->id);sty_ex_put64(p+48,row->revision);sty_ex_put64(p+56,row->bytes);
+ return sty_call(0x14eu,7,(uintptr_t)p,64);
+}
+static inline struct sty_reply sty_ex_drop_file_take(uint8_t *p){
+ if(!p)return (struct sty_reply){STY_F_INVALID,0};
+ return sty_call(0x14eu,8,(uintptr_t)p,32);
+}
+static inline struct sty_reply sty_ex_drop_file_cancel(uint64_t gesture){
+ if(!gesture)return (struct sty_reply){STY_F_INVALID,0};
+ return sty_call(0x14eu,9,0,gesture);
+}
 static inline bool sty_ex_lookup_encode(uint8_t *p,size_t n,struct sty_ex_receipt at,const uint8_t *name,unsigned len){
  if(!p||n!=STY_EX_EDIT_BYTES||!at.mount||!at.sequence||!at.directory||!name||!sty_ex_name(name,len))return false;
  uint8_t copy[255];for(unsigned i=0;i<len;++i)copy[i]=name[i];

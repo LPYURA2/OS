@@ -5,4 +5,11 @@
 void native_drop_reconcile(void);
 enum dd_status native_drop_call(const struct rt862_selection *,unsigned op,uint64_t id,
                                 uint64_t address,uint64_t size,uint64_t *result);
+#if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_OWNED_SHELL_865)
+#include <styleos/deep_drop_file_source_133.h>
+enum po64_status native_drop_file_request(struct ex111_scope *,struct nf85_service *,struct nf85_owner,const uint8_t *,size_t);
+enum po64_status native_drop_file_take(struct nf85_owner,uint8_t *,size_t);
+enum po64_status native_drop_file_cancel(struct nf85_owner,uint64_t);
+void native_drop_file_pump(struct ex111_scope *,struct nf85_service *);
+#endif
 #endif

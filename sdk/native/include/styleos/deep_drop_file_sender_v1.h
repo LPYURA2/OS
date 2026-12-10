@@ -23,11 +23,16 @@ static inline void sty_dfs_abort(struct sty_drop_file_sender *s,uint64_t file,ui
  if(s->drop){(void)sty_drop_control(STY_DROP_CANCEL,s->drop);s->drop=0;}
  sty_dfs_wipe(s);if(s->reader)s->phase=STY_DFS_ABORT;else sty_dfs_done(s);
 }
+/* Adopt the exact offer and READ grant returned by the trusted scoped worker. */
+static inline bool sty_drop_file_send_adopt(struct sty_drop_file_sender *s,uint64_t transfer,uint64_t grant,uint64_t total){
+ if(!s||s->phase!=STY_DFS_IDLE||!transfer||!grant||!total)return false;
+ s->drop=transfer;s->grant=grant;s->total=total;s->drop_status=STY_DD_BUSY;s->file_status=STY_F_BUSY;s->phase=STY_DFS_OPEN;return true;
+}
 static inline bool sty_drop_file_send(struct sty_drop_file_sender *s,uint64_t gesture,uint64_t grant,uint64_t total){
  if(!s||s->phase!=STY_DFS_IDLE||!gesture||!grant||!total)return false;
  struct sty_reply q=sty_drop_stream_begin_typed(gesture,total,STY_DROP_FILE);
  if(q.status||!q.value)return false;
- s->drop=q.value;s->grant=grant;s->total=total;s->drop_status=STY_DD_BUSY;s->file_status=STY_F_BUSY;s->phase=STY_DFS_OPEN;return true;
+ return sty_drop_file_send_adopt(s,q.value,grant,total);
 }
 static inline bool sty_drop_file_send_cancel(struct sty_drop_file_sender *s){
  if(!s||s->phase==STY_DFS_IDLE||s->phase>=STY_DFS_RECEIPT)return false;
