@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -20,6 +21,7 @@ from deep_drop_format_fixtures_133 import make_fixtures
 from sign_installed_generation import sign
 from system_update import raw_public
 from tea_package import pack
+from build_native_sample_69 import make as make_native_fixture
 from test import firmware_path
 from test_desktop_v0 import Desktop
 from test_installed_stylefs_guest import complete_serial_lines, require, wait, fnv
@@ -431,6 +433,53 @@ def guest_catalog_install(d, b, protected=False):
     keys(d, "ctrl-alt-q"); view(d, "APPS_LOGOUT"); keys(d, "ret")
     explorer_transition(d, "LOGOUT", pid, bob[2]); welcome_ordinal(d, 3, 0)
     print("GUEST133 protected catalog UI: review, repeated Enter refusal, cancel, explicit install, logout PASS", flush=True)
+
+
+def guest_catalog_launch(d, b, protected=False):
+    """Cold boot, real Start menu selection, external native process frame."""
+    initial_welcome(d); keys(d, "down", "ret")
+    if protected:
+        view(d, "SECRET"); keys(d, "t", "e", "a", "7", "ret")
+    bob = session(wait(d, SESSION, seconds=120))
+    require(bob[:2] == b[:2], "wrong catalog launch actor")
+    wait(d, b"STYLEOS DESKTOP READY", seconds=120)
+    frame = d.screen("catalog-launch-desktop")
+    d.x, d.y = frame.w // 2, frame.h * 3 // 4
+    d.click(60, frame.h - 28); view(d, "START")
+    d.click(100, frame.h - 138)
+    wait(d, b"STYLEOS START132 APPS", seconds=120)
+    marker = b"STYLEOS TEA133 CATALOG ENTRY ordinal=0x0000000000000000 "
+    wait(d, marker, seconds=120)
+    keys(d, "up", "ret")
+    wait(d, marker, seconds=120, occurrence=2)
+    d.screen("catalog-launch-menu")
+    keys(d, "ret")
+    receipt = wait(d, b"STYLEOS TEA133 CATALOG LAUNCH ", seconds=120)
+    pid = re.search(rb"pid=(0x[0-9a-f]+)", receipt)[1]
+    require(receipt.endswith(f"session=0x{bob[2]:016x}".encode()), "launch crossed user session")
+    frame_receipt = wait(d, b"STYLEOS NATIVE FRAME pid=" + pid + b" ", seconds=120)
+    require(b" status=0x0000000000000000 " in frame_receipt and frame_receipt.endswith(b" first=0x00000000002579a1"), "external package did not render its own frame")
+    d.screen("catalog-launch-frame")
+    # The current session transition still requires closing ordinary apps.
+    # Exit through the fixture's normal Q action, then verify resource release.
+    d.click(150, 145); keys(d, "q")
+    wait(d, b"STYLEOS PM132 ROOT RELEASE ", seconds=120)
+    keys(d, "ctrl-alt-q"); welcome_ordinal(d, 3, 0)
+    print("GUEST133 external installed app cold Start launch, authenticated process frame and logout PASS", flush=True)
+
+
+def catalog_fixture(out, external):
+    # A disposable real graphical app, not shipped in the OS. Use the existing
+    # native fixture builder, add the current ABI's writable zero-fill segment.
+    folder = out / "catalog-fixture"; folder.mkdir()
+    make_native_fixture(folder, 0, "External", 0x2579a1)
+    elf = folder / "External.elf"
+    blob = bytearray(elf.read_bytes()); require(len(blob) <= 8192, "fixture code extent")
+    blob.extend(bytes(8192-len(blob)))
+    struct.pack_into("<H", blob, 56, 2)
+    struct.pack_into("<IIQQQQQQ", blob, 120, 1, 6, 8192, 0x12000000, 0, 0, 4096, 4096)
+    elf.write_bytes(blob)
+    pack(external, elf, "local.guest133", "Guest test application", "1.0.0", "x86_64")
 
 
 def guest_text_object_drop(d, b, text, protected=False):
@@ -1516,7 +1565,7 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
             verify(program, disk, public, pkg)
     if multi_explorer:
         external = out / "000-install.tea"
-        pack(external, efi.parent / "system-explorer" / "Explorer.elf", "local.guest133", "Guest test application", "1.0.0", "x86_64")
+        catalog_fixture(out, external)
         with disk.open("r+b") as f:
             run_image(program, "put-pool-profile-fixture", f, public, str(external), str(b[1]), external.name)
         with guest(out / "catalog-install", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
@@ -1526,6 +1575,9 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         with disk.open("rb") as f:
             run_image(program, "check-pool-installed-app", f, public, str(external), str(b[1]), name)
         print("GUEST133 protected installed package cold exact bytes PASS", flush=True)
+        with guest(out / "catalog-launch", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
+            guest_catalog_launch(d, b, protected)
+            verify_root_lifecycle(d, 1, memory_mib)
         verify(program, disk, public, pkg)
     with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)

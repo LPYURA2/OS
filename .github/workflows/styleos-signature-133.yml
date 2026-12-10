@@ -90,6 +90,7 @@ jobs:
             build/drop-133-guest/**/command.json
             build/drop-133-guest/text-object-drop/text-*.ppm
             build/drop-133-guest/catalog-install/catalog-*.ppm
+            build/drop-133-guest/catalog-launch/catalog-*.ppm
             build/drop-133-guest/format-fixtures/*
             build/drop-133-system/x86_64/StyleOS-owned-shell-865.iso
             build/drop-133-system/x86_64/BOOTX64.EFI

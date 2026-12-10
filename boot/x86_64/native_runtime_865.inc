@@ -1187,16 +1187,17 @@ if(index==1){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include <styleos/start_apps_132.h>
 static enum po64_status s132_start_apps_parent(uint64_t *);
+static enum po64_status s133_catalog_at(uint64_t,struct start132_app *);
+static bool s133_catalog_launch(const struct start132_app *);
 /* Page through approved packages actually installed in the selected profile.
  * Do not enumerate while drawing and do not infer trust from filenames. */
 bool s132_start_apps_page(size_t offset,struct start132_app *out,size_t cap,size_t *count,bool *more){
  if(!out||!cap||!count||!more||cap>SIZE_MAX/sizeof *out||!native_ready||!s865_executor_idle()||!native_audit(0)||!sample69_session_ready())return false;
  *count=0;*more=false;uint64_t parent=0;
  enum po64_status rc=s132_start_apps_parent(&parent);
- if(rc==PO64_END)return true;
- if(rc!=PO64_OK)return false;
+ if(rc!=PO64_OK&&rc!=PO64_END)return false;
  size_t skipped=0,used=0;const uint32_t sid=sample69_session;
- for(unsigned i=0;i<ntr104_capacity(&approved104);i++){
+ for(unsigned i=0;parent&&i<ntr104_capacity(&approved104);i++){
   const struct ntr104_record *record=ntr104_at(&approved104,i);if(!record)continue;
   struct po64_row row;rc=s106_resolve_tea_file(&approved104,i,parent,&row);
   if(rc==PO64_END)continue;
@@ -1207,11 +1208,21 @@ bool s132_start_apps_page(size_t offset,struct start132_app *out,size_t cap,size
   for(size_t j=0;j<sizeof entry.title;j++)entry.title[j]=record->title[j];
   out[used++]=entry;
  }
+ if(!*more){
+  uint64_t ordinal=offset-skipped;
+  for(;;){struct start132_app entry={0};rc=s133_catalog_at(ordinal,&entry);
+   if(rc==PO64_END)break;
+   if(rc!=PO64_OK)return false;
+   if(used==cap){*more=true;break;}
+   out[used++]=entry;if(ordinal==UINT64_MAX)return false;++ordinal;
+  }
+ }
  if(s132_authenticated_session()!=sid)return false;
  *count=used;return true;
 }
 bool s132_start_app_launch(const struct start132_app *entry){
  if(!entry||!native_ready||!s865_executor_idle()||!native_audit(0)||!sample69_session_ready()||entry->session!=sample69_session)return false;
+ if(entry->local)return s133_catalog_launch(entry);
  uint64_t parent=0;struct po64_row row;
  if(s132_start_apps_parent(&parent)!=PO64_OK||parent!=entry->parent||s106_resolve_tea_file(&approved104,entry->slot,parent,&row)!=PO64_OK||
     row.entry.target!=entry->id||row.revision!=entry->revision)return false;
