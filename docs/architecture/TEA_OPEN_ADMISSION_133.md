@@ -1,0 +1,13 @@
+# Open .tea admission — candidate 133.35
+
+Owner raised scalability concerns about the boot-seeded approval list. The existing dynamic `ntr104_registry` is an integrity-pin cache; it must not become a mandatory vendor-maintained list of third-party packages. Preserve current boot pins and loader verification until the new installed path is proven. Distinguish application identity, publisher trust, local installation consent, installed catalog and Style Shield permissions.
+
+## Implemented component
+
+`nta133_admit` accepts an independently trusted publisher public key and detached Ed25519 signature over a 48-byte message: ASCII `STYLEOS-TEA-SIG1` followed by SHA-256 of every byte of the canonical .tea. It requires explicit consent, immutable caller-admitted buffers and already validated manifest semantics. It verifies the signature and then the actual existing canonical package parser against exact package/manifest/ELF pins. Only then may the existing registry copy the pins. No pre-seeded hash is necessary. A self-supplied key does not establish trust. The trusted supervisor owns title and wait-input policy. Signature authentication does not grant filesystem access or permission to launch. Registry capacity grows via its existing allocator, rather than a new fixed list.
+
+Host test packs 17 distinct application identities using the real built Explorer ELF, verifies each initially unknown, admits each via the same trusted publisher, and proves exact lookup, growth, cancellation by lack of consent, foreign signature, mutation, independently signed malformed ZIP, zero key, manifest mismatch, duplicate and allocation refusal. GCC/Clang ASAN/UBSAN PASS locally. These are distinct valid packages, not 17 different implemented applications.
+
+## Boundaries
+
+Not integrated into the installed runtime, installer, persistence or Capsule yet. Detached signatures and trust decisions need durable per-profile or administrator policy, explicit publisher identity and consent UI, trust revocation and revalidation on launch. Implement manifest/ABI semantic admission in the trusted runtime; current .tea parser checks exact pins but is not a full manifest policy. No package-supplied trust roots, no secret keys in Capsule, no implicit permissions. A locally approved unsigned/developer workflow is a separate policy decision, not silently forbidden or enabled. Preserve atomic installation/catalog visibility and no overwrite. Guest acceptance requires new .tea not in boot catalog, install through UI, launch, reboot, revocation/refusal, profile isolation, and Capsule restore of such an app. Reuse existing StyleFS, package installer and process isolation; do not restart the kernel project.
