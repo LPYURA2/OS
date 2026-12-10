@@ -37,7 +37,7 @@ static inline bool dd133_transfer_live(struct dd_ipc *ipc,struct dd133_file_sour
 }
 static inline enum po64_status dd133_file_submit(struct dd133_file_source *j,struct dd_ipc *ipc,
  struct ex111_scope *scope,struct nf85_service *f,struct nf85_owner o,struct dd133_file_request request,uint64_t now){
- if(!j||!scope||!f||!request.gesture||!request.mount||!request.sequence||!request.directory||request.id<2||!request.revision||!request.bytes)return PO64_INVALID;
+ if(!j||!scope||!f||!request.gesture||!request.mount||!request.sequence||!request.directory||request.id<2||!request.revision)return PO64_INVALID;
  if(j->pending||j->grant)return PO64_BUSY;
  if(!ex111_authorized(scope,o.pid,o.handle,o.root)||!dd133_same_owner(scope->owner,o)||
     !f->ready||f->fs!=scope->fs||f->sessions!=scope->users||!dd133_gesture_live(ipc,o,request.gesture,now))return PO64_DENIED;
@@ -58,9 +58,9 @@ static inline bool dd133_file_pump(struct dd133_file_source *j,struct dd_ipc *ip
   j->pending=false;j->result=PO64_STALE;return true;
  }
  struct dd133_file_request r=j->request;
- uint64_t token=0;
- enum po64_status status=ex133_grant_read(scope,f,j->owner.pid,j->owner.handle,j->owner.root,
-  (struct po64_snapshot){r.mount,r.sequence},r.directory,r.ordinal,r.id,r.revision,r.bytes,&token);
+ uint64_t token=0;struct sd64_key name={0};
+ enum po64_status status=ex133_grant_read_named(scope,f,j->owner.pid,j->owner.handle,j->owner.root,
+  (struct po64_snapshot){r.mount,r.sequence},r.directory,r.ordinal,r.id,r.revision,r.bytes,&token,&name);
  if(status==PO64_BUSY)return false;
  j->pending=false;j->result=status;
  if(status!=PO64_OK){uint64_t ignored=0;(void)dd_ipc_call(ipc,dd133_caller(j->owner),DD_CALL_DECLINE,r.gesture,0,0,now,&ignored);return true;}
@@ -73,6 +73,9 @@ static inline bool dd133_file_pump(struct dd133_file_source *j,struct dd_ipc *ip
   if(close==PO64_OK||close==PO64_STALE)j->grant=0;
   j->result=PO64_DENIED;return true;
  }
+ /* The serialized worker attaches the verified basename before the recipient runs. */
+ struct dd_transfer *t=dd_lookup(&ipc->broker,transfer);
+ t->name_length=name.length;for(size_t i=0;i<name.length;i++)t->name[i]=name.name[i];
  j->transfer=transfer;j->result=PO64_OK;return true;
 }
 static inline enum po64_status dd133_file_take(struct dd133_file_source *j,struct dd_ipc *ipc,

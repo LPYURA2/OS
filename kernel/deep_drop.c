@@ -148,15 +148,15 @@ enum dd_status dd_cancel(struct dd_service *s,struct dd_endpoint e,uint64_t id){
  * A single bounded chunk provides backpressure. No filesystem authority is
  * conferred by content; both endpoints remain tied to the trusted gesture. */
 enum dd_status dd_stream_begin(struct dd_service *s,struct dd_endpoint a,struct dd_endpoint b,
- uint64_t total,uint64_t now,uint64_t deadline,bool gesture,uint64_t *id){
- if(!s||!s->channel||!id||!total||deadline<=now)return DD_INVALID;
+ uint64_t total,unsigned content_type,uint64_t now,uint64_t deadline,bool gesture,uint64_t *id){
+ if(!s||!s->channel||!id||content_type>DD_TYPE_IMAGE||(!total&&content_type!=DD_TYPE_FILE)||deadline<=now)return DD_INVALID;
  if(!gesture||a.pid==b.pid||!dd_endpoint_valid(s,a)||!dd_endpoint_valid(s,b))return DD_DENIED;
  if(!dd_can_offer(s))return DD_BUSY;
  if(s->last_id==UINT64_MAX)return DD_EXHAUSTED;
  struct dd_transfer *t=reserve(s);if(!t)return DD_CAPACITY;
  t->id=++s->last_id;t->deadline=deadline;t->source=a;t->target=b;
  t->selection_epoch=s->channel->sessions->selection_epoch;
- t->streaming=true;t->total=total;t->phase=DD_OFFERED;*id=t->id;
+ t->streaming=true;t->total=total;t->content_type=content_type;t->phase=DD_OFFERED;*id=t->id;
  return DD_OK;
 }
 enum dd_status dd_stream_info(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,uint64_t *total){
@@ -185,12 +185,33 @@ enum dd_status dd_stream_write(struct dd_service *s,struct dd_endpoint e,uint64_
  for(size_t i=0;i<n;++i)t->text[i]=p[i];
  t->size=n;return DD_OK;
 }
+enum dd_status dd_stream_seal_empty(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now){
+ if(!s||!s->channel||!id)return DD_INVALID;
+ struct dd_transfer *t=dd_lookup(s,id);if(!t)return DD_STALE;
+ if(!eq(e,t->source)||!dd_endpoint_valid(s,e))return DD_DENIED;
+ if(t->selection_epoch!=s->channel->sessions->selection_epoch||now>=t->deadline||!dd_endpoint_valid(s,t->target))return DD_STALE;
+ if(!t->streaming||t->content_type!=DD_TYPE_FILE||t->total||t->empty_ready)return DD_INVALID;
+ if(t->phase!=DD_ACCEPTED)return t->phase==DD_OFFERED?DD_BUSY:DD_STALE;
+ t->empty_ready=true;return DD_OK;
+}
+enum dd_status dd_file_name(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,uint8_t *out,size_t cap,size_t *written){
+ if(!s||!out||!cap||cap>DD_FILE_NAME_LIMIT||!written)return DD_INVALID;
+ struct dd_transfer *t=dd_lookup(s,id);if(!t)return DD_STALE;
+ enum dd_status r=target(s,e,id,now,t->phase);if(r!=DD_OK)return r;
+ if(!t->streaming||t->content_type!=DD_TYPE_FILE||t->name_length>DD_FILE_NAME_LIMIT)return DD_INVALID;
+ if(cap<t->name_length)return DD_CAPACITY;
+ for(size_t i=0;i<t->name_length;i++)out[i]=t->name[i];
+ *written=t->name_length;return DD_OK;
+}
 enum dd_status dd_stream_chunk(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,uint8_t *out,size_t cap,size_t *written){
  if(!s||!out||!cap||cap>DD_TEXT_MAX||!written)return DD_INVALID;
  enum dd_status r=target(s,e,id,now,DD_ACCEPTED);if(r!=DD_OK)return r;
  struct dd_transfer *t=dd_lookup(s,id);
  if(!t||!t->streaming)return DD_INVALID;
- if(!t->size)return DD_BUSY;
+ if(!t->size){
+  if(t->total||!t->empty_ready)return DD_BUSY;
+  *written=0;t->phase=DD_DELIVERED;refresh(t,now);return DD_OK;
+ }
  if(cap<t->size)return DD_CAPACITY;
  for(size_t i=0;i<t->size;++i)out[i]=t->text[i];
  *written=t->size;t->consumed+=t->size;t->size=0;wipe(t->text,sizeof t->text);

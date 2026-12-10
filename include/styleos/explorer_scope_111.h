@@ -58,5 +58,8 @@ enum po64_status ex161_path_label(struct ex111_scope *,struct po64_row *,uint64_
 enum po64_status ex133_grant_read(struct ex111_scope *,struct nf85_service *,
  uint32_t,uint64_t,uint64_t,struct po64_snapshot,uint64_t directory,
  uint64_t ordinal,uint64_t id,uint64_t revision,uint64_t bytes,uint64_t *token);
+enum po64_status ex133_grant_read_named(struct ex111_scope *,struct nf85_service *,
+ uint32_t,uint64_t,uint64_t,struct po64_snapshot,uint64_t directory,
+ uint64_t ordinal,uint64_t id,uint64_t revision,uint64_t bytes,uint64_t *token,struct sd64_key *name);
 void ex111_close(struct ex111_scope *);
 #endif

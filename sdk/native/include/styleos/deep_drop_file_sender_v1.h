@@ -2,10 +2,10 @@
 #define STYLEOS_SDK_DEEP_DROP_FILE_SENDER_V1_H
 #include <styleos/deep_drop_memory_v1.h>
 /* Existing READ grant and exact length from the selected file. One event-loop
- * owner. Nonempty file to an application sink (not a simultaneous disk writer).
+ * owner. File to an application sink (not a simultaneous disk writer).
  * Last block is withheld until the native reader reports verified completion.
  * No destination authority is granted. Keep stepping after cancellation. */
-enum sty_dfs_phase {STY_DFS_IDLE,STY_DFS_OPEN,STY_DFS_READ,STY_DFS_VERIFY,STY_DFS_SEND,STY_DFS_RECEIPT,STY_DFS_ABORT,STY_DFS_DONE};
+enum sty_dfs_phase {STY_DFS_IDLE,STY_DFS_OPEN,STY_DFS_READ,STY_DFS_VERIFY,STY_DFS_SEND,STY_DFS_EMPTY_SEAL,STY_DFS_RECEIPT,STY_DFS_ABORT,STY_DFS_DONE};
 struct sty_drop_file_sender {
  enum sty_dfs_phase phase;
  uint64_t drop,grant,reader,total,queued,drop_status,file_status;
@@ -25,11 +25,11 @@ static inline void sty_dfs_abort(struct sty_drop_file_sender *s,uint64_t file,ui
 }
 /* Adopt the exact offer and READ grant returned by the trusted scoped worker. */
 static inline bool sty_drop_file_send_adopt(struct sty_drop_file_sender *s,uint64_t transfer,uint64_t grant,uint64_t total){
- if(!s||s->phase!=STY_DFS_IDLE||!transfer||!grant||!total)return false;
+ if(!s||s->phase!=STY_DFS_IDLE||!transfer||!grant)return false;
  s->drop=transfer;s->grant=grant;s->total=total;s->drop_status=STY_DD_BUSY;s->file_status=STY_F_BUSY;s->phase=STY_DFS_OPEN;return true;
 }
 static inline bool sty_drop_file_send(struct sty_drop_file_sender *s,uint64_t gesture,uint64_t grant,uint64_t total){
- if(!s||s->phase!=STY_DFS_IDLE||!gesture||!grant||!total)return false;
+ if(!s||s->phase!=STY_DFS_IDLE||!gesture||!grant)return false;
  struct sty_reply q=sty_drop_stream_begin_typed(gesture,total,STY_DROP_FILE);
  if(q.status||!q.value)return false;
  return sty_drop_file_send_adopt(s,q.value,grant,total);
@@ -43,7 +43,7 @@ static inline bool sty_drop_file_send_step(struct sty_drop_file_sender *s){
  if(s->phase==STY_DFS_DONE)return true;
  struct sty_reply q;
  /* Stop reading if the receiving endpoint disappeared or rejected the offer. */
- if(s->phase>=STY_DFS_OPEN&&s->phase<=STY_DFS_SEND){
+ if(s->phase>=STY_DFS_OPEN&&s->phase<=STY_DFS_EMPTY_SEAL){
   q=sty_drop_stream_progress(s->drop);
   if(q.status){sty_dfs_abort(s,STY_F_CANCELLED,q.status);return s->phase==STY_DFS_DONE;}
  }
@@ -54,7 +54,9 @@ static inline bool sty_drop_file_send_step(struct sty_drop_file_sender *s){
   s->reader=q.value;s->phase=STY_DFS_READ;break;
  case STY_DFS_READ:
   q=sty_stream_result(s->reader,false);
-  if(q.status==STY_F_OK){s->reader=0;sty_dfs_abort(s,q.value?q.value:STY_F_CORRUPT,STY_DD_STALE);break;}
+  if(q.status==STY_F_OK){s->reader=0;
+   if(!q.value&&!s->total){s->file_status=STY_F_OK;s->phase=STY_DFS_EMPTY_SEAL;break;}
+   sty_dfs_abort(s,q.value?q.value:STY_F_CORRUPT,STY_DD_STALE);break;}
   if(q.status!=STY_F_BUSY){sty_dfs_abort(s,q.status,STY_DD_STALE);break;}
   if(!sty_stream_offset(s->packet,sizeof s->packet,s->queued)){sty_dfs_abort(s,STY_F_CORRUPT,STY_DD_STALE);break;}
   q=sty_stream_read_take(s->reader,s->packet,sizeof s->packet);if(q.status==STY_F_BUSY)break;
@@ -75,6 +77,10 @@ static inline bool sty_drop_file_send_step(struct sty_drop_file_sender *s){
   if(q.status){sty_dfs_abort(s,STY_F_CANCELLED,q.status);break;}
   s->sent+=n;s->queued+=n;
   if(s->sent==s->buffered){sty_dfs_wipe(s);s->phase=s->queued==s->total?STY_DFS_RECEIPT:STY_DFS_READ;}break;}
+ case STY_DFS_EMPTY_SEAL:
+  q=sty_drop_seal_empty(s->drop);if(q.status==STY_DD_BUSY)break;
+  if(q.status){sty_dfs_abort(s,STY_F_CANCELLED,q.status);break;}
+  s->phase=STY_DFS_RECEIPT;break;
  case STY_DFS_RECEIPT:
   q=sty_drop_receipt(s->drop);if(q.status==STY_DD_BUSY)break;
   s->drop_status=q.status||q.value>1?STY_DD_UNCONFIRMED:q.value?STY_DD_OK:STY_DD_RECEIVER_REJECTED;sty_dfs_done(s);break;

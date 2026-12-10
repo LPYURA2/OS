@@ -133,7 +133,7 @@ static inline void sty_ex_put64(uint8_t *p,uint64_t v){
 /* Selected-file source: trusted worker authenticates gesture and exact row.
  * Private DATA packet 64 bytes request / 32 bytes one-shot result. */
 static inline struct sty_reply sty_ex_drop_file_request(uint8_t *p,uint64_t gesture,struct sty_ex_receipt at,uint64_t ordinal,const struct sty_explorer_row *row){
- if(!p||!gesture||!at.mount||!at.sequence||!at.directory||!row||row->kind!=1||row->id<2||!row->revision||!row->bytes)return (struct sty_reply){STY_F_INVALID,0};
+ if(!p||!gesture||!at.mount||!at.sequence||!at.directory||!row||row->kind!=1||row->id<2||!row->revision)return (struct sty_reply){STY_F_INVALID,0};
  sty_ex_put64(p,gesture);sty_ex_put64(p+8,at.mount);sty_ex_put64(p+16,at.sequence);sty_ex_put64(p+24,at.directory);
  sty_ex_put64(p+32,ordinal);sty_ex_put64(p+40,row->id);sty_ex_put64(p+48,row->revision);sty_ex_put64(p+56,row->bytes);
  return sty_call(0x14eu,7,(uintptr_t)p,64);

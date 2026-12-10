@@ -16,7 +16,7 @@ enum sty_operation { STY_YIELD=1,STY_EXIT=2,STY_PIXEL=0x100,STY_TILE=0x101,
  STY_DROP_OFFER=0x110,STY_DROP_ACCEPT=0x111,STY_DROP_READ=0x112,STY_DROP_FINISH=0x113,STY_DROP_CANCEL=0x114,
  STY_DROP_STREAM_BEGIN=0x115,STY_DROP_STREAM_INFO=0x116,STY_DROP_STREAM_WRITE=0x117,STY_DROP_STREAM_CHUNK=0x118,
  STY_DROP_STREAM_BEGIN_TEXT=0x119,STY_DROP_STREAM_BEGIN_FILE=0x11a,STY_DROP_STREAM_BEGIN_IMAGE=0x11b,STY_DROP_STREAM_TYPE=0x11c,STY_DROP_STREAM_PROGRESS=0x11d,STY_DROP_DECLINE=0x11e,
- STY_DROP_COMMIT_PREPARE=0x11f,STY_DROP_COMMIT_OK=0x124,STY_DROP_COMMIT_FAIL=0x125,STY_DROP_RECEIPT=0x126,
+ STY_DROP_COMMIT_PREPARE=0x11f,STY_DROP_COMMIT_OK=0x124,STY_DROP_COMMIT_FAIL=0x125,STY_DROP_RECEIPT=0x126,STY_DROP_STREAM_SEAL_EMPTY=0x127,STY_DROP_FILE_NAME=0x128,
  STY_INPUT=0x102,STY_FRAME=0x103,STY_PATCH=0x120,STY_FRAME_GEN=0x121,STY_TEXT_LAYER=0x122,STY_INPUT_POLL=0x123,
  STY_FILE_READ=0x130,STY_FILE_WRITE=0x131,STY_FILE_TAKE=0x132,STY_FILE_CANCEL=0x133,STY_FILE_RECEIVE=0x134,
  STY_FILE_READ_WAIT=0x135,STY_FILE_WRITE_WAIT=0x136,
@@ -106,7 +106,7 @@ static inline struct sty_reply sty_drop_stream_begin(uint64_t gesture,uint64_t t
 enum sty_drop_type {STY_DROP_BYTES,STY_DROP_UTF8,STY_DROP_FILE,STY_DROP_IMAGE};
 /* Type is a hint; receiver must validate actual content and file authority. */
 static inline struct sty_reply sty_drop_stream_begin_typed(uint64_t gesture,uint64_t total,enum sty_drop_type type){
- if(!gesture||!total||(unsigned)type>STY_DROP_IMAGE)return (struct sty_reply){STY_DD_INVALID,0};
+ if(!gesture||(!total&&type!=STY_DROP_FILE)||(unsigned)type>STY_DROP_IMAGE)return (struct sty_reply){STY_DD_INVALID,0};
  return sty_call(type==STY_DROP_BYTES?STY_DROP_STREAM_BEGIN:STY_DROP_STREAM_BEGIN_TEXT+type-1,gesture,0,total);
 }
 static inline struct sty_reply sty_drop_stream_type(uint64_t id){
@@ -128,6 +128,15 @@ static inline struct sty_reply sty_drop_stream_write(uint64_t id,const uint8_t *
 static inline struct sty_reply sty_drop_stream_chunk(uint64_t id,uint8_t *p,size_t n){
  if(!id||!p||!n||n>STY_DROP_TEXT_MAX)return (struct sty_reply){STY_DD_INVALID,0};
  return sty_call(STY_DROP_STREAM_CHUNK,id,(uintptr_t)p,n);
+}
+/* File name is optional, a basename only, not a path or write grant. */
+static inline struct sty_reply sty_drop_file_name(uint64_t id,uint8_t *p,size_t n){
+ if(!id||!p||!n||n>255)return (struct sty_reply){STY_DD_INVALID,0};
+ return sty_call(STY_DROP_FILE_NAME,id,(uintptr_t)p,n);
+}
+static inline struct sty_reply sty_drop_seal_empty(uint64_t id){
+ if(!id)return (struct sty_reply){STY_DD_INVALID,0};
+ return sty_call(STY_DROP_STREAM_SEAL_EMPTY,id,0,0);
 }
 static inline struct sty_reply sty_drop_decline(uint64_t gesture){
  if(!gesture)return (struct sty_reply){STY_DD_INVALID,0};

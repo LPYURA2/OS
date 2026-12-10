@@ -14,6 +14,7 @@ struct sty_drop_file_receiver {
  size_t buffered;
  enum sty_file_status outcome;
  bool committed; /* commit requested, not proof of durable save */
+ bool confirm,prepared,receipt_sent;
  uint8_t packet[STY_STREAM_PACKET_MAX],chunk[STY_DROP_TEXT_MAX];
 };
 static inline void sty_df_wipe(struct sty_drop_file_receiver *r){
@@ -22,19 +23,27 @@ static inline void sty_df_wipe(struct sty_drop_file_receiver *r){
  r->buffered=0;
 }
 static inline void sty_df_done(struct sty_drop_file_receiver *r,enum sty_file_status outcome){
+ /* Report only a definite result. On uncertainty the source sees no receipt. */
+ if(r->prepared&&r->drop&&outcome!=STY_F_UNCERTAIN)
+  r->receipt_sent=sty_drop_report_commit(r->drop,outcome==STY_F_OK).status==STY_DD_OK;
  sty_df_wipe(r);r->outcome=outcome;r->drop=r->grant=r->writer=0;r->state=STY_DF_DONE;
 }
 static inline void sty_df_abort(struct sty_drop_file_receiver *r,enum sty_file_status why){
- if(r->drop){(void)sty_drop_control(STY_DROP_CANCEL,r->drop);r->drop=0;}
+ if(r->drop&&!r->prepared){(void)sty_drop_control(STY_DROP_CANCEL,r->drop);r->drop=0;}
  sty_df_wipe(r);r->outcome=why;
  if(r->writer)r->state=STY_DF_ABORT;else sty_df_done(r,why);
 }
 static inline bool sty_drop_file_receive(struct sty_drop_file_receiver *r,uint64_t offer,uint64_t grant){
  if(!r||r->state!=STY_DF_IDLE||!offer||!grant)return false;
  struct sty_reply t=sty_drop_stream_type(offer),q=sty_drop_stream_info(offer);
- if(t.status||t.value!=STY_DROP_FILE||q.status||!q.value)return false;
- r->drop=offer;r->grant=grant;r->total=q.value;r->state=STY_DF_OPEN;r->outcome=STY_F_BUSY;
+ if(t.status||t.value!=STY_DROP_FILE||q.status)return false;
+ r->drop=offer;r->grant=grant;r->total=q.value;r->state=q.value?STY_DF_OPEN:STY_DF_ACCEPT;r->outcome=STY_F_BUSY;
  return true;
+}
+/* Optional authenticated receipt is emitted only after the actual disk result. */
+static inline bool sty_drop_file_confirm(struct sty_drop_file_receiver *r){
+ if(!r||(r->state!=STY_DF_OPEN&&!(r->state==STY_DF_ACCEPT&&!r->total))||r->writer)return false;
+ r->confirm=true;return true;
 }
 /* Cancellation after commit submission is not guaranteed to roll back. In
  * that case continue observing the real filesystem result instead. */
@@ -66,7 +75,7 @@ static inline bool sty_drop_file_step(struct sty_drop_file_receiver *r){
   }
   if(q.status!=STY_F_BUSY){
    /* Lost authority or unreadable completion: do not claim rollback. */
-   if(r->drop)(void)sty_drop_control(STY_DROP_CANCEL,r->drop);
+   if(r->drop&&!r->prepared)(void)sty_drop_control(STY_DROP_CANCEL,r->drop);
    sty_df_done(r,STY_F_UNCERTAIN);return true;
   }
  }
@@ -75,7 +84,7 @@ static inline bool sty_drop_file_step(struct sty_drop_file_receiver *r){
   q=sty_stream_write_open(r->grant,r->total);
   if(q.status==STY_F_BUSY)break;
   if(q.status||!q.value){sty_df_abort(r,q.status?sty_df_result_status(q.status):STY_F_CORRUPT);break;}
-  r->writer=q.value;r->state=STY_DF_ACCEPT;break;
+  r->writer=q.value;r->state=r->total?STY_DF_ACCEPT:STY_DF_DROP_FINISH;break;
  case STY_DF_ACCEPT:
   q=sty_drop_control(STY_DROP_ACCEPT,r->drop);
   if(q.status==STY_DD_BUSY)break;
@@ -86,6 +95,8 @@ static inline bool sty_drop_file_step(struct sty_drop_file_receiver *r){
    * cross a filesystem page. Feed only exact 4096-byte or final chunks. */
   q=sty_drop_stream_chunk(r->drop,r->chunk,sizeof r->chunk);
   if(q.status==STY_DD_BUSY)break;
+  /* Empty file: wait for verified seal before acquiring the exclusive writer. */
+  if(!q.status&&!q.value&&!r->total){r->state=STY_DF_OPEN;break;}
   if(q.status||!q.value||q.value>sizeof r->chunk||q.value>r->total-r->received){sty_df_abort(r,q.status?STY_F_CANCELLED:STY_F_CORRUPT);break;}
   /* If a sender chunk crosses the current page, keep its tail in chunk.
    * STY_DF_FEED drains it before the next read. */
@@ -112,10 +123,11 @@ static inline bool sty_drop_file_step(struct sty_drop_file_receiver *r){
   r->state=r->fed==r->total?STY_DF_DROP_FINISH:r->received==r->total?STY_DF_FEED:STY_DF_READ;
   break;
  case STY_DF_DROP_FINISH:
-  q=sty_drop_control(STY_DROP_FINISH,r->drop);
+  q=r->confirm?sty_drop_prepare_commit(r->drop):sty_drop_control(STY_DROP_FINISH,r->drop);
   if(q.status==STY_DD_BUSY)break;
   if(q.status){sty_df_abort(r,STY_F_CANCELLED);break;}
-  r->drop=0;r->state=STY_DF_COMMIT;break;
+  if(r->confirm)r->prepared=true;else r->drop=0;
+  r->state=STY_DF_COMMIT;break;
  case STY_DF_COMMIT:
   q=sty_stream_finish(r->writer);
   if(q.status==STY_F_BUSY)break;

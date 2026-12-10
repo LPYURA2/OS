@@ -45,7 +45,7 @@ static inline bool sty_drop_content_receive(struct sty_drop_content_receiver *r,
     !sink.prepare||!sink.stage||!sink.validate||!sink.commit||!sink.abort)return false;
  bool legacy=event==STY_DROP_TEXT_OFFER;uint64_t total=0;enum sty_drop_type type=STY_DROP_UTF8;
  if(!legacy){struct sty_reply t=sty_drop_stream_type(id),q=sty_drop_stream_info(id);
-  if(t.status||q.status||t.value>STY_DROP_IMAGE||!q.value){(void)sty_drop_control(STY_DROP_CANCEL,id);return false;}
+  if(t.status||q.status||t.value>STY_DROP_IMAGE||(!q.value&&t.value!=STY_DROP_FILE)){(void)sty_drop_control(STY_DROP_CANCEL,id);return false;}
   type=(enum sty_drop_type)t.value;total=q.value;
  }
  r->sink=sink;r->id=id;r->total=total;r->type=type;r->legacy=legacy;r->outcome=STY_DC_PENDING;
@@ -91,6 +91,7 @@ static inline bool sty_drop_content_step(struct sty_drop_content_receiver *r){
  case STY_DC_READ:
   q=r->legacy?sty_drop_read(r->id,r->chunk,sizeof r->chunk):sty_drop_stream_chunk(r->id,r->chunk,sizeof r->chunk);
   if(q.status==STY_DD_BUSY)break;
+  if(!q.status&&!q.value&&!r->legacy&&r->type==STY_DROP_FILE&&!r->total){r->phase=STY_DC_VALIDATE;break;}
   if(q.status||!q.value||q.value>sizeof r->chunk||(!r->legacy&&q.value>r->total-r->received)){sty_dc_end(r,STY_DC_TRANSPORT);break;}
   if(r->legacy)r->total=q.value;
   r->pending=(size_t)q.value;

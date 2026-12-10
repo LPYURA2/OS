@@ -248,9 +248,9 @@ enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,u
 
 /* Resolve through the existing visible-row policy before granting access.
  * The scope and broker must refer to the same mounted service and session. */
-enum po64_status ex133_grant_read(struct ex111_scope *s,struct nf85_service *f,
+enum po64_status ex133_grant_read_named(struct ex111_scope *s,struct nf85_service *f,
  uint32_t pid,uint64_t handle,uint64_t root,struct po64_snapshot at,uint64_t directory,
- uint64_t ordinal,uint64_t id,uint64_t revision,uint64_t bytes,uint64_t *token){
+ uint64_t ordinal,uint64_t id,uint64_t revision,uint64_t bytes,uint64_t *token,struct sd64_key *name){
  if(!s||!f||!token||!id||!revision||!directory||!at.mount||!at.sequence||
     !separated(s,sizeof *s,token,sizeof *token))return PO64_INVALID;
  if(!ex111_authorized(s,pid,handle,root)||!f->ready||f->fs!=s->fs||f->sessions!=s->users)return PO64_DENIED;
@@ -260,5 +260,13 @@ enum po64_status ex133_grant_read(struct ex111_scope *s,struct nf85_service *f,
  if(rc!=PO64_OK)return rc;
  if(row.entry.kind!=SD64_FILE||row.entry.key.parent!=directory)return PO64_DENIED;
  if(row.entry.target!=id||row.revision!=revision||row.bytes!=bytes)return PO64_STALE;
- return nf85_grant_read(f,pid,handle,root,&row.entry.key,id,revision,token);
+ if(name&&(!separated(name,sizeof *name,s,sizeof *s)||!separated(name,sizeof *name,f,sizeof *f)||!separated(name,sizeof *name,token,sizeof *token)))return PO64_INVALID;
+ rc=nf85_grant_read(f,pid,handle,root,&row.entry.key,id,revision,token);
+ if(rc==PO64_OK&&name)*name=row.entry.key;
+ return rc;
+}
+enum po64_status ex133_grant_read(struct ex111_scope *s,struct nf85_service *f,
+ uint32_t pid,uint64_t handle,uint64_t root,struct po64_snapshot at,uint64_t directory,
+ uint64_t ordinal,uint64_t id,uint64_t revision,uint64_t bytes,uint64_t *token){
+ return ex133_grant_read_named(s,f,pid,handle,root,at,directory,ordinal,id,revision,bytes,token,0);
 }

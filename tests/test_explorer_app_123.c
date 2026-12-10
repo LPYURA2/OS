@@ -685,6 +685,9 @@ int main(void){
  assert(drop_event(&gesture)&&drop_file_requests==2);drop_file_mock_ready=true;
  assert(drop_file_step()&&drop_file.phase==STY_DFS_OPEN&&drop_file.grant==123&&drop_file.drop==11&&drop_file.total==8193);
  assert(key(0x01,0)&&drop_file.phase==STY_DFS_DONE&&drop_file_cancelled&&!drop_file_active()&&drop_notice==4);drop_notice=0;drop_cancels=0;drop_file_mock_ready=false;
+ v.rows[v.selected].bytes=0;
+ assert(drop_event(&gesture)&&drop_file_gesture==9&&drop_file_mock_bytes==0&&drop_file_active());
+ assert(key(0x01,0)&&!drop_file_active()&&drop_notice==4);v.rows[v.selected].bytes=8193;drop_notice=0;
  /* Empty lines are gaps rather than illegal zero-glyph text runs. */
  preview_mock_len=3;memcpy(preview_mock_data,"\n\nx",3);load();v.selected=1;
  assert(key(0x1c,0)&&render()&&has_text("x")&&preview.next==3);

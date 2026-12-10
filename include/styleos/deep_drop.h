@@ -16,7 +16,9 @@ struct dd_transfer {
  /* Stream uses the same bounded staging buffer, not a whole-object allocation. */
  uint64_t total,consumed,idle_ticks;
  unsigned content_type;
- bool streaming;
+ bool streaming,empty_ready;
+ uint16_t name_length;
+ uint8_t name[DD_FILE_NAME_LIMIT];
  uint8_t text[DD_TEXT_MAX];
 };
 struct dd_service { struct nwc_service *channel; uint64_t last_id; struct dd_transfer active; struct kr132_table transfers; };
@@ -42,7 +44,10 @@ enum dd_status dd_commit_report(struct dd_service *,struct dd_endpoint,uint64_t 
 enum dd_status dd_receipt(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,uint64_t *success);
 enum dd_status dd_cancel(struct dd_service *,struct dd_endpoint,uint64_t id);
 enum dd_status dd_stream_begin(struct dd_service *,struct dd_endpoint,struct dd_endpoint,
- uint64_t total,uint64_t now,uint64_t deadline,bool gesture,uint64_t *id);
+ uint64_t total,unsigned content_type,uint64_t now,uint64_t deadline,bool gesture,uint64_t *id);
+/* Empty file source explicitly seals only after verifying the file. */
+enum dd_status dd_stream_seal_empty(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now);
+enum dd_status dd_file_name(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,uint8_t *,size_t,size_t *);
 enum dd_status dd_stream_metadata(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,bool progress,uint64_t *value);
 enum dd_status dd_stream_info(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,uint64_t *total);
 enum dd_status dd_stream_write(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,const uint8_t *,size_t);

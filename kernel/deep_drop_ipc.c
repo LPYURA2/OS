@@ -93,11 +93,10 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
         if(stream && span)return DD_INVALID;
         enum dd_status status=op==DD_CALL_OFFER?
             dd_offer(b,g.source,g.target,span,size,now,g.deadline,true,&transfer):
-            dd_stream_begin(b,g.source,g.target,size,now,g.deadline,true,&transfer);
+            dd_stream_begin(b,g.source,g.target,size,op==DD_CALL_STREAM_BEGIN?DD_TYPE_BYTES:op-DD_CALL_STREAM_BEGIN_TEXT+DD_TYPE_UTF8,now,g.deadline,true,&transfer);
         if (status!=DD_OK) return status;
         if(stream){
             struct dd_transfer *t=dd_lookup(b,transfer);
-            t->content_type=op==DD_CALL_STREAM_BEGIN?DD_TYPE_BYTES:op-DD_CALL_STREAM_BEGIN_TEXT+DD_TYPE_UTF8;
             t->idle_ticks=g.lifetime;
         }
         s->gesture=(struct dd_gesture){0};
@@ -109,7 +108,7 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
         *result=transfer;
         return DD_OK;
     }
-    if (op!=DD_CALL_READ && op!=DD_CALL_STREAM_WRITE && op!=DD_CALL_STREAM_CHUNK && (span || size)) return DD_INVALID;
+    if (op!=DD_CALL_READ && op!=DD_CALL_STREAM_WRITE && op!=DD_CALL_STREAM_CHUNK && op!=DD_CALL_FILE_NAME && (span || size)) return DD_INVALID;
     struct dd_transfer *t=dd_lookup(b,id);
     if (!t) return DD_STALE;
     if (owner(caller,t->target)) caller.window=t->target.window;
@@ -120,6 +119,13 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
     case DD_CALL_STREAM_PROGRESS: return dd_stream_metadata(b,caller,id,now,true,result);
     case DD_CALL_STREAM_INFO: return dd_stream_info(b,caller,id,now,result);
     case DD_CALL_STREAM_WRITE: return dd_stream_write(b,caller,id,now,span,size);
+    case DD_CALL_STREAM_SEAL_EMPTY: return dd_stream_seal_empty(b,caller,id,now);
+    case DD_CALL_FILE_NAME: {
+        size_t written=0;
+        enum dd_status rc=dd_file_name(b,caller,id,now,span,size,&written);
+        if(rc==DD_OK)*result=written;
+        return rc;
+    }
     case DD_CALL_STREAM_CHUNK: {
         size_t written=0;
         enum dd_status rc=dd_stream_chunk(b,caller,id,now,span,size,&written);

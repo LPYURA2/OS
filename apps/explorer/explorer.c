@@ -1041,7 +1041,7 @@ static bool drop_event(const struct sty_event *ev){
   }
   if(!drop_busy()&&!drop_pending&&!preview.active&&!v.computer&&!v.properties&&!v.scope_uncertain&&
      !edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!transfer_id&&v.status==STY_F_OK&&
-     v.selected<v.count&&v.first<=UINT64_MAX-v.selected&&v.rows[v.selected].kind==1&&v.rows[v.selected].bytes){
+     v.selected<v.count&&v.first<=UINT64_MAX-v.selected&&v.rows[v.selected].kind==1){
    struct sty_reply q=sty_ex_drop_file_request(drop_file_wire,id,v.location,v.first+v.selected,&v.rows[v.selected]);
    drop_file_wipe();if(q.status==STY_F_OK){drop_file_gesture=id;drop_file_total=v.rows[v.selected].bytes;drop_file_cancelled=false;drop_notice=0;return true;}
   }
