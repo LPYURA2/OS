@@ -959,10 +959,52 @@ static bool update_keyboard(unsigned key,unsigned mods){
     return true;
 }
 #endif
+#if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
+/* Modal, trusted desktop picker. Only fixed personal places are selectable;
+ * no filename, path or directory identity is supplied by the recipient. */
+static uint64_t drop_picker_id;
+static unsigned drop_picker_choice;
+static bool drop_picker_failed,drop_picker_capture;
+static char drop_picker_name[256];
+static const char *const drop_picker_places[]={"Личная папка","Документы","Загрузки","Изображения","Музыка","Видео","Проекты","Рабочий стол"};
+static struct desk_box drop_picker_box(void){int w=min(width-24,460),h=282;return (struct desk_box){(width-w)/2,(work_area().h-h)/2,w,h};}
+static struct desk_box drop_picker_row(unsigned i){struct desk_box b=drop_picker_box();int w=(b.w-36)/2;return (struct desk_box){b.x+12+(int)(i%2)*(w+12),b.y+78+(int)(i/2)*34,w,30};}
+static struct desk_box drop_picker_button(bool save){struct desk_box b=drop_picker_box();return (struct desk_box){b.x+(save?b.w-146:12),b.y+b.h-43,134,31};}
+static void drop_picker_sync(void){
+ uint64_t id=native_drop_picker_view(drop_picker_name,sizeof drop_picker_name);
+ if(id==drop_picker_id)return;
+ drop_picker_id=id;drop_picker_failed=false;drop_picker_choice=1;shell_refreshed=true;
+ if(id){menu=false;native_drag_cancel();native_input.capture=0;}
+}
+static void drop_picker_finish(bool save){
+ if(save&&!native_drop_picker_choose(drop_picker_id,drop_picker_choice)){drop_picker_failed=true;shell_refreshed=true;return;}
+ if(!save)native_drop_picker_cancel(drop_picker_id);
+ drop_picker_sync();
+}
+static void drop_picker_draw(void){
+ if(!drop_picker_id)return;
+ struct desk_box b=drop_picker_box();desk_round(b,WINDOW);desk_outline(b,GOLD);
+ desk_text(b.x+14,b.y+12,b.x+b.w-14,"Deep Drop — сохранить файл",LIGHT);
+ desk_text(b.x+14,b.y+43,b.x+b.w-14,drop_picker_name,MUTED);
+ for(unsigned i=0;i<8;i++){struct desk_box r=drop_picker_row(i);desk_round(r,i==drop_picker_choice?0x76572f:0x202c3e);desk_text(r.x+8,r.y+7,r.x+r.w-5,drop_picker_places[i],LIGHT);}
+ if(drop_picker_failed)desk_text(b.x+14,b.y+218,b.x+b.w-14,"Папка недоступна. Выберите другую.",GOLD);
+ struct desk_box a=drop_picker_button(false),z=drop_picker_button(true);desk_round(a,0x34455e);desk_round(z,0x76572f);
+ desk_text(a.x+14,a.y+8,a.x+a.w-4,"Отмена (Esc)",LIGHT);desk_text(z.x+14,z.y+8,z.x+z.w-4,"Сохранить",LIGHT);
+}
+static bool drop_picker_key(unsigned key,unsigned mods){
+ if(!drop_picker_id)return false;
+ if(!mods){if(key==0x01)drop_picker_finish(false);else if(key==0x1c)drop_picker_finish(true);
+  else if(key==0x148||key==0x150||key==0x14b||key==0x14d){unsigned delta=key==0x148?6:key==0x150?2:key==0x14b?7:1;drop_picker_choice=(drop_picker_choice+delta)%8;drop_picker_failed=false;shell_refreshed=true;}}
+ return true;
+}
+#endif
 static bool keyboard(unsigned key, unsigned mods)
 {
     last_file_click.at = 0;
     current_file_click.id = -1;
+#if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
+    if(drop_picker_key(key,mods))return true;
+#endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
     if(update_keyboard(key,mods))return true;
 #endif
@@ -1835,6 +1877,9 @@ static void draw(void)
 #ifdef STYLEOS_INSTALLED_STYLEFS
     update_draw();
 #endif
+#if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
+    drop_picker_draw();
+#endif
     /* Draw a visible cursor last without using any firmware callbacks. */
     for (int i = 0; i < 14; ++i) desk_fill(mx, my + i, i / 2 + 2, 1, 0x0b1018);
     for (int i = 1; i < 12; ++i) desk_fill(mx + 1, my + i, i / 2 + 1, 1, 0xf3f0e9);
@@ -1850,6 +1895,16 @@ static bool mouse(const struct desk_event *event)
 #endif
     bool down = (event->buttons & 1) != 0;
     bool pressed = down && !mouse_down;
+#if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
+    if(drop_picker_id||drop_picker_capture){
+        if(pressed&&drop_picker_id){drop_picker_capture=true;
+            if(contains(drop_picker_button(false),mx,my))drop_picker_finish(false);
+            else if(contains(drop_picker_button(true),mx,my))drop_picker_finish(true);
+            else for(unsigned i=0;i<8;i++)if(contains(drop_picker_row(i),mx,my)){drop_picker_choice=i;drop_picker_failed=false;shell_refreshed=true;break;}}
+        if(!down)drop_picker_capture=false;
+        mouse_down=down;return false;
+    }
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
     const bool secondary=(event->buttons&2u)!=0;
     const bool secondary_press=secondary&&!native_secondary_down;
@@ -2264,6 +2319,9 @@ static void desktop_shell_step(void *opaque)
 #endif
         shell_refreshed=true;
     }
+#endif
+#if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
+    drop_picker_sync();
 #endif
     struct desk_event e;
 #if (defined(STYLEOS_TEST_DESKTOP_INTERACTIVE_863) || defined(STYLEOS_OWNED_SHELL_865))

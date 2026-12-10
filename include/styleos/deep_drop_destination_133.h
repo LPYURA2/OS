@@ -95,4 +95,39 @@ static inline bool dd133_destination_before_unmount(struct dd133_destination *d,
  if(d->scope.fs==fs)dd133_destination_reject(d,ipc,now);
  return true;
 }
+/* A receiver may request the system picker without a pre-admitted path.
+ * Only a trusted UI can resolve/approve the directory; the app supplies no path. */
+struct dd133_picker {uint64_t offer,epoch;struct dd_endpoint target;};
+static inline struct dd_transfer *dd133_picker_live(struct dd133_picker *p,struct dd_ipc *ipc,uint64_t now){
+ if(!p||!p->offer||!ipc||!now)return 0;
+ (void)dd_ipc_reconcile(ipc,now);
+ struct dd_transfer *t=dd_lookup(&ipc->broker,p->offer);
+ if(!t||t->phase!=DD_OFFERED||!t->create_pending||t->selection_epoch!=p->epoch||
+    t->target.pid!=p->target.pid||t->target.generation!=p->target.generation||t->target.root!=p->target.root||t->target.window!=p->target.window){*p=(struct dd133_picker){0};return 0;}
+ return t;
+}
+static inline enum dd_status dd133_picker_request(struct dd133_picker *p,struct dd133_destination *d,struct dd_ipc *ipc,struct dd_endpoint caller,uint64_t id,uint64_t now){
+ if(!p||!d||!ipc||!id||!now)return DD_INVALID;
+ (void)dd_ipc_reconcile(ipc,now);
+ struct dd_transfer *t=dd_lookup(&ipc->broker,id);
+ if(!t)return DD_STALE;
+ if(caller.pid!=t->target.pid||caller.generation!=t->target.generation||caller.root!=t->target.root)return DD_DENIED;
+ if(dd133_picker_live(p,ipc,now)||d->offer||d->copy.active)return DD_BUSY;
+ if(t->phase!=DD_OFFERED||t->create_pending||!t->supervisor_source||t->direct_copy||t->content_type!=DD_TYPE_FILE||!t->name_length)return DD_STALE;
+ *p=(struct dd133_picker){id,t->selection_epoch,t->target};t->create_pending=true;return DD_OK;
+}
+static inline bool dd133_picker_cancel(struct dd133_picker *p,struct dd_ipc *ipc,uint64_t now){
+ struct dd_transfer *t=dd133_picker_live(p,ipc,now);if(!t)return false;
+ enum dd_status rc=dd_cancel(&ipc->broker,t->target,t->id);*p=(struct dd133_picker){0};return rc==DD_OK;
+}
+static inline enum po64_status dd133_picker_choose(struct dd133_picker *p,struct dd133_destination *d,struct dd_ipc *ipc,struct ex111_scope *approved,uint64_t now){
+ struct dd_transfer *t=dd133_picker_live(p,ipc,now);if(!t)return PO64_STALE;
+ if(d->offer||d->copy.active)return PO64_BUSY;
+ uint64_t id=t->id;t->create_pending=false;
+ enum po64_status rc=dd133_destination_admit(d,ipc,id,approved,t->name,t->name_length,now);
+ t=dd_lookup(&ipc->broker,id);
+ if(rc!=PO64_OK){if(t)t->create_pending=true;return rc;}
+ if(dd133_destination_request(d,ipc,p->target,id,now)!=DD_OK){dd133_destination_clear(d);if(t)t->create_pending=true;return PO64_DENIED;}
+ *p=(struct dd133_picker){0};return PO64_OK;
+}
 #endif

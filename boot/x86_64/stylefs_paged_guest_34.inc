@@ -1171,6 +1171,21 @@ static enum po64_status draft129_find(struct po64_service *s,struct po64_snapsho
   first+=n;
  }
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Only a selection from the trusted shell, resolved under the active profile. */
+enum po64_status s133_drop_profile_scope(struct ex111_scope *scope,struct dd_endpoint e,unsigned place){
+ static const char *const places[]={0,"Документы","Загрузки","Изображения","Музыка","Видео","Проекты","Рабочий стол"};
+ struct po64_service *fs=&s34_work.volume.objects;
+ if(!scope||place>=sizeof places/sizeof *places||!s865_executor_idle()||!fs->namespace_root||!fs->namespace_account||!s132_authenticated_session())return PO64_DENIED;
+ struct po64_snapshot at;enum po64_status rc=po64_snapshot(fs,&at);if(rc!=PO64_OK)return rc;
+ uint64_t dir=fs->namespace_root;
+ if(place){struct po64_row row;rc=draft129_find(fs,at,dir,places[place],&row);if(rc!=PO64_OK)return rc;if(row.entry.kind!=SD64_DIRECTORY)return PO64_DENIED;dir=row.entry.target;}
+ rc=ex111_open(scope,fs,usr_global(),e.pid,e.generation,e.root,dir);
+ if(rc==PO64_OK)rc=ex119_allow_edit(scope,e.pid,e.generation,e.root);
+ if(rc!=PO64_OK)ex111_close(scope);
+ return rc;
+}
+#endif
 bool s129_new_text(bool note,const char *text,size_t bytes,struct po64_row *out,uint64_t *mount){
  if(!s44_writable()||!text||!out||!mount||bytes>64u*1024u)return false;
  struct po64_service *s=&s34_work.volume.objects;

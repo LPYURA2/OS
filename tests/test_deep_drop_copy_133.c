@@ -587,6 +587,37 @@ static void destination_cases(struct nf85_owner a,struct nf85_owner d,uint32_t o
  struct pattern p={31,UINT64_MAX,0};assert(pp64_get(&b2,&l2,&w2,nodes2,128,current2,128,pair2.sequence,&keyg,created,1,sink,&p)==PP64_OK&&p.seen==8193);
  puts("Deep Drop destination lease PASS: exact target consent, no competing accept, owned directory, same/cross-volume, session revoke, unmount and durable result");
 }
+static void picker_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other){
+ mount();assert(po64_mount_rw(&fs2,&b2,&l2,&w2,nodes2,128,current2,previous2,128)==PO64_OK);
+ struct ex111_scope sa={0},sb={0};open_scope(&sa,&fs,a,false);open_scope(&sb,&fs2,d,true);
+ struct dd133_picker picker={0};struct dd133_file_receipt r={0};
+ uint64_t id=replace_offer(&sa,a);unsigned before=writes;
+ assert(dd133_picker_request(&picker,&destination,&ipc,src,id,now)==DD_DENIED);
+ assert(dd133_picker_request(&picker,&destination,&ipc,dst,id,now)==DD_OK);
+ assert(dd133_picker_request(&picker,&destination,&ipc,dst,id,now)==DD_BUSY);
+ assert(dd133_picker_live(&picker,&ipc,now)->name[0]=='a');
+ caller=dst;assert(sty_drop_control(STY_DROP_ACCEPT,id).status==DD_BUSY);
+ assert(!dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,now)&&!fs.busy&&!fs2.busy&&writes==before);
+ assert(dd133_picker_choose(&picker,&destination,&ipc,&sa,now)==PO64_DENIED&&picker.offer==id);
+ assert(dd133_picker_cancel(&picker,&ipc,now)&&!picker.offer&&!dd_pending(&ipc.broker));replace_drain(&sa);
+ id=replace_offer(&sa,a);assert(dd133_picker_request(&picker,&destination,&ipc,dst,id,now)==DD_OK);
+ assert(usr_select(&users,other)==USR_OK&&!dd133_picker_live(&picker,&ipc,++now)&&!picker.offer);
+ assert(usr_select(&users,a.session)==USR_OK);replace_drain(&sa);
+ id=replace_offer(&sa,a);assert(dd133_picker_request(&picker,&destination,&ipc,dst,id,now)==DD_OK);
+ now+=10000;assert(!dd133_picker_live(&picker,&ipc,now)&&!picker.offer);replace_drain(&sa);
+ id=replace_offer(&sa,a);assert(dd133_picker_request(&picker,&destination,&ipc,dst,id,now)==DD_OK);
+ assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
+ assert(dd133_picker_choose(&picker,&destination,&ipc,&sb,now)==PO64_OK&&!picker.offer&&destination.requested&&destination.offer==id);
+ for(unsigned i=0;i<100&&destination.offer;i++)(void)dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,++now);
+ assert(!destination.offer&&!replace_worker.managed_fs&&!fs.busy&&!fs2.busy);
+ caller=dst;struct sty_reply q=sty_drop_replace_result(id);assert(q.status==DD_OK&&q.value==1);caller=src;q=sty_drop_receipt(id);assert(q.status==DD_OK&&q.value==1);
+ struct po64_snapshot at;struct po64_row row;struct sd64_key k=key('a');assert(po64_snapshot(&fs2,&at)==PO64_OK&&po159_lookup(&fs2,at,&k,&row)==PO64_OK&&row.bytes==8193);uint64_t created=row.entry.target;
+ ex111_close(&sa);ex111_close(&sb);cold();check('a',2,1,8193,31);
+ assert(po64_unmount(&fs2)==PO64_OK);memcpy(disk2,durable2,sizeof disk2);attach2();
+ assert(pp64_mount(&b2,&l2,&w2.pair,nodes2,128,current2,128,&pair2)==PP64_OK);
+ struct pattern p={31,UINT64_MAX,0};assert(pp64_get(&b2,&l2,&w2,nodes2,128,current2,128,pair2.sequence,&k,created,1,sink,&p)==PP64_OK&&p.seen==8193);
+ puts("Deep Drop picker PASS: exact target, no pre-consent write, cancellation, session expiry, verified basename and durable copy");
+}
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -629,5 +660,6 @@ int main(void){
  replace_cases(a,d,other);
  adopted_cases(a,d);
  destination_cases(a,d,other);
+ picker_cases(a,d,other);
  puts("Deep Drop 133 broker copy PASS: two grants, wrong owner/rights, cancellation, session switch, verified durable copy 8193 bytes and empty file");return 0;
 }

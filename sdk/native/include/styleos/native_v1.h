@@ -164,8 +164,8 @@ static inline struct sty_reply sty_drop_replace(uint64_t offer,uint64_t write_gr
  if(!offer||!write_grant)return (struct sty_reply){STY_DD_INVALID,0};
  return sty_call(STY_DROP_REPLACE,offer,0,write_grant);
 }
-/* Consent for the exact name and directory already approved by the system.
- * No destination is inferred from application-controlled IDs or paths. */
+/* Request system Save picker or consent to an already approved directory.
+ * OK means queued; observe sty_drop_replace_result, not a saved file. */
 static inline struct sty_reply sty_drop_create(uint64_t offer){
  if(!offer)return (struct sty_reply){STY_DD_INVALID,0};
  return sty_call(STY_DROP_CREATE,offer,0,0);

@@ -152,6 +152,11 @@ enum po64_status s88_native_file_grant(uint32_t,uint64_t,uint64_t,
 /* Trusted compositor release between two visible native windows. */
 void native_drop_gesture(uint32_t source_window,uint32_t target_window);
 bool native_drop_escape(uint32_t focused_window);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+uint64_t native_drop_picker_view(char *,size_t);
+bool native_drop_picker_choose(uint64_t,unsigned);
+void native_drop_picker_cancel(uint64_t);
+#endif
 /* Trusted panel release: exact observed task token, rollback on refusal.
  * The caller must supply a real capture/gesture, never a user pointer. */
 struct nwc_task;
