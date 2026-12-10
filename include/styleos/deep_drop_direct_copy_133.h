@@ -9,11 +9,12 @@
 struct dd133_direct_copy {
  struct po131_cross copy; /* .file is the same-volume cursor as well */
  struct ex111_scope *source,*target;
+ struct dd133_file_source *handoff;
  struct po64_service *from,*to;
  struct nf85_owner a,b;
  struct po64_snapshot source_at,target_at;
  uint64_t source_dir,target_dir,transfer,epoch;
- bool active,staged;
+ bool active,staged,finishing;
  enum po64_status result;
 };
 static inline bool dd133_snapshot_eq(struct po64_snapshot a,struct po64_snapshot b){return a.mount==b.mount&&a.sequence==b.sequence;}
@@ -68,26 +69,77 @@ static inline enum po64_status dd133_direct_begin(struct dd133_direct_copy *j,st
  j->source_at=a->snapshot;j->target_at=b->snapshot;j->source_dir=a->current;j->target_dir=b->current;
  j->transfer=transfer;j->epoch=g.selection_epoch;j->active=true;j->result=PO64_BUSY;return PO64_OK;
 }
+/* Adopt the installed source worker's existing offer after the source has
+ * taken its receipt. Supervisor has independently admitted the target
+ * scope and obtained explicit consent to create this exact basename.
+ * Call only from the serialized worker, not a trap. Keep both scopes and
+ * the source job alive until terminal; fence both mounts against teardown. */
+static inline enum po64_status dd133_direct_adopt(struct dd133_direct_copy *j,struct dd_ipc *ipc,
+ struct dd133_file_source *source,struct ex111_scope *a,struct ex111_scope *b,
+ struct po64_snapshot at,uint64_t dir,const uint8_t *name,size_t n,uint64_t now){
+ if(!j||!ipc||!source||!a||!b||a==b||j->active||j->copy.file.writer.active||!name||!n||n>SD64_NAME||!now)return PO64_INVALID;
+ if(!source->claimed||source->pending||source->replace_token||source->direct_handoff||!source->managed_fs||source->managed_reader.active||source->queued||source->buffered||source->verified)return PO64_BUSY;
+ if(!dd133_transfer_live(ipc,source,now)||!dd133_managed_scope(source,a))return PO64_STALE;
+ struct dd_transfer *t=dd_lookup(&ipc->broker,source->transfer);
+ if(t->phase!=DD_OFFERED||!t->supervisor_source||t->direct_copy||t->content_type!=DD_TYPE_FILE)return PO64_STALE;
+ if(!dd133_endpoint_owner(b->owner,t->target)||b->users!=a->users||b->owner.session!=a->owner.session||
+  !ex111_authorized(b,b->owner.pid,b->owner.handle,b->owner.root)||!b->edit_allowed)return PO64_DENIED;
+ if(!dd133_snapshot_eq(b->snapshot,at)||b->current!=dir)return PO64_STALE;
+ struct sd64_key dest={.parent=dir,.length=(uint16_t)n};
+ for(size_t i=0;i<n;i++)dest.name[i]=name[i];
+ if(!sd64_key_valid(&dest)||po134_stage_name(&dest))return PO64_DENIED;
+ struct dd133_file_request r=source->request;struct po64_row row;
+ enum po64_status rc=ex111_row(a,a->owner.pid,a->owner.handle,a->owner.root,r.ordinal,&row);
+ if(rc!=PO64_OK)return rc;
+ if(row.entry.kind!=SD64_FILE||row.entry.key.parent!=a->current||row.entry.target!=r.id||row.revision!=r.revision||row.bytes!=r.bytes||t->total!=r.bytes)return PO64_STALE;
+ /* No concurrent reader exists. The original private grant is no longer
+  * needed once the direct cursor has been opened. Retire only at terminal,
+  * so a refused destination leaves the original offer usable. */
+ *j=(struct dd133_direct_copy){0};
+ rc=a->fs==b->fs?po131_file_begin(a->fs,a->snapshot,&row,&dest,&j->copy.file):
+  po131_cross_begin(&j->copy,a->fs,a->snapshot,&row,b->fs,b->snapshot,&dest);
+ if(rc!=PO64_OK)return rc;
+ t->direct_copy=t->replace_copy=true;t->phase=DD_ACCEPTED;dd133_direct_refresh(t,now);
+ j->source=a;j->target=b;j->from=a->fs;j->to=b->fs;j->a=a->owner;j->b=b->owner;
+ j->source_at=a->snapshot;j->target_at=b->snapshot;j->source_dir=a->current;j->target_dir=b->current;
+ j->transfer=t->id;j->epoch=t->selection_epoch;j->active=true;j->result=PO64_BUSY;
+ j->handoff=source;source->direct_handoff=true;return PO64_OK;
+}
 /* Finalize only after the filesystem has released its registered cursor.
  * A failed or uncertain publication never becomes a positive receipt. */
 static inline enum po64_status dd133_direct_end(struct dd133_direct_copy *j,struct dd_ipc *ipc,enum po64_status rc,uint64_t now){
  if(j->copy.file.writer.active||j->copy.active)return PO64_BUSY;
+ if(j->finishing)rc=j->result;else{j->finishing=true;j->result=rc;}
+ if(j->handoff){
+  struct dd133_file_source *source=j->handoff;
+  if(!dd133_managed_release(source))return PO64_BUSY;
+  dd133_managed_wipe(source);source->direct_handoff=false;source->managed_fs=0;source->transfer=0;j->handoff=0;
+ }
  struct dd_transfer *t=dd_lookup(&ipc->broker,j->transfer);
  if(t&&t->direct_copy){
   if(rc==PO64_OK){t->phase=DD_COMMITTED;dd133_direct_refresh(t,now);}
   else if(rc==PO64_CANCELLED||rc==PO64_DENIED||rc==PO64_STALE){t->phase=DD_REJECTED;dd133_direct_refresh(t,now);}
   else{t->deadline=now;(void)dd_ipc_reconcile(ipc,now);}
  }
- j->active=false;j->staged=false;j->source=j->target=0;j->from=j->to=0;j->result=rc;return rc;
+ j->active=false;j->staged=false;j->finishing=false;j->source=j->target=0;j->from=j->to=0;j->result=rc;return rc;
 }
 static inline enum po64_status dd133_direct_cancel(struct dd133_direct_copy *j,struct dd_ipc *ipc,uint64_t now){
  if(!j||!j->active||!ipc||!now)return PO64_INVALID;
+ if(j->finishing)return dd133_direct_end(j,ipc,j->result,now);
  enum po64_status rc=j->from==j->to?po131_file_cancel(j->from,&j->copy.file):po131_cross_cancel(&j->copy);
  return dd133_direct_end(j,ipc,rc,now);
+}
+/* Supervisor calls this for either mount before releasing its service. A
+ * finishing transaction preserves its actual result during cleanup. */
+static inline bool dd133_direct_before_unmount(struct dd133_direct_copy *j,struct dd_ipc *ipc,struct po64_service *fs,uint64_t now){
+ if(!j||!fs||!ipc||!now)return false;
+ if(!j->active||(j->from!=fs&&j->to!=fs))return true;
+ (void)dd133_direct_cancel(j,ipc,now);return !j->active;
 }
 /* A bounded pump step. No reentry or calls from a trap context. */
 static inline enum po64_status dd133_direct_step(struct dd133_direct_copy *j,struct dd_ipc *ipc,uint64_t now){
  if(!j||!j->active||!ipc||!now)return PO64_INVALID;
+ if(j->finishing)return dd133_direct_end(j,ipc,j->result,now);
  if(!dd133_direct_live(j,ipc,now))return dd133_direct_cancel(j,ipc,now);
  if(j->staged)return PO64_OK;
  bool done=false;
@@ -100,7 +152,9 @@ static inline enum po64_status dd133_direct_step(struct dd133_direct_copy *j,str
  t->consumed=bytes;j->staged=done;return PO64_OK;
 }
 static inline enum po64_status dd133_direct_commit(struct dd133_direct_copy *j,struct dd_ipc *ipc,uint64_t now){
- if(!j||!j->active||!ipc||!now||!j->staged)return PO64_INVALID;
+ if(!j||!j->active||!ipc||!now)return PO64_INVALID;
+ if(j->finishing)return dd133_direct_end(j,ipc,j->result,now);
+ if(!j->staged)return PO64_INVALID;
  if(!dd133_direct_live(j,ipc,now))return dd133_direct_cancel(j,ipc,now);
  struct dd_transfer *t=dd_lookup(&ipc->broker,j->transfer);t->phase=DD_COMMITTING;
  enum po64_status rc=j->from==j->to?po131_file_commit(j->from,&j->copy.file):po131_cross_commit(&j->copy);

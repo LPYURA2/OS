@@ -484,6 +484,49 @@ static void replace_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other
  ex111_close(&scope);cold();check('a',2,1,8193,31);check('b',3,5,8193,31);
  puts("Deep Drop scoped primary replacement PASS: normal import, same-volume nonempty overwrite by explicit grant, wrong owner/rights, cancel/session revoke, dual receipts, durable reopen");
 }
+/* Consent arrives after the ordinary selected-file offer, not before it. */
+static void adopted_cases(struct nf85_owner a,struct nf85_owner d){
+ mount();struct ex111_scope sa={0},sb={0};open_scope(&sa,&fs,a,false);open_scope(&sb,&fs,d,false);
+ uint64_t id=replace_offer(&sa,a);struct dd133_file_receipt r={0};const uint8_t name='f',existing='b';
+ assert(dd133_direct_adopt(&direct,&ipc,&replace_worker,&sa,&sb,sb.snapshot,1,&name,1,now)==PO64_BUSY);
+ assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK&&!r.grant&&r.transfer==id);
+ assert(dd133_direct_adopt(&direct,&ipc,&replace_worker,&sa,&sb,sb.snapshot,1,&name,1,now)==PO64_DENIED);
+ assert(ex119_allow_edit(&sb,d.pid,d.handle,d.root)==PO64_OK);
+ assert(dd133_direct_adopt(&direct,&ipc,&replace_worker,&sa,&sb,sb.snapshot,2,&name,1,now)==PO64_STALE);
+ assert(dd133_direct_adopt(&direct,&ipc,&replace_worker,&sa,&sb,sb.snapshot,1,&existing,1,now)==PO64_DENIED);
+ assert(dd_lookup(&ipc.broker,id)->phase==DD_OFFERED&&replace_worker.managed_token&&!fs.busy);
+ assert(dd133_direct_adopt(&direct,&ipc,&replace_worker,&sa,&sb,sb.snapshot,1,&name,1,now)==PO64_OK&&direct.transfer==id);
+ assert(replace_worker.direct_handoff&&!dd133_file_pump(&replace_worker,&ipc,&sa,&broker,now));
+ assert(!dd133_file_before_unmount(&replace_worker,&ipc,&fs,now));
+ assert(dd133_direct_step(&direct,&ipc,++now)==PO64_OK);caller=dst;
+ assert(sty_drop_control(STY_DROP_CANCEL,id).status==DD_OK);
+ assert(dd133_direct_step(&direct,&ipc,++now)==PO64_CANCELLED&&!replace_worker.managed_fs&&!replace_worker.managed_token);
+ struct po64_row row;struct sd64_key dest=key('f');assert(po159_lookup(&fs,sb.snapshot,&dest,&row)==PO64_END);
+ id=replace_offer(&sa,a);assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
+ assert(dd133_direct_adopt(&direct,&ipc,&replace_worker,&sa,&sb,sb.snapshot,1,&name,1,now)==PO64_OK);
+ direct_stage();assert(dd133_direct_commit(&direct,&ipc,++now)==PO64_OK&&!replace_worker.direct_handoff&&!replace_worker.managed_token);
+ caller=dst;assert(sty_drop_replace_result(id).value==1);caller=src;assert(sty_drop_receipt(id).value==1&&!dd_pending(&ipc.broker));
+ struct po64_snapshot at;assert(po64_snapshot(&fs,&at)==PO64_OK&&po159_lookup(&fs,at,&dest,&row)==PO64_OK);uint64_t created=row.entry.target;
+ ex111_close(&sa);ex111_close(&sb);cold();check('f',created,1,8193,31);check('a',2,1,8193,31);
+ mount();assert(po64_mount_rw(&fs2,&b2,&l2,&w2,nodes2,128,current2,previous2,128)==PO64_OK);
+ open_scope(&sa,&fs,a,false);open_scope(&sb,&fs2,d,true);
+ id=replace_offer(&sa,a);assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
+ assert(dd133_direct_adopt(&direct,&ipc,&replace_worker,&sa,&sb,sb.snapshot,1,&name,1,now)==PO64_OK&&fs.busy&&fs2.busy);
+ assert(dd133_direct_step(&direct,&ipc,++now)==PO64_OK);
+ assert(dd133_direct_before_unmount(&direct,&ipc,&fs2,++now)&&!fs.busy&&!fs2.busy&&!replace_worker.managed_fs);
+ caller=dst;struct sty_reply negative=sty_drop_replace_result(id);assert(negative.status==DD_OK&&!negative.value);caller=src;negative=sty_drop_receipt(id);assert(negative.status==DD_OK&&!negative.value&&!dd_pending(&ipc.broker));
+ assert(po159_lookup(&fs2,sb.snapshot,&dest,&row)==PO64_END);
+ id=replace_offer(&sa,a);assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
+ assert(dd133_direct_adopt(&direct,&ipc,&replace_worker,&sa,&sb,sb.snapshot,1,&name,1,now)==PO64_OK&&fs.busy&&fs2.busy);
+ direct_stage();assert(dd133_direct_commit(&direct,&ipc,++now)==PO64_OK&&!replace_worker.managed_fs&&!replace_worker.managed_token);
+ caller=src;assert(sty_drop_receipt(id).value==1);caller=dst;assert(sty_drop_replace_result(id).value==1&&!dd_pending(&ipc.broker));
+ assert(po64_snapshot(&fs2,&at)==PO64_OK&&po159_lookup(&fs2,at,&dest,&row)==PO64_OK);created=row.entry.target;
+ ex111_close(&sa);ex111_close(&sb);cold();check('a',2,1,8193,31);
+ assert(po64_unmount(&fs2)==PO64_OK);memcpy(disk2,durable2,sizeof disk2);attach2();
+ assert(pp64_mount(&b2,&l2,&w2.pair,nodes2,128,current2,128,&pair2)==PP64_OK);
+ struct pattern p={31,UINT64_MAX,0};assert(pp64_get(&b2,&l2,&w2,nodes2,128,current2,128,pair2.sequence,&dest,created,1,sink,&p)==PP64_OK&&p.seen==8193);
+ puts("Deep Drop existing offer adoption PASS: same/cross-volume creation, destination consent, no overwrite, cancel, handoff cleanup and dual receipts");
+}
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -524,5 +567,6 @@ int main(void){
  direct_cases(a,d,other);
  managed_cases(a,d,other);
  replace_cases(a,d,other);
+ adopted_cases(a,d);
  puts("Deep Drop 133 broker copy PASS: two grants, wrong owner/rights, cancellation, session switch, verified durable copy 8193 bytes and empty file");return 0;
 }

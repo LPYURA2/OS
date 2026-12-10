@@ -20,7 +20,7 @@ struct dd133_file_source {
  struct pp96_reader managed_reader;
  uint64_t managed_token,queued;
  size_t buffered,sent;
- bool verified,managed_primary,replace_finished;
+ bool verified,managed_primary,replace_finished,direct_handoff;
  uint64_t replace_token;
  struct nf85_owner replace_owner;
  struct nf133_copy replacement;
@@ -171,7 +171,7 @@ static inline bool dd133_managed_pump(struct dd133_file_source *j,struct dd_ipc 
 }
 /* Retire before an admitted secondary mount is torn down. */
 static inline bool dd133_file_before_unmount(struct dd133_file_source *j,struct dd_ipc *ipc,struct po64_service *fs,uint64_t now){
- return j->managed_fs!=fs||(!j->replace_token&&dd133_managed_abort(j,ipc,now));
+ return j->managed_fs!=fs||(!j->direct_handoff&&!j->replace_token&&dd133_managed_abort(j,ipc,now));
 }
 static inline void dd133_replace_refresh(struct dd_transfer *t,uint64_t now){
  t->deadline=t->idle_ticks>UINT64_MAX-now?UINT64_MAX:now+t->idle_ticks;
@@ -229,6 +229,7 @@ static inline bool dd133_replace_pump(struct dd133_file_source *j,struct dd_ipc 
 static inline bool dd133_file_pump(struct dd133_file_source *j,struct dd_ipc *ipc,
  struct ex111_scope *scope,struct nf85_service *f,uint64_t now){
  if(!j||!j->request.gesture)return false;
+ if(j->direct_handoff)return false;
  if(j->replace_token)return dd133_replace_pump(j,ipc,scope,f,now);
  if(j->managed_fs)return dd133_managed_pump(j,ipc,scope,now);
  if(j->grant){
