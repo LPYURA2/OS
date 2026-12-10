@@ -141,8 +141,10 @@ enum dd_status dd_receipt(struct dd_service *s,struct dd_endpoint e,uint64_t id,
 /* Direct replacement has two independently consumable terminal receipts. */
 enum dd_status dd_replace_result(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,uint64_t *success){
  if(!s||!success)return DD_INVALID;
- struct dd_transfer *t=dd_lookup(s,id);if(!t||!t->replace_copy||t->target_seen)return DD_STALE;
+ struct dd_transfer *t=dd_lookup(s,id);if(!t||t->target_seen||(!t->replace_copy&&!t->create_pending))return DD_STALE;
  enum dd_status r=target(s,e,id,now,t->phase);if(r!=DD_OK)return r;
+ /* The picker may still be open. No terminal receipt exists yet. */
+ if(t->create_pending&&!t->replace_copy)return DD_BUSY;
  if(t->phase!=DD_COMMITTED&&t->phase!=DD_REJECTED)return DD_BUSY;
  *success=t->phase==DD_COMMITTED;
  if(t->source_seen)retire(s,t);else t->target_seen=true;

@@ -924,6 +924,7 @@ static bool context_menu,context_selected;
  * content as a path, command, file authority or automatic mutation. */
 static uint64_t drop_pending;
 static unsigned drop_pending_kind;
+static uint64_t drop_save; /* authenticated file save awaiting system result */
 static struct sty_drop_content_receiver drop_receiver;
 static bool drop_receiving(void){return drop_receiver.id!=0;}
 static unsigned drop_notice; /* 1 confirmed, 2 rejected, 3 unconfirmed, 4 cancelled */
@@ -934,7 +935,7 @@ static uint64_t drop_file_gesture,drop_file_total;
 static bool drop_file_cancelled;
 static uint8_t drop_file_wire[64];
 static bool drop_file_active(void){return drop_file_gesture||(drop_file.phase!=STY_DFS_IDLE&&drop_file.phase!=STY_DFS_DONE);}
-static bool drop_busy(void){return drop_file_active()||drop_sender.id||drop_receiving();}
+static bool drop_busy(void){return drop_file_active()||drop_sender.id||drop_receiving()||drop_save;}
 static void drop_file_wipe(void){volatile uint8_t *p=drop_file_wire;for(size_t i=0;i<sizeof drop_file_wire;i++)p[i]=0;}
 static bool drop_file_step(void){
  if(drop_file_gesture){
@@ -986,7 +987,18 @@ static bool drop_receive_step(void){
  if(!drop_receiving()||!sty_drop_content_step(&drop_receiver))return false;
  drop_notice=drop_receiver.outcome==STY_DC_OK?1:drop_receiver.outcome==STY_DC_CANCELLED?4:2;return true;
 }
+static bool drop_save_step(void){
+ if(!drop_save)return false;
+ struct sty_reply q=sty_drop_replace_result(drop_save);
+ if(q.status==STY_DD_BUSY)return false;
+ drop_save=0;
+ drop_notice=q.status||q.value>1?3:q.value?1:2;
+ if(drop_notice==1)refresh();
+ return true;
+}
 static bool drop_cancel_active(void){
+ if(drop_save){struct sty_reply q=sty_drop_control(STY_DROP_CANCEL,drop_save);
+  if(q.status!=STY_DD_BUSY){drop_save=0;drop_notice=q.status?3:4;}return true;}
  if(drop_file_gesture){struct sty_reply q=sty_ex_drop_file_cancel(drop_file_gesture);if(q.status==STY_F_BUSY)return true;
   drop_file_gesture=drop_file_total=0;drop_file_wipe();drop_notice=q.status?3:4;return true;}
  if(drop_file_active()){if(sty_drop_file_send_cancel(&drop_file)){drop_file_cancelled=true;if(drop_file.phase==STY_DFS_DONE)drop_notice=4;}return true;}
@@ -1047,6 +1059,7 @@ static bool drop_event(const struct sty_event *ev){
  if(ev->kind!=STY_DROP||ev->size!=8)return false;
  uint64_t id=sty_ex_le64(ev->bytes);if(!id)return false;
  if(ev->code==STY_DROP_CANCEL_NOTICE){
+  if(drop_save==id){drop_save=0;drop_notice=4;return true;}
   if(drop_pending==id){drop_pending=0;drop_pending_kind=0;drop_notice=4;return true;}
   if(drop_receiver.id==id){(void)sty_drop_content_cancel(&drop_receiver);drop_notice=4;return true;}
   if(drop_file.drop==id){drop_file_cancelled=true;return true;}
@@ -1076,12 +1089,21 @@ static bool drop_event(const struct sty_event *ev){
   (void)sty_drop_decline(id);return false;
  }
  if(ev->code!=STY_DROP_TEXT_OFFER&&ev->code!=STY_DROP_STREAM_OFFER)return false;
- if(drop_pending||drop_busy()||!drop_search_ready()){
+ if(drop_pending||drop_busy()){
   (void)sty_drop_control(STY_DROP_CANCEL,id);return false;
  }
  if(ev->code==STY_DROP_STREAM_OFFER){
   struct sty_reply t=sty_drop_stream_type(id),q=sty_drop_stream_info(id);
-  if(t.status||t.value!=STY_DROP_UTF8||q.status||!q.value||q.value>sizeof search.query-search.len){(void)sty_drop_control(STY_DROP_CANCEL,id);return false;}
+  if(!t.status&&!q.status&&t.value==STY_DROP_FILE&&drag_row_ready()){
+   /* The drop requests a trusted Save dialog; only the system can authorize
+    * its destination. A queued request is never a successful file write. */
+   struct sty_reply create=sty_drop_create(id);
+   if(!create.status){drop_save=id;drop_notice=0;return true;}
+   (void)sty_drop_control(STY_DROP_CANCEL,id);drop_notice=2;return true;
+  }
+  if(!drop_search_ready()||t.status||t.value!=STY_DROP_UTF8||q.status||!q.value||q.value>sizeof search.query-search.len){(void)sty_drop_control(STY_DROP_CANCEL,id);return false;}
+ }else if(!drop_search_ready()){
+  (void)sty_drop_control(STY_DROP_CANCEL,id);return false;
  }
  drop_pending=id;drop_pending_kind=ev->code;drop_notice=0;return true;
 }
@@ -1317,6 +1339,7 @@ static const char *status(void){
  if(drop_file_gesture)return "Deep Drop: проверка выбранного файла / Esc — отменить";
  if(drop_file_active())return drop_file.phase==STY_DFS_RECEIPT?"Deep Drop: ожидается подтверждение":"Deep Drop: передача файла / Esc — отменить";
  if(drop_sender.id)return drop_sender.queued==drop_sender.total?"Deep Drop: ожидается подтверждение":"Deep Drop: передача / Esc — отменить";
+ if(drop_save)return "Deep Drop: сохранение файла / Esc — отменить";
  if(drop_receiving())return "Deep Drop: приём текста / Esc — отменить";
  if(drop_pending)return "Deep Drop: Enter — принять текст / Esc — отклонить";
  if(drop_notice==1)return "Deep Drop: содержимое принято";
@@ -1966,7 +1989,7 @@ void explorer_main(void){
   if(!preview.active&&!quick&&!actions&&!context_menu&&!drop_pending&&!drop_busy())(void)state_store();
   if(!render())return;
   for(;;){
-   if(drop_file_step()||drop_send_step()||drop_receive_step())break;
+   if(drop_file_step()||drop_send_step()||drop_receive_step()||drop_save_step())break;
    uint64_t s=(drop_busy())?sty_window_poll(0,input,sizeof input):sty_window_input(0,input,sizeof input);
    if(s==STY_EMPTY){if(preview_step()||transfer_step()||search_step())break;
     if(!preview.active&&!quick&&!actions&&!context_menu&&!drop_pending&&!drop_busy()&&state_store())break;

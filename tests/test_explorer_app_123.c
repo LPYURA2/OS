@@ -40,6 +40,8 @@ static uint64_t drop_receipt_value=1,drop_receipt_error,drop_stream_type=STY_DRO
 static uint8_t drop_stream_data[256]={0xd0,0x90,'b'};
 static size_t drop_stream_size=3;
 static bool drop_prepare_fail;
+static unsigned drop_creates;
+static uint64_t drop_create_status,drop_save_status=STY_DD_BUSY,drop_save_value;
 static uint8_t offered_text[STY_DROP_TEXT_MAX];static unsigned offered_count;
 static uint32_t drag_seq=100;
 static void drag_pointer(uint32_t code,int32_t x,int32_t y){
@@ -204,6 +206,8 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  if(operation==STY_DROP_STREAM_BEGIN_IMAGE){assert(arg==9&&!address&&length==sizeof drop_image);drop_image_bytes=0;return (struct sty_reply){0,11};}
  if(operation==STY_DROP_STREAM_WRITE){assert(arg==11&&length<=sizeof drop_image-drop_image_bytes);memcpy(drop_image+drop_image_bytes,p,length);drop_image_bytes+=(unsigned)length;return (struct sty_reply){0,0};}
  if(operation==STY_DROP_RECEIPT){assert(arg==11&&!address&&!length);return (struct sty_reply){drop_receipt_polls++==0?STY_DD_BUSY:drop_receipt_error,drop_receipt_value};}
+ if(operation==STY_DROP_CREATE){assert(arg==12&&!address&&!length);++drop_creates;return (struct sty_reply){drop_create_status,0};}
+ if(operation==STY_DROP_REPLACE_RESULT){assert(arg==12&&!address&&!length);return (struct sty_reply){drop_save_status,drop_save_value};}
  if(operation==STY_DROP_STREAM_TYPE){assert(arg==12&&!address&&!length);return (struct sty_reply){0,drop_stream_type};}
  if(operation==STY_DROP_STREAM_INFO){assert(arg==12&&!address&&!length);return (struct sty_reply){0,drop_stream_size};}
  if(operation==STY_DROP_STREAM_CHUNK){assert(arg==12&&length==STY_DROP_TEXT_MAX&&drop_stream_pos<drop_stream_size);p[0]=drop_stream_data[drop_stream_pos++];return (struct sty_reply){0,1};}
@@ -787,6 +791,22 @@ int main(void){
  assert(!drop_receiving()&&search.len==3&&drop_notice==2&&!drop_used);drop_stream_data[1]=0x90;
  assert(key(0x01,0)&&!search.active&&edit_submissions==edits_before);drop_notice=0;
 
+ /* Named FILE offers use the system picker, not text or a raw disk token. */
+ load();drop_stream_type=STY_DROP_FILE;drop_stream_size=8193;
+ assert(drop_event(&stream_offer)&&drop_save==12&&drop_creates==1&&drop_busy());
+ assert(!drop_save_step()&&drop_save==12&&!drop_notice);
+ assert(key(0x01,0)&&!drop_save&&drop_notice==4);
+ assert(drop_event(&stream_offer)&&drop_save==12&&drop_creates==2);
+ struct sty_event save_cancel={.kind=STY_DROP,.code=STY_DROP_CANCEL_NOTICE,.size=8,.bytes={12}};
+ assert(drop_event(&save_cancel)&&!drop_save&&drop_notice==4);
+ drop_create_status=STY_DD_DENIED;assert(drop_event(&stream_offer)&&!drop_save&&drop_notice==2);drop_create_status=0;
+ drop_stream_size=0;assert(drop_event(&stream_offer)&&drop_save==12);
+ drop_save_status=STY_DD_OK;drop_save_value=0;assert(drop_save_step()&&!drop_save&&drop_notice==2);
+ assert(drop_event(&stream_offer)&&drop_save==12);drop_save_status=STY_DD_STALE;
+ assert(drop_save_step()&&!drop_save&&drop_notice==3);
+ assert(drop_event(&stream_offer)&&drop_save==12);drop_save_status=STY_DD_OK;drop_save_value=1;
+ assert(drop_save_step()&&!drop_save&&drop_notice==1);
+ drop_notice=0;drop_stream_type=STY_DROP_UTF8;drop_stream_size=3;
  preview_mock_len=0;load();v.selected=1;uint64_t preview_serial=serial;
  assert(key(0x1c,0)&&preview.confirm&&!preview.id&&serial==preview_serial&&render());
  assert(key(0x01,0)&&!preview.active&&serial==preview_serial);

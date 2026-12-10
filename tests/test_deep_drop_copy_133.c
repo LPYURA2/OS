@@ -83,9 +83,10 @@ static struct dd_endpoint src,dst,caller;
 static uint64_t now=1;
 static struct dd133_file_source replace_worker;
 static struct dd133_destination destination;
+static struct dd133_picker picker;
 struct sty_reply sty_call(uint64_t op,uint64_t id,uint64_t addr,uint64_t size){
  uint64_t v=0;uint8_t *p=(uint8_t *)(uintptr_t)addr;
- unsigned rc=op==STY_DROP_CREATE?(unsigned)dd133_destination_request(&destination,&ipc,caller,id,now):op==STY_DROP_REPLACE?(unsigned)dd133_file_replace_request(&replace_worker,&ipc,caller,id,size,now):op>=STY_STREAM_ROPEN&&op<=STY_STREAM_WRESULT?
+ unsigned rc=op==STY_DROP_CREATE?(unsigned)(destination.offer?dd133_destination_request(&destination,&ipc,caller,id,now):dd133_picker_request(&picker,&destination,&ipc,caller,id,now)):op==STY_DROP_REPLACE?(unsigned)dd133_file_replace_request(&replace_worker,&ipc,caller,id,size,now):op>=STY_STREAM_ROPEN&&op<=STY_STREAM_WRESULT?
   (unsigned)nf102_call(&streams,caller.pid,caller.generation,caller.root,op,id,p,size,&v):
   (unsigned)dd_ipc_call(&ipc,caller,(unsigned)op,id,p,size,now,&v);
  return (struct sty_reply){rc,v};
@@ -532,7 +533,7 @@ static void adopted_cases(struct nf85_owner a,struct nf85_owner d){
 static void destination_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other){
  mount();struct ex111_scope sa={0},sb={0};open_scope(&sa,&fs,a,false);open_scope(&sb,&fs,d,false);
  uint64_t id=replace_offer(&sa,a);const uint8_t name='g',existing='b';struct dd133_file_receipt r={0};
- caller=dst;assert(sty_drop_create(id).status==DD_DENIED);
+ caller=dst;assert(dd133_destination_request(&destination,&ipc,dst,id,now)==DD_DENIED);
  assert(dd133_destination_admit(&destination,&ipc,id,&sa,&name,1,now)==PO64_DENIED);
  assert(dd133_destination_admit(&destination,&ipc,id,&sb,&name,1,now)==PO64_DENIED);
  assert(ex119_allow_edit(&sb,d.pid,d.handle,d.root)==PO64_OK);
@@ -590,24 +591,30 @@ static void destination_cases(struct nf85_owner a,struct nf85_owner d,uint32_t o
 static void picker_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other){
  mount();assert(po64_mount_rw(&fs2,&b2,&l2,&w2,nodes2,128,current2,previous2,128)==PO64_OK);
  struct ex111_scope sa={0},sb={0};open_scope(&sa,&fs,a,false);open_scope(&sb,&fs2,d,true);
- struct dd133_picker picker={0};struct dd133_file_receipt r={0};
+ struct dd133_file_receipt r={0};
  uint64_t id=replace_offer(&sa,a);unsigned before=writes;
- assert(dd133_picker_request(&picker,&destination,&ipc,src,id,now)==DD_DENIED);
- assert(dd133_picker_request(&picker,&destination,&ipc,dst,id,now)==DD_OK);
- assert(dd133_picker_request(&picker,&destination,&ipc,dst,id,now)==DD_BUSY);
+ caller=src;assert(sty_drop_create(id).status==DD_DENIED);
+ caller=dst;assert(sty_drop_create(id).status==DD_OK);
+ assert(sty_drop_create(id).status==DD_BUSY);
  assert(dd133_picker_live(&picker,&ipc,now)->name[0]=='a');
+ caller=src;assert(sty_drop_replace_result(id).status==DD_DENIED);
+ caller=dst;assert(sty_drop_replace_result(id).status==DD_BUSY);
  caller=dst;assert(sty_drop_control(STY_DROP_ACCEPT,id).status==DD_BUSY);
  assert(!dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,now)&&!fs.busy&&!fs2.busy&&writes==before);
  assert(dd133_picker_choose(&picker,&destination,&ipc,&sa,now)==PO64_DENIED&&picker.offer==id);
- assert(dd133_picker_cancel(&picker,&ipc,now)&&!picker.offer&&!dd_pending(&ipc.broker));replace_drain(&sa);
- id=replace_offer(&sa,a);assert(dd133_picker_request(&picker,&destination,&ipc,dst,id,now)==DD_OK);
+ assert(dd133_picker_cancel(&picker,&ipc,now)&&!picker.offer&&!fs.busy&&!fs2.busy&&writes==before);
+ caller=dst;struct sty_reply cancelled=sty_drop_replace_result(id);assert(cancelled.status==DD_OK&&!cancelled.value);
+ assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK&&r.transfer==id);
+ caller=src;cancelled=sty_drop_receipt(id);assert(cancelled.status==DD_OK&&!cancelled.value&&!dd_pending(&ipc.broker));replace_drain(&sa);
+ id=replace_offer(&sa,a);caller=dst;assert(sty_drop_create(id).status==DD_OK);
  assert(usr_select(&users,other)==USR_OK&&!dd133_picker_live(&picker,&ipc,++now)&&!picker.offer);
  assert(usr_select(&users,a.session)==USR_OK);replace_drain(&sa);
- id=replace_offer(&sa,a);assert(dd133_picker_request(&picker,&destination,&ipc,dst,id,now)==DD_OK);
+ id=replace_offer(&sa,a);caller=dst;assert(sty_drop_create(id).status==DD_OK);
  now+=10000;assert(!dd133_picker_live(&picker,&ipc,now)&&!picker.offer);replace_drain(&sa);
- id=replace_offer(&sa,a);assert(dd133_picker_request(&picker,&destination,&ipc,dst,id,now)==DD_OK);
+ id=replace_offer(&sa,a);caller=dst;assert(sty_drop_create(id).status==DD_OK);
  assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
  assert(dd133_picker_choose(&picker,&destination,&ipc,&sb,now)==PO64_OK&&!picker.offer&&destination.requested&&destination.offer==id);
+ caller=dst;assert(sty_drop_replace_result(id).status==DD_BUSY);
  for(unsigned i=0;i<100&&destination.offer;i++)(void)dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,++now);
  assert(!destination.offer&&!replace_worker.managed_fs&&!fs.busy&&!fs2.busy);
  caller=dst;struct sty_reply q=sty_drop_replace_result(id);assert(q.status==DD_OK&&q.value==1);caller=src;q=sty_drop_receipt(id);assert(q.status==DD_OK&&q.value==1);

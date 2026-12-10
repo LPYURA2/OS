@@ -118,7 +118,10 @@ static inline enum dd_status dd133_picker_request(struct dd133_picker *p,struct 
 }
 static inline bool dd133_picker_cancel(struct dd133_picker *p,struct dd_ipc *ipc,uint64_t now){
  struct dd_transfer *t=dd133_picker_live(p,ipc,now);if(!t)return false;
- enum dd_status rc=dd_cancel(&ipc->broker,t->target,t->id);*p=(struct dd133_picker){0};return rc==DD_OK;
+ /* No transaction has started. Both endpoints can receive a definite
+  * negative result instead of mistaking explicit cancellation for a lost receipt. */
+ t->create_pending=false;t->direct_copy=t->replace_copy=true;t->phase=DD_REJECTED;
+ dd133_direct_refresh(t,now);*p=(struct dd133_picker){0};return true;
 }
 static inline enum po64_status dd133_picker_choose(struct dd133_picker *p,struct dd133_destination *d,struct dd_ipc *ipc,struct ex111_scope *approved,uint64_t now){
  struct dd_transfer *t=dd133_picker_live(p,ipc,now);if(!t)return PO64_STALE;
