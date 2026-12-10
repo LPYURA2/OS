@@ -1,0 +1,99 @@
+#include <styleos/style_space_133.h>
+#include "monocypher-ed25519.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+enum {D=2+16*8,I=2+16*8,F=4096,N=2+D+I+F};
+static uint8_t disk[N][512],durable[N][512];
+static struct bs_service b;static struct pp64_layout l;
+static struct pp64_stream_workspace w;
+static struct dc64_node nodes[128];
+static struct sfs64_run current[128],previous[128];
+static struct pp64_pair pair;
+static unsigned writes,fail;
+static bool rd(void *c,uint64_t n,uint8_t *p){(void)c;if(n>=N)return false;memcpy(p,disk[n],512);return true;}
+static bool wr(void *c,uint64_t n,const uint8_t *p){(void)c;assert(n<N);if(++writes==fail)return false;memcpy(disk[n],p,512);return true;}
+static bool fl(void *c){(void)c;memcpy(durable,disk,sizeof disk);return true;}
+static void attach(void){
+ memset(&b,0,sizeof b);uint64_t g;
+ struct bs_backend be={0,1,N,true,false,rd,wr,fl};assert(bs_attach(&b,&be,&g)==BS_OK);
+ l=(struct pp64_layout){.owner=7,.dir_sectors=D,.inode_sectors=I,.data_sectors=F,.data_start=1};
+ assert(bs_grant_range(&b,g,7,0,2,3,&l.receipt)==BS_OK);
+ assert(bs_grant_range(&b,g,7,2,D,3,&l.dir)==BS_OK);
+ assert(bs_grant_range(&b,g,7,2+D,I,3,&l.inode)==BS_OK);
+ assert(bs_grant_range(&b,g,7,2+D+I,F,3,&l.data)==BS_OK);
+}
+static void reopen(void){
+ memcpy(disk,durable,sizeof disk);writes=fail=0;attach();
+ assert(pp64_mount(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);
+}
+static struct po64_service fs;
+static uint8_t image[140000],saved[140000],restored[140000],thesis[4096];
+static size_t used,old_bytes,seen;static unsigned pass;static bool tamper,cancel_copy;
+static uint64_t users,alice,bob;
+static void put(uint8_t *p,uint64_t x,unsigned n){for(unsigned i=0;i<n;i++){p[i]=(uint8_t)x;x>>=8;}}
+static void record(unsigned runtime,unsigned flags,int32_t x,int32_t y,const char *id,uint64_t schema,size_t bytes,unsigned salt){
+ size_t n=strlen(id);assert(used+SP133_RECORD+n+bytes<=sizeof image);
+ uint8_t *p=image+used;put(p,runtime,4);put(p+4,flags,4);put(p+8,(uint32_t)x,4);put(p+12,(uint32_t)y,4);put(p+16,640,4);put(p+20,400,4);
+ put(p+24,n,8);put(p+32,schema,8);put(p+40,bytes,8);memcpy(p+48,id,n);
+ for(size_t i=0;i<bytes;i++)p[48+n+i]=(uint8_t)(i*37u+(i>>8)+salt);
+ used+=48+n+bytes;
+}
+static void header(uint64_t count){memcpy(image,"STYSPC01",8);put(image+8,count,8);put(image+16,used-SP133_HEADER,8);crypto_sha512(image+24,image+SP133_HEADER,used-SP133_HEADER);}
+static void fixture(unsigned salt){used=SP133_HEADER;record(SP133_NATIVE,0,-80,40,"styleos.explorer",1,13,salt);record(SP133_WINSTYLE,SP133_MAXIMIZED|SP133_FOCUSED,100,20,"win.audio.project",2,131073,salt);record(SP133_NATIVE,SP133_MINIMIZED,20,0,"styleos.explorer",0,0,0);header(3);}
+static bool reader(void *ctx,uint64_t at,uint8_t *p,size_t n){(void)ctx;if(at>used||n>used-at||n>1024)return false;if(at==SP133_HEADER)pass++;memcpy(p,image+at,n);if(tamper&&pass>=2&&at+n==used)p[n-1]^=1;return true;}
+static bool stopped(void *ctx){(void)ctx;return cancel_copy&&pass>=2;}
+static struct po64_snapshot snap(void){struct po64_snapshot s;assert(po64_snapshot(&fs,&s)==PO64_OK);return s;}
+static struct sd64_key key(uint64_t parent,const char *name){struct sd64_key k={.parent=parent,.length=(uint16_t)strlen(name)};memcpy(k.name,name,k.length);return k;}
+static struct po64_row find(const struct sd64_key *k){struct po64_row r;assert(po159_lookup(&fs,snap(),k,&r)==PO64_OK);return r;}
+static uint64_t mkdir(uint64_t parent,const char *name){struct sd64_key k=key(parent,name);assert(po64_mkdir(&fs,snap(),&k,0)==PO64_OK);return find(&k).entry.target;}
+static void mount(void){assert(po64_mount_rw(&fs,&b,&l,&w,nodes,128,current,previous,128)==PO64_OK);}
+static void cold(uint64_t profile){if(fs.active)assert(po64_unmount(&fs)==PO64_OK);reopen();mount();assert(po132_restrict_profile(&fs,profile,users,profile==alice?1:2,1)==PO64_OK);}
+static bool collect(void *ctx,uint64_t at,const uint8_t *p,size_t n){(void)ctx;if(at!=seen||n>sizeof restored-seen)return false;memcpy(restored+seen,p,n);seen+=n;return true;}
+static bool recovered(void *ctx,uint64_t at,uint8_t *p,size_t n){(void)ctx;if(at>seen||n>seen-at)return false;memcpy(p,restored+at,n);return true;}
+static void read_exact(const struct sd64_key *k,const uint8_t *expected,size_t bytes){
+ struct po64_row r=find(k);uint64_t t=0;seen=0;assert(r.bytes==bytes&&po64_grant(&fs,17,k,r.entry.target,r.revision,&t)==PO64_OK);
+ assert(po64_read(&fs,17,t,collect,0)==PO64_OK&&seen==bytes&&!memcmp(expected,restored,bytes));assert(po64_revoke(&fs,17,t)==PO64_OK);
+}
+static void check(const struct sd64_key *k,const uint8_t *expected,size_t bytes){
+ read_exact(k,expected,bytes);
+ struct sp133_manifest m;struct sp133_window w;assert(sp133_verify(recovered,0,seen,&m)==PO64_OK&&m.count==3);
+ assert(sp133_window_at(recovered,0,seen,1,&w)==PO64_OK&&w.runtime==SP133_WINSTYLE&&w.state_bytes==131073&&w.schema==2);
+}
+static enum po64_status save(const struct sd64_key *k,const struct po64_row *old){pass=0;return sp133_save(&fs,snap(),k,old,reader,0,used,stopped,0);}
+int main(void){
+ used=SP133_HEADER;header(0);struct sp133_manifest m;assert(sp133_verify(reader,0,used,&m)==PO64_OK&&!m.count);
+ for(unsigned i=0;i<40;i++){record(SP133_NATIVE,0,10,20,"styleos.explorer",0,0,i);}
+ header(40);
+ assert(sp133_verify(reader,0,used,&m)==PO64_OK&&m.count==40);
+ fixture(0);struct sp133_window win={0};assert(sp133_verify(reader,0,used,&m)==PO64_OK&&m.count==3);
+ assert(sp133_window_at(reader,0,used,0,&win)==PO64_OK&&win.x==-80&&win.id_bytes==16&&win.width==640);
+ assert(sp133_window_at(reader,0,used,2,&win)==PO64_OK&&win.flags==SP133_MINIMIZED&&!win.schema&&!win.state_bytes);
+ struct sp133_window before=win;assert(sp133_window_at(reader,0,used,3,&win)==PO64_END&&!memcmp(&before,&win,sizeof win));
+ image[used-1]^=1;assert(sp133_verify(reader,0,used,&m)!=PO64_OK);image[used-1]^=1;
+ put(image+SP133_HEADER+16,0,4);header(3);assert(sp133_verify(reader,0,used,&m)==PO64_INVALID);fixture(0);
+ put(image+SP133_HEADER+4,SP133_FOCUSED,4);header(3);assert(sp133_verify(reader,0,used,&m)==PO64_INVALID);fixture(0);
+ image[SP133_HEADER+48]='/';header(3);assert(sp133_verify(reader,0,used,&m)==PO64_INVALID);fixture(0);
+ put(image+SP133_HEADER+40,UINT64_MAX,8);header(3);assert(sp133_verify(reader,0,used,&m)==PO64_INVALID);fixture(0);
+ assert(sp133_verify(reader,0,used-1,&m)==PO64_INVALID);
+ attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);mount();
+ users=mkdir(1,"Users");alice=mkdir(users,"Alice");bob=mkdir(users,"Bob");struct sd64_key track=key(alice,"Трек_1"),foreign=key(bob,"Трек_1");
+ assert(save(&track,0)==PO64_DENIED);assert(po132_restrict_profile(&fs,alice,users,1,1)==PO64_OK);
+ assert(save(&foreign,0)==PO64_DENIED);assert(save(&track,0)==PO64_OK);old_bytes=used;memcpy(saved,image,used);cold(alice);check(&track,saved,old_bytes);
+ assert(save(&track,0)==PO64_DENIED);
+ struct sd64_key diploma=key(alice,"Диплом");used=SP133_HEADER;
+ record(SP133_NATIVE,0,0,20,"styleos.documents",1,100,0);
+ record(SP133_NATIVE,0,300,20,"styleos.presentations",1,80,0);
+ record(SP133_NATIVE,SP133_FOCUSED,120,40,"styleos.browser",3,200,0);
+ record(SP133_NATIVE,SP133_MINIMIZED,50,60,"styleos.pdf",1,30,0);header(4);
+ size_t thesis_bytes=used;assert(used<=sizeof thesis);memcpy(thesis,image,used);assert(save(&diploma,0)==PO64_OK);
+ struct po64_row old=find(&track);fixture(1);
+ tamper=true;assert(save(&track,&old)!=PO64_OK);tamper=false;cold(alice);check(&track,saved,old_bytes);
+ old=find(&track);cancel_copy=true;assert(save(&track,&old)!=PO64_OK);cancel_copy=false;cold(alice);check(&track,saved,old_bytes);
+ old=find(&track);fail=writes+1;assert(save(&track,&old)!=PO64_OK);cold(alice);check(&track,saved,old_bytes);
+ old=find(&track);assert(save(&track,&old)==PO64_OK);cold(alice);check(&track,image,used);
+ read_exact(&diploma,thesis,thesis_bytes);assert(sp133_verify(recovered,0,seen,&m)==PO64_OK&&m.count==4);
+ assert(save(&track,&old)==PO64_STALE);cold(bob);struct po64_row r;assert(po159_lookup(&fs,snap(),&track,&r)==PO64_DENIED);assert(po159_lookup(&fs,snap(),&foreign,&r)==PO64_END);
+ assert(save(&foreign,0)==PO64_OK);cold(bob);check(&foreign,image,used);cold(alice);check(&track,image,used);read_exact(&diploma,thesis,thesis_bytes);
+ puts("SPACE133 scoped durable snapshot: empty/40 windows, two named spaces, stable IDs, 131073 state bytes, cold read, atomic update, corruption/cancellation/write failure, stale and cross-profile refusal PASS");
+}

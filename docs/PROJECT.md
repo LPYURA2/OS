@@ -11,7 +11,7 @@
 | Дорожная карта и идеи | [ROADMAP.md](ROADMAP.md), [STYLEOS-PREVIEW-ROADMAP.md](STYLEOS-PREVIEW-ROADMAP.md), [IDEAS.md](IDEAS.md) |
 | Исходный код, SDK, сборка | [SOURCE-AND-SDK.md](SOURCE-AND-SDK.md), [QUICKSTART.md](QUICKSTART.md) |
 | Архитектура | [Style Kernel](architecture/STYLE_KERNEL_0_1.md), [StyleFS](architecture/STYLEFS_KERNEL_CONTRACT_01.md), [все технические документы](architecture/) |
-| Фирменные функции | [Deep Drop, блок 133](architecture/DEEP_DROP_STREAM_133.md), [Style Capsule](architecture/STYLE_CAPSULE_133.md), [Офис — жизненный цикл](architecture/OFFICE_LIFECYCLE_ANIMATION.md) |
+| Фирменные функции | [Deep Drop, блок 133](architecture/DEEP_DROP_STREAM_133.md), [Style Capsule](architecture/STYLE_CAPSULE_133.md), [Style Space](architecture/STYLE_SPACE_133.md), [Офис — жизненный цикл](architecture/OFFICE_LIFECYCLE_ANIMATION.md) |
 | Дизайн | [Утверждённые ссылки на макеты](design/APPROVED_UI_REFERENCES.md) |
 | Проверки, история и refs | [TESTING.md](TESTING.md), [результаты](test-results/), [HISTORY.md](HISTORY.md), [BRANCHES.md](BRANCHES.md) |
 | Порядок разработки | [WORKFLOW.md](WORKFLOW.md), [AGENTS.md](../AGENTS.md) |
