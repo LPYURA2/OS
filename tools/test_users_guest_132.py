@@ -395,6 +395,94 @@ def guest_binary_cross_drop(d, b, protected=False):
     print("GUEST133 binary cross-volume Deep Drop via real picker and two authenticated receipts PASS",flush=True)
 
 
+def guest_text_object_drop(d, b, text, protected=False):
+    """Transfer actual preview text to a shipping Explorer search field.
+    The typed reference and the dropped text must render identically; no
+    keyboard entry into the recipient is used between the offer and proof.
+    """
+    initial_welcome(d); keys(d, "down", "ret")
+    if protected:
+        view(d, "SECRET"); keys(d, "t", "e", "a", "7", "ret")
+    bob = session(wait(d, SESSION, seconds=120))
+    require(bob[:2] == b[:2], "wrong text-object actor")
+    wait(d, b"STYLEOS DESKTOP READY", seconds=120)
+
+    def lines():
+        return complete_serial_lines(d.uart.read_bytes())
+
+    def park_after(pid, action):
+        marker = b"STYLEOS TEA70 PARK pid=" + pid + b" "
+        n = sum(l.startswith(marker) for l in lines())
+        action()
+        wait(d, marker, seconds=120, occurrence=n+1)
+
+    def downloads(pid):
+        prefix = b"STYLEOS SYSTEM EXPLORER RECEIPT pid=" + pid
+        for op, key in ((0xc, "ctrl-j"), (2, "6")):
+            marker = prefix + f" op=0x{op:016x} status=0x0000000000000000".encode()
+            n = sum(l.startswith(marker) for l in lines())
+            park_after(pid, lambda: keys(d, key))
+            wait(d, marker, seconds=120, occurrence=n+1)
+
+    def field(frame):
+        # Primary window (80,80); search input rect (196,140,420,28).
+        require(frame.w >= 696 and frame.h >= 248, "clipped primary search field")
+        return b"".join(frame.pixels[3*(y*frame.w+276):3*(y*frame.w+696)]
+                        for y in range(220,248))
+
+    target = open_idle_explorer(d, b[1]); downloads(target)
+    park_after(target, lambda: keys(d, "ctrl-f"))
+    empty = field(d.screen("text-empty"))
+    for c in text.decode("ascii"):
+        park_after(target, lambda c=c: keys(d, "dot" if c == "." else c))
+    reference = field(d.screen("text-keyboard-reference"))
+    require(reference != empty, "typing did not change search field")
+    park_after(target, lambda: keys(d, "esc"))
+    park_after(target, lambda: keys(d, "ctrl-f"))
+    require(field(d.screen("text-reset")) == empty, "search reset not empty")
+
+    source = open_idle_explorer(d, b[1], another=True)
+    require(source != target, "text source is not independent")
+    downloads(source)
+    # Downloads contains the previously verified binary fixture and the
+    # new zz-text133.txt source. Select the second row, then open preview.
+    park_after(source, lambda: d.click(440, 352))
+    park_after(source, lambda: keys(d, "ret"))
+    d.screen("text-source-preview")
+    before = len(lines())
+    d.move(440, 334); d.button(True); d.move(120, 220); d.button(False)
+    marker = b"STYLEOS DD72 CALL pid=" + source + b" "
+    deadline = time.monotonic() + 120
+    ident = 0
+    while time.monotonic() < deadline and d.proc.poll() is None:
+        for line in lines()[before:]:
+            if not line.startswith(marker): continue
+            f = dict(re.findall(rb"([a-z]+)=0x([0-9a-f]+)", line))
+            if int(f.get(b"op", b"-1"),16) == 0x110 and int(f.get(b"status", b"-1"),16) == 0:
+                ident = int(f[b"result"],16); break
+        if ident: break
+        time.sleep(.05)
+    require(ident, "preview did not publish an authenticated text offer")
+    # Focus the recipient through its exposed strip. Pending text is not
+    # inserted until the user expressly accepts it with Enter.
+    park_after(target, lambda: d.click(120, 220))
+    require(field(d.screen("text-before-consent")) == empty, "text inserted without consent")
+    park_after(target, lambda: keys(d, "ret"))
+    calls = []
+    for line in lines()[before:]:
+        if not line.startswith(b"STYLEOS DD72 CALL pid=" + target + b" "): continue
+        f = dict(re.findall(rb"([a-z]+)=0x([0-9a-f]+)", line))
+        if int(f.get(b"id", b"-1"),16) == ident and int(f.get(b"status", b"-1"),16) == 0:
+            calls.append((int(f[b"op"],16), int(f[b"result"],16)))
+    require(calls == [(0x111,0),(0x112,len(text)),(0x113,0)], "wrong text accept/read/finish sequence")
+    actual = field(d.screen("text-after-drop"))
+    require(actual == reference and actual != empty, "dropped query differs from typed reference")
+    print("GUEST133 independent text offer, explicit consent, exact search-field rendering and byte count PASS",flush=True)
+    keys(d, "ctrl-alt-q"); view(d, "APPS_LOGOUT"); keys(d, "ret")
+    explorer_transition(d, "LOGOUT", source, bob[2]); explorer_transition(d, "LOGOUT", target, bob[2])
+    welcome_ordinal(d, 3, 0)
+
+
 def explorer_transition(d, action, pid, sid):
     marker = b"STYLEOS USER EXPLORER132 " + action.encode() + b" pid=" + pid + f" session=0x{sid:016x}".encode()
     require(wait(d, marker, seconds=120) == marker, "wrong parked Explorer identity")
@@ -1359,6 +1447,17 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         with shared_drop.open("rb") as f:
             run_image(program, "check-shared-file", f, "binary133.bin", str(binary))
         print("GUEST133 131073 binary bytes independently reopened on both disks PASS",flush=True)
+        verify(program, disk, public, pkg)
+        text = b"binary133.bin"
+        text_source = out / "text133-expected.txt"; text_source.write_bytes(text)
+        with disk.open("r+b") as f:
+            run_image(program, "put-pool-profile-fixture", f, public, str(text_source), str(b[1]), "zz-text133.txt")
+        with guest(out / "text-object-drop", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
+            guest_text_object_drop(d, b, text, protected)
+            verify_root_lifecycle(d, 2, memory_mib)
+        with disk.open("rb") as f:
+            run_image(program, "check-pool-profile-fixture", f, public, str(text_source), str(b[1]), "zz-text133.txt")
+        print("GUEST133 text preview source independently reopened, exact bytes PASS",flush=True)
         verify(program, disk, public, pkg)
     with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)

@@ -66,6 +66,7 @@ jobs:
           path: |
             build/drop-133-guest/**/*.log
             build/drop-133-guest/**/command.json
+            build/drop-133-guest/text-object-drop/text-*.ppm
             build/drop-133-system/x86_64/StyleOS-owned-shell-865.iso
             build/drop-133-system/x86_64/BOOTX64.EFI
             build/drop-133-system/x86_64/styleos.img
