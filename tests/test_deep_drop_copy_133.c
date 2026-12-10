@@ -1,4 +1,7 @@
 #include <styleos/native_file_85.h>
+#include <styleos/deep_drop_ipc.h>
+#include <styleos/deep_drop_file_sender_v1.h>
+#include <styleos/deep_drop_content_v1.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -67,6 +70,68 @@ static uint64_t grant(struct nf85_owner e,char name,uint64_t id,uint64_t rev,uns
 }
 static void stage(void){bool done=false;for(unsigned i=0;i<100&&!done;i++)assert(nf133_copy_step(&job,&done)==PO64_OK);assert(done&&job.staged);}
 static void cold(void){assert(!fs.busy&&!job.files);assert(po64_unmount(&fs)==PO64_OK);reopen();}
+static struct nf89_queue queue;
+static struct nf102_service streams;
+static struct nwc_service channel;
+static struct dd_ipc ipc;
+static struct dd_endpoint src,dst,caller;
+static uint64_t now=1;
+struct sty_reply sty_call(uint64_t op,uint64_t id,uint64_t addr,uint64_t size){
+ uint64_t v=0;uint8_t *p=(uint8_t *)(uintptr_t)addr;
+ unsigned rc=op>=STY_STREAM_ROPEN&&op<=STY_STREAM_WRESULT?
+  (unsigned)nf102_call(&streams,caller.pid,caller.generation,caller.root,op,id,p,size,&v):
+  (unsigned)dd_ipc_call(&ipc,caller,(unsigned)op,id,p,size,now,&v);
+ return (struct sty_reply){rc,v};
+}
+static struct dd_endpoint open_window(struct nf85_owner o){
+ struct dd_endpoint e={.pid=o.pid,.generation=o.handle,.root=o.root};
+ assert(ws_open_app(&windows,&processes,e.pid,"File client",(struct ws_bounds){0,0,80,60},&e.window)==WS_OK);
+ assert(nwc_claim(&channel,e.pid,e.generation,e.root,e.window)==NWC_OK);return e;
+}
+static uint64_t event_id(struct dd_endpoint e,unsigned code){
+ struct nwc_event ev;assert(nwc_receive(&channel,e.pid,e.generation,e.root,e.window,&ev)==NWC_OK);
+ assert(ev.kind==DD_EVENT_KIND&&ev.code==code&&ev.size==8);
+ uint64_t id=0;for(unsigned i=0;i<8;i++)id|=(uint64_t)ev.bytes[i]<<(8*i);assert(id);return id;
+}
+struct staged_file {uint64_t bytes;bool committed,aborted;};
+static bool receive_prepare(void *p,enum sty_drop_type type,uint64_t size){(void)p;return type==STY_DROP_FILE&&size>0;}
+static enum sty_dc_stage receive_stage(void *p,uint64_t offset,const uint8_t *data,size_t size){
+ struct staged_file *s=p;assert(!s->committed&&offset==s->bytes);
+ for(size_t i=0;i<size;i++)assert(data[i]==byte(31,offset+i));
+ s->bytes+=size;return STY_DC_STAGED;
+}
+static bool receive_validate(void *p){return ((struct staged_file *)p)->bytes==8193;}
+static bool receive_commit(void *p){struct staged_file *s=p;assert(s->bytes==8193);s->committed=true;return true;}
+static void receive_abort(void *p){struct staged_file *s=p;s->bytes=0;s->aborted=true;}
+static void send_case(uint64_t token,uint64_t length,bool success,bool cancel){
+ struct sty_drop_file_sender send={0};struct sty_drop_content_receiver recv={0};struct staged_file staged={0};
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);
+ caller=src;assert(sty_drop_file_send(&send,event_id(src,DD_REQUEST_TEXT),token,length));
+ caller=dst;assert(sty_drop_content_receive(&recv,STY_DROP_STREAM_OFFER,event_id(dst,DD_STREAM_OFFER),
+  (struct sty_dc_sink){&staged,receive_prepare,receive_stage,receive_validate,receive_commit,receive_abort}));
+ assert(sty_drop_content_confirm(&recv));
+ for(unsigned i=0;i<1000&&(send.phase!=STY_DFS_DONE||recv.phase!=STY_DC_DONE);i++){
+  ++now;caller=src;
+  if(cancel&&send.queued>0&&send.phase<STY_DFS_RECEIPT)assert(sty_drop_file_send_cancel(&send));
+  (void)sty_drop_file_send_step(&send);(void)nf102_pump(&streams);
+  caller=dst;(void)sty_drop_content_step(&recv);
+ }
+ assert(send.phase==STY_DFS_DONE&&recv.phase==STY_DC_DONE&&!fs.busy&&!dd_pending(&ipc.broker));
+ assert(streams.read.state==NF101_IDLE&&!send.reader&&!send.drop);
+ for(size_t i=0;i<sizeof send.packet;i++)assert(!send.packet[i]);
+ if(success)assert(staged.committed&&!staged.aborted&&send.file_status==STY_F_OK&&send.drop_status==STY_DD_OK&&send.queued==8193);
+ else assert(!staged.committed&&staged.aborted&&send.drop_status!=STY_DD_OK&&send.queued<length);
+}
+static void file_sender_cases(struct nf85_owner a,struct nf85_owner d,uint64_t grant_token,uint64_t wrong){
+ assert(nf89_start(&queue,&broker)==PO64_OK&&nf102_start(&streams,&queue)==PO64_OK);
+ src=open_window(a);dst=open_window(d);
+ send_case(grant_token,8193,true,false);
+ send_case(grant_token,4096,false,false);
+ send_case(grant_token,8194,false,false);
+ send_case(wrong,8193,false,false);
+ send_case(grant_token,8193,false,true);
+ puts("Deep Drop file sender PASS: real host StyleFS and IPC, 8193 bytes, length mismatch, wrong owner, cancellation, receipt");
+}
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -76,9 +141,11 @@ int main(void){
  assert(put('b',3,0,513,&p)==PP64_OK);assert(put('c',4,0,0,&p)==PP64_OK);
  mount();pr_init(&processes);ws_init(&windows);assert(usr_init(&users,&processes,&windows)==USR_OK);
  uint32_t sid=0,other=0;assert(usr_create(&users,1,&sid)==USR_OK&&usr_create(&users,2,&other)==USR_OK&&usr_select(&users,sid)==USR_OK);
+ assert(nwc_start(&channel,&processes,&users,&windows)==NWC_OK&&dd_init(&ipc.broker,&channel)==DD_OK);
  struct nf85_owner a=app(sid,7),d=app(sid,8),bad=app(sid,9);
  assert(nf85_start(&broker,&fs,&users)==PO64_OK);
  uint64_t r=grant(a,'a',2,1,PO64_READ),t=grant(d,'b',3,1,PO64_WRITE),wrong=grant(d,'b',3,1,PO64_READ);
+ file_sender_cases(a,d,r,wrong);
  unsigned before=writes;
  assert(nf133_copy_begin(&job,&broker,bad,r,d,t)==PO64_DENIED);
  assert(nf133_copy_begin(&job,&broker,a,r,d,wrong)==PO64_DENIED);
