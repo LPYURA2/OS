@@ -6,6 +6,7 @@
 #include <styleos/graphics_v1.h>
 #include <styleos/theme_v1.h>
 #include <styleos/deep_drop_memory_v1.h>
+#include <styleos/deep_drop_content_v1.h>
 enum { WIDTH=640,HEIGHT=400,ROWS=6,DEPTH=27,TILE_COLS=3,TILE_W=148,TILE_H=104,DISK_ROWS=4 };
 struct path_entry {uint64_t ordinal,id;uint32_t len;uint8_t name[256];};
 struct view {
@@ -921,21 +922,67 @@ static bool context_menu,context_selected;
 /* Only explicit search input accepts text. Never interpret received
  * content as a path, command, file authority or automatic mutation. */
 static uint64_t drop_pending;
+static unsigned drop_pending_kind;
+static struct sty_drop_content_receiver drop_receiver;
+static bool drop_receiving(void){return drop_receiver.id!=0;}
+static unsigned drop_notice; /* 1 confirmed, 2 rejected, 3 unconfirmed, 4 cancelled */
 static struct sty_drop_memory_sender drop_sender;
 static uint8_t drop_snapshot[STY_EX_VERIFY_MAX];
 static void drop_snapshot_wipe(void){
- for(size_t i=0;i<sizeof drop_snapshot;i++)drop_snapshot[i]=0;
+ volatile uint8_t *p=drop_snapshot;for(size_t i=0;i<sizeof drop_snapshot;i++)p[i]=0;
 }
 static bool drop_send_step(void){
  if(!drop_sender.id)return false;
  if(!sty_drop_memory_step(&drop_sender,drop_snapshot,sizeof drop_snapshot))return false;
- drop_snapshot_wipe();return true;
+ drop_snapshot_wipe();
+ drop_notice=drop_sender.outcome==STY_DD_OK?1:drop_sender.outcome==STY_DD_RECEIVER_REJECTED?2:3;return true;
 }
 static uint8_t drop_text[SEARCH_MAX];
+static size_t drop_used;
+static bool drop_search_ready(void){return search.active&&!search.sort&&!search.running&&!edit.op&&!transfer_id&&!preview.active;}
+static void drop_search_wipe(void *ctx){(void)ctx;volatile uint8_t *p=drop_text;for(size_t i=0;i<sizeof drop_text;i++)p[i]=0;drop_used=0;}
+static bool drop_search_prepare(void *ctx,enum sty_drop_type type,uint64_t total){
+ drop_search_wipe(ctx);return drop_search_ready()&&type==STY_DROP_UTF8&&total&&total<=sizeof search.query-search.len;
+}
+static enum sty_dc_stage drop_search_stage(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ (void)ctx;if(!drop_search_ready()||at!=drop_used||n>sizeof drop_text-drop_used)return STY_DC_REFUSE;
+ for(size_t i=0;i<n;i++)drop_text[drop_used+i]=p[i];
+ drop_used+=n;return STY_DC_STAGED;
+}
+static bool drop_search_validate(void *ctx){
+ (void)ctx;if(!drop_search_ready()||!drop_used||drop_used>sizeof search.query-search.len)return false;
+ for(size_t i=0;i<drop_used;){uint32_t cp;size_t len;
+  if(!sty_utf8_next(drop_text+i,drop_used-i,&cp,&len)||cp<32||(cp>=127&&cp<=159))return false;
+  i+=len;
+ }return true;
+}
+static bool drop_search_commit(void *ctx){
+ bool ok=drop_search_validate(ctx)&&search_text(drop_text,drop_used);drop_search_wipe(ctx);return ok;
+}
+static bool drop_receive_step(void){
+ if(!drop_receiving()||!sty_drop_content_step(&drop_receiver))return false;
+ drop_notice=drop_receiver.outcome==STY_DC_OK?1:drop_receiver.outcome==STY_DC_CANCELLED?4:2;return true;
+}
+static bool drop_cancel_active(void){
+ if(drop_receiving()){(void)sty_drop_content_cancel(&drop_receiver);drop_notice=4;return true;}
+ if(drop_sender.id){
+  struct sty_reply q=sty_drop_control(STY_DROP_CANCEL,drop_sender.id);
+  if(q.status!=STY_DD_BUSY){drop_sender.id=0;drop_sender.outcome=q.status?q.status:STY_DD_STALE;drop_snapshot_wipe();drop_notice=q.status?3:4;}
+  return true;
+ }
+ return false;
+}
 static bool drop_decide(bool accept){
- uint64_t id=drop_pending;drop_pending=0;
+ uint64_t id=drop_pending;unsigned kind=drop_pending_kind;drop_pending=0;drop_pending_kind=0;
  if(!id)return false;
- if(!accept||!search.active||search.sort||search.running){(void)sty_drop_control(STY_DROP_CANCEL,id);return true;}
+ if(!accept||!drop_search_ready()){(void)sty_drop_control(STY_DROP_CANCEL,id);return true;}
+ if(kind==STY_DROP_STREAM_OFFER){
+  drop_receiver=(struct sty_drop_content_receiver){0};
+  if(sty_drop_content_receive(&drop_receiver,kind,id,(struct sty_dc_sink){0,drop_search_prepare,drop_search_stage,drop_search_validate,drop_search_commit,drop_search_wipe}))
+   (void)sty_drop_content_confirm(&drop_receiver);
+  else drop_notice=2;
+  return true;
+ }
  struct sty_reply q=sty_drop_control(STY_DROP_ACCEPT,id);
  if(!q.status)q=sty_drop_read(id,drop_text,sizeof drop_text);
  bool valid=!q.status&&q.value&&q.value<=sizeof drop_text&&q.value<=sizeof search.query-search.len;
@@ -953,7 +1000,7 @@ static bool drop_event(const struct sty_event *ev){
  if(ev->kind!=STY_DROP||ev->size!=8)return false;
  uint64_t id=sty_ex_le64(ev->bytes);if(!id)return false;
  if(ev->code==STY_DROP_REQUEST_TEXT){
-  if(!drop_sender.id&&preview.active&&preview.status==STY_F_OK&&
+  if(!drop_sender.id&&!drop_receiving()&&!drop_pending&&preview.active&&preview.status==STY_F_OK&&
      preview.content.count&&preview.content.count==preview.content.total&&
      preview.content.count<=sizeof drop_snapshot&&!preview.content.image_width&&!preview.content.image_height){
    size_t n=preview.content.count;
@@ -962,18 +1009,21 @@ static bool drop_event(const struct sty_event *ev){
    }else{
     enum sty_drop_type type=preview.image?STY_DROP_IMAGE:preview.hex?STY_DROP_FILE:STY_DROP_UTF8;
     for(size_t i=0;i<n;i++)drop_snapshot[i]=preview.content.data[i];
-    if(sty_drop_memory_begin(&drop_sender,id,n,type))return true;
+    if(sty_drop_memory_begin(&drop_sender,id,n,type)){(void)sty_drop_memory_confirm(&drop_sender);drop_notice=0;return true;}
     drop_snapshot_wipe();
    }
   }
   (void)sty_drop_decline(id);return false;
  }
- if(ev->code==STY_DROP_STREAM_OFFER){(void)sty_drop_control(STY_DROP_CANCEL,id);return false;}
- if(ev->code!=STY_DROP_TEXT_OFFER)return false;
- if(drop_pending||!search.active||search.sort||search.running||edit.op||transfer_id||preview.active){
+ if(ev->code!=STY_DROP_TEXT_OFFER&&ev->code!=STY_DROP_STREAM_OFFER)return false;
+ if(drop_pending||drop_receiving()||drop_sender.id||!drop_search_ready()){
   (void)sty_drop_control(STY_DROP_CANCEL,id);return false;
  }
- drop_pending=id;return true;
+ if(ev->code==STY_DROP_STREAM_OFFER){
+  struct sty_reply t=sty_drop_stream_type(id),q=sty_drop_stream_info(id);
+  if(t.status||t.value!=STY_DROP_UTF8||q.status||!q.value||q.value>sizeof search.query-search.len){(void)sty_drop_control(STY_DROP_CANCEL,id);return false;}
+ }
+ drop_pending=id;drop_pending_kind=ev->code;drop_notice=0;return true;
 }
 static unsigned context_x,context_y;
 static bool actions_open(void){
@@ -1204,8 +1254,13 @@ static unsigned breadcrumb(struct sty_text_run *r){
  return at;
 }
 static const char *status(void){
- if(drop_sender.id)return "Deep Drop: передача / Esc — отменить";
+ if(drop_sender.id)return drop_sender.queued==drop_sender.total?"Deep Drop: ожидается подтверждение":"Deep Drop: передача / Esc — отменить";
+ if(drop_receiving())return "Deep Drop: приём текста / Esc — отменить";
  if(drop_pending)return "Deep Drop: Enter — принять текст / Esc — отклонить";
+ if(drop_notice==1)return "Deep Drop: содержимое принято";
+ if(drop_notice==2)return "Deep Drop: содержимое отклонено";
+ if(drop_notice==3)return "Deep Drop: результат не подтверждён";
+ if(drop_notice==4)return "Deep Drop: передача отменена";
  if(state_notice&&!preview.active&&!transfer_id&&!edit.op&&!search.active)return "Настройки не сохранены / перезапустите Проводник";
  if(preview.active)return preview.id||preview.confirm?"Проверка / только чтение":preview.status==STY_F_OK?"Проверенный снимок / только чтение":"Снимок / только чтение";
  if(context_menu)return "Контекстное меню / Esc: закрыть";
@@ -1544,6 +1599,7 @@ static bool render(void){
 }
 static bool key(uint32_t code, uint32_t modifiers)
 {
+    if(drop_receiving()||drop_sender.id)return !modifiers&&code==0x01&&drop_cancel_active();
     if(drop_pending)return !modifiers&&(code==0x1c||code==0x01)&&drop_decide(code==0x1c);
     if(preview.active)return !modifiers&&preview_key(code);
     if(transfer_id)return (code==0x01&&!modifiers)?transfer_cancel():code==0x19&&modifiers==STY_MOD_CTRL&&transfer_pause();
@@ -1719,13 +1775,13 @@ static bool key(uint32_t code, uint32_t modifiers)
  * In an actual text field insert once; elsewhere interpret the key as
  * a command (sort/menu digits) without accidentally inserting it. */
 static bool text_event(const struct sty_event *ev){
- if(drop_pending||transfer_id||preview.active||ev->modifiers&(STY_MOD_CTRL|STY_MOD_ALT))return false;
+ if(drop_pending||drop_receiving()||drop_sender.id||transfer_id||preview.active||ev->modifiers&(STY_MOD_CTRL|STY_MOD_ALT))return false;
  if(search.active&&!search.sort)return search_text(ev->bytes,ev->size);
  if(edit.op)return edit_text(ev->bytes,ev->size);
  return ev->code&&key(ev->code,ev->modifiers);
 }
 static bool pointer(int32_t x,int32_t y){
- if(x<0||y<0||x>=WIDTH||y>=HEIGHT||drop_pending)return false;
+ if(x<0||y<0||x>=WIDTH||y>=HEIGHT||drop_pending||drop_receiving()||drop_sender.id)return false;
  if(preview.active){
   if(y>=326&&y<358&&x>=184&&x<630){
    if(preview.confirm)return preview_key(x<515?0x1c:0x01);
@@ -1815,28 +1871,29 @@ void explorer_main(void){
  for(;;){
   /* Input may park the process instead of returning EMPTY. Save before
    * entering that trap, not only after a hypothetical empty poll. */
-  if(!preview.active&&!quick&&!actions&&!context_menu&&!drop_pending)(void)state_store();
+  if(!preview.active&&!quick&&!actions&&!context_menu&&!drop_pending&&!drop_receiving()&&!drop_sender.id)(void)state_store();
   if(!render())return;
   for(;;){
-   if(drop_send_step())break;
-   uint64_t s=drop_sender.id?sty_window_poll(0,input,sizeof input):sty_window_input(0,input,sizeof input);
+   if(drop_send_step()||drop_receive_step())break;
+   uint64_t s=(drop_sender.id||drop_receiving())?sty_window_poll(0,input,sizeof input):sty_window_input(0,input,sizeof input);
    if(s==STY_EMPTY){if(preview_step()||transfer_step()||search_step())break;
-    if(!preview.active&&!quick&&!actions&&!context_menu&&!drop_pending&&state_store())break;
+    if(!preview.active&&!quick&&!actions&&!context_menu&&!drop_pending&&!drop_receiving()&&!drop_sender.id&&state_store())break;
     (void)sty_yield();continue;}
    if(s!=STY_OK)return;
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
    if(ev.kind==STY_DROP){if(drop_event(&ev))break;continue;}
    if(ev.kind==STY_KEY&&ev.down){
-    if(drop_sender.id&&ev.code==0x01&&!ev.modifiers){(void)sty_drop_memory_cancel(&drop_sender);drop_snapshot_wipe();break;}
-    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!preview.active&&!drop_pending)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT)){if(drop_pending)(void)drop_decide(false);if(drop_sender.id){(void)sty_drop_memory_cancel(&drop_sender);drop_snapshot_wipe();}if(!preview.id)(void)state_store();return;}
+    if((drop_sender.id||drop_receiving())&&ev.code==0x01&&!ev.modifiers){(void)drop_cancel_active();break;}
+    if(!drop_sender.id&&!drop_receiving())drop_notice=0;
+    if((ev.code==0x01&&!ev.modifiers&&!edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!preview.active&&!drop_pending)||(ev.code==0x3e&&ev.modifiers==STY_MOD_ALT)){if(drop_pending)(void)drop_decide(false);if(drop_sender.id||drop_receiving())(void)drop_cancel_active();if(!preview.id)(void)state_store();return;}
     if(key(ev.code,ev.modifiers))break;
    }
-   if(ev.kind==STY_TEXT&&text_event(&ev))break;
+   if(ev.kind==STY_TEXT&&!drop_receiving()&&!drop_sender.id){drop_notice=0;if(text_event(&ev))break;}
    if(ev.kind==STY_POINTER&&(ev.down||ev.code==2u)){
 
     int32_t x=(int32_t)sty_le32(ev.bytes),y=(int32_t)sty_le32(ev.bytes+4);
-    if(ev.down?pointer(x,y):secondary_pointer(x,y))break;
+    if(!drop_receiving()&&!drop_sender.id){drop_notice=0;if(ev.down?pointer(x,y):secondary_pointer(x,y))break;}
    }
   }
  }

@@ -32,6 +32,11 @@ static unsigned patch_count,drop_offers,drop_accepts,drop_finishes,drop_cancels;
 static bool drop_finish_fail;
 static unsigned drop_declines,drop_image_bytes;
 static uint8_t drop_image[70];
+static unsigned drop_receipt_polls,drop_reports,drop_stream_pos;
+static uint64_t drop_receipt_value=1,drop_receipt_error,drop_stream_type=STY_DROP_UTF8;
+static uint8_t drop_stream_data[256]={0xd0,0x90,'b'};
+static size_t drop_stream_size=3;
+static bool drop_prepare_fail;
 static uint8_t offered_text[STY_DROP_TEXT_MAX];static unsigned offered_count;
 static void put_row(uint8_t *p,unsigned i){
  if(deep_mock){
@@ -180,10 +185,16 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
  if(operation==STY_DROP_DECLINE){assert(arg==9&&!address&&!length);++drop_declines;return (struct sty_reply){0,0};}
  if(operation==STY_DROP_STREAM_BEGIN_IMAGE){assert(arg==9&&!address&&length==sizeof drop_image);drop_image_bytes=0;return (struct sty_reply){0,11};}
  if(operation==STY_DROP_STREAM_WRITE){assert(arg==11&&length<=sizeof drop_image-drop_image_bytes);memcpy(drop_image+drop_image_bytes,p,length);drop_image_bytes+=(unsigned)length;return (struct sty_reply){0,0};}
- if(operation==STY_DROP_ACCEPT){assert(arg==10&&!address&&!length);++drop_accepts;return (struct sty_reply){0,0};}
+ if(operation==STY_DROP_RECEIPT){assert(arg==11&&!address&&!length);return (struct sty_reply){drop_receipt_polls++==0?STY_DD_BUSY:drop_receipt_error,drop_receipt_value};}
+ if(operation==STY_DROP_STREAM_TYPE){assert(arg==12&&!address&&!length);return (struct sty_reply){0,drop_stream_type};}
+ if(operation==STY_DROP_STREAM_INFO){assert(arg==12&&!address&&!length);return (struct sty_reply){0,drop_stream_size};}
+ if(operation==STY_DROP_STREAM_CHUNK){assert(arg==12&&length==STY_DROP_TEXT_MAX&&drop_stream_pos<drop_stream_size);p[0]=drop_stream_data[drop_stream_pos++];return (struct sty_reply){0,1};}
+ if(operation==STY_DROP_COMMIT_PREPARE){assert(arg==12&&!address&&!length);return (struct sty_reply){drop_prepare_fail?STY_DD_STALE:0,0};}
+ if(operation==STY_DROP_COMMIT_OK||operation==STY_DROP_COMMIT_FAIL){assert(arg==12&&!address&&!length);++drop_reports;return (struct sty_reply){0,0};}
+ if(operation==STY_DROP_ACCEPT){if(arg==12){assert(!address&&!length);drop_stream_pos=0;return (struct sty_reply){0,0};}assert(arg==10&&!address&&!length);++drop_accepts;return (struct sty_reply){0,0};}
  if(operation==STY_DROP_READ){assert(arg==10&&length==SEARCH_MAX);memcpy(p,"b",1);return (struct sty_reply){0,1};}
  if(operation==STY_DROP_FINISH){assert(arg==10&&!address&&!length);++drop_finishes;return (struct sty_reply){drop_finish_fail?4:0,0};}
- if(operation==STY_DROP_CANCEL){assert(arg==10&&!address&&!length);++drop_cancels;return (struct sty_reply){0,0};}
+ if(operation==STY_DROP_CANCEL){assert((arg==10||arg==12||arg==11)&&!address&&!length);++drop_cancels;return (struct sty_reply){0,0};}
  if(operation==STY_FRAME){assert(length<=16&&length>0);patch_count=0;return (struct sty_reply){0,0};}
  if(operation==STY_FRAME_GEN)return (struct sty_reply){0,1};
  if(operation==STY_TEXT_LAYER){assert(length<=STY_TEXT_WIRE_MAX&&sty_le32(p+8)<=STY_TEXT_RUNS);return (struct sty_reply){0,2};}
@@ -674,8 +685,13 @@ int main(void){
  load();v.selected=1;
  assert(key(0x1c,0)&&preview.image&&render()&&patch_count==16);
  assert(drop_event(&gesture)&&drop_sender.id==11&&drop_sender.total==70);
- assert(drop_send_step()&&!drop_sender.id&&drop_sender.outcome==STY_DD_OK&&drop_image_bytes==70&&!memcmp(drop_image,b,70));
+ assert(!drop_send_step()&&drop_sender.id&&drop_image_bytes==70&&!memcmp(drop_image,b,70));
+ assert(!drop_send_step()&&drop_sender.id&&drop_notice==0);
+ assert(drop_send_step()&&!drop_sender.id&&drop_sender.outcome==STY_DD_OK&&drop_notice==1);
  for(size_t i=0;i<sizeof drop_snapshot;i++)assert(!drop_snapshot[i]);
+ drop_receipt_value=0;assert(drop_event(&gesture)&&!drop_send_step()&&drop_send_step()&&drop_notice==2);
+ drop_receipt_error=STY_DD_STALE;assert(drop_event(&gesture)&&!drop_send_step()&&drop_send_step()&&drop_notice==3);
+ drop_receipt_error=0;drop_receipt_value=1;drop_notice=0;
  assert(bmp_sample(&preview.content,&bmp,0,63)==0x0000ff);
  assert(bmp_sample(&preview.content,&bmp,63,63)==0xff0000);
  assert(bmp_sample(&preview.content,&bmp,0,0)==0x00ff00);
@@ -702,6 +718,28 @@ int main(void){
  assert(key(0x1c,0)&&!search.len&&drop_cancels==3);drop_finish_fail=false;
  assert(drop_event(&offer)&&key(0x1c,0)&&search.len==1&&search.query[0]=='b'&&drop_accepts==2&&drop_finishes==2);
  assert(key(0x01,0)&&!search.active&&edit_submissions==edits_before);
+ /* Typed stream uses the actual search controller and shared SDK. No partial
+  * query changes, including when a UTF-8 scalar is split across chunks. */
+ struct sty_event stream_offer={.kind=STY_DROP,.code=STY_DROP_STREAM_OFFER,.size=8,.bytes={12}};
+ assert(search_open());
+ drop_stream_type=STY_DROP_IMAGE;assert(!drop_event(&stream_offer)&&!drop_pending&&!search.len);
+ drop_stream_type=STY_DROP_UTF8;drop_stream_size=256;assert(!drop_event(&stream_offer)&&!drop_pending&&!search.len);
+ drop_stream_size=3;assert(drop_event(&stream_offer)&&drop_pending==12&&key(0x1c,0)&&drop_receiving());
+ assert(!key(0x1c,0)&&!pointer(200,150));
+ for(unsigned i=0;i<30&&drop_receiving();i++){assert(!search.len);(void)drop_receive_step();}
+ assert(!drop_receiving()&&drop_notice==1&&drop_reports==1&&search.len==3&&!memcmp(search.query,drop_stream_data,3));
+ assert(!drop_used&&!drop_text[0]);
+ assert(drop_event(&stream_offer)&&key(0x1c,0)&&drop_receiving());
+ assert(!drop_receive_step()&&!drop_receive_step()&&!drop_receive_step()&&drop_used==1);
+ assert(key(0x01,0)&&!drop_receiving()&&drop_notice==4&&search.len==3&&!drop_used);
+ assert(drop_event(&stream_offer)&&key(0x1c,0));drop_prepare_fail=true;
+ for(unsigned i=0;i<30&&drop_receiving();i++)(void)drop_receive_step();
+ assert(!drop_receiving()&&drop_notice==2&&search.len==3&&drop_reports==1&&!drop_used);drop_prepare_fail=false;
+ drop_stream_data[1]=0x20;assert(drop_event(&stream_offer)&&key(0x1c,0));
+ for(unsigned i=0;i<30&&drop_receiving();i++)(void)drop_receive_step();
+ assert(!drop_receiving()&&search.len==3&&drop_notice==2&&!drop_used);drop_stream_data[1]=0x90;
+ assert(key(0x01,0)&&!search.active&&edit_submissions==edits_before);drop_notice=0;
+
  preview_mock_len=0;load();v.selected=1;uint64_t preview_serial=serial;
  assert(key(0x1c,0)&&preview.confirm&&!preview.id&&serial==preview_serial&&render());
  assert(key(0x01,0)&&!preview.active&&serial==preview_serial);
