@@ -119,6 +119,35 @@ static void context_cases(struct usr_runtime *users,struct pr_table *processes,u
  puts("Explorer context storage133: independent leases, physical exhaustion, stale receipt refusal and full scrub PASS");
  puts("Explorer contexts133: exact routing, independent queues, stable reader, busy mount isolation, session cancellation and retirement PASS");
 }
+/* The receipt table shares the pool but may grow without moving queues. */
+static void context_bank_cases(void){
+ enum { N=6, PAGES=N*EX133_CONTEXT_PAGES+1 };
+ static _Alignas(4096) uint8_t backing[PAGES*BOOT_MEMORY_PAGE];
+ static struct pm132_page marks[PAGES];static struct pm132 pool;
+ static struct pm132_region region={0x400000,PAGES,backing,marks,sizeof marks};
+ struct ex133_context_bank bank={0};struct pm132_lease ls[N]={{0}};
+ struct ex133_context_storage *ptr[N];const uint32_t owner=0x13301001,meta=0x13301002;
+ assert(pm132_init(&pool,&region,1)&&ex133_context_bank_start(&bank,&pool,owner,meta));
+ assert(ex133_context_bank_audit(&bank));
+ for(size_t i=0;i<N;i++){
+  ptr[i]=ex133_context_bank_acquire(&bank,&ls[i]);assert(ptr[i]&&ex133_context_bank_audit(&bank));
+  ptr[i]->queue.serial=i+1;
+  for(size_t j=0;j<=i;j++)assert(ex133_context_storage_at(&pool,owner,ls[j])==ptr[j]&&ptr[j]->queue.serial==j+1);
+ }
+ assert(bank.capacity>=N);struct pm132_lease rejected={0};
+ assert(!ex133_context_bank_acquire(&bank,&rejected)&&!rejected.generation&&ex133_context_bank_audit(&bank));
+ struct pm132_lease wrong=ls[0];wrong.owner=meta;
+ assert(!ex133_context_bank_release(&bank,&wrong));
+ struct ex133_contexts contexts={0};assert(ex133_context_attach(&contexts,&ptr[0]->node,&ptr[0]->queue));
+ assert(!ex133_context_bank_release(&bank,&ls[0])&&ex133_context_detach(&contexts,&ptr[0]->node));
+ struct pm132_lease stale=ls[0];assert(ex133_context_bank_release(&bank,&ls[0]));
+ assert(ex133_context_bank_acquire(&bank,&ls[0])==ptr[0]&&ls[0].generation!=stale.generation&&!ptr[0]->queue.serial);
+ assert(!ex133_context_bank_release(&bank,&stale));
+ for(size_t i=0;i<N;i++)assert(ex133_context_bank_release(&bank,&ls[i]));
+ struct pm132_stats stats;assert(!bank.capacity&&!bank.leases&&ex133_context_bank_audit(&bank)&&pm132_stats(&pool,&stats)&&!stats.used);
+ for(size_t i=0;i<sizeof backing;i++)assert(!backing[i]);
+ puts("Explorer context bank133: dynamic receipts, stable addresses, physical exhaustion and complete scrub PASS");
+}
 static void test_exhaustion(void){
  /* Exhaust the available physical pool. Expansion must fail atomically,
   * leave the old receipt valid and never publish a new token/generation. */
@@ -188,6 +217,7 @@ int main(void){
  assert(ex112_take(&queue,pid,16,65536,id,wire,sizeof wire)==PO64_STALE);
  assert(queue.scope.fs==&volumes[10].objects);
  context_cases(&users,&processes,sid,other,pid);
+ context_bank_cases();
  ex112_discard(&queue);assert(!queue.volume_count&&!queue.volume_heap&&pm132_table_matches(&tables[2],0,0));
  for(unsigned i=0;i<COUNT;i++){assert(pv64_close(&volumes[i])==PO64_OK);if(i!=9)assert(bs_detach(&block,generations[i])==BS_OK);}
  assert(!block.device_heap&&!block.grant_heap&&pm132_table_matches(&tables[0],0,0)&&pm132_table_matches(&tables[1],0,0));

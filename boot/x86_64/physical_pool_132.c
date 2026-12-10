@@ -3,7 +3,7 @@
 #include <styleos/accounts_132.h>
 #include <styleos/native_window_channel.h>
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
-#include <styleos/explorer_queue_112.h>
+#include <styleos/explorer_contexts_133.h>
 #include <styleos/fx_context_849.h>
 #include <styleos/runtime_bank_862.h>
 #include <styleos/native_runtime_865.h>
@@ -56,6 +56,9 @@ static struct pm132_table_store file_store[PM132_FILE_OWNER_COUNT];
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
 static struct pm132_table_store runtime_store[16];
 static const struct kr132_table *drop_table;
+#ifdef STYLEOS_PM132_NATIVE_EXECUTOR
+static struct ex133_context_bank explorer_context_bank;
+#endif
 static void *wave_storage;static size_t wave_bytes;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
 static const struct kr132_table *thread_table;
@@ -392,6 +395,7 @@ static bool start_owned(const struct pg_plan *plan,uint64_t root){
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
     !pm132_init_lazy_many(&session_pool,session_regions,nregions,session_marks)||
     !pm132_table_start_shared(&package_store,&session_pool,0x132a0002u)||
+    !ex133_context_bank_start(&explorer_context_bank,&session_pool,PM132_EXPLORER_CONTEXT_OWNER,PM132_EXPLORER_RECEIPT_OWNER)||
 #else
     !pm132_init(&session_pool,&session_region,1)||
 #endif
@@ -620,6 +624,12 @@ bool s132_pool_accept_regions(void){
  return pm132_stats(&session_pool,&after)&&before.used==after.used&&before.total==after.total;
 }
 #endif
+struct ex133_context_storage *s132_pool_context_acquire(struct pm132_lease *lease){
+ return auth_context()?ex133_context_bank_acquire(&explorer_context_bank,lease):0;
+}
+bool s132_pool_context_release(struct pm132_lease *lease){
+ return auth_context()&&ex133_context_bank_release(&explorer_context_bank,lease);
+}
 bool s132_pool_native_stats(struct pm132_stats *s){return auth_context()&&pm132_stats(&session_pool,s);}
 #endif
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
@@ -763,7 +773,7 @@ bool s132_pool_runtime_matches(void){
  bindings[14]=(struct pm132_table_binding){&runtime_store[14],0,0};
 #endif
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(!pm132_table_matches(&package_store,package_data,package_bytes))return false;
+ if(!pm132_table_matches(&package_store,package_data,package_bytes)||!ex133_context_bank_audit(&explorer_context_bank))return false;
 #endif
  if(drop_table&&(!kr132_shape(drop_table,sizeof(struct dd_transfer))||drop_table->allocator.context!=&runtime_store[15]||
     drop_table->allocator.allocate!=runtime_allocate||drop_table->allocator.release!=runtime_release||drop_table->allocator.resize!=runtime_resize))return false;

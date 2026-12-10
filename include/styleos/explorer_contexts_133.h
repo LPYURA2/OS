@@ -89,4 +89,66 @@ static inline bool ex133_context_storage_release(struct pm132 *pool,uint32_t own
  if(!pm132_release(pool,owner,*lease))return false;
  *lease=(struct pm132_lease){0};return true;
 }
+/* Exact receipt registry for independently pinned queues. The metadata
+ * table can move; the queue allocations never do. All operations are
+ * serialized by the supervisor. No borrowed receipt pointer crosses resize. */
+struct ex133_context_bank {
+ struct pm132_table_store records;
+ struct pm132_lease *leases;
+ size_t capacity;
+ uint32_t owner;
+};
+static inline bool ex133_context_bank_audit(const struct ex133_context_bank *b){
+ if(!b||!b->owner||b->capacity>SIZE_MAX/sizeof *b->leases||
+    !pm132_owner_matches_table(b->records.pool,b->owner,&b->records,b->leases,b->capacity))return false;
+ for(size_t i=0;i<b->capacity;i++)if(b->leases[i].generation&&b->leases[i].pages!=EX133_CONTEXT_PAGES)return false;
+ return true;
+}
+static inline bool ex133_context_bank_start(struct ex133_context_bank *b,struct pm132 *pool,uint32_t owner,uint32_t metadata){
+ if(!b||b->owner||b->leases||b->capacity||!owner||!metadata||owner==metadata||!pm132_owner_matches(pool,owner,0,0)||
+    !pm132_table_start_shared(&b->records,pool,metadata))return false;
+ b->owner=owner;return ex133_context_bank_audit(b);
+}
+static inline bool ex133_context_bank_reclaim(struct ex133_context_bank *b){
+ if(!b->capacity)return true;
+ for(size_t i=0;i<b->capacity;i++)if(b->leases[i].generation)return true;
+ if(!pm132_table_release(&b->records,b->leases,b->capacity*sizeof *b->leases))return false;
+ b->leases=0;b->capacity=0;return true;
+}
+static inline bool ex133_context_bank_grow(struct ex133_context_bank *b){
+ size_t old=b->capacity,max=SIZE_MAX/sizeof *b->leases;
+ if(old==max)return false;
+ size_t next=old?(old>max/2?max:old*2):(max<4?max:4);
+ for(;;){
+  size_t before=old*sizeof *b->leases,after=next*sizeof *b->leases;
+  if(old&&pm132_table_resize(&b->records,b->leases,before,after)){b->capacity=next;return true;}
+  struct pm132_lease *p=pm132_table_allocate(&b->records,after);
+  if(p){
+   for(size_t i=0;i<old;i++)p[i]=b->leases[i];
+   if(old&&!pm132_table_release(&b->records,b->leases,before)){
+    (void)pm132_table_release(&b->records,p,after);return false;
+   }
+   b->leases=p;b->capacity=next;return true;
+  }
+  if(next==old+1)return false;
+  next=old+(next-old)/2;
+ }
+}
+static inline struct ex133_context_storage *ex133_context_bank_acquire(struct ex133_context_bank *b,struct pm132_lease *out){
+ if(!out||out->generation||out->pa||out->owner||out->pages||!ex133_context_bank_audit(b))return 0;
+ size_t i=0;while(i<b->capacity&&b->leases[i].generation)++i;
+ if(i==b->capacity&&!ex133_context_bank_grow(b))return 0;
+ struct ex133_context_storage *s=ex133_context_storage_acquire(b->records.pool,b->owner,out);
+ if(!s){(void)ex133_context_bank_reclaim(b);return 0;}
+ b->leases[i]=*out;return s;
+}
+static inline bool ex133_context_bank_release(struct ex133_context_bank *b,struct pm132_lease *lease){
+ if(!lease||!lease->generation||!ex133_context_bank_audit(b))return false;
+ size_t i=0;for(;i<b->capacity;i++){
+  struct pm132_lease l=b->leases[i];
+  if(l.pa==lease->pa&&l.generation==lease->generation&&l.owner==lease->owner&&l.pages==lease->pages)break;
+ }
+ if(i==b->capacity||!ex133_context_storage_release(b->records.pool,b->owner,lease))return false;
+ b->leases[i]=(struct pm132_lease){0};return ex133_context_bank_reclaim(b)&&ex133_context_bank_audit(b);
+}
 #endif
