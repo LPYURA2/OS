@@ -114,6 +114,9 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
     if (owner(caller,t->target)) caller.window=t->target.window;
     else if (owner(caller,t->source)) caller.window=t->source.window;
     else return DD_DENIED;
+    /* Supervisor-owned disk transaction: clients cannot inject payload or
+     * manufacture its completion. They may observe or cancel before commit. */
+    if(t->direct_copy&&op!=DD_CALL_STREAM_TYPE&&op!=DD_CALL_STREAM_PROGRESS&&op!=DD_CALL_STREAM_INFO&&op!=DD_CALL_FILE_NAME&&op!=DD_CALL_RECEIPT&&op!=DD_CALL_CANCEL)return DD_DENIED;
     switch (op) {
     case DD_CALL_STREAM_TYPE: return dd_stream_metadata(b,caller,id,now,false,result);
     case DD_CALL_STREAM_PROGRESS: return dd_stream_metadata(b,caller,id,now,true,result);

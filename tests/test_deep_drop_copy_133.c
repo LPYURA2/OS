@@ -5,6 +5,7 @@
 #include <styleos/deep_drop_file_sender_v1.h>
 #include <styleos/deep_drop_content_v1.h>
 #include <styleos/deep_drop_file_v1.h>
+#include <styleos/deep_drop_direct_copy_133.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -262,6 +263,90 @@ static void file_sender_cases(struct nf85_owner a,struct nf85_owner d,uint64_t g
  send_case(grant_token,8193,false,true);
  puts("Deep Drop file sender PASS: real host StyleFS and IPC, 8193 bytes, length mismatch, wrong owner, cancellation, receipt");
 }
+/* A second independent mounted disk. The direct service uses existing
+ * fenced copy cursors, not a simultaneous native read/write stream. */
+static uint8_t disk2[N][512],durable2[N][512];
+static struct bs_service b2;static struct pp64_layout l2;
+static struct pp64_stream_workspace w2;static struct dc64_node nodes2[128];
+static struct sfs64_run current2[128],previous2[128];static struct pp64_pair pair2;
+static struct po64_service fs2;static struct dd133_direct_copy direct;
+static bool rd2(void *c,uint64_t n,uint8_t *p){(void)c;if(n>=N)return false;memcpy(p,disk2[n],512);return true;}
+static bool wr2(void *c,uint64_t n,const uint8_t *p){(void)c;if(n>=N)return false;memcpy(disk2[n],p,512);return true;}
+static bool fl2(void *c){(void)c;memcpy(durable2,disk2,sizeof disk2);return true;}
+static void attach2(void){
+ memset(&b2,0,sizeof b2);uint64_t g;
+ struct bs_backend be={0,2,N,true,false,rd2,wr2,fl2};assert(bs_attach(&b2,&be,&g)==BS_OK);
+ l2=(struct pp64_layout){.owner=8,.dir_sectors=D,.inode_sectors=I,.data_sectors=F,.data_start=1};
+ assert(bs_grant_range(&b2,g,8,0,2,3,&l2.receipt)==BS_OK);
+ assert(bs_grant_range(&b2,g,8,2,D,3,&l2.dir)==BS_OK);
+ assert(bs_grant_range(&b2,g,8,2+D,I,3,&l2.inode)==BS_OK);
+ assert(bs_grant_range(&b2,g,8,2+D+I,F,3,&l2.data)==BS_OK);
+}
+static void open_scope(struct ex111_scope *s,struct po64_service *f,struct nf85_owner o,bool write){
+ assert(ex111_open(s,f,&users,o.pid,o.handle,o.root,1)==PO64_OK);
+ if(write)assert(ex119_allow_edit(s,o.pid,o.handle,o.root)==PO64_OK);
+}
+static struct dd133_file_request direct_request(struct ex111_scope *s){
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);
+ return (struct dd133_file_request){event_id(src,DD_REQUEST_TEXT),s->snapshot.mount,s->snapshot.sequence,s->current,0,2,1,8193};
+}
+static void direct_stage(void){for(unsigned i=0;i<100&&!direct.staged;i++)assert(dd133_direct_step(&direct,&ipc,++now)==PO64_OK);assert(direct.staged);}
+static void direct_receipt(bool ok){caller=src;struct sty_reply r=sty_drop_receipt(direct.transfer);assert(r.status==DD_OK&&r.value==ok);assert(!dd_pending(&ipc.broker));}
+static void direct_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other){
+ struct ex111_scope sa={0},sb={0};mount();open_scope(&sa,&fs,a,false);open_scope(&sb,&fs,d,false);
+ struct dd133_file_request req=direct_request(&sa);
+ const uint8_t name='e';assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,1,&name,1,now)==PO64_DENIED);
+ assert(ex119_allow_edit(&sb,d.pid,d.handle,d.root)==PO64_OK);
+ assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,2,&name,1,now)==PO64_STALE);
+ req.revision=2;assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,1,&name,1,now)==PO64_STALE);req.revision=1;
+ const uint8_t existing='b';assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,1,&existing,1,now)==PO64_DENIED);
+ assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,1,&name,1,now)==PO64_OK&&!ipc.gesture.id&&fs.busy);
+ assert(dd133_direct_commit(&direct,&ipc,now)==PO64_INVALID);
+ caller=dst;assert(sty_drop_report_commit(direct.transfer,true).status==DD_DENIED);
+ uint8_t x=1;caller=src;assert(sty_drop_stream_write(direct.transfer,&x,1).status==DD_DENIED);
+ assert(dd133_direct_step(&direct,&ipc,++now)==PO64_OK&&!direct.staged);
+ caller=src;assert(sty_drop_stream_progress(direct.transfer).value==4096);
+ caller=dst;assert(sty_drop_control(STY_DROP_CANCEL,direct.transfer).status==DD_OK);
+ assert(dd133_direct_step(&direct,&ipc,++now)==PO64_CANCELLED&&!direct.active&&!fs.busy);
+ assert(!dd_pending(&ipc.broker));
+ struct po64_row row;struct sd64_key dest=key('e');
+ assert(po159_lookup(&fs,sb.snapshot,&dest,&row)==PO64_END);
+ req=direct_request(&sa);assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,1,&name,1,now)==PO64_OK);
+ sb.edit_allowed=false;assert(dd133_direct_step(&direct,&ipc,++now)==PO64_CANCELLED&&!direct.active);direct_receipt(false);
+ assert(ex119_allow_edit(&sb,d.pid,d.handle,d.root)==PO64_OK);
+ req=direct_request(&sa);assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,1,&name,1,now)==PO64_OK);
+ now+=10000;assert(dd133_direct_step(&direct,&ipc,now)==PO64_CANCELLED&&!direct.active&&!dd_pending(&ipc.broker));
+ assert(po159_lookup(&fs,sb.snapshot,&dest,&row)==PO64_END);
+ req=direct_request(&sa);assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,1,&name,1,now)==PO64_OK);direct_stage();
+ assert(usr_select(&users,other)==USR_OK);assert(dd133_direct_commit(&direct,&ipc,++now)==PO64_CANCELLED&&!direct.active);
+ assert(usr_select(&users,a.session)==USR_OK&&!dd_pending(&ipc.broker));
+ assert(po159_lookup(&fs,sb.snapshot,&dest,&row)==PO64_END);
+ req=direct_request(&sa);assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,1,&name,1,now)==PO64_OK);direct_stage();
+ assert(dd133_direct_commit(&direct,&ipc,++now)==PO64_OK&&!direct.active&&!fs.busy);direct_receipt(true);
+ struct po64_snapshot at;assert(po64_snapshot(&fs,&at)==PO64_OK&&po159_lookup(&fs,at,&dest,&row)==PO64_OK&&row.bytes==8193);
+ uint64_t created=row.entry.target;ex111_close(&sa);ex111_close(&sb);cold();check('a',2,1,8193,31);check('e',created,1,8193,31);
+ mount();attach2();assert(dc64_provision(&b2,8,l2.dir,D)==DC64_OK);assert(ir64_provision(&b2,8,l2.inode,I,F,1)==IP64_OK);
+ assert(pp64_provision_ids(&b2,&l2,&w2.pair,nodes2,128,current2,128,&pair2)==PP64_OK);
+ assert(po64_mount_rw(&fs2,&b2,&l2,&w2,nodes2,128,current2,previous2,128)==PO64_OK);
+ open_scope(&sa,&fs,a,false);open_scope(&sb,&fs2,d,true);
+ req=direct_request(&sa);unsigned source_writes=writes;
+ assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,1,&name,1,now)==PO64_OK&&fs.busy&&fs2.busy);
+ assert(dd133_direct_step(&direct,&ipc,++now)==PO64_OK&&!direct.staged);
+ assert(dd133_direct_cancel(&direct,&ipc,++now)==PO64_CANCELLED&&!fs.busy&&!fs2.busy);direct_receipt(false);
+ assert(po159_lookup(&fs2,sb.snapshot,&dest,&row)==PO64_END);
+ struct nwc_task tasks[NWC_PORTS],target={0};size_t count=nwc_task_snapshot(&channel,tasks,NWC_PORTS);
+ for(size_t i=0;i<count;i++)if(tasks[i].window_id==dst.window)target=tasks[i];
+ assert(target.window_id==dst.window&&nwc_task_set_minimized(&channel,&target,true)==NWC_OK);target.minimized=true;
+ assert(dd_ipc_task_gesture(&ipc,src.window,&target,++now,10000)==DD_OK&&!ws_find(&windows,dst.window)->minimized);
+ req.gesture=event_id(src,DD_REQUEST_TEXT);assert(dd133_direct_begin(&direct,&ipc,&sa,&sb,req,sb.snapshot,1,&name,1,now)==PO64_OK);direct_stage();
+ assert(dd133_direct_commit(&direct,&ipc,++now)==PO64_OK&&!fs.busy&&!fs2.busy&&writes==source_writes);direct_receipt(true);
+ assert(po64_snapshot(&fs2,&at)==PO64_OK&&po159_lookup(&fs2,at,&dest,&row)==PO64_OK&&row.bytes==8193);created=row.entry.target;
+ ex111_close(&sa);ex111_close(&sb);cold();check('a',2,1,8193,31);
+ assert(po64_unmount(&fs2)==PO64_OK);memcpy(disk2,durable2,sizeof disk2);attach2();
+ assert(pp64_mount(&b2,&l2,&w2.pair,nodes2,128,current2,128,&pair2)==PP64_OK);
+ struct pattern p={31,UINT64_MAX,0};assert(pp64_get(&b2,&l2,&w2,nodes2,128,current2,128,pair2.sequence,&dest,created,1,sink,&p)==PP64_OK&&p.seen==8193);
+ puts("Deep Drop direct new file PASS: same/cross-volume, consent, exact scopes, no overwrite, cancel, session/edit revoke, expiry, taskbar restore, forged completion denied, durable bytes and receipt");
+}
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -299,5 +384,6 @@ int main(void){
  assert(nf133_copy_begin(&job,&broker,a,r,d,t)==PO64_OK);stage();assert(nf133_copy_commit(&job)==PO64_OK);
  cold();check('c',4,1,0,0);check('b',3,3,0,0);
  mount();empty_disk_case(a,d);
+ direct_cases(a,d,other);
  puts("Deep Drop 133 broker copy PASS: two grants, wrong owner/rights, cancellation, session switch, verified durable copy 8193 bytes and empty file");return 0;
 }

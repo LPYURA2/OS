@@ -16,7 +16,7 @@ struct dd_transfer {
  /* Stream uses the same bounded staging buffer, not a whole-object allocation. */
  uint64_t total,consumed,idle_ticks;
  unsigned content_type;
- bool streaming,empty_ready;
+ bool streaming,empty_ready,direct_copy;
  uint16_t name_length;
  uint8_t name[DD_FILE_NAME_LIMIT];
  uint8_t text[DD_TEXT_MAX];
