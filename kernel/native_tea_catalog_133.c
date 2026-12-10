@@ -85,3 +85,16 @@ enum po64_status nac133_remove(struct po64_service *fs,const struct ac132_identi
  if(rc==PO64_OK)rc=po64_change_file(fs,s,&row,0);
  return rc;
 }
+static int nibble(uint8_t c){for(unsigned i=0;i<16;i++)if(c==(uint8_t)hex[i])return (int)i;return -1;}
+enum po64_status nac133_entry_at(struct po64_service *fs,const struct ac132_identity *a,uint64_t ordinal,uint8_t sha[32],uint64_t *bytes){
+ if(!sha||!bytes)return PO64_INVALID;
+ enum po64_status rc=actor_check(fs,a);if(rc!=PO64_OK)return rc;
+ const uint8_t zero[32]={0};struct sd64_key path;rc=location(fs,a,zero,false,&path);if(rc!=PO64_OK)return rc;
+ struct po64_snapshot s;struct po64_row r;rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)return rc;
+ rc=po64_child_at(fs,s,path.parent,ordinal,&r);if(rc!=PO64_OK)return rc;
+ const struct sd64_key *k=&r.entry.key;
+ if(r.entry.kind!=SD64_FILE||!styleos_package_size_valid(r.bytes)||k->length!=68||k->name[64]!='.'||k->name[65]!='t'||k->name[66]!='e'||k->name[67]!='a')return PO64_CORRUPT;
+ uint8_t digest[32];for(unsigned i=0;i<32;i++){int hi=nibble(k->name[2*i]),lo=nibble(k->name[2*i+1]);if(hi<0||lo<0)return PO64_CORRUPT;digest[i]=(uint8_t)(hi*16+lo);}
+ for(unsigned i=0;i<32;i++)sha[i]=digest[i];
+ *bytes=r.bytes;return PO64_OK;
+}

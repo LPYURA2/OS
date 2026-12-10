@@ -1,0 +1,19 @@
+#ifndef STYLEOS_NATIVE_TEA_SESSION_133_H
+#define STYLEOS_NATIVE_TEA_SESSION_133_H
+#include <styleos/native_tea_catalog_133.h>
+#include <styleos/user_session_runtime.h>
+/* Supervisor-only, serialized call with all desktop/IPC/storage consumers
+ * quiesced. Never dispatch applications or pump events during the private
+ * remount. A successful remount invalidates old snapshots; caller must
+ * rebind all UI/file contexts even on ordinary refusal. On recovery failure
+ * the mount remains unavailable. All input/output/scratch is trusted,
+ * exclusive and disjoint. No generic unrestricted callback or CPL3 API. */
+struct nas133_binding {uint64_t account,profile,epoch;uint32_t session;};
+struct nas133_ticket {struct nas133_binding actor;struct po64_snapshot snapshot;struct po64_row source;struct nta133_review review;};
+struct nas133_entry {struct nas133_binding actor;uint8_t sha[32];uint64_t bytes;};
+enum po64_status nas133_review(struct po64_service *,const struct usr_runtime *,const struct po64_row *,uint8_t *,size_t,struct nas133_ticket *);
+enum po64_status nas133_install(struct po64_service *,const struct usr_runtime *,const struct nas133_ticket *,bool,bool,uint8_t *,size_t);
+enum po64_status nas133_entry_at(struct po64_service *,const struct usr_runtime *,uint64_t,struct nas133_entry *);
+enum po64_status nas133_load(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,uint8_t *,size_t,struct nta133_review *,size_t *);
+enum po64_status nas133_remove(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,bool);
+#endif

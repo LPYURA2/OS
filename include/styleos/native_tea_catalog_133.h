@@ -16,4 +16,6 @@ enum po64_status nac133_install(struct po64_service *,const struct ac132_identit
 enum po64_status nac133_load(struct po64_service *,const struct ac132_identity *,
  const uint8_t[32],uint8_t *,size_t,struct nta133_review *,size_t *);
 enum po64_status nac133_remove(struct po64_service *,const struct ac132_identity *,const uint8_t[32],bool);
+/* Protected catalog ordinal, never an authorization to launch. */
+enum po64_status nac133_entry_at(struct po64_service *,const struct ac132_identity *,uint64_t,uint8_t[32],uint64_t *);
 #endif

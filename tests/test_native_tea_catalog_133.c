@@ -1,4 +1,6 @@
 #include <styleos/native_tea_catalog_133.h>
+#include <styleos/native_tea_session_133.h>
+#include <styleos/profile_session_132.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -89,5 +91,41 @@ int main(int argc,char **argv){
  assert(nac133_remove(&fs,&a,review.package_sha,false)==PO64_DENIED);
  assert(nac133_remove(&fs,&a,review.package_sha,true)==PO64_OK);cold();
  assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_END);zeroed();
+ /* Exercise the same protected catalog through the authenticated scoped session. */
+ static struct pr_table processes;static struct ws_service windows;static struct usr_runtime u;
+ pr_init(&processes);ws_init(&windows);assert(usr_init(&u,&processes,&windows)==USR_OK);
+ assert(po64_create_file(&fs,snap(),&src,bytes,read_pkg,0,&row)==PO64_OK);
+ uint32_t sid=0;assert(ac132_enter_session(&fs,&u,&gate,4,0,&alice,&sid)==PO64_OK);
+ row=find(&src);struct nas133_ticket ticket={0};
+ assert(nas133_review(&fs,&u,&row,scratch,bytes,&ticket)==PO64_OK);zeroed();
+ struct po64_snapshot prior=snap();
+ assert(nas133_install(&fs,&u,&ticket,true,false,scratch,bytes)==PO64_DENIED&&po64_snapshot_available(&fs,prior));
+ assert(po64_grant(&fs,77,&row.entry.key,row.entry.target,row.revision,&token)==PO64_OK);
+ assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_BUSY&&po64_snapshot_available(&fs,prior));
+ assert(po64_revoke(&fs,77,token)==PO64_OK);
+ assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_OK);zeroed();
+ assert(!po64_snapshot_available(&fs,prior)&&fs.namespace_root==a.profile_id&&fs.namespace_session==sid);
+ assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_STALE);
+ assert(po159_lookup(&fs,snap(),&cat,&catrow)==PO64_DENIED);
+ struct nas133_entry entry={0},none={0};
+ assert(nas133_entry_at(&fs,&u,0,&entry)==PO64_OK&&entry.bytes==bytes&&!memcmp(entry.sha,review.package_sha,32));
+ assert(nas133_entry_at(&fs,&u,1,&none)==PO64_END&&!none.actor.session);
+ assert(nas133_load(&fs,&u,&entry,scratch,bytes,&loaded,&n)==PO64_OK&&n==bytes&&!memcmp(scratch,pkg,bytes));
+ assert(nas133_remove(&fs,&u,&entry,false)==PO64_DENIED);
+ assert(usr_lock(&u)==USR_OK);
+ assert(nas133_load(&fs,&u,&entry,scratch,bytes,&loaded,&n)==PO64_DENIED);zeroed();
+ cold();uint32_t bob_sid=0;assert(ac132_enter_session(&fs,&u,&gate,5,0,&bob,&bob_sid)==PO64_OK);
+ assert(nas133_entry_at(&fs,&u,0,&none)==PO64_END&&!none.actor.session);
+ assert(nas133_load(&fs,&u,&entry,scratch,bytes,&loaded,&n)==PO64_DENIED);
+ assert(nas133_remove(&fs,&u,&entry,true)==PO64_DENIED);
+ assert(usr_lock(&u)==USR_OK);cold();assert(ac132_enter_session(&fs,&u,&gate,6,0,&alice,&sid)==PO64_OK);
+ assert(nas133_load(&fs,&u,&entry,scratch,bytes,&loaded,&n)==PO64_DENIED);
+ assert(nas133_entry_at(&fs,&u,0,&entry)==PO64_OK);
+ assert(nas133_load(&fs,&u,&entry,scratch,bytes,&loaded,&n)==PO64_OK&&n==bytes&&!memcmp(scratch,pkg,bytes));
+ assert(nas133_remove(&fs,&u,&entry,true)==PO64_OK);
+ assert(nas133_entry_at(&fs,&u,0,&none)==PO64_END);
+ assert(po159_lookup(&fs,snap(),&cat,&catrow)==PO64_DENIED);
+ assert(fs.namespace_session==sid&&fs.namespace_account==a.account_id);
+ puts("TEA133 session catalog: review, exact consent, protected remount, busy refusal, stale ticket, enumeration, cold load, lock/switch isolation and removal PASS");
  puts("TEA133 protected persistent catalog: actual accounts, exact local consent, atomic copy, cold read, profile isolation, protected-name tamper, failure and removal PASS");
 }
