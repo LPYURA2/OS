@@ -1,0 +1,14 @@
+#ifndef STYLEOS_CAPSULE_RESTORE_133_H
+#define STYLEOS_CAPSULE_RESTORE_133_H
+#include <styleos/style_capsule_fs_133.h>
+#include <styleos/native_tea_registry_104.h>
+/* Trusted serialized supervisor. Reader is independent of fs and callbacks
+ * never reenter it. Caller provides exclusive package scratch (existing
+ * installer extent policy), explicit consent and an independently trusted
+ * immutable approval registry. Restore publishes a tree, not an installed
+ * catalog entry; no execution or credential/permission transfer. */
+enum po64_status sc133_restore_tree(struct po64_service *,struct po64_snapshot,
+ const struct sd64_key *,sc133_read,void *,uint64_t,const uint8_t[32],
+ const struct ntr104_registry *,uint8_t *,size_t,bool,
+ bool (*)(void *),void *,struct po64_row *);
+#endif

@@ -1,5 +1,5 @@
 #include <styleos/style_capsule_133.h>
-#include <styleos/stylefs.h>
+#include <styleos/stylefs_directory64.h>
 #include "monocypher-ed25519.h"
 
 static uint32_t le32(const uint8_t *p){
@@ -31,7 +31,7 @@ static enum sc133_status path(struct cursor *s,uint64_t n,bool single){
                 if(single||!part||(dots&&part<=2))return SC133_INVALID;
                 part=0;dots=true;continue;
             }
-            if(c<32||c==127||c=='\\'||c==':'||part==SFS_NAME_MAX)return SC133_INVALID;
+            if(c<32||c==127||c=='\\'||c==':'||part==SD64_NAME)return SC133_INVALID;
             part++;if(c!='.')dots=false;
         }
         n-=k;
@@ -87,7 +87,7 @@ static bool export_name(const struct sc133_entry *e){
             if(e->kind<=SC133_DEPENDENCY||!part||(dots&&part<=2))return false;
             part=0;dots=true;continue;
         }
-        if(c<32||c==127||c==92||c==':'||part==SFS_NAME_MAX)return false;
+        if(c<32||c==127||c==92||c==':'||part==SD64_NAME)return false;
         part++;if(c!='.')dots=false;
     }
     return part&&!(dots&&part<=2);

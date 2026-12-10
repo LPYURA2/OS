@@ -1,0 +1,136 @@
+#include <styleos/style_capsule_restore_133.h>
+#include "monocypher-ed25519.h"
+
+struct restore {
+ struct po64_service *fs;sc133_read read;void *ctx;bool (*cancel)(void *);void *authority;
+ uint64_t at,total,file_at,file_bytes;crypto_sha512_ctx sha;enum po64_status fault;
+};
+static bool cancelled(struct restore *r){return r->cancel&&r->cancel(r->authority);}
+static bool take(struct restore *r,uint8_t *p,size_t n){
+ if(cancelled(r)){r->fault=PO64_CANCELLED;return false;}
+ if(n>r->total-r->at){r->fault=PO64_INVALID;return false;}
+ if(!r->read(r->ctx,r->at,p,n)){r->fault=PO64_IO;return false;}
+ crypto_sha512_update(&r->sha,p,n);r->at+=n;return true;
+}
+static uint64_t le(const uint8_t *p,unsigned n){uint64_t v=0;while(n)v=(v<<8)|p[--n];return v;}
+static bool stream(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ struct restore *r=ctx;
+ if(at!=r->file_at||at>r->file_bytes||n>r->file_bytes-at){r->fault=PO64_INVALID;return false;}
+ for(size_t i=0;i<n;){size_t k=n-i>1024?1024:n-i;if(!take(r,p+i,k))return false;i+=k;}
+ r->file_at+=n;return true;
+}
+struct memory {const uint8_t *p;size_t n;};
+static bool memory_read(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ struct memory *m=ctx;if(at>m->n||n>m->n-at)return false;
+ for(size_t i=0;i<n;i++)p[i]=m->p[at+i];
+ return true;
+}
+static void wipe(uint8_t *p,size_t n){volatile uint8_t *v=p;while(n--)*v++=0;}
+static struct sd64_key key(uint64_t parent,const char *name){
+ struct sd64_key k={.parent=parent};while(name[k.length]){k.name[k.length]=(uint8_t)name[k.length];k.length++;}return k;
+}
+static enum po64_status lookup(struct restore *r,const struct sd64_key *k,struct po64_row *row){
+ struct po64_snapshot s;enum po64_status rc=po64_snapshot(r->fs,&s);return rc==PO64_OK?po159_lookup(r->fs,s,k,row):rc;
+}
+static enum po64_status mkdir_new(struct restore *r,const struct sd64_key *k,struct po64_row *row){
+ struct po64_snapshot s;enum po64_status rc=po64_snapshot(r->fs,&s);if(rc!=PO64_OK)return rc;
+ if(cancelled(r))return PO64_CANCELLED;
+ rc=po64_mkdir(r->fs,s,k,0);return rc==PO64_OK?lookup(r,k,row):rc;
+}
+/* Every intermediate component must be an explicitly restored directory.
+ * Names are checked by the real UTF-8 StyleFS validator; no stage aliases. */
+static enum po64_status read_path(struct restore *r,uint64_t n,uint64_t parent,bool single,struct sd64_key *out){
+ struct sd64_key k={.parent=parent};if(!n||n>r->total-r->at)return PO64_INVALID;
+ while(n--){uint8_t c;if(!take(r,&c,1))return r->fault;
+  if(c=='/'){
+   if(single||!n||!sd64_key_valid(&k)||po134_stage_name(&k))return PO64_INVALID;
+   struct po64_row dir;enum po64_status rc=lookup(r,&k,&dir);
+   if(rc!=PO64_OK)return rc==PO64_END?PO64_INVALID:rc;
+   if(dir.entry.kind!=SD64_DIRECTORY)return PO64_INVALID;
+   k=(struct sd64_key){.parent=dir.entry.target};
+  }else{if(c==':'||k.length==SD64_NAME)return PO64_INVALID;k.name[k.length++]=c;}
+ }
+ if(!sd64_key_valid(&k)||po134_stage_name(&k))return PO64_INVALID;
+ *out=k;return PO64_OK;
+}
+static enum po64_status stage_record(struct restore *r,const struct sd64_key *k,unsigned kind,unsigned flags,uint64_t bytes,
+ const struct ntr104_registry *registry,uint8_t *scratch,size_t cap){
+ struct po64_snapshot s;struct po64_row row;enum po64_status rc=po64_snapshot(r->fs,&s);if(rc!=PO64_OK)return rc;
+ if(flags)return mkdir_new(r,k,&row);
+ if(kind<=SC133_DEPENDENCY){
+  if(bytes>cap||!styleos_package_size_valid(bytes))return PO64_DENIED;
+  size_t n=(size_t)bytes;
+  for(size_t i=0;i<n;){size_t k2=n-i>1024?1024:n-i;if(!take(r,scratch+i,k2)){wipe(scratch,n);return r->fault;}i+=k2;}
+  unsigned slot=0;
+  if(ntr104_match(registry,scratch,n,&slot)!=NTR104_OK){wipe(scratch,n);return PO64_DENIED;}
+  struct memory m={scratch,n};
+  rc=cancelled(r)?PO64_CANCELLED:po64_create_file(r->fs,s,k,bytes,memory_read,&m,&row);
+  wipe(scratch,n);return rc;
+ }
+ r->file_at=0;r->file_bytes=bytes;r->fault=PO64_OK;
+ rc=po64_create_file(r->fs,s,k,bytes,bytes?stream:0,r,&row);
+ if(rc==PO64_UNCERTAIN||rc==PO64_CORRUPT)return rc;
+ if(r->fault!=PO64_OK)return r->fault;
+ return rc==PO64_OK&&r->file_at!=bytes?PO64_IO:rc;
+}
+/* Only discard the exact known hidden directory, never the final name.
+ * On uncertain media do not make further mutations: recovery owns it. */
+static enum po64_status abort_stage(struct restore *r,const struct sd64_key *k,uint64_t id,enum po64_status reason){
+ if(reason==PO64_UNCERTAIN||reason==PO64_CORRUPT||!r->fs->active)return PO64_UNCERTAIN;
+ struct po64_row row;struct po64_snapshot s;enum po64_status rc=po64_snapshot(r->fs,&s);
+ if(rc!=PO64_OK)return PO64_UNCERTAIN;
+ row=(struct po64_row){.entry={*k,id,SD64_DIRECTORY}};
+ rc=po162_remove_tree(r->fs,s,&row);return rc==PO64_OK?reason:PO64_UNCERTAIN;
+}
+static bool apart(const void *p,size_t n,const void *q,size_t m){
+ return p&&q&&n&&m&&n<=UINTPTR_MAX-(uintptr_t)p&&m<=UINTPTR_MAX-(uintptr_t)q&&
+ ((uintptr_t)p+n<=(uintptr_t)q||(uintptr_t)q+m<=(uintptr_t)p);
+}
+enum po64_status sc133_restore_tree(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
+ sc133_read read,void *ctx,uint64_t total,const uint8_t pk[32],const struct ntr104_registry *registry,
+ uint8_t *scratch,size_t cap,bool consent,bool (*cancel)(void *),void *authority,struct po64_row *out){
+ if(!fs||!fs->active||!fs->block||!fs->work||!dest||!read||!pk||!registry||!scratch||!cap||!out||!sd64_key_valid(dest)||po134_stage_name(dest)||
+    !ntr104_external(registry,scratch,cap)||!apart(scratch,cap,out,sizeof *out)||!apart(scratch,cap,dest,sizeof *dest)||
+    !apart(scratch,cap,pk,32)||!apart(scratch,cap,fs,sizeof *fs)||!bs_external(fs->block,scratch,cap)||
+    !apart(scratch,cap,fs->work,sizeof *fs->work)||!apart(scratch,cap,fs->nodes,fs->node_cap*sizeof *fs->nodes)||
+    !apart(scratch,cap,fs->runs,fs->run_cap*sizeof *fs->runs)||
+    (fs->previous&&!apart(scratch,cap,fs->previous,fs->run_cap*sizeof *fs->previous))||!po64_handle_separate(fs,scratch,cap))return PO64_INVALID;
+ if(!consent||!fs->namespace_root)return PO64_DENIED;
+ if(!po64_snapshot_available(fs,snap))return PO64_STALE;
+ struct restore r={.fs=fs,.read=read,.ctx=ctx,.cancel=cancel,.authority=authority,.at=SC133_HEADER,.total=total};
+ if(cancelled(&r))return PO64_CANCELLED;
+ struct sc133_manifest m={0};enum sc133_status verified=sc133_verify(read,ctx,total,pk,&m);
+ if(cancelled(&r))return PO64_CANCELLED;
+ if(verified!=SC133_OK)return verified==SC133_AUTH?PO64_DENIED:verified==SC133_IO?PO64_IO:PO64_INVALID;
+ struct po64_row row;enum po64_status rc=po159_lookup(fs,snap,dest,&row);
+ if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ if(!fs->pair.id_floor||fs->pair.id_floor==UINT64_MAX)return PO64_FULL;
+ uint64_t id=fs->pair.id_floor+1;struct sd64_key stage=key(dest->parent,".style-copy-");stage.length=28;
+ static const uint8_t hex[]="0123456789abcdef";
+ for(unsigned i=0;i<16;i++)stage.name[12+i]=hex[(id>>(60-4*i))&15u];
+ rc=po64_mkdir(fs,snap,&stage,0);
+ if(rc!=PO64_OK)return rc; /* no deletion of a pre-existing colliding name */
+ const char *names[]={"app","dependencies","settings","data"};uint64_t roots[4];
+ for(unsigned i=0;i<4;i++){struct sd64_key k=key(id,names[i]);rc=mkdir_new(&r,&k,&row);if(rc!=PO64_OK)goto fail;roots[i]=row.entry.target;}
+ crypto_sha512_init(&r.sha);unsigned prev=0;
+ for(uint64_t i=0;i<m.records;i++){
+  uint8_t h[SC133_RECORD];if(!take(&r,h,sizeof h)){rc=r.fault;goto fail;}
+  unsigned kind=(unsigned)le(h,4),flags=(unsigned)le(h+4,4);uint64_t n=le(h+8,8),bytes=le(h+16,8);
+  if(kind<SC133_APP||kind>SC133_DATA||kind<prev||(i==0?kind!=SC133_APP:kind==SC133_APP)||
+     (kind<=SC133_DEPENDENCY?flags||!bytes:flags>SC133_DIRECTORY||(flags&&bytes))){rc=PO64_INVALID;goto fail;}
+  prev=kind;struct sd64_key k;
+  rc=read_path(&r,n,roots[kind-1],kind<=SC133_DEPENDENCY,&k);if(rc!=PO64_OK)goto fail;
+  if(bytes>total-r.at){rc=PO64_INVALID;goto fail;}
+  rc=stage_record(&r,&k,kind,flags,bytes,registry,scratch,cap);if(rc!=PO64_OK)goto fail;
+ }
+ if(r.at!=total){rc=PO64_INVALID;goto fail;}
+ uint8_t digest[64];crypto_sha512_final(&r.sha,digest);unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=digest[i]^m.digest[i];
+ if(diff){rc=PO64_DENIED;goto fail;}
+ if(cancelled(&r)){rc=PO64_CANCELLED;goto fail;}
+ rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)goto fail;
+ row=(struct po64_row){.entry={stage,id,SD64_DIRECTORY}};
+ rc=po64_change_directory(fs,snap,&row,dest);if(rc!=PO64_OK)goto fail;
+ row.entry.key=*dest;*out=row;return PO64_OK;
+fail:
+ return abort_stage(&r,&stage,id,rc);
+}
