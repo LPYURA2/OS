@@ -2312,7 +2312,9 @@ static void desktop_shell_step(void *opaque)
         menu=false;
         if(shell_action==9){
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
-            open_system_explorer(false);
+            /* Start and desktop shortcuts launch a new independent window.
+             * F7 (action 20) and task buttons retain activation semantics. */
+            open_system_explorer(true);
 #else
             show_folder(DESK_ROOT);
 #endif

@@ -210,7 +210,17 @@ def private_file(d, profile, exists, label, name="zz132.txt"):
 def open_idle_explorer(d, profile, another=False):
     prefix = b"STYLEOS TEA69 LAUNCHED "
     before = complete_serial_lines(d.uart.read_bytes())
-    keys(d, "shift-f7" if another else "f7")
+    if another:
+        frame = d.screen("second-explorer-before-start")
+        # Session admission resets the real cursor. Open the second process
+        # through Start, not a special engineering shortcut.
+        d.x, d.y = frame.w // 2, frame.h * 3 // 4
+        d.click(60, frame.h - 28)
+        wait(d, VIEW + b"START", seconds=120,
+             occurrence=1 + sum(l.startswith(VIEW + b"START") for l in before))
+        d.click(100, frame.h - 306)
+    else:
+        keys(d, "f7")
     launch = wait(d, prefix, seconds=120,
                   occurrence=1 + sum(l.startswith(prefix) for l in before))
     pid = re.search(rb"pid=(0x[0-9a-f]+)", launch)[1]
@@ -251,7 +261,7 @@ def guest_multi_drop(d, target, source):
     action(2,"1")
     # The fresh Documents directory contains the single document made above.
     action(5,"f2","ctrl-a",*["dot" if c=="." else c for c in "drop133.txt"],"ret")
-    frame=d.screen("deep-drop-two-windows");d.x,d.y=frame.w//2,frame.h*3//4
+    frame=d.screen("deep-drop-two-windows")
     def result(pid, op, ident, value):
         deadline=time.monotonic()+120
         while time.monotonic()<deadline:
@@ -279,6 +289,50 @@ def guest_multi_drop(d, target, source):
         send=result(source,0x126,ident,int(confirmed));recv=result(target,0x12a,ident,int(confirmed))
         parked_after(source,send);parked_after(target,recv)
     print("GUEST133 Deep Drop actual pointer gesture, picker Escape and dual durable receipts PASS",flush=True)
+    # The source and destination remain genuine independent windows. Make a
+    # second empty file inside Documents and transfer it to a minimized target.
+    d.click(800, 200)
+    # The first copy advanced the shared filesystem snapshot. Refresh the
+    # source's exact directory before attempting a new namespace edit.
+    park = b"STYLEOS TEA70 PARK pid=" + source + b" "
+    n = sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
+    keys(d, "f5"); wait(d, park, seconds=120, occurrence=n+1)
+    action(5, "ctrl-n", *["dot" if c=="." else c for c in "empty133.txt"], "ret")
+    # There are two native tasks and no open legacy windows. The first is
+    # the recipient. Task buttons are laid out in the existing five-slot panel.
+    step = min(160, (frame.w - 252) // 5)
+    task = (164 + (step - 4) // 2, frame.h - 28)
+    before = complete_serial_lines(d.uart.read_bytes())
+    activate = b"STYLEOS DD73 TASK ACTIVATE"
+    minimize = b"STYLEOS DD73 TASK MINIMIZE"
+    d.click(*task)
+    wait(d, activate, seconds=120, occurrence=1+sum(l.startswith(activate) for l in before))
+    park = b"STYLEOS TEA70 PARK pid=" + target + b" "
+    n = sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
+    keys(d, "f5"); wait(d, park, seconds=120, occurrence=n+1)
+    d.click(*task)
+    wait(d, minimize, seconds=120, occurrence=1+sum(l.startswith(minimize) for l in before))
+    # Sorted Documents: drop133.txt then empty133.txt. Select the second row.
+    d.click(440, 352)
+    before = complete_serial_lines(d.uart.read_bytes())
+    d.button(True);d.move(*task);d.key("esc");d.button(False)
+    d.screen("deep-drop-empty-gesture-cancelled")
+    gesture = b"STYLEOS DD73 TASK-GESTURE"
+    require(not any(l.startswith(gesture) for l in complete_serial_lines(d.uart.read_bytes())[len(before):]),
+            "Escape published a cancelled drag")
+    before = complete_serial_lines(d.uart.read_bytes())
+    d.move(440,352);d.button(True);d.move(*task);d.button(False)
+    wait(d,gesture,seconds=120,occurrence=1+sum(l.startswith(gesture) for l in before))
+    picker = b"STYLEOS DD133 PICKER READY"
+    wait(d,picker,seconds=120,occurrence=1+sum(l.startswith(picker) for l in before))
+    lines=complete_serial_lines(d.uart.read_bytes())[len(before):]
+    create=next((l for l in lines if l.startswith(b"STYLEOS DD72 CALL pid="+target+b" ") and b" op=0x000000000000012b " in l and b" status=0x0000000000000000 " in l),None)
+    require(create,"restored recipient did not request Save from its own process")
+    ident=int(re.search(rb" id=0x([0-9a-f]+)",create)[1],16)
+    keys(d,"ret")
+    send=result(source,0x126,ident,1);recv=result(target,0x12a,ident,1)
+    parked_after(source,send);parked_after(target,recv)
+    print("GUEST133 Start launch, Escape before release and empty file to minimized Explorer PASS",flush=True)
 
 
 def explorer_transition(d, action, pid, sid):
@@ -1224,6 +1278,10 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         with disk.open("rb") as f:
             run_image(program, "check-pool-profile-copy", f, public, str(expected), str(b[1]), "drop133.txt")
         print("GUEST133 Deep Drop original and destination independently reopened from disk, exact bytes PASS", flush=True)
+        empty = out / "deep-drop-empty-expected.txt"; empty.write_bytes(b"")
+        with disk.open("rb") as f:
+            run_image(program, "check-pool-profile-copy", f, public, str(empty), str(b[1]), "empty133.txt")
+        print("GUEST133 Deep Drop empty original and copy independently reopened, zero bytes PASS", flush=True)
     with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)
         verify_root_lifecycle(d, 1, memory_mib)
