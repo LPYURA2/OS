@@ -34,7 +34,7 @@ static unsigned drop_declines,drop_image_bytes;
 static uint8_t drop_image[70];
 static unsigned drop_receipt_polls,drop_reports,drop_stream_pos;
 static unsigned drop_file_requests,drop_file_takes,drop_file_cancels;
-static bool drop_file_mock_ready;
+static bool drop_file_mock_ready,drop_file_mock_managed;
 static uint64_t drop_file_mock_bytes;
 static uint64_t drop_receipt_value=1,drop_receipt_error,drop_stream_type=STY_DROP_UTF8;
 static uint8_t drop_stream_data[256]={0xd0,0x90,'b'};
@@ -70,7 +70,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   op=0x14d;phase=0;preview_mock_cancel=false;return (struct sty_reply){0,++serial};
  }
  if(operation==0x14e&&arg==7){assert(address&&length==64&&sty_ex_le64(p)==9&&sty_ex_le64(p+40)==v.rows[v.selected].id&&sty_ex_le64(p+48)==v.rows[v.selected].revision);drop_file_mock_bytes=sty_ex_le64(p+56);++drop_file_requests;return (struct sty_reply){0,0};}
- if(operation==0x14e&&arg==8){assert(address&&length==32);++drop_file_takes;if(!drop_file_mock_ready)return (struct sty_reply){STY_F_BUSY,0};sty_ex_put64(p,9);sty_ex_put64(p+8,123);sty_ex_put64(p+16,11);sty_ex_put64(p+24,drop_file_mock_bytes);return (struct sty_reply){0,0};}
+ if(operation==0x14e&&arg==8){assert(address&&length==32);++drop_file_takes;if(!drop_file_mock_ready)return (struct sty_reply){STY_F_BUSY,0};sty_ex_put64(p,9);sty_ex_put64(p+8,drop_file_mock_managed?0:123);sty_ex_put64(p+16,11);sty_ex_put64(p+24,drop_file_mock_bytes);return (struct sty_reply){0,0};}
  if(operation==0x14e&&arg==9){assert(!address&&length==9);++drop_file_cancels;return (struct sty_reply){0,0};}
  if(operation==0x14e&&arg==2){assert(!address&&!length);++places_calls;op=0x154;phase=0;return (struct sty_reply){0,++serial};}
  if(operation==0x14e&&arg==3){assert(length==sizeof last_lookup);memcpy(last_lookup,p,length);++lookup_calls;op=0x14e;phase=0;return (struct sty_reply){0,++serial};}
@@ -688,6 +688,9 @@ int main(void){
  v.rows[v.selected].bytes=0;
  assert(drop_event(&gesture)&&drop_file_gesture==9&&drop_file_mock_bytes==0&&drop_file_active());
  assert(key(0x01,0)&&!drop_file_active()&&drop_notice==4);v.rows[v.selected].bytes=8193;drop_notice=0;
+ drop_file_mock_managed=true;drop_file_mock_ready=true;
+ assert(drop_event(&gesture)&&drop_file_step()&&drop_file.phase==STY_DFS_MANAGED&&!drop_file.grant&&drop_file.drop==11);
+ assert(key(0x01,0)&&!drop_file_active()&&drop_notice==4);drop_file_mock_managed=drop_file_mock_ready=false;drop_notice=0;drop_cancels=0;
  /* Empty lines are gaps rather than illegal zero-glyph text runs. */
  preview_mock_len=3;memcpy(preview_mock_data,"\n\nx",3);load();v.selected=1;
  assert(key(0x1c,0)&&render()&&has_text("x")&&preview.next==3);

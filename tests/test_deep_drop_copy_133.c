@@ -347,6 +347,72 @@ static void direct_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other)
  struct pattern p={31,UINT64_MAX,0};assert(pp64_get(&b2,&l2,&w2,nodes2,128,current2,128,pair2.sequence,&dest,created,1,sink,&p)==PP64_OK&&p.seen==8193);
  puts("Deep Drop direct new file PASS: same/cross-volume, consent, exact scopes, no overwrite, cancel, session/edit revoke, expiry, taskbar restore, forged completion denied, durable bytes and receipt");
 }
+/* Secondary volume source uses the real production worker, and the primary
+ * destination uses the ordinary independently granted native writer. */
+static void managed_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other){
+ mount();struct sd64_key zero=key('z');uint64_t zero_id=pair2.id_floor+1;struct pattern pattern={0,UINT64_MAX,0};
+ assert(pp64_put(&b2,&l2,&w2,nodes2,128,current2,previous2,128,pair2.sequence,&zero,zero_id,0,0,source,&pattern,&pair2)==PP64_OK);
+ assert(po64_mount_rw(&fs2,&b2,&l2,&w2,nodes2,128,current2,previous2,128)==PO64_OK);
+ struct ex111_scope scope={0};open_scope(&scope,&fs2,a,false);
+ struct po64_row row;assert(ex111_row(&scope,a.pid,a.handle,a.root,0,&row)==PO64_OK&&row.entry.key.name[0]=='e'&&row.bytes==8193);
+ struct dd133_file_source worker={0};
+ struct dd133_file_request req={0,scope.snapshot.mount,scope.snapshot.sequence,scope.current,0,row.entry.target,row.revision,row.bytes};
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);req.gesture=event_id(src,DD_REQUEST_TEXT);
+ assert(dd133_file_submit(&worker,&ipc,&scope,&broker,d,req,now)==PO64_DENIED);
+ req.revision++;assert(dd133_file_submit(&worker,&ipc,&scope,&broker,a,req,now)==PO64_OK&&dd133_file_pump(&worker,&ipc,&scope,&broker,now));
+ assert(!worker.managed_fs&&!fs2.busy&&!ipc.gesture.id);req.revision--;
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);req.gesture=event_id(src,DD_REQUEST_TEXT);
+ assert(dd133_file_submit(&worker,&ipc,&scope,&broker,a,req,now)==PO64_OK&&dd133_file_pump(&worker,&ipc,&scope,&broker,now));
+ struct dd133_file_receipt r={0};assert(dd133_file_take(&worker,&ipc,d,&r,now)==PO64_DENIED);
+ assert(dd133_file_take(&worker,&ipc,a,&r,now)==PO64_OK&&!r.grant&&r.transfer&&r.bytes==8193);
+ assert(!dd133_file_pump(&worker,&ipc,&scope,&broker,now)&&!fs2.busy);
+ caller=src;uint8_t forged=0;assert(sty_drop_stream_write(r.transfer,&forged,1).status==DD_DENIED);
+ caller=dst;assert(event_id(dst,DD_STREAM_OFFER)==r.transfer);uint8_t filename[255]={0};
+ assert(sty_drop_file_name(r.transfer,filename,sizeof filename).value==1&&filename[0]=='e');
+ assert(sty_drop_control(STY_DROP_ACCEPT,r.transfer).status==DD_OK);
+ assert(dd133_file_pump(&worker,&ipc,&scope,&broker,++now)&&fs2.busy&&worker.managed_reader.active);
+ assert(usr_select(&users,other)==USR_OK&&dd133_file_pump(&worker,&ipc,&scope,&broker,++now)&&!fs2.busy&&!worker.managed_fs&&!worker.managed_token);
+ assert(usr_select(&users,a.session)==USR_OK&&!dd_pending(&ipc.broker));
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);req.gesture=event_id(src,DD_REQUEST_TEXT);
+ assert(dd133_file_submit(&worker,&ipc,&scope,&broker,a,req,now)==PO64_OK&&dd133_file_pump(&worker,&ipc,&scope,&broker,now));
+ assert(dd133_file_take(&worker,&ipc,a,&r,now)==PO64_OK&&!r.grant);
+ caller=dst;assert(event_id(dst,DD_STREAM_OFFER)==r.transfer);assert(sty_drop_control(STY_DROP_ACCEPT,r.transfer).status==DD_OK);
+ assert(dd133_file_pump(&worker,&ipc,&scope,&broker,++now)&&fs2.busy);
+ assert(dd133_file_before_unmount(&worker,&ipc,&fs2,++now)&&!fs2.busy&&!worker.managed_fs&&!dd_pending(&ipc.broker));
+ /* Empty secondary file must be verified before the trusted seal. */
+ struct dd133_file_request empty=req;empty.ordinal=1;empty.id=zero_id;empty.revision=1;empty.bytes=0;
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);empty.gesture=event_id(src,DD_REQUEST_TEXT);
+ assert(dd133_file_submit(&worker,&ipc,&scope,&broker,a,empty,now)==PO64_OK&&dd133_file_pump(&worker,&ipc,&scope,&broker,now));
+ assert(dd133_file_take(&worker,&ipc,a,&r,now)==PO64_OK&&!r.grant&&!r.bytes);
+ caller=src;assert(sty_drop_seal_empty(r.transfer).status==DD_DENIED);
+ caller=dst;assert(event_id(dst,DD_STREAM_OFFER)==r.transfer);
+ struct sty_drop_content_receiver empty_recv={0};struct staged_file empty_sink={0};
+ assert(sty_drop_content_receive(&empty_recv,STY_DROP_STREAM_OFFER,r.transfer,(struct sty_dc_sink){&empty_sink,empty_prepare,empty_stage,empty_validate,empty_commit,receive_abort}));
+ assert(sty_drop_content_confirm(&empty_recv));struct sty_drop_file_sender empty_send={0};assert(sty_drop_file_send_adopt(&empty_send,r.transfer,r.grant,0));
+ for(unsigned i=0;i<1000&&(empty_send.phase!=STY_DFS_DONE||empty_recv.phase!=STY_DC_DONE||worker.managed_fs);i++){
+  ++now;caller=dst;(void)sty_drop_content_step(&empty_recv);(void)dd133_file_pump(&worker,&ipc,&scope,&broker,now);caller=src;(void)sty_drop_file_send_step(&empty_send);
+ }
+ assert(empty_send.phase==STY_DFS_DONE&&empty_send.drop_status==STY_DD_OK&&empty_sink.committed&&!fs2.busy&&!worker.managed_fs&&!dd_pending(&ipc.broker));
+ /* Real concurrent read/write on independent volumes, including durable
+  * verification and a receipt issued by the ordinary file receiver. */
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);req.gesture=event_id(src,DD_REQUEST_TEXT);
+ assert(dd133_file_submit(&worker,&ipc,&scope,&broker,a,req,now)==PO64_OK&&dd133_file_pump(&worker,&ipc,&scope,&broker,now));
+ assert(dd133_file_take(&worker,&ipc,a,&r,now)==PO64_OK&&!r.grant);
+ struct sty_drop_file_sender sender={0};assert(sty_drop_file_send_adopt(&sender,r.transfer,r.grant,r.bytes));
+ struct sty_drop_file_receiver receiver={0};uint64_t token=grant(d,'b',3,3,PO64_WRITE);
+ caller=dst;assert(sty_drop_file_receive(&receiver,event_id(dst,DD_STREAM_OFFER),token)&&sty_drop_file_confirm(&receiver));
+ bool concurrent=false;
+ for(unsigned i=0;i<1000&&(sender.phase!=STY_DFS_DONE||receiver.state!=STY_DF_DONE||worker.managed_fs);i++){
+  ++now;caller=dst;(void)sty_drop_file_step(&receiver);(void)nf102_pump(&streams);
+  (void)dd133_file_pump(&worker,&ipc,&scope,&broker,now);concurrent|=fs.busy&&fs2.busy;
+  caller=src;(void)sty_drop_file_send_step(&sender);
+ }
+ assert(concurrent&&sender.phase==STY_DFS_DONE&&sender.drop_status==STY_DD_OK&&receiver.state==STY_DF_DONE&&receiver.outcome==STY_F_OK&&receiver.receipt_sent);
+ assert(!fs.busy&&!fs2.busy&&!worker.managed_fs&&!worker.managed_token&&!dd_pending(&ipc.broker));
+ for(size_t i=0;i<sizeof worker.data;i++)assert(!worker.data[i]);
+ ex111_close(&scope);assert(po64_unmount(&fs2)==PO64_OK);cold();check('b',3,4,8193,31);
+ puts("Deep Drop managed secondary source PASS: private grant, verified empty file, no premature read, session/unmount cancel, independent read/write overlap, durable 8193 bytes and authenticated receipt");
+}
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -385,5 +451,6 @@ int main(void){
  cold();check('c',4,1,0,0);check('b',3,3,0,0);
  mount();empty_disk_case(a,d);
  direct_cases(a,d,other);
+ managed_cases(a,d,other);
  puts("Deep Drop 133 broker copy PASS: two grants, wrong owner/rights, cancellation, session switch, verified durable copy 8193 bytes and empty file");return 0;
 }

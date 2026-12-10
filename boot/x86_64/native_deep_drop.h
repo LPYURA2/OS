@@ -10,6 +10,7 @@ enum dd_status native_drop_call(const struct rt862_selection *,unsigned op,uint6
 enum po64_status native_drop_file_request(struct ex111_scope *,struct nf85_service *,struct nf85_owner,const uint8_t *,size_t);
 enum po64_status native_drop_file_take(struct nf85_owner,uint8_t *,size_t);
 enum po64_status native_drop_file_cancel(struct nf85_owner,uint64_t);
+bool native_drop_file_before_unmount(struct po64_service *);
 void native_drop_file_pump(struct ex111_scope *,struct nf85_service *);
 #endif
 #endif

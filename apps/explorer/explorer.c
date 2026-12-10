@@ -941,7 +941,7 @@ static bool drop_file_step(void){
   struct sty_reply q=sty_ex_drop_file_take(drop_file_wire);
   if(q.status==STY_F_BUSY)return false;
   uint64_t gesture=sty_ex_le64(drop_file_wire),grant=sty_ex_le64(drop_file_wire+8),transfer=sty_ex_le64(drop_file_wire+16),bytes=sty_ex_le64(drop_file_wire+24);
-  bool valid=!q.status&&gesture==drop_file_gesture&&bytes==drop_file_total&&grant&&transfer;
+  bool valid=!q.status&&gesture==drop_file_gesture&&bytes==drop_file_total&&transfer;
   drop_file_wipe();drop_file_gesture=drop_file_total=0;
   drop_file=(struct sty_drop_file_sender){0};
   if(!valid||!sty_drop_file_send_adopt(&drop_file,transfer,grant,bytes)){if(!q.status&&transfer)(void)sty_drop_control(STY_DROP_CANCEL,transfer);drop_notice=2;return true;}

@@ -95,6 +95,7 @@ enum po64_status native_drop_file_take(struct nf85_owner o,uint8_t *p,size_t n){
 enum po64_status native_drop_file_cancel(struct nf85_owner o,uint64_t gesture){
  return dd133_file_cancel(&file_source,&ipc,o,gesture,ticks());
 }
+bool native_drop_file_before_unmount(struct po64_service *fs){return dd133_file_before_unmount(&file_source,&ipc,fs,ticks());}
 void native_drop_file_pump(struct ex111_scope *scope,struct nf85_service *f){
  (void)dd133_file_pump(&file_source,&ipc,scope,f,ticks());
 }

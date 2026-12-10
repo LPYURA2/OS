@@ -5,7 +5,7 @@
  * owner. File to an application sink (not a simultaneous disk writer).
  * Last block is withheld until the native reader reports verified completion.
  * No destination authority is granted. Keep stepping after cancellation. */
-enum sty_dfs_phase {STY_DFS_IDLE,STY_DFS_OPEN,STY_DFS_READ,STY_DFS_VERIFY,STY_DFS_SEND,STY_DFS_EMPTY_SEAL,STY_DFS_RECEIPT,STY_DFS_ABORT,STY_DFS_DONE};
+enum sty_dfs_phase {STY_DFS_IDLE,STY_DFS_OPEN,STY_DFS_READ,STY_DFS_VERIFY,STY_DFS_SEND,STY_DFS_EMPTY_SEAL,STY_DFS_MANAGED,STY_DFS_RECEIPT,STY_DFS_ABORT,STY_DFS_DONE};
 struct sty_drop_file_sender {
  enum sty_dfs_phase phase;
  uint64_t drop,grant,reader,total,queued,drop_status,file_status;
@@ -23,10 +23,11 @@ static inline void sty_dfs_abort(struct sty_drop_file_sender *s,uint64_t file,ui
  if(s->drop){(void)sty_drop_control(STY_DROP_CANCEL,s->drop);s->drop=0;}
  sty_dfs_wipe(s);if(s->reader)s->phase=STY_DFS_ABORT;else sty_dfs_done(s);
 }
-/* Adopt the exact offer and READ grant returned by the trusted scoped worker. */
+/* Adopt the exact offer returned by the trusted scoped worker. A zero grant
+ * denotes a supervisor-streamed secondary source; no native READ call. */
 static inline bool sty_drop_file_send_adopt(struct sty_drop_file_sender *s,uint64_t transfer,uint64_t grant,uint64_t total){
- if(!s||s->phase!=STY_DFS_IDLE||!transfer||!grant)return false;
- s->drop=transfer;s->grant=grant;s->total=total;s->drop_status=STY_DD_BUSY;s->file_status=STY_F_BUSY;s->phase=STY_DFS_OPEN;return true;
+ if(!s||s->phase!=STY_DFS_IDLE||!transfer)return false;
+ s->drop=transfer;s->grant=grant;s->total=total;s->drop_status=STY_DD_BUSY;s->file_status=STY_F_BUSY;s->phase=grant?STY_DFS_OPEN:STY_DFS_MANAGED;return true;
 }
 static inline bool sty_drop_file_send(struct sty_drop_file_sender *s,uint64_t gesture,uint64_t grant,uint64_t total){
  if(!s||s->phase!=STY_DFS_IDLE||!gesture||!grant)return false;
@@ -36,6 +37,7 @@ static inline bool sty_drop_file_send(struct sty_drop_file_sender *s,uint64_t ge
 }
 static inline bool sty_drop_file_send_cancel(struct sty_drop_file_sender *s){
  if(!s||s->phase==STY_DFS_IDLE||s->phase>=STY_DFS_RECEIPT)return false;
+ if(s->phase==STY_DFS_MANAGED){struct sty_reply q=sty_drop_control(STY_DROP_CANCEL,s->drop);if(q.status!=STY_DD_OK)return false;s->drop=0;}
  sty_dfs_abort(s,STY_F_CANCELLED,STY_DD_STALE);return true;
 }
 static inline bool sty_drop_file_send_step(struct sty_drop_file_sender *s){
@@ -81,6 +83,11 @@ static inline bool sty_drop_file_send_step(struct sty_drop_file_sender *s){
   q=sty_drop_seal_empty(s->drop);if(q.status==STY_DD_BUSY)break;
   if(q.status){sty_dfs_abort(s,STY_F_CANCELLED,q.status);break;}
   s->phase=STY_DFS_RECEIPT;break;
+ case STY_DFS_MANAGED:
+  q=sty_drop_stream_progress(s->drop);if(!q.status)s->queued=q.value;
+  q=sty_drop_receipt(s->drop);if(q.status==STY_DD_BUSY)break;
+  s->drop_status=q.status||q.value>1?STY_DD_UNCONFIRMED:q.value?STY_DD_OK:STY_DD_RECEIVER_REJECTED;
+  s->file_status=s->drop_status==STY_DD_OK?STY_F_OK:STY_F_UNCERTAIN;sty_dfs_done(s);break;
  case STY_DFS_RECEIPT:
   q=sty_drop_receipt(s->drop);if(q.status==STY_DD_BUSY)break;
   s->drop_status=q.status||q.value>1?STY_DD_UNCONFIRMED:q.value?STY_DD_OK:STY_DD_RECEIVER_REJECTED;sty_dfs_done(s);break;

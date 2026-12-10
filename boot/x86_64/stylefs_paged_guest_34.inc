@@ -468,7 +468,9 @@ static void s85_shared_release_scratch(void){
 static bool s85_shared_close(void){
  struct pv64_volume *v=&s34_work.shared_volume;struct s34_guard *g=&s34_work.shared_guard;
  if(!s34_work.shared_generation)return !v->attached&&!s34_work.shared_scratch.bytes;
- if(s34_work.explorer.scope.active||g->ata.busy||g->ata.pending_flush||g->denied||g->ata.quarantined||
+ if(s34_work.explorer.scope.active)return false;
+ if(!native_drop_file_before_unmount(&v->objects))return false;
+ if(g->ata.busy||g->ata.pending_flush||g->denied||g->ata.quarantined||
     v->objects.busy||v->objects.reader||v->objects.writer||v->objects.copy||disk863.s.block.busy)return false;
  if(pv64_close(v)!=PO64_OK||bs_detach(&disk863.s.block,s34_work.shared_generation)!=BS_OK)return false;
  if(!s85_master_restore())return false;

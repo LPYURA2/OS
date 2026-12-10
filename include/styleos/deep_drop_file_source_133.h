@@ -14,6 +14,14 @@ struct dd133_file_source {
  uint64_t grant,transfer;
  enum po64_status result;
  bool pending,claimed;
+ /* An admitted secondary volume has no native FILE85 broker. Read it
+  * through the same verified StyleFS cursor, owned only by the worker. */
+ struct po64_service *managed_fs;
+ struct pp96_reader managed_reader;
+ uint64_t managed_token,queued;
+ size_t buffered,sent;
+ bool verified;
+ uint8_t data[PP96_STEP_SECTORS*BS_SECTOR_BYTES];
 };
 static inline bool dd133_same_owner(struct nf85_owner a,struct nf85_owner b){
  return a.pid==b.pid&&a.session==b.session&&a.handle==b.handle&&a.root==b.root;
@@ -38,15 +46,110 @@ static inline bool dd133_transfer_live(struct dd_ipc *ipc,struct dd133_file_sour
 static inline enum po64_status dd133_file_submit(struct dd133_file_source *j,struct dd_ipc *ipc,
  struct ex111_scope *scope,struct nf85_service *f,struct nf85_owner o,struct dd133_file_request request,uint64_t now){
  if(!j||!scope||!f||!request.gesture||!request.mount||!request.sequence||!request.directory||request.id<2||!request.revision)return PO64_INVALID;
- if(j->pending||j->grant)return PO64_BUSY;
+ if(j->pending||j->grant||j->managed_fs)return PO64_BUSY;
  if(!ex111_authorized(scope,o.pid,o.handle,o.root)||!dd133_same_owner(scope->owner,o)||
-    !f->ready||f->fs!=scope->fs||f->sessions!=scope->users||!dd133_gesture_live(ipc,o,request.gesture,now))return PO64_DENIED;
+    !f->ready||f->sessions!=scope->users||!dd133_gesture_live(ipc,o,request.gesture,now))return PO64_DENIED;
  if(request.mount!=scope->snapshot.mount||request.sequence!=scope->snapshot.sequence||request.directory!=scope->current)return PO64_STALE;
- *j=(struct dd133_file_source){.owner=o,.request=request,.result=PO64_BUSY,.pending=true};return PO64_OK;
+ *j=(struct dd133_file_source){.owner=o,.request=request,.result=PO64_BUSY,.pending=true,
+  .managed_fs=scope->fs==f->fs?0:scope->fs};return PO64_OK;
+}
+/* Private principal namespace, distinct from FILE85 and Explorer preview.
+ * Only this trusted worker can use the token; never return it to CPL3. */
+static inline uint64_t dd133_managed_principal(const struct dd133_file_source *j){return UINT64_C(0x2000000000000000)|j->owner.pid;}
+static inline bool dd133_managed_scope(const struct dd133_file_source *j,struct ex111_scope *scope){
+ return scope&&scope->fs==j->managed_fs&&ex111_authorized(scope,j->owner.pid,j->owner.handle,j->owner.root)&&
+  dd133_same_owner(scope->owner,j->owner)&&scope->current==j->request.directory&&
+  scope->snapshot.mount==j->request.mount&&scope->snapshot.sequence==j->request.sequence&&
+  po64_snapshot_available(j->managed_fs,scope->snapshot);
+}
+static inline void dd133_managed_wipe(struct dd133_file_source *j){
+ volatile uint8_t *p=j->data;for(size_t i=0;i<sizeof j->data;i++)p[i]=0;j->buffered=j->sent=0;
+}
+static inline bool dd133_managed_release(struct dd133_file_source *j){
+ struct po64_service *fs=j->managed_fs;
+ if(j->managed_reader.active){
+  if(fs->reader==&j->managed_reader){if(po96_cancel(fs,&j->managed_reader)!=PO64_CANCELLED)return false;}
+  else if(pp96_cancel(&j->managed_reader)!=PP64_CANCELLED)return false;
+ }
+ if(j->managed_token&&(!fs->active||fs->mount_id!=j->request.mount))j->managed_token=0;
+ if(j->managed_token){
+  enum po64_status r=po64_revoke(fs,dd133_managed_principal(j),j->managed_token);
+  if(r!=PO64_OK&&r!=PO64_STALE&&r!=PO64_DENIED)return false;
+  j->managed_token=0;
+ }
+ return true;
+}
+static inline bool dd133_managed_abort(struct dd133_file_source *j,struct dd_ipc *ipc,uint64_t now){
+ if(j->pending){uint64_t ignored=0;(void)dd_ipc_call(ipc,dd133_caller(j->owner),DD_CALL_DECLINE,j->request.gesture,0,0,now,&ignored);}
+ if(j->transfer){
+  /* Trusted worker invalidates its own failed offer, even after the
+   * source process loses authority. Never fabricate a receipt. */
+  struct dd_transfer *t=dd_lookup(&ipc->broker,j->transfer);
+  if(t&&t->phase<DD_COMMITTING){t->deadline=now;(void)dd_ipc_reconcile(ipc,now);}
+ }
+ j->pending=false;j->result=PO64_STALE;dd133_managed_wipe(j);
+ if(!dd133_managed_release(j))return false;
+ j->managed_fs=0;j->transfer=0;return true;
+}
+static inline bool dd133_managed_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct dd133_file_source *j=ctx;
+ if(at<j->queued||at-j->queued!=j->buffered||n>sizeof j->data-j->buffered||at>j->request.bytes||n>j->request.bytes-at)return false;
+ for(size_t i=0;i<n;i++)j->data[j->buffered+i]=p[i];
+ j->buffered+=n;return true;
+}
+static inline bool dd133_managed_pump(struct dd133_file_source *j,struct dd_ipc *ipc,struct ex111_scope *scope,uint64_t now){
+ if(!j->managed_fs)return false;
+ if(j->pending){
+  if(!dd133_managed_scope(j,scope)||!dd133_gesture_live(ipc,j->owner,j->request.gesture,now))return dd133_managed_abort(j,ipc,now);
+  struct po64_row row;enum po64_status rc=ex111_row(scope,j->owner.pid,j->owner.handle,j->owner.root,j->request.ordinal,&row);
+  if(rc==PO64_BUSY)return false;
+  if(rc!=PO64_OK||row.entry.kind!=SD64_FILE||row.entry.key.parent!=j->request.directory||row.entry.target!=j->request.id||row.revision!=j->request.revision||row.bytes!=j->request.bytes)return dd133_managed_abort(j,ipc,now);
+  uint64_t token=0;rc=po64_grant(j->managed_fs,dd133_managed_principal(j),&row.entry.key,row.entry.target,row.revision,&token);
+  if(rc==PO64_BUSY)return false;
+  if(rc!=PO64_OK)return dd133_managed_abort(j,ipc,now);
+  j->managed_token=token;
+  uint64_t transfer=0;enum dd_status d=dd_ipc_call(ipc,dd133_caller(j->owner),DD_CALL_STREAM_BEGIN_FILE,j->request.gesture,0,j->request.bytes,now,&transfer);
+  if(d!=DD_OK)return dd133_managed_abort(j,ipc,now);
+  struct dd_transfer *t=dd_lookup(&ipc->broker,transfer);t->supervisor_source=true;
+  t->name_length=row.entry.key.length;for(size_t i=0;i<t->name_length;i++)t->name[i]=row.entry.key.name[i];
+  j->transfer=transfer;j->pending=false;j->result=PO64_OK;return true;
+ }
+ if(!dd133_transfer_live(ipc,j,now))return dd133_managed_abort(j,ipc,now);
+ struct dd_transfer *t=dd_lookup(&ipc->broker,j->transfer);
+ if(!t->supervisor_source||(!j->verified&&!dd133_managed_scope(j,scope)))return dd133_managed_abort(j,ipc,now);
+ if(t->phase!=DD_ACCEPTED||t->size)return false;
+ if(j->verified&&!j->buffered){
+  if(!dd133_managed_release(j))return false;
+  if(!j->request.bytes&&!t->empty_ready)return dd_stream_seal_empty(&ipc->broker,t->source,t->id,now)==DD_OK;
+  return false;
+ }
+ if(j->buffered){
+  if(j->verified&&!dd133_managed_release(j))return false;
+  size_t n=j->buffered-j->sent;if(n>DD_TEXT_MAX)n=DD_TEXT_MAX;
+  enum dd_status d=dd_stream_write(&ipc->broker,t->source,t->id,now,j->data+j->sent,n);
+  if(d==DD_BUSY)return false;
+  if(d!=DD_OK)return dd133_managed_abort(j,ipc,now);
+  j->sent+=n;j->queued+=n;if(j->sent==j->buffered)dd133_managed_wipe(j);return true;
+ }
+ if(!j->managed_reader.active){
+  enum po64_status rc=po96_begin(j->managed_fs,dd133_managed_principal(j),j->managed_token,&j->managed_reader);
+  if(rc==PO64_BUSY)return false;
+  if(rc!=PO64_OK)return dd133_managed_abort(j,ipc,now);
+  return true;
+ }
+ bool done=false;enum po64_status rc=po96_step(j->managed_fs,&j->managed_reader,dd133_managed_sink,j,&done);
+ if(rc==PO64_BUSY)return false;
+ if(rc!=PO64_OK||done!=(j->buffered==j->request.bytes-j->queued)||(!done&&!j->buffered))return dd133_managed_abort(j,ipc,now);
+ j->verified=done;return true;
+}
+/* Retire before an admitted secondary mount is torn down. */
+static inline bool dd133_file_before_unmount(struct dd133_file_source *j,struct dd_ipc *ipc,struct po64_service *fs,uint64_t now){
+ return j->managed_fs!=fs||dd133_managed_abort(j,ipc,now);
 }
 static inline bool dd133_file_pump(struct dd133_file_source *j,struct dd_ipc *ipc,
  struct ex111_scope *scope,struct nf85_service *f,uint64_t now){
  if(!j||!j->request.gesture)return false;
+ if(j->managed_fs)return dd133_managed_pump(j,ipc,scope,now);
  if(j->grant){
   if(dd133_transfer_live(ipc,j,now))return false;
   enum po64_status r=nf133_retire_read(f,j->owner,j->request.mount,j->grant);
@@ -83,7 +186,7 @@ static inline enum po64_status dd133_file_take(struct dd133_file_source *j,struc
  if(!j||!out||!j->request.gesture||!dd133_same_owner(j->owner,o)||j->claimed)return PO64_DENIED;
  if(j->pending)return PO64_BUSY;
  if(j->result!=PO64_OK){j->claimed=true;return j->result;}
- if(!j->grant||!dd133_transfer_live(ipc,j,now)){j->claimed=true;return PO64_STALE;}
+ if((!j->grant&&!j->managed_fs)||!dd133_transfer_live(ipc,j,now)){j->claimed=true;return PO64_STALE;}
  *out=(struct dd133_file_receipt){j->request.gesture,j->grant,j->transfer,j->request.bytes};j->claimed=true;return PO64_OK;
 }
 static inline enum po64_status dd133_file_cancel(struct dd133_file_source *j,struct dd_ipc *ipc,struct nf85_owner o,uint64_t gesture,uint64_t now){
