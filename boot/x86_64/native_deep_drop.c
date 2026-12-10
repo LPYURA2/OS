@@ -3,6 +3,9 @@
 #include <styleos/native_runtime_865.h>
 
 static struct dd_ipc ipc;
+#if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_OWNED_SHELL_865)
+static struct dd133_file_source file_source;
+#endif
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
 #include "physical_pool_132.h"
 #endif
@@ -47,6 +50,14 @@ enum dd_status native_drop_call(const struct rt862_selection *t,unsigned op,uint
                                 uint64_t address,uint64_t size,uint64_t *result)
 {
     *result=0;
+    if(op==DD_CALL_REPLACE){
+#if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_OWNED_SHELL_865)
+        if(address)return DD_INVALID;
+        return dd133_file_replace_request(&file_source,&ipc,(struct dd_endpoint){.pid=t->pid,.generation=t->handle,.root=t->child_root},id,size,ticks());
+#else
+        return DD_INVALID;
+#endif
+    }
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
     uint8_t scratch[DD_TEXT_MAX]={0};
 #endif
@@ -76,14 +87,13 @@ enum dd_status native_drop_call(const struct rt862_selection *t,unsigned op,uint
 }
 
 #if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_OWNED_SHELL_865)
-static struct dd133_file_source file_source;
 static uint64_t drop_file_get(const uint8_t *p){uint64_t v=0;for(unsigned i=0;i<8;i++)v|=(uint64_t)p[i]<<(8*i);return v;}
 static void drop_file_put(uint8_t *p,uint64_t v){for(unsigned i=0;i<8;i++)p[i]=(uint8_t)(v>>(8*i));}
 enum po64_status native_drop_file_request(struct ex111_scope *scope,struct nf85_service *f,struct nf85_owner o,const uint8_t *p,size_t n){
  if(!p||n!=64)return PO64_INVALID;
  struct dd133_file_request r={drop_file_get(p),drop_file_get(p+8),drop_file_get(p+16),drop_file_get(p+24),
   drop_file_get(p+32),drop_file_get(p+40),drop_file_get(p+48),drop_file_get(p+56)};
- return dd133_file_submit(&file_source,&ipc,scope,f,o,r,ticks());
+ return dd133_file_submit_supervised(&file_source,&ipc,scope,f,o,r,ticks());
 }
 enum po64_status native_drop_file_take(struct nf85_owner o,uint8_t *p,size_t n){
  if(!p||n!=32)return PO64_INVALID;

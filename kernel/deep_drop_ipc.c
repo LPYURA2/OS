@@ -116,7 +116,7 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
     else return DD_DENIED;
     /* Supervisor-owned disk transaction: clients cannot inject payload or
      * manufacture its completion. They may observe or cancel before commit. */
-    if(t->direct_copy&&op!=DD_CALL_STREAM_TYPE&&op!=DD_CALL_STREAM_PROGRESS&&op!=DD_CALL_STREAM_INFO&&op!=DD_CALL_FILE_NAME&&op!=DD_CALL_RECEIPT&&op!=DD_CALL_CANCEL)return DD_DENIED;
+    if(t->direct_copy&&op!=DD_CALL_STREAM_TYPE&&op!=DD_CALL_STREAM_PROGRESS&&op!=DD_CALL_STREAM_INFO&&op!=DD_CALL_FILE_NAME&&op!=DD_CALL_RECEIPT&&op!=DD_CALL_CANCEL&&op!=DD_CALL_REPLACE_RESULT)return DD_DENIED;
     if(t->supervisor_source&&(op==DD_CALL_STREAM_WRITE||op==DD_CALL_STREAM_SEAL_EMPTY))return DD_DENIED;
     switch (op) {
     case DD_CALL_STREAM_TYPE: return dd_stream_metadata(b,caller,id,now,false,result);
@@ -141,6 +141,7 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
     case DD_CALL_COMMIT_PREPARE: return dd_commit_prepare(b,caller,id,now);
     case DD_CALL_COMMIT_OK: return dd_commit_report(b,caller,id,now,true);
     case DD_CALL_COMMIT_FAIL: return dd_commit_report(b,caller,id,now,false);
+    case DD_CALL_REPLACE_RESULT: return dd_replace_result(b,caller,id,now,result);
     case DD_CALL_RECEIPT: return dd_receipt(b,caller,id,now,result);
     case DD_CALL_CANCEL: return dd_cancel(b,caller,id);
     case DD_CALL_READ: {

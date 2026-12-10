@@ -133,7 +133,20 @@ enum dd_status dd_receipt(struct dd_service *s,struct dd_endpoint e,uint64_t id,
  if(!eq(e,t->source)||!dd_endpoint_valid(s,e))return DD_DENIED;
  if(t->selection_epoch!=s->channel->sessions->selection_epoch||now>=t->deadline||!dd_endpoint_valid(s,t->target))return DD_STALE;
  if(t->phase!=DD_COMMITTED&&t->phase!=DD_REJECTED)return DD_BUSY;
- *success=t->phase==DD_COMMITTED;retire(s,t);return DD_OK;
+ if(t->replace_copy&&t->source_seen)return DD_STALE;
+ *success=t->phase==DD_COMMITTED;
+ if(!t->replace_copy||t->target_seen)retire(s,t);else t->source_seen=true;
+ return DD_OK;
+}
+/* Direct replacement has two independently consumable terminal receipts. */
+enum dd_status dd_replace_result(struct dd_service *s,struct dd_endpoint e,uint64_t id,uint64_t now,uint64_t *success){
+ if(!s||!success)return DD_INVALID;
+ struct dd_transfer *t=dd_lookup(s,id);if(!t||!t->replace_copy||t->target_seen)return DD_STALE;
+ enum dd_status r=target(s,e,id,now,t->phase);if(r!=DD_OK)return r;
+ if(t->phase!=DD_COMMITTED&&t->phase!=DD_REJECTED)return DD_BUSY;
+ *success=t->phase==DD_COMMITTED;
+ if(t->source_seen)retire(s,t);else t->target_seen=true;
+ return DD_OK;
 }
 enum dd_status dd_cancel(struct dd_service *s,struct dd_endpoint e,uint64_t id){
  if(!s||!s->channel||!id)return DD_INVALID;

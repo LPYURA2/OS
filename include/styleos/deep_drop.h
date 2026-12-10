@@ -16,7 +16,7 @@ struct dd_transfer {
  /* Stream uses the same bounded staging buffer, not a whole-object allocation. */
  uint64_t total,consumed,idle_ticks;
  unsigned content_type;
- bool streaming,empty_ready,direct_copy,supervisor_source;
+ bool streaming,empty_ready,direct_copy,supervisor_source,replace_copy,source_seen,target_seen;
  uint16_t name_length;
  uint8_t name[DD_FILE_NAME_LIMIT];
  uint8_t text[DD_TEXT_MAX];
@@ -42,6 +42,7 @@ enum dd_status dd_finish(struct dd_service *,struct dd_endpoint,uint64_t id,uint
 enum dd_status dd_commit_prepare(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now);
 enum dd_status dd_commit_report(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,bool success);
 enum dd_status dd_receipt(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,uint64_t *success);
+enum dd_status dd_replace_result(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,uint64_t *success);
 enum dd_status dd_cancel(struct dd_service *,struct dd_endpoint,uint64_t id);
 enum dd_status dd_stream_begin(struct dd_service *,struct dd_endpoint,struct dd_endpoint,
  uint64_t total,unsigned content_type,uint64_t now,uint64_t deadline,bool gesture,uint64_t *id);

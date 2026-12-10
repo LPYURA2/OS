@@ -80,9 +80,10 @@ static struct nwc_service channel;
 static struct dd_ipc ipc;
 static struct dd_endpoint src,dst,caller;
 static uint64_t now=1;
+static struct dd133_file_source replace_worker;
 struct sty_reply sty_call(uint64_t op,uint64_t id,uint64_t addr,uint64_t size){
  uint64_t v=0;uint8_t *p=(uint8_t *)(uintptr_t)addr;
- unsigned rc=op>=STY_STREAM_ROPEN&&op<=STY_STREAM_WRESULT?
+ unsigned rc=op==STY_DROP_REPLACE?(unsigned)dd133_file_replace_request(&replace_worker,&ipc,caller,id,size,now):op>=STY_STREAM_ROPEN&&op<=STY_STREAM_WRESULT?
   (unsigned)nf102_call(&streams,caller.pid,caller.generation,caller.root,op,id,p,size,&v):
   (unsigned)dd_ipc_call(&ipc,caller,(unsigned)op,id,p,size,now,&v);
  return (struct sty_reply){rc,v};
@@ -413,6 +414,76 @@ static void managed_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other
  ex111_close(&scope);assert(po64_unmount(&fs2)==PO64_OK);cold();check('b',3,4,8193,31);
  puts("Deep Drop managed secondary source PASS: private grant, verified empty file, no premature read, session/unmount cancel, independent read/write overlap, durable 8193 bytes and authenticated receipt");
 }
+/* Same primary volume, target chooses replacement with its own existing
+ * WRITE grant before the managed source can start a reader. */
+static uint64_t replace_offer(struct ex111_scope *scope,struct nf85_owner a){
+ assert(dd_ipc_gesture(&ipc,src.window,dst.window,++now,10000)==DD_OK);
+ struct dd133_file_request req={event_id(src,DD_REQUEST_TEXT),scope->snapshot.mount,scope->snapshot.sequence,scope->current,0,2,1,8193};
+ assert(dd133_file_submit_supervised(&replace_worker,&ipc,scope,&broker,a,req,now)==PO64_OK);
+ assert(dd133_file_pump(&replace_worker,&ipc,scope,&broker,now));
+ assert(!dd133_file_pump(&replace_worker,&ipc,scope,&broker,now)&&!fs.busy);
+ return event_id(dst,DD_STREAM_OFFER);
+}
+static void replace_finish(struct ex111_scope *scope){
+ for(unsigned i=0;i<100&&!replace_worker.replace_finished;i++)(void)dd133_file_pump(&replace_worker,&ipc,scope,&broker,++now);
+ assert(replace_worker.replace_finished&&!fs.busy&&!replace_worker.replacement.files);
+}
+static void replace_drain(struct ex111_scope *scope){
+ for(unsigned i=0;i<100&&replace_worker.managed_fs;i++)(void)dd133_file_pump(&replace_worker,&ipc,scope,&broker,++now);
+ assert(!replace_worker.managed_fs&&!replace_worker.grant&&!replace_worker.managed_token&&!replace_worker.replace_token&&!fs.busy);
+}
+static void replace_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other){
+ mount();struct ex111_scope scope={0};open_scope(&scope,&fs,a,false);
+ uint64_t write=grant(d,'b',3,4,PO64_WRITE),read=grant(d,'b',3,4,PO64_READ),foreign=grant(a,'b',3,4,PO64_WRITE);
+ for(unsigned k=0;k<2;k++){
+  uint64_t id=replace_offer(&scope,a);struct dd133_file_receipt r={0};
+  assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK&&!r.grant&&r.transfer==id);
+  caller=src;assert(sty_drop_replace(id,write).status==DD_DENIED);
+  caller=dst;assert(sty_drop_replace(id,k?foreign:read).status==DD_OK);
+  assert(sty_drop_replace(id,write).status==DD_STALE);
+  replace_finish(&scope);
+  /* Either endpoint can collect first, without consuming the other's result. */
+  caller=dst;struct sty_reply negative=sty_drop_replace_result(id);assert(negative.status==DD_OK&&!negative.value);assert(sty_drop_replace_result(id).status==DD_STALE);
+  caller=src;negative=sty_drop_receipt(id);assert(negative.status==DD_OK&&!negative.value);assert(!dd_pending(&ipc.broker));replace_drain(&scope);
+ }
+ uint64_t id=replace_offer(&scope,a);struct dd133_file_receipt r={0};
+ assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK&&!r.grant);
+ caller=dst;assert(sty_drop_replace(id,write).status==DD_OK);
+ assert(dd133_file_pump(&replace_worker,&ipc,&scope,&broker,++now)&&fs.busy);
+ assert(dd133_file_pump(&replace_worker,&ipc,&scope,&broker,++now));
+ assert(sty_drop_control(STY_DROP_CANCEL,id).status==DD_OK);replace_finish(&scope);replace_drain(&scope);
+ assert(!dd_pending(&ipc.broker));
+ id=replace_offer(&scope,a);assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK&&!r.grant);
+ caller=dst;assert(sty_drop_replace(id,write).status==DD_OK);
+ assert(dd133_file_pump(&replace_worker,&ipc,&scope,&broker,++now)&&fs.busy);
+ assert(usr_select(&users,other)==USR_OK);replace_finish(&scope);replace_drain(&scope);
+ assert(usr_select(&users,a.session)==USR_OK&&!dd_pending(&ipc.broker));
+ /* Normal in-application import on the primary is still possible. */
+ id=replace_offer(&scope,a);assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK&&!r.grant);
+ struct sty_drop_content_receiver recv={0};struct staged_file staged={0};struct sty_drop_file_sender send={0};
+ assert(sty_drop_file_send_adopt(&send,id,r.grant,r.bytes));caller=dst;
+ assert(sty_drop_content_receive(&recv,STY_DROP_STREAM_OFFER,id,(struct sty_dc_sink){&staged,receive_prepare,receive_stage,receive_validate,receive_commit,receive_abort}));assert(sty_drop_content_confirm(&recv));
+ for(unsigned i=0;i<1000&&(recv.phase!=STY_DC_DONE||send.phase!=STY_DFS_DONE||replace_worker.managed_fs);i++){
+  ++now;caller=dst;(void)sty_drop_content_step(&recv);(void)dd133_file_pump(&replace_worker,&ipc,&scope,&broker,now);caller=src;(void)sty_drop_file_send_step(&send);
+ }
+ assert(staged.committed&&send.drop_status==STY_DD_OK&&!replace_worker.managed_fs&&!fs.busy);
+ id=replace_offer(&scope,a);caller=dst;assert(sty_drop_replace(id,write).status==DD_OK);
+ /* The worker may start before source collects its admission. No READ token
+  * is exposed even once the trusted replacement grant exists. */
+ assert(dd133_file_pump(&replace_worker,&ipc,&scope,&broker,++now)&&replace_worker.grant);
+ assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK&&!r.grant&&r.transfer==id);
+ assert(sty_drop_replace_result(id).status==DD_BUSY);
+ assert(sty_drop_report_commit(id,true).status==DD_DENIED);
+ caller=src;uint8_t forged=0;assert(sty_drop_stream_write(id,&forged,1).status==DD_DENIED);
+ assert(sty_drop_replace_result(id).status==DD_DENIED);
+ replace_finish(&scope);replace_drain(&scope);
+ struct sty_reply q=sty_drop_receipt(id);assert(q.status==DD_OK&&q.value==1);
+ assert(sty_drop_receipt(id).status==DD_STALE&&dd_pending(&ipc.broker));
+ caller=dst;q=sty_drop_replace_result(id);assert(q.status==DD_OK&&q.value==1&&!dd_pending(&ipc.broker));
+ assert(sty_drop_replace_result(id).status==DD_STALE);
+ ex111_close(&scope);cold();check('a',2,1,8193,31);check('b',3,5,8193,31);
+ puts("Deep Drop scoped primary replacement PASS: normal import, same-volume nonempty overwrite by explicit grant, wrong owner/rights, cancel/session revoke, dual receipts, durable reopen");
+}
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -452,5 +523,6 @@ int main(void){
  mount();empty_disk_case(a,d);
  direct_cases(a,d,other);
  managed_cases(a,d,other);
+ replace_cases(a,d,other);
  puts("Deep Drop 133 broker copy PASS: two grants, wrong owner/rights, cancellation, session switch, verified durable copy 8193 bytes and empty file");return 0;
 }

@@ -24,7 +24,7 @@ static inline void sty_dfs_abort(struct sty_drop_file_sender *s,uint64_t file,ui
  sty_dfs_wipe(s);if(s->reader)s->phase=STY_DFS_ABORT;else sty_dfs_done(s);
 }
 /* Adopt the exact offer returned by the trusted scoped worker. A zero grant
- * denotes a supervisor-streamed secondary source; no native READ call. */
+ * denotes a supervisor-streamed scoped source; no native READ call. */
 static inline bool sty_drop_file_send_adopt(struct sty_drop_file_sender *s,uint64_t transfer,uint64_t grant,uint64_t total){
  if(!s||s->phase!=STY_DFS_IDLE||!transfer)return false;
  s->drop=transfer;s->grant=grant;s->total=total;s->drop_status=STY_DD_BUSY;s->file_status=STY_F_BUSY;s->phase=grant?STY_DFS_OPEN:STY_DFS_MANAGED;return true;
