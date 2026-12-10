@@ -335,6 +335,66 @@ def guest_multi_drop(d, target, source):
     print("GUEST133 Start launch, Escape before release and empty file to minimized Explorer PASS",flush=True)
 
 
+def guest_binary_cross_drop(d, b, protected=False):
+    """Two real disks, real native processes, ordinary gesture, system Save.
+    Only the original binary fixture is imported offline before boot.
+    """
+    initial_welcome(d); keys(d, "down", "ret")
+    if protected:
+        view(d, "SECRET"); keys(d, "t", "e", "a", "7", "ret")
+    bob = session(wait(d, SESSION, seconds=120))
+    require(bob[:2] == b[:2], "wrong cross-volume actor")
+    wait(d, b"STYLEOS DESKTOP READY", seconds=120)
+    target = open_idle_explorer(d, b[1])
+    source = open_idle_explorer(d, b[1], another=True)
+    require(source != target, "cross-volume source not independent")
+    wait(d, b"STYLEOS SHARED132 MOUNT ", seconds=120)
+    park = b"STYLEOS TEA70 PARK pid=" + source + b" "
+    prefix = b"STYLEOS SYSTEM EXPLORER RECEIPT pid=" + source
+    for op, key in ((0xc, "ctrl-j"), (2, "6")):
+        marker = prefix + f" op=0x{op:016x} status=0x0000000000000000".encode()
+        lines = complete_serial_lines(d.uart.read_bytes())
+        keys(d, key)
+        receipt = wait(d, marker, seconds=120, occurrence=1+sum(l.startswith(marker) for l in lines))
+        lines = complete_serial_lines(d.uart.read_bytes())
+        count = sum(l.startswith(park) for l in lines[:lines.index(receipt)+1])
+        wait(d, park, seconds=120, occurrence=count+1)
+    d.screen("binary-cross-source")
+    before = complete_serial_lines(d.uart.read_bytes())
+    d.click(440,320); d.button(True); d.move(120,220); d.button(False)
+    picker = b"STYLEOS DD133 PICKER READY"
+    wait(d, picker, seconds=120, occurrence=1+sum(l.startswith(picker) for l in before))
+    lines = complete_serial_lines(d.uart.read_bytes())[len(before):]
+    create = next((l for l in lines if l.startswith(b"STYLEOS DD72 CALL pid="+target+b" ") and b" op=0x000000000000012b " in l and b" status=0x0000000000000000 " in l), None)
+    require(create, "cross-volume recipient did not request Save")
+    ident = int(re.search(rb" id=0x([0-9a-f]+)",create)[1],16)
+    keys(d, "end")  # Select the separately admitted shared-disk root.
+    d.screen("binary-cross-shared-picker")
+    keys(d, "ret")
+    for pid, op in ((source,0x126),(target,0x12a)):
+        marker = b"STYLEOS DD72 CALL pid="+pid+b" "
+        deadline = time.monotonic()+180
+        receipt = None
+        while time.monotonic()<deadline and d.proc.poll() is None:
+            lines = complete_serial_lines(d.uart.read_bytes())
+            for line in lines[len(before):]:
+                if not line.startswith(marker): continue
+                fields = dict(re.findall(rb"([a-z]+)=0x([0-9a-f]+)",line))
+                if all(int(fields.get(k,b"-1"),16)==v for k,v in ((b"op",op),(b"id",ident),(b"status",0),(b"result",1))):
+                    receipt=line; break
+            if receipt: break
+            time.sleep(.05)
+        require(receipt, "missing authenticated cross-volume terminal receipt")
+        park = b"STYLEOS TEA70 PARK pid="+pid+b" "
+        count = sum(l.startswith(park) for l in lines[:lines.index(receipt)+1])
+        wait(d, park, seconds=120, occurrence=count+1)
+    keys(d, "ctrl-alt-q"); view(d, "APPS_LOGOUT"); keys(d, "ret")
+    explorer_transition(d, "LOGOUT", source, bob[2]); explorer_transition(d, "LOGOUT", target, bob[2])
+    welcome_ordinal(d, 3, 0)
+    wait(d, b"STYLEOS SHARED132 RETIRED", seconds=120)
+    print("GUEST133 binary cross-volume Deep Drop via real picker and two authenticated receipts PASS",flush=True)
+
+
 def explorer_transition(d, action, pid, sid):
     marker = b"STYLEOS USER EXPLORER132 " + action.encode() + b" pid=" + pid + f" session=0x{sid:016x}".encode()
     require(wait(d, marker, seconds=120) == marker, "wrong parked Explorer identity")
@@ -1282,6 +1342,24 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         with disk.open("rb") as f:
             run_image(program, "check-pool-profile-copy", f, public, str(empty), str(b[1]), "empty133.txt")
         print("GUEST133 Deep Drop empty original and copy independently reopened, zero bytes PASS", flush=True)
+    if multi_explorer:
+        binary = out / "binary133-expected.bin"
+        binary.write_bytes(bytes((i * 37 + (i >> 8) * 19) & 255 for i in range(131073)))
+        shared_drop = out / "deep-drop-shared.raw"
+        create_shared_data(shared_drop, DISK_BYTES)
+        with disk.open("r+b") as f:
+            run_image(program, "put-pool-profile-fixture", f, public, str(binary), str(b[1]), "binary133.bin")
+        with shared_drop.open("rb") as f:
+            run_image(program, "verify-shared-empty", f)
+        with guest(out / "binary-cross-drop", disk, protected, memory_mib=memory_mib, peer=shared_drop, cpus=cpus) as d:
+            guest_binary_cross_drop(d, b, protected)
+            verify_root_lifecycle(d, 2, memory_mib)
+        with disk.open("rb") as f:
+            run_image(program, "check-pool-profile-fixture", f, public, str(binary), str(b[1]), "binary133.bin")
+        with shared_drop.open("rb") as f:
+            run_image(program, "check-shared-file", f, "binary133.bin", str(binary))
+        print("GUEST133 131073 binary bytes independently reopened on both disks PASS",flush=True)
+        verify(program, disk, public, pkg)
     with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)
         verify_root_lifecycle(d, 1, memory_mib)

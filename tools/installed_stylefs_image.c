@@ -593,6 +593,8 @@ int main(int argc,char **argv){
     bool pool_context=argc==4&&(!strcmp(argv[1],"check-pool-context")||
         !strcmp(argv[1],"write-pool-context")||!strcmp(argv[1],"verify-pool-context-file"));
     bool profile_copy=argc==7&&!strcmp(argv[1],"check-pool-profile-copy");
+    /* Offline fixture import/verification, never an installed runtime path. */
+    bool profile_fixture=argc==7&&(!strcmp(argv[1],"put-pool-profile-fixture")||!strcmp(argv[1],"check-pool-profile-fixture"));
     bool pool_bad=(argc==5||argc==6)&&(!strcmp(argv[1],"put-pool-bad-package")||!strcmp(argv[1],"verify-pool-bad-package"));
     bool pool_user=pool_bad||((argc==5||argc==6)&&(!strcmp(argv[1],"put-pool-user-package")||
         !strcmp(argv[1],"verify-pool-user-package")||!strcmp(argv[1],"rewrite-pool-user-package")))||
@@ -604,7 +606,7 @@ int main(int argc,char **argv){
         bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
         if(!known)return 2;
     }
-    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify&&!shared&&!profile_copy)return 2;
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify&&!shared&&!profile_copy&&!profile_fixture)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -620,10 +622,11 @@ int main(int argc,char **argv){
                      !strcmp(argv[1],"verify-shared-empty"),NULL,NULL,shared_check?&q:NULL)?0:1;
     }
     if(prefs_create||prefs_verify)return initial_preferences(disk,prefs_create,argv+3)?0:1;
-    if(profile_copy){
+    if(profile_copy||profile_fixture){
         char *end=NULL;errno=0;uint64_t profile=strtoull(argv[5],&end,10);
         if(errno||!profile||*end||*argv[5]<'0'||*argv[5]>'9')return 2;
-        return pool_user_package(disk,argv[3],argv[4],4u,argv[6],profile)?0:1;
+        unsigned mode=profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
+        return pool_user_package(disk,argv[3],argv[4],mode,argv[6],profile)?0:1;
     }
     if(pool_user){
         bool install=!strcmp(argv[1],"install-pool-user-package");
