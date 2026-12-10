@@ -66,6 +66,35 @@ static inline void ex133_context_reconcile(struct ex133_contexts *c,const struct
      (q->volume_count<=1&&!q->state&&(!q->scope.fs->active||q->scope.fs->mount_id!=q->scope.snapshot.mount)))ex112_discard(q);
  }
 }
+static inline size_t ex133_context_active_count(const struct ex133_contexts *c){
+ size_t n=0;if(c)for(struct ex133_context *p=c->head;p;p=p->next)if(p->queue->scope.active)++n;return n;
+}
+static inline bool ex133_context_busy(const struct ex133_contexts *c){
+ if(c)for(struct ex133_context *p=c->head;p;p=p->next){
+  const struct ex112_queue *q=p->queue;
+  if(q->state||q->preview_token||ex133_context_owns_cursor(q)||q->search_poll)return true;
+ }
+ return false;
+}
+/* Capture the current directory identity after a sibling commits. Never
+ * change the client's observed snapshot or refresh its file capabilities.
+ * ex132_capture re-proves root membership and the complete route. */
+static inline enum po64_status ex133_context_capture(struct ex112_queue *q,struct ex132_park *p){
+ enum po64_status rc=ex132_capture(q,p);if(rc!=PO64_STALE||!q||!q->scope.active)return rc;
+ struct po64_snapshot old=q->scope.snapshot,now;
+ rc=po64_snapshot(q->scope.fs,&now);if(rc!=PO64_OK)return rc;
+ if(now.mount!=old.mount||now.sequence<old.sequence)return PO64_STALE;
+ q->scope.snapshot=now;rc=ex132_capture(q,p);q->scope.snapshot=old;return rc;
+}
+/* A sibling may have saved the shared preference file. Resume the exact
+ * directory, but invalidate the old preference writer if its revision is
+ * stale; the application must reload preferences before another save. */
+static inline enum po64_status ex133_context_restore(struct ex112_queue *q,const struct ex132_park *p){
+ enum po64_status rc=ex132_restore(q,p);
+ if(rc!=PO64_STALE||!p||!p->state_loaded)return rc;
+ struct ex132_park clean=*p;clean.state_loaded=false;clean.state_id=clean.state_revision=0;
+ return ex132_restore(q,&clean);
+}
 /* Only after external borrowers are drained and the existing queue has
  * finished its own trusted discard. Never free a live cursor or receipt. */
 static inline bool ex133_context_detach(struct ex133_contexts *c,struct ex133_context *n){
@@ -86,7 +115,12 @@ struct ex133_catalog {
  struct pm132_lease leases[2]; /* old/new during a catalog move only */
  size_t bytes[2];
 };
-struct ex133_context_storage {struct ex133_context node;struct ex112_queue queue;struct ex133_catalog catalog;};
+struct ex133_context_storage {
+ struct ex133_context node;struct ex112_queue queue;struct ex133_catalog catalog;
+ /* A supervisor copy of the exact lease; release copies it to the stack
+  * before the allocation is scrubbed. The bank holds the authority. */
+ struct pm132_lease allocation;
+};
 enum { EX133_CONTEXT_PAGES=(sizeof(struct ex133_context_storage)+BOOT_MEMORY_PAGE-1)/BOOT_MEMORY_PAGE };
 static inline struct ex133_context_storage *ex133_context_storage_at(const struct pm132 *pool,uint32_t owner,struct pm132_lease lease){
  if(!pool||!owner||lease.owner!=owner||lease.pages!=EX133_CONTEXT_PAGES||!pm132_live(pool,lease))return 0;

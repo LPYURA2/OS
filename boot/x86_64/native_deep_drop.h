@@ -13,6 +13,8 @@ enum po64_status native_drop_file_request(struct ex111_scope *,struct nf85_servi
 enum po64_status native_drop_file_take(struct nf85_owner,uint8_t *,size_t);
 enum po64_status native_drop_file_cancel(struct nf85_owner,uint64_t);
 bool native_drop_file_before_unmount(struct po64_service *);
+bool native_drop_scope_borrowed(const struct ex111_scope *);
+bool native_drop_file_idle(void);
 #include <styleos/explorer_contexts_133.h>
 void native_drop_file_pump(struct ex133_contexts *,struct nf85_service *);
 #endif

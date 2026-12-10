@@ -2,7 +2,7 @@
 #include <styleos/system_preferences_132.h>
 #include <styleos/explorer_scope_111.h>
 #include <styleos/explorer_volume_115.h>
-#include <styleos/explorer_queue_112.h>
+#include <styleos/explorer_contexts_133.h>
 #include <styleos/native_file_85.h>
 #include <styleos/explorer_v1.h>
 #include <sys/random.h>
@@ -380,7 +380,48 @@ int main(void){
  assert(ex132_restore(&profile_queue,&stale)==PO64_STALE&&profile_queue.scope.depth==1&&!profile_queue.state_loaded&&writes==before);
  assert(ex132_restore(&profile_queue,&saved)==PO64_OK&&profile_queue.scope.depth==2&&profile_queue.scope.current==ad&&profile_queue.state_loaded&&writes==before);
  assert(visible_row(&profile_queue.scope,"Saved",&tmp)<UINT64_MAX&&tmp.bytes==5);
- ex112_discard(&profile_queue);
+ /* Two independent live windows share a profile but not a queue, path,
+  * or preference writer. A sibling save advances the common mount. */
+ static struct ex112_queue sibling;
+ uint32_t pc=app(sa,12);uint64_t req=0;
+ assert(ex111_open(&sibling.scope,fs,&u,pc,12,49152,a.profile_id)==PO64_OK);
+ assert(ex117_bind_volume(&sibling,&volume,0)==PO64_OK&&ex153_bind_state(&sibling,a.profile_id)==PO64_OK);
+ assert(ex154_bind_places(&sibling,a.profile_id)==PO64_OK&&ex119_allow_edit(&sibling.scope,pc,12,49152)==PO64_OK);
+ struct ex133_contexts contexts={0};struct ex133_context n1={0},n2={0};
+ assert(ex133_context_attach(&contexts,&n1,&profile_queue)&&ex133_context_attach(&contexts,&n2,&sibling)&&ex133_context_active_count(&contexts)==2);
+ assert(ex153_submit_state(&sibling,pc,12,49152,false,0,0,&req)==PO64_OK&&ex112_pump(&sibling));
+ assert(ex112_take(&sibling,pc,12,49152,req,readback,sizeof readback)==PO64_OK);
+ assert(sty_le32(readback+16)==1);sty_put32(readback+16,3);
+ assert(ex153_submit_state(&sibling,pc,12,49152,true,readback,sizeof readback,&req)==PO64_OK&&ex112_pump(&sibling));
+ uint8_t receipt_wire[EX120_RECEIPT_BYTES];assert(ex112_take(&sibling,pc,12,49152,req,receipt_wire,sizeof receipt_wire)==PO64_OK);
+ struct ex132_park parks[2]={0};struct po64_snapshot prior=profile_queue.scope.snapshot;
+ before=writes;assert(ex132_capture(&profile_queue,&parks[0])==PO64_STALE);
+ assert(ex133_context_capture(&profile_queue,&parks[0])==PO64_OK&&ex133_context_capture(&sibling,&parks[1])==PO64_OK&&writes==before);
+ assert(profile_queue.scope.snapshot.sequence==prior.sequence&&parks[0].path.current==ad&&parks[1].path.current==a.profile_id&&parks[0].state_revision!=parks[1].state_revision);
+ assert(usr_lock(&u)==USR_OK&&!ex133_context_find(&contexts,pa,10,40960)&&!ex133_context_find(&contexts,pc,12,49152));
+ ex112_discard(&profile_queue);ex112_discard(&sibling);ex111_close(&scope);close_volume();cold(true);
+ assert(ac132_enter_session(fs,&u,&gate,1000,0,&alice,&again)==PO64_OK&&again==sa);
+ assert(ex111_open(&scope,fs,&u,pa,10,40960,a.profile_id)==PO64_OK);
+ open_park_queue(pa,10,40960,a.profile_id);
+ assert(ex111_open(&sibling.scope,fs,&u,pc,12,49152,a.profile_id)==PO64_OK);
+ assert(ex117_bind_volume(&sibling,&volume,0)==PO64_OK&&ex153_bind_state(&sibling,a.profile_id)==PO64_OK);
+ assert(ex154_bind_places(&sibling,a.profile_id)==PO64_OK&&ex119_allow_edit(&sibling.scope,pc,12,49152)==PO64_OK);
+ before=writes;struct ex132_park wrong_path=parks[0];wrong_path.path.current=bd;
+ assert(ex133_context_restore(&profile_queue,&wrong_path)==PO64_STALE&&!profile_queue.state_loaded);
+ assert(ex133_context_restore(&profile_queue,&parks[0])==PO64_OK&&profile_queue.scope.current==ad&&!profile_queue.state_loaded);
+ assert(ex133_context_restore(&sibling,&parks[1])==PO64_OK&&sibling.scope.current==a.profile_id&&sibling.state_loaded&&writes==before);
+ assert(ex153_submit_state(&profile_queue,pa,10,40960,true,readback,sizeof readback,&req)==PO64_DENIED);
+ assert(pr_transition(&processes,pc,12,PR_EXITED)==PR_OK);ex133_context_reconcile(&contexts,&u);
+ assert(!sibling.scope.active&&profile_queue.scope.active&&ex133_context_active_count(&contexts)==1);
+ assert(ex133_context_detach(&contexts,&n2));(void)usr_reconcile(&u);assert(pr_reap(&processes,pc,12)==PR_OK);
+ ex112_discard(&profile_queue);assert(ex133_context_detach(&contexts,&n1));
+ /* Restore the fixture preference for subsequent independent tests. */
+ open_park_queue(pa,10,40960,a.profile_id);
+ assert(ex153_submit_state(&profile_queue,pa,10,40960,false,0,0,&req)==PO64_OK&&ex112_pump(&profile_queue));
+ assert(ex112_take(&profile_queue,pa,10,40960,req,readback,sizeof readback)==PO64_OK);sty_put32(readback+16,1);
+ assert(ex153_submit_state(&profile_queue,pa,10,40960,true,readback,sizeof readback,&req)==PO64_OK&&ex112_pump(&profile_queue));
+ assert(ex112_take(&profile_queue,pa,10,40960,req,receipt_wire,sizeof receipt_wire)==PO64_OK);ex112_discard(&profile_queue);
+ puts("PROFILE133 two independent windows: sibling commit, exact park/resume, stale writer refusal and independent retirement PASS");
  puts("PROFILE132 parked Explorer exact identity, path and state revision, foreign/stale refusal PASS");
  shared_park_test(pa,10,40960,a.profile_id);
  profile_ui(pa,10,40960,a.profile_id,b.profile_id,ad,1,false);

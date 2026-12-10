@@ -157,6 +157,17 @@ bool native_drop_picker_choose(uint64_t id){
 void native_drop_picker_cancel(uint64_t id){if(id&&id==file_picker.offer){(void)dd133_picker_cancel(&file_picker,&ipc,ticks());dd133_browser_clear(&file_browser);}}
 
 #endif
+bool native_drop_scope_borrowed(const struct ex111_scope *scope){
+ return file_destination.copy.active&&(file_destination.copy.source==scope||file_destination.copy.target==scope);
+}
+bool native_drop_file_idle(void){
+ native_drop_reconcile();
+ return !file_source.pending&&!file_source.grant&&!file_source.managed_fs&&!file_destination.offer&&!file_destination.copy.active
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+  &&!dd133_picker_live(&file_picker,&ipc,ticks())
+#endif
+  ;
+}
 bool native_drop_file_before_unmount(struct po64_service *fs){
  uint64_t now=ticks();
 #ifdef STYLEOS_CLEAN_INSTALLED_130

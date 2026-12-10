@@ -997,14 +997,14 @@ static bool s865_system_explorer_owned(uint32_t pid,uint32_t sid,bool active){
  return false;
 }
 bool s865_system_explorer_owner(uint32_t pid,uint32_t sid){return s865_system_explorer_owned(pid,sid,true);}
-uint32_t s865_launch_system_explorer(void){
+static uint32_t s865_launch_system_explorer_mode(bool another){
  if(!native_ready||!s865_executor_idle()||!native_audit(0)||!sample69_session_ready())return 0;
  unsigned capacity=0;const struct s865_window_launch *records=system_explorer_records(&capacity);
  unsigned free_slot=capacity;
  for(unsigned i=0;i<capacity;i++){
   struct s865_window_launch live=records[i];
   if(!live.pid){if(free_slot==capacity)free_slot=i;continue;}
-  if(s865_system_explorer_owner(live.pid,sample69_session))return live.window;
+  if(!another&&s865_system_explorer_owner(live.pid,sample69_session))return live.window;
  }
  /* Reserve metadata before admitting a process, never after. On OOM no
   * process, window, port or grant has been created. */
@@ -1019,7 +1019,7 @@ uint32_t s865_launch_system_explorer(void){
   system_explorer_manifest,sizeof system_explorer_manifest,sizeof system_explorer_package};
  struct s865_window_launch out={0};
  if(s865_native_launch_tea(system_explorer_package,sizeof system_explorer_package,&pin,sample69_session,
-     "Explorer",(struct ws_bounds){80,80,640,400},&out)!=PS_OK){
+     "Explorer",another?(struct ws_bounds){240,160,640,400}:(struct ws_bounds){80,80,640,400},&out)!=PS_OK){
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
   kr132_reclaim(table,sizeof(struct s865_window_launch));
 #endif
@@ -1043,6 +1043,8 @@ uint32_t s865_launch_system_explorer(void){
  publish[free_slot]=out;
  return sample69_publish_receipt(out)?out.window:0;
 }
+uint32_t s865_launch_system_explorer(void){return s865_launch_system_explorer_mode(false);}
+uint32_t s865_launch_system_explorer_new(void){return s865_launch_system_explorer_mode(true);}
 #endif
 bool s865_launch_native_sample(void){
 #ifdef STYLEOS_CLEAN_INSTALLED_130

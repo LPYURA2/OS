@@ -207,10 +207,10 @@ def private_file(d, profile, exists, label, name="zz132.txt"):
     print(f"GUEST132 native private file {label} PASS", flush=True)
 
 
-def open_idle_explorer(d, profile):
+def open_idle_explorer(d, profile, another=False):
     prefix = b"STYLEOS TEA69 LAUNCHED "
     before = complete_serial_lines(d.uart.read_bytes())
-    keys(d, "f7")
+    keys(d, "shift-f7" if another else "f7")
     launch = wait(d, prefix, seconds=120,
                   occurrence=1 + sum(l.startswith(prefix) for l in before))
     pid = re.search(rb"pid=(0x[0-9a-f]+)", launch)[1]
@@ -226,6 +226,59 @@ def open_idle_explorer(d, profile):
             break
         time.sleep(.05)
     raise RuntimeError("Explorer did not enter input wait")
+
+
+def guest_multi_drop(d, target, source):
+    """Real pointer gesture between separately admitted shipping Explorers.
+    No direct syscall injection, mock destination, or host disk write.
+    """
+    def parked_after(pid, line):
+        marker = b"STYLEOS TEA70 PARK pid=" + pid + b" "
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            lines = complete_serial_lines(d.uart.read_bytes())
+            if line in lines and any(l.startswith(marker) for l in lines[max(i for i,l in enumerate(lines) if l==line)+1:]): return
+            if d.proc.poll() is not None: break
+            time.sleep(.05)
+        raise RuntimeError("Explorer did not park after receipt")
+    prefix = b"STYLEOS SYSTEM EXPLORER RECEIPT pid=" + source
+    def action(op, *names):
+        marker=prefix+f" op=0x{op:016x} status=0x0000000000000000".encode()
+        before=sum(l.startswith(marker) for l in complete_serial_lines(d.uart.read_bytes()))
+        keys(d,*names)
+        parked_after(source,wait(d,marker,seconds=120,occurrence=before+1))
+    action(0xc,"ctrl-j")
+    action(2,"1")
+    # The fresh Documents directory contains the single document made above.
+    action(5,"f2","ctrl-a",*["dot" if c=="." else c for c in "drop133.txt"],"ret")
+    frame=d.screen("deep-drop-two-windows");d.x,d.y=frame.w//2,frame.h*3//4
+    def result(pid, op, ident, value):
+        deadline=time.monotonic()+120
+        while time.monotonic()<deadline:
+            lines=complete_serial_lines(d.uart.read_bytes())
+            for line in lines:
+                if not line.startswith(b"STYLEOS DD72 CALL pid="+pid+b" "):continue
+                fields=dict(re.findall(rb"([a-z]+)=0x([0-9a-f]+)",line))
+                if all(int(fields.get(k,b"-1"),16)==v for k,v in ((b"op",op),(b"id",ident),(b"status",0),(b"result",value))):return line
+            if d.proc.poll() is not None:break
+            time.sleep(.05)
+        raise RuntimeError("missing authenticated Deep Drop terminal receipt")
+    for i,confirmed in enumerate((False,True),1):
+        before=complete_serial_lines(d.uart.read_bytes())
+        # The second window is at (240,160), first at (80,80). One
+        # click selects, then drag from its first row into the exposed left
+        # strip of the recipient, exactly as with a user's mouse.
+        d.click(440,320);d.button(True);d.move(120,220);d.button(False)
+        picker=b"STYLEOS DD133 PICKER READY"
+        wait(d,picker,seconds=120,occurrence=1+sum(l.startswith(picker) for l in before))
+        lines=complete_serial_lines(d.uart.read_bytes())[len(before):]
+        create=next((l for l in lines if l.startswith(b"STYLEOS DD72 CALL pid="+target+b" ") and b" op=0x000000000000012b " in l and b" status=0x0000000000000000 " in l),None)
+        require(create,"recipient did not request Save from its own process")
+        ident=int(re.search(rb" id=0x([0-9a-f]+)",create)[1],16)
+        d.screen(f"deep-drop-picker-{i}");keys(d,"ret" if confirmed else "esc")
+        send=result(source,0x126,ident,int(confirmed));recv=result(target,0x12a,ident,int(confirmed))
+        parked_after(source,send);parked_after(target,recv)
+    print("GUEST133 Deep Drop actual pointer gesture, picker Escape and dual durable receipts PASS",flush=True)
 
 
 def explorer_transition(d, action, pid, sid):
@@ -341,7 +394,7 @@ def initial_welcome(d):
         raise
 
 
-def cold(d, a, b, protected=False):
+def cold(d, a, b, protected=False, multi_explorer=False):
     initial_welcome(d)
     # The cold chooser is now rendered before the optional monotonic
     # calibration finishes. Protected operations must still use an actual
@@ -439,9 +492,22 @@ def cold(d, a, b, protected=False):
     bob = session(wait(d, SESSION, seconds=120, occurrence=4))
     require(bob[:2] == b[:2] and bob[2] != second[2], "sign-out did not end previous Bob session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=3)
+    if multi_explorer:
+        # Ordinary text editor creates a nonempty source, not a preseeded fixture.
+        close = b"STYLEOS DESKTOP WINDOW CLOSE"
+        n = sum(l.startswith(close) for l in complete_serial_lines(d.uart.read_bytes()))
+        keys(d, "f3", "ctrl-n", "a", "b", "c", "ctrl-s")
+        wait(d, b"SFS129 DOCUMENT SAVE PASS", seconds=180)
+        keys(d, "alt-f4"); wait(d, close, seconds=120, occurrence=n+1)
     bpid = open_idle_explorer(d, b[1])
+    peer_pid = open_idle_explorer(d, b[1], another=True) if multi_explorer else None
+    if peer_pid:
+        require(peer_pid != bpid, "second window did not get independent process")
+        guest_multi_drop(d, bpid, peer_pid)
     d.screen("bob-explorer-before-switch")
-    keys(d, "ctrl-alt-s"); explorer_transition(d, "PARK", bpid, bob[2]); welcome_ordinal(d, count + 3, 0); keys(d, "ret")
+    keys(d, "ctrl-alt-s"); explorer_transition(d, "PARK", bpid, bob[2])
+    if peer_pid: explorer_transition(d, "PARK", peer_pid, bob[2])
+    welcome_ordinal(d, count + 3, 0); keys(d, "ret")
     require(session(wait(d, SESSION, seconds=120, occurrence=5)) == alice, "switch did not retain Alice session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=4)
     apid = open_idle_explorer(d, a[1]); require(apid != bpid, "shared Explorer process")
@@ -452,15 +518,23 @@ def cold(d, a, b, protected=False):
         view(d, "SECRET", 4); keys(d, "t", "e", "a", "7", "ret")
     require(session(wait(d, SESSION, seconds=120, occurrence=6)) == bob, "switch did not retain Bob session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120, occurrence=5)
-    explorer_transition(d, "RESUME", bpid, bob[2]); d.screen("bob-explorer-resumed")
+    explorer_transition(d, "RESUME", bpid, bob[2])
+    if peer_pid: explorer_transition(d, "RESUME", peer_pid, bob[2])
+    d.screen("bob-explorer-resumed")
     # Sign out with Bob's Explorer open while Alice's process stays parked.
     keys(d, "ctrl-alt-q"); view(d, "APPS_LOGOUT"); d.screen("logout-confirm"); keys(d, "esc")
     wait(d, b"STYLEOS USER LOGOUT132 CANCELLED", seconds=120)
     before = complete_serial_lines(d.uart.read_bytes())
     require(not any(l.startswith(b"STYLEOS TEA69 RETIRED pid=" + bpid + b" ") for l in before),
             "cancelled logout retired Bob's Explorer")
+    if peer_pid:
+        require(not any(l.startswith(b"STYLEOS TEA69 RETIRED pid=" + peer_pid + b" ") for l in before), "cancelled logout retired second Explorer")
     keys(d, "ctrl-alt-q"); view(d, "APPS_LOGOUT", 2); keys(d, "ret")
-    explorer_transition(d, "LOGOUT", bpid, bob[2]); welcome_ordinal(d, count + 6, 0)
+    explorer_transition(d, "LOGOUT", bpid, bob[2])
+    if peer_pid:
+        explorer_transition(d, "LOGOUT", peer_pid, bob[2])
+        print("GUEST133 independent Explorer windows: park, switch, resume, cancelled and confirmed logout PASS", flush=True)
+    welcome_ordinal(d, count + 6, 0)
     require(not any(l.startswith(b"STYLEOS TEA69 RETIRED pid=" + apid + b" ")
                     for l in complete_serial_lines(d.uart.read_bytes())), "logout retired Alice's parked Explorer")
     frame = d.screen("parked-restart")
@@ -1017,7 +1091,7 @@ def endurance_acceptance(out,disk,identity,memory_mib,cycles,seconds,cpus=1):
     print(f"GUEST132 endurance cold {cycles} files, duplicate refusal and unchanged disk PASS",flush=True)
 
 
-def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False, shared_1tb=False, single_data=False, endurance_cycles=0, endurance_seconds=0, cpus=1):
+def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_bytes=DISK_BYTES, dual_1tb=False, shared_1tb=False, single_data=False, endurance_cycles=0, endurance_seconds=0, cpus=1, multi_explorer=False):
     out.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
     (out / "qemu-version.txt").write_text(version)
@@ -1142,9 +1216,14 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         print("GUEST132 shared 1 TB data: two mounted volumes, cross-volume copy, cold bytes and duplicate refusal PASS",flush=True)
         return
     with guest(out / "cold", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
-        cold(d, a, b, protected)
-        verify_root_lifecycle(d, 2, memory_mib)
+        cold(d, a, b, protected, multi_explorer)
+        verify_root_lifecycle(d, 3 if multi_explorer else 2, memory_mib)
     verify(program, disk, public, pkg)
+    if multi_explorer:
+        expected = out / "deep-drop-expected.txt"; expected.write_bytes(b"abc")
+        with disk.open("rb") as f:
+            run_image(program, "check-pool-profile-copy", f, public, str(expected), str(b[1]), "drop133.txt")
+        print("GUEST133 Deep Drop original and destination independently reopened from disk, exact bytes PASS", flush=True)
     with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)
         verify_root_lifecycle(d, 1, memory_mib)
@@ -1183,7 +1262,8 @@ if __name__ == "__main__":
     p.add_argument("--endurance-cycles",type=int,default=0,help="normal installed native create/close and lock/unlock cycles")
     p.add_argument("--endurance-seconds",type=int,default=0,help="minimum uninterrupted active guest time")
     p.add_argument("--cpus",type=int,default=1,help="configured logical CPUs; AP startup is not application SMP")
+    p.add_argument("--multi-explorer", action="store_true", help="installed two-window Deep Drop and session lifecycle")
     args = p.parse_args()
     if args.cpus<=0: p.error("CPU count must be positive")
     if args.memory_mib <= 0: p.error("RAM must be positive")
-    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb,args.shared_1tb,args.single_data,args.endurance_cycles,args.endurance_seconds,args.cpus)
+    main(args.efi.resolve(), args.output.resolve(), args.protected, args.capacity_only, args.memory_mib,args.disk_bytes,args.dual_1tb,args.shared_1tb,args.single_data,args.endurance_cycles,args.endurance_seconds,args.cpus,args.multi_explorer)

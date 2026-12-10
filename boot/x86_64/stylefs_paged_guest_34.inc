@@ -305,6 +305,33 @@ static struct pm132_lease s133_primary_lease;
 static struct ex133_context_storage *s133_primary_storage;
 static struct ex133_contexts s133_contexts;
 #define s133_explorer (s133_primary_storage->queue)
+static void s133_retire_contexts(void){
+ if(!s133_primary_storage)return;
+ struct ex133_context *n=s133_contexts.head;
+ while(n){struct ex133_context *next=n->next;
+  if(n!=&s133_primary_storage->node&&!n->queue->scope.active&&!native_drop_scope_borrowed(&n->queue->scope)){
+   /* The node is the first member of the stable physical allocation. */
+   struct ex133_context_storage *s=(struct ex133_context_storage *)n;
+   struct pm132_lease lease=s->allocation;
+   if(ex133_context_detach(&s133_contexts,n)){
+    if(!s132_pool_context_release(&lease))fail("133-context-release");
+    arch_puts("STYLEOS EXPLORER133 CONTEXT RETIRED\n");
+   }
+  }
+  n=next;
+ }
+}
+static struct ex112_queue *s133_admit_context(void){
+ struct ex112_queue *q=&s133_explorer;
+ if(!q->scope.active&&!q->state&&!q->volume_count&&!native_drop_scope_borrowed(&q->scope))return q;
+ struct pm132_lease lease={0};struct ex133_context_storage *s=s132_pool_context_acquire(&lease);
+ if(!s)return 0;
+ s->allocation=lease;
+ if(!s132_pool_context_catalog_bind(s)||!ex133_context_attach(&s133_contexts,&s->node,&s->queue)){
+  if(!s132_pool_context_release(&lease))fail("133-context-admit-rollback");return 0;
+ }
+ arch_puts("STYLEOS EXPLORER133 CONTEXT ALLOCATED\n");return &s->queue;
+}
 #else
 static struct ex133_context s133_primary_context={.queue=&s34_work.explorer};
 static struct ex133_contexts s133_contexts={.head=&s133_primary_context};
@@ -528,6 +555,7 @@ static struct kr132_allocator s132_file_allocator(unsigned);
 void s88_native_file_reconcile(void){
  ex133_context_reconcile(&s133_contexts,usr_global());
 #ifdef STYLEOS_CLEAN_INSTALLED_130
+ s133_retire_contexts();
  if(!ex133_context_any_scope(&s133_contexts)&&s34_work.shared_generation&&!s85_shared_close())fail("132-shared-scope-retire");
 #endif
  struct nf85_service *s=&s34_work.native_files;
@@ -665,16 +693,26 @@ static enum po64_status draft129_find(struct po64_service *,struct po64_snapshot
 enum po64_status s113_explorer_offer(uint32_t pid,uint64_t handle,uint64_t root,uint64_t directory){
  if(!s865_executor_idle())return PO64_DENIED;
  s88_native_file_reconcile();
+ if(!s34_work.volume.attached||!s34_work.volume.objects.active)return PO64_STALE;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(ex133_context_find(&s133_contexts,pid,handle,root))return PO64_BUSY;
+ struct ex112_queue *q=s133_admit_context();if(!q)return PO64_FULL;
+#else
  struct ex112_queue *q=&s133_explorer;
  if(q->scope.active||q->state)return PO64_BUSY;
- if(!s34_work.volume.attached||!s34_work.volume.objects.active)return PO64_STALE;
+#endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
  /* Existing trusted launch call uses 1 for the visible volume root.
   * Translate only that supervisor request, not application object IDs. */
  if(directory==1)directory=s130_data_root();
 #endif
  enum po64_status rc=ex111_open(&q->scope,&s34_work.volume.objects,usr_global(),pid,handle,root,directory);
- if(rc!=PO64_OK)return rc;
+ if(rc!=PO64_OK){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+  s133_retire_contexts();
+#endif
+  return rc;
+ }
  rc=ex117_bind_volume(q,&s34_work.volume,s34_work.volume.objects.writable?0:s34_work.previous);
 #ifdef STYLEOS_EXPLORER_DUAL_133
  if(rc==PO64_OK)rc=ex131_admit_volume(q,&s34_work.peer_volume,0,1,true);
@@ -699,10 +737,14 @@ enum po64_status s113_explorer_offer(uint32_t pid,uint64_t handle,uint64_t root,
   * installation's system partitions or accounts are ever admitted here. */
  if(rc==PO64_OK&&q->scope.fs->namespace_account&&s85_shared_mount()){
   enum po64_status peer=ex131_admit_volume(q,&s34_work.shared_volume,0,1,true);
-  if(peer!=PO64_OK){ex112_discard(q);if(!s85_shared_close())fail("132-shared-offer-retire");return peer;}
+  if(peer!=PO64_OK){ex112_discard(q);s133_retire_contexts();if(!ex133_context_any_scope(&s133_contexts)&&!s85_shared_close())fail("132-shared-offer-retire");return peer;}
  }
 #endif
- if(rc!=PO64_OK)ex112_discard(q);
+ if(rc!=PO64_OK){ex112_discard(q);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+  s133_retire_contexts();
+#endif
+ }
  return rc;
 }
 enum po64_status s120_explorer_allow_edit(uint32_t pid,uint64_t handle,uint64_t root){
@@ -1553,10 +1595,10 @@ static void s132_park_receipt(struct kr132_table *t){
  arch_puts("STYLEOS PM132 PARK TABLE");field("capacity",t->capacity);field("used",s132_park_count(t));arch_putc('\n');
 }
 static bool s132_terminal_apps_ready(const struct usr_runtime *u,bool confirmed){
- const struct nwc_service *n=nwc_global();struct ex112_queue *ex=&s133_explorer;
+ const struct nwc_service *n=nwc_global();
  if(!u||!n||!native_accounting()||s46.op)return false;
  struct kr132_table *parks=s132_pool_park_table();if(!parks)return false;
- size_t count=0,locked_count=0;bool active_scope=false;
+ size_t count=0,locked_count=0,active_scopes=0;
  for(size_t i=0;i<usr_owner_capacity(u);i++){
   const struct usr_owner *o=&usr_owner_records_const(u)[i];if(!o->pid)continue;
   if(!confirmed)return false;
@@ -1566,10 +1608,10 @@ static bool s132_terminal_apps_ready(const struct usr_runtime *u,bool confirmed)
      !s865_system_explorer_owned(o->pid,o->session_id,false)||
      !s865_input_parked(o->pid,o->scheduler_handle,p->page_root))return false;
   if(s->state==USR_ACTIVE){
-   struct ex132_park saved;
-   if(active_scope||s->id!=u->selected_session||ex132_capture(ex,&saved)!=PO64_OK||saved.owner.pid!=o->pid||
+   struct ex132_park saved;struct ex112_queue *ex=ex133_context_find(&s133_contexts,o->pid,o->scheduler_handle,p->page_root);
+   if(!ex||s->id!=u->selected_session||ex133_context_capture(ex,&saved)!=PO64_OK||saved.owner.pid!=o->pid||
       saved.owner.handle!=o->scheduler_handle||saved.owner.root!=p->page_root||saved.owner.session!=s->id||saved.account!=s->account_id)return false;
-   active_scope=true;
+   ++active_scopes;
   }else if(s->state==USR_LOCKED){
    unsigned matches=0;
    for(size_t j=0;j<parks->capacity;j++){
@@ -1589,7 +1631,7 @@ static bool s132_terminal_apps_ready(const struct usr_runtime *u,bool confirmed)
   if(ports!=1)return false;
   ++count;
  }
- return locked_count==s132_park_count(parks)&&count==nwc_port_count(n)&&count==pr_snapshot(pr_global(),0,0,true)&&ex->scope.active==active_scope;
+ return locked_count==s132_park_count(parks)&&count==nwc_port_count(n)&&count==pr_snapshot(pr_global(),0,0,true)&&ex133_context_active_count(&s133_contexts)==active_scopes;
 }
 static void s132_terminal_apps_retire(struct usr_runtime *u){
  /* No input or dispatch between preflight, durable flush and retirement. */
@@ -1602,7 +1644,7 @@ static void s132_terminal_apps_retire(struct usr_runtime *u){
   arch_puts("STYLEOS USER EXPLORER132 TERMINAL");field("pid",o.pid);field("session",o.session_id);arch_putc('\n');
  }
  kr132_reclaim(parks,sizeof(struct ex132_park));s132_park_receipt(parks);
- if(parks->capacity||nwc_port_count(nwc_global())||s133_explorer.scope.active||!native_accounting()||!native_audit(0))fail("132-terminal-app-cleanup");
+ if(parks->capacity||nwc_port_count(nwc_global())||ex133_context_any_scope(&s133_contexts)||!native_accounting()||!native_audit(0))fail("132-terminal-app-cleanup");
 }
 
 #endif
@@ -1626,7 +1668,7 @@ static bool s130_terminal_installed_confirmed(bool allow_parked,bool poweroff){
     !g->ata.bound||g->ata.busy||g->ata.pending_flush||g->ata.quarantined||
     fs->busy||fs->reader||fs->writer||fs->copy||
     disk863.s.block.busy||s34_work.native_files.busy||q->busy||
-    q->read97_id||q->write99_id||s133_explorer.state==1||
+    q->read97_id||q->write99_id||ex133_context_busy(&s133_contexts)||
     s34_work.native_streams.write.state!=NF100_IDLE||
     s34_work.native_streams.read.state!=NF101_IDLE)return false;
 #ifndef STYLEOS_CLEAN_INSTALLED_130
@@ -1637,12 +1679,12 @@ static bool s130_terminal_installed_confirmed(bool allow_parked,bool poweroff){
  for(unsigned i=0;i<nf89_capacity(q);i++)if(nf89_at(q,i)->state==NF89_PENDING)return false;
  if(poweroff&&recovery)return false;
  if(recovery){
-  if(nwc_port_count(nwc_global())||s133_explorer.scope.active)return false;
+  if(nwc_port_count(nwc_global())||ex133_context_any_scope(&s133_contexts))return false;
   for(unsigned i=0;i<nf85_grant_capacity(&s34_work.native_files);i++)if(nf85_grant_at(&s34_work.native_files,i)->token)return false;
  }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  struct usr_runtime *users=(struct usr_runtime*)usr_global();
- if(!recovery&&(!s132_configured||!native_audit(0)||
+ if(!recovery&&(!s132_configured||!native_audit(0)||!native_drop_file_idle()||
     os132_machine_storage_ready_extra(&s34_work.volume,users,allow_parked,s34_work.shared_generation?&s34_work.shared_volume:0)!=PO64_OK||
     !s132_terminal_apps_ready(users,allow_parked)))return false;
 #endif
@@ -2078,27 +2120,92 @@ static void s132_resume_explorer(void){
   if(!p->owner.pid||p->owner.session!=sid)continue;
   const struct nf85_owner o=p->owner;
   if(fs->namespace_account!=p->account||fs->namespace_root!=p->profile||
-     !s865_system_explorer_owner(o.pid,sid)||!s865_input_parked(o.pid,o.handle,o.root)||
-     s113_explorer_offer(o.pid,o.handle,o.root,p->profile)!=PO64_OK||
-     (p->edit_allowed&&s120_explorer_allow_edit(o.pid,o.handle,o.root)!=PO64_OK))fail("132-switch-explorer-rebind");
-  enum po64_status restored=ex132_restore(&s133_explorer,p);
-  if(restored!=PO64_OK){
-   /* Missing or changed shared media/path must not expose another volume or
-    * strand the authenticated desktop. Retire only the affected window. */
-   if(!p->volume_slot||restored!=PO64_STALE)fail("132-switch-explorer-rebind");
-   ex112_discard(&s133_explorer);
-   if(!s85_shared_close()||s865_native_stop(o.pid,o.handle,true)!=PS_OK)fail("132-shared-resume-retire");
-   kr132_zero(p,sizeof *p);kr132_reclaim(parks,sizeof *p);s132_park_receipt(parks);
-   arch_puts("STYLEOS SHARED132 RESUME STALE");field("pid",o.pid);arch_putc('\n');return;
+     !s865_system_explorer_owner(o.pid,sid)||!s865_input_parked(o.pid,o.handle,o.root))fail("132-switch-explorer-owner");
+  enum po64_status restored=s113_explorer_offer(o.pid,o.handle,o.root,p->profile);
+  struct ex112_queue *ex=ex133_context_find(&s133_contexts,o.pid,o.handle,o.root);
+  if(restored==PO64_OK){
+   if(!ex)fail("133-resume-context");
+   if(p->edit_allowed)restored=s120_explorer_allow_edit(o.pid,o.handle,o.root);
+   if(restored==PO64_OK)restored=ex133_context_restore(ex,p);
   }
-  if(p->volume_slot){arch_puts("STYLEOS SHARED132 RESUME");field("pid",o.pid);field("slot",p->volume_slot);field("generation",s133_explorer.volume->generation);arch_putc('\n');}
-  kr132_zero(p,sizeof *p);kr132_reclaim(parks,sizeof *p);s132_park_receipt(parks);
-  arch_puts("STYLEOS USER EXPLORER132 RESUME");field("pid",o.pid);field("session",sid);arch_putc('\n');
-  return;
+  if(restored!=PO64_OK){
+   /* A stale path/media or allocation refusal must not strand the other
+    * windows or admit a different directory. Retire only this process. */
+   if(ex)ex112_discard(ex);
+   if(s865_native_stop(o.pid,o.handle,true)!=PS_OK)fail("132-shared-resume-retire");
+   if(p->volume_slot){arch_puts("STYLEOS SHARED132 RESUME STALE");field("pid",o.pid);arch_putc('\n');}
+   else{arch_puts("STYLEOS EXPLORER133 RESUME REFUSED");field("pid",o.pid);field("status",restored);arch_putc('\n');}
+  }else{
+   if(p->volume_slot){arch_puts("STYLEOS SHARED132 RESUME");field("pid",o.pid);field("slot",p->volume_slot);field("generation",ex->volume->generation);arch_putc('\n');}
+   arch_puts("STYLEOS USER EXPLORER132 RESUME");field("pid",o.pid);field("session",sid);arch_putc('\n');
+  }
+  kr132_zero(p,sizeof *p);
  }
+ kr132_reclaim(parks,sizeof(struct ex132_park));s132_park_receipt(parks);
 }
 static bool s87_transition_refused(unsigned stage,enum po64_status status){
  arch_puts("STYLEOS USER TRANSITION132 REFUSED");field("stage",stage);field("status",status);arch_putc('\n');return false;
+}
+/* Multiple active windows: reserve every park record before the mount or
+ * selected session changes. No app runs within this serialized transition. */
+static bool s133_multi_transition(bool logout,bool switching,bool clean,bool *changed){
+ struct usr_runtime *u=(struct usr_runtime*)usr_global();struct pv64_volume *v=&s34_work.volume;
+ struct s34_guard *g=&s34_work.guard;uint32_t sid=s132_authenticated_session();
+ struct kr132_table *parks=s132_pool_park_table();size_t count=ex133_context_active_count(&s133_contexts);
+ if(!count||!parks||!clean||!native_drop_file_idle()||!s132_terminal_apps_ready(u,true)||
+    os132_machine_storage_ready_extra(v,u,true,s34_work.shared_generation?&s34_work.shared_volume:0)!=PO64_OK)return s87_transition_refused(8,PO64_BUSY);
+ if(logout){
+  if(desk_terminal_screen_132(s132_surface,"Завершение сеанса","Приложения будут закрыты","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("132-logout-render");
+  arch_puts("STYLEOS USER VIEW132 APPS_LOGOUT\n");
+  for(;;){unsigned k=s132_setup_key();if(k==1){arch_puts("STYLEOS USER LOGOUT132 CANCELLED\n");return false;}if(k==0x1c||k==0x11c)break;}
+  if(s132_authenticated_session()!=sid||!s132_terminal_apps_ready(u,true)||
+     os132_machine_storage_ready_extra(v,u,true,s34_work.shared_generation?&s34_work.shared_volume:0)!=PO64_OK)return false;
+  g->live->ops=0;
+  if(!s34_live(g)||!s34_begin(g,S34_FLUSH,0)||!ata48_sync_clean(&g->ata)||g->ata.pending_flush||g->ata.quarantined)return false;
+  /* usr owner table may reclaim its suffix: re-resolve each exact owner. */
+  for(;;){struct usr_owner o={0};
+   for(size_t i=0;i<usr_owner_capacity(u);i++)if(usr_owner_records_const(u)[i].pid&&usr_owner_records_const(u)[i].session_id==sid){o=usr_owner_records_const(u)[i];break;}
+   if(!o.pid)break;
+   if(s865_native_stop(o.pid,o.scheduler_handle,true)!=PS_OK)fail("133-logout-app-retire");
+   arch_puts("STYLEOS USER EXPLORER132 LOGOUT");field("pid",o.pid);field("session",sid);arch_putc('\n');
+  }
+  if(ex133_context_any_scope(&s133_contexts)||!s85_shared_close()||!native_accounting()||!native_audit(0))fail("133-logout-cleanup");
+ }else{
+  for(size_t i=0;i<parks->capacity;i++)if(s132_park_records(parks)[i].owner.pid&&s132_park_records(parks)[i].owner.session==sid)fail("133-duplicate-park");
+  while((size_t)parks->capacity-s132_park_count(parks)<count){
+   if(!kr132_grow(parks,sizeof(struct ex132_park))){kr132_reclaim(parks,sizeof(struct ex132_park));return s87_transition_refused(8,PO64_FULL);}
+  }
+  size_t slot=0;
+  for(struct ex133_context *n=s133_contexts.head;n;n=n->next)if(n->queue->scope.active){
+   while(slot<parks->capacity&&s132_park_records(parks)[slot].owner.pid)++slot;
+   struct ex132_park saved={0};enum po64_status rc=ex133_context_capture(n->queue,&saved);
+   if(rc!=PO64_OK||saved.owner.session!=sid||slot==parks->capacity){
+    for(size_t i=0;i<parks->capacity;i++)if(s132_park_records(parks)[i].owner.session==sid)kr132_zero(&s132_park_records(parks)[i],sizeof saved);
+    kr132_reclaim(parks,sizeof saved);return s87_transition_refused(7,rc);
+   }
+   s132_park_records(parks)[slot++]=saved;
+  }
+ }
+ uint64_t parent=s34_work.root_view.parent,first=s34_work.root_view.first,seq=0;
+ uint32_t locked=0;enum po64_status rc=os132_leave(v,u,logout,&seq,&locked);
+ if(rc!=PO64_OK){
+  for(size_t i=0;i<parks->capacity;i++)if(s132_park_records(parks)[i].owner.session==sid)kr132_zero(&s132_park_records(parks)[i],sizeof(struct ex132_park));
+  kr132_reclaim(parks,sizeof(struct ex132_park));if(!s132_authenticated_session())fail("133-session-retire");return s87_transition_refused(9,rc);
+ }
+ for(struct ex133_context *n=s133_contexts.head;n;n=n->next)ex112_discard(n->queue);
+ s133_retire_contexts();if(ex133_context_any_scope(&s133_contexts)||!s85_shared_close())fail("133-session-explorer-retire");
+ if(!logout){s132_park_receipt(parks);
+  for(size_t i=0;i<parks->capacity;i++)if(s132_park_records(parks)[i].owner.pid&&s132_park_records(parks)[i].owner.session==sid){
+   arch_puts("STYLEOS USER EXPLORER132 PARK");field("pid",s132_park_records(parks)[i].owner.pid);field("session",sid);arch_putc('\n');
+  }
+ }
+ (void)nf85_reconcile(&s34_work.native_files);
+ s34_work.root_view=(struct dp41_view){0};s46_cancel();s132_sequence=seq;
+ if(logout||switching)desk132_end_profile();
+ *changed=s132_login(s132_surface,switching?0:locked,true);s132_resume_explorer();
+ if(switching||*changed){arch_puts("STYLEOS USER SWITCH132 READY\n");}
+ if(!logout&&!switching&&!*changed&&(!(parent&&s42_load(parent,first))&&!s42_load(v->objects.namespace_root,0)))fail("133-lock-view");
+ return true;
 }
 bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed){
  if(!changed||(logout&&switching))return s87_transition_refused(1,PO64_INVALID);*changed=false;
@@ -2109,7 +2216,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  if(!s132_surface||!s132_authenticated_session()||!s865_executor_idle()||!native_audit(0)||
     !g->tagged||!g->writable||g->denied||g->pool_worker||g->pool_probe||g->journal_only||g->update_scope||
     g->ata.busy||g->ata.pending_flush||g->ata.quarantined||fs->busy||fs->reader||fs->writer||fs->copy||
-    disk863.s.block.busy||s34_work.native_files.busy||q->busy||q->read97_id||q->write99_id||ex->state||ex->preview_reader.active||
+    disk863.s.block.busy||s34_work.native_files.busy||q->busy||q->read97_id||q->write99_id||ex133_context_busy(&s133_contexts)||!native_drop_file_idle()||ex->preview_reader.active||
     ex->file.writer.active||ex->cross.active||s34_work.native_streams.write.state!=NF100_IDLE||s34_work.native_streams.read.state!=NF101_IDLE)return s87_transition_refused(2,PO64_BUSY);
  for(unsigned i=0;i<nf89_capacity(q);i++)if(nf89_at(q,i)->state!=NF89_FREE)return s87_transition_refused(3,PO64_BUSY);
  if((logout||switching)&&desk_sessions_has_unsaved(desk_sessions_global()))return s87_transition_refused(4,PO64_BUSY);
@@ -2119,6 +2226,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
   enum po64_status storage=os132_machine_storage_ready_extra(v,u,true,&s34_work.shared_volume);
   if(storage!=PO64_OK)return s87_transition_refused(6,storage);
  }
+ if(ex133_context_active_count(&s133_contexts)>1||(!ex->scope.active&&ex133_context_any_scope(&s133_contexts)))return s133_multi_transition(logout,switching,clean,changed);
  uint32_t sid=s132_authenticated_session();uint64_t root=fs->namespace_root;
  /* Native system Explorer may remain resident at an exact input wait.
   * Legacy shared state, other apps, clipboard tickets and busy work
@@ -2542,8 +2650,8 @@ static bool s130_pool_suspend(uint64_t *sequence){
     v->objects.busy||v->objects.reader||v->objects.writer||disk863.s.block.busy||
     s34_work.native_files.busy||q->busy||q->read97_id||q->write99_id||
     s34_work.native_streams.write.state!=NF100_IDLE||
-    s34_work.native_streams.read.state!=NF101_IDLE||s133_explorer.scope.active||
-    s133_explorer.state==1)return false;
+    s34_work.native_streams.read.state!=NF101_IDLE||ex133_context_any_scope(&s133_contexts)||
+    ex133_context_busy(&s133_contexts))return false;
  for(unsigned i=0;i<nf89_capacity(q);i++)if(nf89_at(q,i)->state!=NF89_FREE)return false;
  (void)nf85_reconcile(&s34_work.native_files);
  for(unsigned i=0;i<nf85_grant_capacity(&s34_work.native_files);i++)if(nf85_grant_at(&s34_work.native_files,i)->token)return false;

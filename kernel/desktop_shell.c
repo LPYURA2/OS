@@ -986,7 +986,7 @@ static void drop_picker_sync(void){
  uint64_t id=native_drop_picker_view(drop_picker_name,sizeof drop_picker_name);
  if(id==drop_picker_id)return;
  drop_picker_id=id;drop_picker_failed=false;drop_picker_choice=drop_picker_root=0;drop_picker_page=(struct dd133_picker_page){0};shell_refreshed=true;
- if(id){menu=false;native_drag_cancel();native_input.capture=0;drop_picker_browse(0);}
+ if(id){menu=false;native_drag_cancel();native_input.capture=0;drop_picker_browse(0);if(!drop_picker_failed)arch_puts("STYLEOS DD133 PICKER READY\n");}
 }
 static void drop_picker_finish(bool save){
  if(save&&(drop_picker_failed||!native_drop_picker_choose(drop_picker_id))){drop_picker_failed=true;shell_refreshed=true;return;}
@@ -1020,12 +1020,18 @@ static bool drop_picker_key(unsigned key,unsigned mods){
  return true;
 }
 #endif
+#if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
+static bool new_explorer_requested;
+#endif
 static bool keyboard(unsigned key, unsigned mods)
 {
     last_file_click.at = 0;
     current_file_click.id = -1;
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
     if(drop_picker_key(key,mods))return true;
+#ifndef STYLEOS_NATIVE_PINNED_CATALOG
+    if(key==0x41u&&mods==DESK_SHIFT){new_explorer_requested=true;return true;}
+#endif
 #endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
     if(update_keyboard(key,mods))return true;
@@ -2203,8 +2209,8 @@ size_t desk_cursor_853(const struct desk_event *event)
  * the kernel supervisor; no scheduler pump inside the view callback. */
 struct shell_cycle { unsigned tick; bool cursor_proven; };
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
-static void open_system_explorer(void){
-    const uint32_t id=s865_launch_system_explorer();
+static void open_system_explorer(bool another){
+    const uint32_t id=another?s865_launch_system_explorer_new():s865_launch_system_explorer();
     struct nwc_task task;
     if(!id||!ndb_task_get(nwc_global(),id,&task)||
        (task.minimized&&nwc_task_set_minimized((struct nwc_service *)nwc_global(),&task,false)!=NWC_OK)){
@@ -2306,7 +2312,7 @@ static void desktop_shell_step(void *opaque)
         menu=false;
         if(shell_action==9){
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
-            open_system_explorer();
+            open_system_explorer(false);
 #else
             show_folder(DESK_ROOT);
 #endif
@@ -2338,7 +2344,7 @@ static void desktop_shell_step(void *opaque)
             (void)ndb_cycle_focus(nwc_global(),&native_input,width,work_area().h);
         }else if(shell_action==20){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-            open_system_explorer();
+            open_system_explorer(false);
 #else
             if(!s865_launch_native_sample())arch_puts("STYLEOS TEA69 LAUNCH REFUSED\n");
 #endif
@@ -2379,6 +2385,9 @@ static void desktop_shell_step(void *opaque)
     }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     if(session_action132){session_transition132();return;}
+#if defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
+    if(new_explorer_requested){new_explorer_requested=false;open_system_explorer(true);shell_refreshed=true;}
+#endif
 #endif
     if (++cycle->tick == 20000) { cycle->tick = 0; clock = update_clock(); }
 #if defined(STYLEOS_DESKTOP_V0) || (defined(STYLEOS_TEST_DESKTOP_INTERACTIVE_863) || defined(STYLEOS_OWNED_SHELL_865))
