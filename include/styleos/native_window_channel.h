@@ -25,6 +25,8 @@ enum nwc_status { NWC_OK = 0, NWC_INVALID, NWC_NOT_READY,
                   NWC_DENIED, NWC_MISSING, NWC_FULL, NWC_EMPTY,
                   NWC_STALE, NWC_OVERFLOW };
 enum nwc_event_kind { NWC_KEY = 1, NWC_TEXT = 2, NWC_POINTER = 3, NWC_DEEP_DROP = DD_EVENT_KIND };
+/* Low three bits retain mouse buttons; explicit primary transition flags. */
+enum { NWC_POINTER_PRESS=8u, NWC_POINTER_RELEASE=16u };
 struct nwc_event {
     uint32_t sequence, window_id;
     enum nwc_event_kind kind;

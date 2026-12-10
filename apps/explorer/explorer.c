@@ -1022,11 +1022,40 @@ static bool drop_decide(bool accept){
  for(unsigned i=0;i<sizeof drop_text;++i)drop_text[i]=0;
  return true;
 }
+/* A drag exports the object under the initial press, never the old selection
+ * or a row encountered during motion. Bind the release to the next offer. */
+static struct {
+ struct sty_ex_receipt at;
+ uint64_t ordinal,id,revision,bytes;
+ uint32_t release_sequence;
+ int32_t x,y;
+ bool held,eligible,preview;
+} drag_pick;
+static void drag_clear(void){drag_pick.release_sequence=0;drag_pick.eligible=false;}
+static bool drag_row_ready(void){
+ return !drop_busy()&&!drop_pending&&!preview.active&&!v.computer&&!v.properties&&!v.scope_uncertain&&
+  !edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!transfer_id&&v.status==STY_F_OK;
+}
+static bool drag_matches(bool is_preview,uint32_t sequence){
+ if(!drag_pick.eligible||drag_pick.held||!drag_pick.release_sequence||sequence!=drag_pick.release_sequence+1u||drag_pick.preview!=is_preview)return false;
+ if(v.selected>=v.count||v.first>UINT64_MAX-v.selected)return false;
+ const struct sty_explorer_row *r=&v.rows[v.selected];
+ return drag_pick.at.mount==v.location.mount&&drag_pick.at.sequence==v.location.sequence&&drag_pick.at.directory==v.location.directory&&
+  drag_pick.ordinal==v.first+v.selected&&drag_pick.id==r->id&&drag_pick.revision==r->revision&&drag_pick.bytes==r->bytes;
+}
 static bool drop_event(const struct sty_event *ev){
  if(ev->kind!=STY_DROP||ev->size!=8)return false;
  uint64_t id=sty_ex_le64(ev->bytes);if(!id)return false;
+ if(ev->code==STY_DROP_CANCEL_NOTICE){
+  if(drop_pending==id){drop_pending=0;drop_pending_kind=0;drop_notice=4;return true;}
+  if(drop_receiver.id==id){(void)sty_drop_content_cancel(&drop_receiver);drop_notice=4;return true;}
+  if(drop_file.drop==id){drop_file_cancelled=true;return true;}
+  if(drop_sender.id==id){drop_sender.id=0;drop_snapshot_wipe();drop_notice=4;return true;}
+  return false;
+ }
  if(ev->code==STY_DROP_REQUEST_TEXT){
-  if(!drop_busy()&&!drop_pending&&preview.active&&preview.status==STY_F_OK&&
+  bool file_pick=drag_matches(false,ev->sequence),preview_pick=drag_matches(true,ev->sequence);drag_clear();
+  if(preview_pick&&!drop_busy()&&!drop_pending&&preview.active&&preview.status==STY_F_OK&&
      preview.content.count&&preview.content.count==preview.content.total&&
      preview.content.count<=sizeof drop_snapshot&&!preview.content.image_width&&!preview.content.image_height){
    size_t n=preview.content.count;
@@ -1039,8 +1068,7 @@ static bool drop_event(const struct sty_event *ev){
     drop_snapshot_wipe();
    }
   }
-  if(!drop_busy()&&!drop_pending&&!preview.active&&!v.computer&&!v.properties&&!v.scope_uncertain&&
-     !edit.op&&!search.active&&!quick&&!actions&&!context_menu&&!transfer_id&&v.status==STY_F_OK&&
+  if(file_pick&&drag_row_ready()&&
      v.selected<v.count&&v.first<=UINT64_MAX-v.selected&&v.rows[v.selected].kind==1){
    struct sty_reply q=sty_ex_drop_file_request(drop_file_wire,id,v.location,v.first+v.selected,&v.rows[v.selected]);
    drop_file_wipe();if(q.status==STY_F_OK){drop_file_gesture=id;drop_file_total=v.rows[v.selected].bytes;drop_file_cancelled=false;drop_notice=0;return true;}
@@ -1900,6 +1928,36 @@ static bool pointer(int32_t x,int32_t y){
  }
  return false;
 }
+/* Handle primary press once; motion must not select a different row or
+ * trigger buttons. Release is needed even outside the client rectangle. */
+static bool pointer_event(const struct sty_event *ev){
+ int32_t x=(int32_t)sty_le32(ev->bytes),y=(int32_t)sty_le32(ev->bytes+4);
+ if(ev->down){
+  if(!(ev->code&STY_POINTER_PRESS))return false;
+  drag_clear();drag_pick.held=true;drag_pick.x=x;drag_pick.y=y;
+  if(drop_busy()||drop_pending)return false;
+  unsigned row=row_at(x,y);
+  bool in_file=drag_row_ready()&&y<370&&row<v.count&&v.rows[row].kind==1;
+  bool in_preview=preview.active&&!preview.id&&!preview.confirm&&preview.status==STY_F_OK&&x>=196&&x<616&&y>=168&&y<330;
+  bool changed=pointer(x,y);
+  if((in_file&&v.selected==row&&drag_row_ready())||(in_preview&&preview.active&&v.selected<v.count)){
+   if(v.first<=UINT64_MAX-v.selected){
+    const struct sty_explorer_row *r=&v.rows[v.selected];
+    drag_pick.at=v.location;drag_pick.ordinal=v.first+v.selected;drag_pick.id=r->id;drag_pick.revision=r->revision;drag_pick.bytes=r->bytes;
+    drag_pick.preview=in_preview;drag_pick.eligible=true;
+   }
+  }
+  return changed;
+ }
+ if(ev->code==2u){drag_clear();drag_pick.held=false;return !drop_busy()&&secondary_pointer(x,y);}
+ if(drag_pick.held&&(ev->code&STY_POINTER_RELEASE)){
+  drag_pick.held=false;
+  int64_t dx=(int64_t)x-drag_pick.x,dy=(int64_t)y-drag_pick.y;
+  if(drag_pick.eligible&&(dx>5||dx< -5||dy>5||dy< -5))drag_pick.release_sequence=ev->sequence;
+  else drag_clear();
+ }else{drag_pick.held=false;drag_clear();}
+ return false;
+}
 void explorer_main(void){
  load();state_restore();
  for(;;){
@@ -1916,7 +1974,8 @@ void explorer_main(void){
    if(s!=STY_OK)return;
    struct sty_event ev;
    if(!sty_decode_event(input,sizeof input,&ev))continue;
-   if(ev.kind==STY_DROP){if(drop_event(&ev))break;continue;}
+   if(ev.kind==STY_DROP){if(drop_event(&ev))break;drag_clear();continue;}
+   if(ev.kind!=STY_POINTER)drag_clear();
    if(ev.kind==STY_KEY&&ev.down){
     if((drop_busy())&&ev.code==0x01&&!ev.modifiers){(void)drop_cancel_active();break;}
     if(!drop_busy())drop_notice=0;
@@ -1924,10 +1983,9 @@ void explorer_main(void){
     if(key(ev.code,ev.modifiers))break;
    }
    if(ev.kind==STY_TEXT&&!drop_busy()){drop_notice=0;if(text_event(&ev))break;}
-   if(ev.kind==STY_POINTER&&(ev.down||ev.code==2u)){
-
-    int32_t x=(int32_t)sty_le32(ev.bytes),y=(int32_t)sty_le32(ev.bytes+4);
-    if(!drop_busy()){drop_notice=0;if(ev.down?pointer(x,y):secondary_pointer(x,y))break;}
+   if(ev.kind==STY_POINTER){
+    if(ev.code&STY_POINTER_PRESS&&!drop_busy())drop_notice=0;
+    if(pointer_event(&ev))break;
    }
   }
  }

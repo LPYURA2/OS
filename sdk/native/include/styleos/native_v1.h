@@ -12,6 +12,8 @@ enum sty_window_status { STY_OK=0,STY_INVALID,STY_NOT_READY,STY_DENIED,
  STY_MISSING,STY_FULL,STY_EMPTY,STY_STALE,STY_OVERFLOW };
 enum sty_modifiers { STY_MOD_SHIFT=1u, STY_MOD_CTRL=2u, STY_MOD_ALT=4u };
 enum sty_event_kind { STY_KEY=1,STY_TEXT=2,STY_POINTER=3,STY_DROP=4 };
+/* Pointer code: low three button bits plus primary edge flags. */
+enum { STY_POINTER_PRESS=8u, STY_POINTER_RELEASE=16u };
 enum sty_operation { STY_YIELD=1,STY_EXIT=2,STY_PIXEL=0x100,STY_TILE=0x101,
  STY_DROP_OFFER=0x110,STY_DROP_ACCEPT=0x111,STY_DROP_READ=0x112,STY_DROP_FINISH=0x113,STY_DROP_CANCEL=0x114,
  STY_DROP_STREAM_BEGIN=0x115,STY_DROP_STREAM_INFO=0x116,STY_DROP_STREAM_WRITE=0x117,STY_DROP_STREAM_CHUNK=0x118,
@@ -86,7 +88,7 @@ static inline bool sty_decode_event(const uint8_t *wire,size_t bytes,struct sty_
 }
 /* Deep Drop; authenticated gesture/transfer ID from STY_DROP.
  * No filesystem authority or target identity is passed by the application. */
-enum { STY_DROP_REQUEST_TEXT=1,STY_DROP_TEXT_OFFER=2,STY_DROP_STREAM_OFFER=3,STY_DROP_TEXT_MAX=1024 };
+enum { STY_DROP_REQUEST_TEXT=1,STY_DROP_TEXT_OFFER=2,STY_DROP_STREAM_OFFER=3,STY_DROP_CANCEL_NOTICE=4,STY_DROP_TEXT_MAX=1024 };
 static inline struct sty_reply sty_drop_offer(uint64_t id,const uint8_t *p,size_t n){
  if(!id||!p||!n||n>STY_DROP_TEXT_MAX)return (struct sty_reply){1,0};
  return sty_call(STY_DROP_OFFER,id,(uintptr_t)p,n);

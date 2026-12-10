@@ -44,6 +44,8 @@ enum dd_status dd_commit_report(struct dd_service *,struct dd_endpoint,uint64_t 
 enum dd_status dd_receipt(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,uint64_t *success);
 enum dd_status dd_replace_result(struct dd_service *,struct dd_endpoint,uint64_t id,uint64_t now,uint64_t *success);
 enum dd_status dd_cancel(struct dd_service *,struct dd_endpoint,uint64_t id);
+/* Trusted compositor: latest incomplete transfer involving this exact endpoint. */
+bool dd_cancel_latest(struct dd_service *,struct dd_endpoint);
 enum dd_status dd_stream_begin(struct dd_service *,struct dd_endpoint,struct dd_endpoint,
  uint64_t total,unsigned content_type,uint64_t now,uint64_t deadline,bool gesture,uint64_t *id);
 /* Empty file source explicitly seals only after verifying the file. */

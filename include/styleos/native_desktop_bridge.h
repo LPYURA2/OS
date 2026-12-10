@@ -34,7 +34,7 @@ unsigned ndb_paint(const struct nwc_service *ipc, int width, int height,
  * when the target queue is full or the captured window has disappeared.
  * Shell passes blocked for menus, panel, or an existing shell drag. */
 /* raised is compositor view state, never a process or channel identity. */
-struct ndb_input { uint32_t focus,capture,raised; };
+struct ndb_input { uint32_t focus,capture,raised; bool pointer_delivered; };
 unsigned ndb_track_top(const struct nwc_service *,struct ndb_tracker *,int,int,
                        uint32_t,struct desk_damage *);
 unsigned ndb_paint_top(const struct nwc_service *,int,int,uint32_t,

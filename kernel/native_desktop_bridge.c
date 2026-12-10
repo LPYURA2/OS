@@ -303,6 +303,7 @@ bool ndb_route_pointer(struct nwc_service *ipc,struct ndb_input *input,int width
                         bool pressed,bool released,bool blocked)
 {
     if(!input)return false;
+    input->pointer_delivered=false;
     if(pressed){
         input->focus=blocked?0:ndb_hit_top(ipc,width,height,input->raised,x,y);
         input->capture=input->focus;
@@ -315,7 +316,7 @@ bool ndb_route_pointer(struct nwc_service *ipc,struct ndb_input *input,int width
         if(w){
             int64_t rx=(int64_t)x-w->bounds.x,ry=(int64_t)y-w->bounds.y;
             if(rx>=INT32_MIN&&rx<=INT32_MAX&&ry>=INT32_MIN&&ry<=INT32_MAX)
-                (void)nwc_send_pointer(ipc,id,(int32_t)rx,(int32_t)ry,buttons,modifiers);
+                input->pointer_delivered=nwc_send_pointer(ipc,id,(int32_t)rx,(int32_t)ry,buttons|(pressed?NWC_POINTER_PRESS:0u)|(released?NWC_POINTER_RELEASE:0u),modifiers)==NWC_OK;
         }
     }else if(input->focus==id)input->focus=0;
     if(released)input->capture=0;

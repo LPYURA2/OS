@@ -151,6 +151,7 @@ enum po64_status s88_native_file_grant(uint32_t,uint64_t,uint64_t,
 #endif
 /* Trusted compositor release between two visible native windows. */
 void native_drop_gesture(uint32_t source_window,uint32_t target_window);
+bool native_drop_escape(uint32_t focused_window);
 /* Trusted panel release: exact observed task token, rollback on refusal.
  * The caller must supply a real capture/gesture, never a user pointer. */
 struct nwc_task;

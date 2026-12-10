@@ -45,6 +45,7 @@ bool native_drop_task_gesture(uint32_t from,const struct nwc_task *target)
     arch_puts("STYLEOS DD73 TASK-GESTURE\n");
     return true;
 }
+bool native_drop_escape(uint32_t focused_window){return dd_ipc_escape(&ipc,focused_window,ticks());}
 void native_drop_reconcile(void)
 {
     if ((ipc.gesture.id || dd_pending(&ipc.broker)) && dd_ipc_reconcile(&ipc,ticks()))

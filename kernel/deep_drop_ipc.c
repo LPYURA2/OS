@@ -30,6 +30,16 @@ bool dd_ipc_reconcile(struct dd_ipc *s,uint64_t now)
     }
     return cleared;
 }
+bool dd_ipc_escape(struct dd_ipc *s,uint32_t window,uint64_t now){
+ if(!s||!s->broker.channel||!window||!now)return false;
+ (void)dd_ipc_reconcile(s,now);
+ struct dd_endpoint e=endpoint(s->broker.channel,window);
+ if(!dd_endpoint_valid(&s->broker,e))return false;
+ if(s->gesture.id&&(s->gesture.source.window==window||s->gesture.target.window==window)){
+  s->gesture=(struct dd_gesture){0};return true;
+ }
+ return dd_cancel_latest(&s->broker,e);
+}
 enum dd_status dd_ipc_gesture(struct dd_ipc *s,uint32_t from,uint32_t to,
                               uint64_t now,uint64_t lifetime)
 {

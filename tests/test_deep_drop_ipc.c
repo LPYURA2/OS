@@ -111,7 +111,7 @@ int main(void)
     ev.bytes[31]=1;CHECK(!nwc_drop_event_valid(&ev));ev.bytes[31]=0;
     ev.down=true;CHECK(!nwc_drop_event_valid(&ev));ev.down=false;
     ev.modifiers=1;CHECK(!nwc_drop_event_valid(&ev));ev.modifiers=0;
-    ev.code=DD_STREAM_OFFER;CHECK(nwc_drop_event_valid(&ev));ev.code=4;CHECK(!nwc_drop_event_valid(&ev));ev.code=DD_REQUEST_TEXT;
+    ev.code=DD_STREAM_OFFER;CHECK(nwc_drop_event_valid(&ev));ev.code=DD_CANCEL_NOTICE;CHECK(nwc_drop_event_valid(&ev));ev.code=5;CHECK(!nwc_drop_event_valid(&ev));ev.code=DD_REQUEST_TEXT;
     ev.size=7;CHECK(!nwc_drop_event_valid(&ev));ev.size=8;
     ev.bytes[0]=0;CHECK(!nwc_drop_event_valid(&ev));
     /* 73: taskbar identity remains valid for minimized windows, but their
@@ -249,6 +249,32 @@ int main(void)
      CHECK(!memcmp(input,output,sizeof input));
     }
     CHECK(dd_ipc_call(&ipc,b,DD_CALL_FINISH,last,0,0,tick+7,&n)==DD_OK);idle();
+    tick+=10;
+    CHECK(dd_ipc_gesture(&ipc,a.window,b.window,tick,20)==DD_OK);
+    g=event(a,DD_REQUEST_TEXT);
+    CHECK(!dd_ipc_escape(&ipc,wrong.window,tick));
+    CHECK(dd_ipc_escape(&ipc,b.window,tick));idle();
+    CHECK(dd_ipc_call(&ipc,a,DD_CALL_OFFER,g,input,sizeof input,tick,&n)==DD_STALE);
+    CHECK(dd_ipc_gesture(&ipc,a.window,b.window,tick,20)==DD_OK);
+    g=event(a,DD_REQUEST_TEXT);
+    CHECK(dd_ipc_call(&ipc,a,DD_CALL_STREAM_BEGIN_FILE,g,0,2048,tick,&last)==DD_OK);
+    CHECK(event(b,DD_STREAM_OFFER)==last);
+    CHECK(!dd_ipc_escape(&ipc,wrong.window,tick));
+    CHECK(dd_ipc_call(&ipc,b,DD_CALL_ACCEPT,last,0,0,tick,&n)==DD_OK);
+    CHECK(dd_ipc_escape(&ipc,b.window,tick));idle();
+    CHECK(event(a,DD_CANCEL_NOTICE)==last&&event(b,DD_CANCEL_NOTICE)==last);
+    CHECK(dd_ipc_call(&ipc,a,DD_CALL_STREAM_WRITE,last,input,sizeof input,tick,&n)==DD_STALE);
+    CHECK(dd_ipc_gesture(&ipc,a.window,b.window,tick,20)==DD_OK);
+    g=event(a,DD_REQUEST_TEXT);
+    CHECK(dd_ipc_call(&ipc,a,DD_CALL_OFFER,g,input,sizeof input,tick,&last)==DD_OK);
+    CHECK(event(b,DD_TEXT_OFFER)==last);
+    CHECK(dd_ipc_call(&ipc,b,DD_CALL_ACCEPT,last,0,0,tick,&n)==DD_OK);
+    CHECK(dd_ipc_call(&ipc,b,DD_CALL_READ,last,output,DD_TEXT_MAX,tick,&n)==DD_OK);
+    CHECK(dd_ipc_call(&ipc,b,DD_CALL_COMMIT_PREPARE,last,0,0,tick,&n)==DD_OK);
+    CHECK(!dd_ipc_escape(&ipc,b.window,tick));
+    CHECK(dd_ipc_call(&ipc,b,DD_CALL_COMMIT_OK,last,0,0,tick,&n)==DD_OK);
+    CHECK(!dd_ipc_escape(&ipc,a.window,tick));
+    CHECK(dd_ipc_call(&ipc,a,DD_CALL_RECEIPT,last,0,0,tick,&n)==DD_OK&&n==1);idle();
     CHECK(ws_close_app(&windows,b.pid,b.window)==WS_OK);
     CHECK(nwc_wait_condition(&channel,b.pid,b.generation,b.root,b.window)==NWC_WAIT_REVOKED);
     CHECK(nwc_wait_condition(&channel,b.pid,b.generation,b.root,0)==NWC_WAIT_REVOKED);

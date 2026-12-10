@@ -157,6 +157,19 @@ enum dd_status dd_cancel(struct dd_service *s,struct dd_endpoint e,uint64_t id){
  retire(s,t);return DD_OK;
 }
 
+bool dd_cancel_latest(struct dd_service *s,struct dd_endpoint e){
+ if(!dd_endpoint_valid(s,e))return false;
+ struct dd_transfer *r=records(s);uint64_t id=0;
+ for(unsigned i=0;i<count(s);i++)if(r[i].phase!=DD_IDLE&&r[i].id>id&&(eq(e,r[i].source)||eq(e,r[i].target)))id=r[i].id;
+ if(!id)return false;
+ struct dd_transfer *t=dd_lookup(s,id);uint32_t a=t->source.window,b=t->target.window;
+ if(dd_cancel(s,e,id)!=DD_OK)return false;
+ /* Advisory UI events, not the authority to commit. Even if a queue is
+  * full, cancellation is already effective and workers must reconcile. */
+ (void)nwc_send_drop(s->channel,a,DD_CANCEL_NOTICE,id);
+ (void)nwc_send_drop(s->channel,b,DD_CANCEL_NOTICE,id);
+ return true;
+}
 /* Opaque byte stream. The receiver must stage its result until FINISH succeeds.
  * A single bounded chunk provides backpressure. No filesystem authority is
  * conferred by content; both endpoints remain tied to the trusted gesture. */

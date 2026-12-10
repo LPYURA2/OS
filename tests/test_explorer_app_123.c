@@ -41,6 +41,18 @@ static uint8_t drop_stream_data[256]={0xd0,0x90,'b'};
 static size_t drop_stream_size=3;
 static bool drop_prepare_fail;
 static uint8_t offered_text[STY_DROP_TEXT_MAX];static unsigned offered_count;
+static uint32_t drag_seq=100;
+static void drag_pointer(uint32_t code,int32_t x,int32_t y){
+ struct sty_event e={.sequence=++drag_seq,.kind=STY_POINTER,.code=code,.down=code&1u,.size=8};
+ sty_put32(e.bytes,(uint32_t)x);sty_put32(e.bytes+4,(uint32_t)y);(void)pointer_event(&e);
+}
+static bool test_drag(struct sty_event *gesture){
+ int32_t y=preview.active?180:149+32*(int32_t)v.selected;
+ drag_pointer(STY_POINTER_PRESS|1,200,y);
+ drag_pointer(1,220,y+33); /* Moving over another row does not select it. */
+ drag_pointer(STY_POINTER_RELEASE,900,450);
+ gesture->sequence=++drag_seq;return drop_event(gesture);
+}
 static void put_row(uint8_t *p,unsigned i){
  if(deep_mock){
   assert(i==0&&dir<=70);memset(p,0,STY_EXPLORER_ROW_BYTES);p[0]=1;p[4]=dir==70?1:2;p[8]=1;
@@ -643,7 +655,7 @@ int main(void){
  assert(key(0x1c,STY_MOD_CTRL)&&!search.active&&preview.active&&preview.status==STY_F_OK&&!preview.hex&&render());
  assert(has_text("Hello")&&has_text("World!")&&sty_ex_le64(last_preview+40)==v.rows[1].id);
  struct sty_event gesture={.kind=STY_DROP,.code=STY_DROP_REQUEST_TEXT,.size=8,.bytes={9}};
- assert(!drop_event(&gesture)&&drop_offers==1&&offered_count==12&&!memcmp(offered_text,"Hello\nWorld!",12));
+ assert(!test_drag(&gesture)&&drop_offers==1&&offered_count==12&&!memcmp(offered_text,"Hello\nWorld!",12));
  assert(!key(0x31,STY_MOD_CTRL)&&!secondary_pointer(200,180)&&edit_submissions==edits_before);
  assert(key(0x23,0)&&preview.hex&&render()&&has_text("48 65 6C 6C 6F 0A 57 6F 72 6C 64 21"));
  assert(key(0x01,0)&&!preview.active&&!preview.content.count&&v.selected==1);
@@ -677,20 +689,34 @@ int main(void){
  assert(!preview_step()&&preview.id);
  assert(preview_step()&&!preview.id&&preview.status==STY_F_OK&&preview.content.total==8193&&preview.content.count==4096&&serial==prior_preview+1&&render());
  assert(has_text("Начало файла / PgUp / PgDn / Esc"));
- assert(!drop_event(&gesture)&&drop_offers==1&&drop_declines==1); /* Never export a partial file as full text. */
+ assert(!test_drag(&gesture)&&drop_offers==1&&drop_declines==1); /* Never export a partial file as full text. */
  assert(key(0x01,0));
  /* A selected real row is sent through the trusted worker, not a sampled preview. */
- assert(drop_event(&gesture)&&drop_file_gesture==9&&drop_file_requests==1&&drop_file_mock_bytes==8193&&drop_file_active());
+ assert(test_drag(&gesture)&&drop_file_gesture==9&&drop_file_requests==1&&drop_file_mock_bytes==8193&&drop_file_active());
  assert(!drop_file_step()&&drop_file_takes==1&&key(0x01,0)&&!drop_file_active()&&drop_file_cancels==1&&drop_notice==4);
- assert(drop_event(&gesture)&&drop_file_requests==2);drop_file_mock_ready=true;
+ assert(test_drag(&gesture)&&drop_file_requests==2);drop_file_mock_ready=true;
  assert(drop_file_step()&&drop_file.phase==STY_DFS_OPEN&&drop_file.grant==123&&drop_file.drop==11&&drop_file.total==8193);
  assert(key(0x01,0)&&drop_file.phase==STY_DFS_DONE&&drop_file_cancelled&&!drop_file_active()&&drop_notice==4);drop_notice=0;drop_cancels=0;drop_file_mock_ready=false;
  v.rows[v.selected].bytes=0;
- assert(drop_event(&gesture)&&drop_file_gesture==9&&drop_file_mock_bytes==0&&drop_file_active());
+ assert(test_drag(&gesture)&&drop_file_gesture==9&&drop_file_mock_bytes==0&&drop_file_active());
  assert(key(0x01,0)&&!drop_file_active()&&drop_notice==4);v.rows[v.selected].bytes=8193;drop_notice=0;
  drop_file_mock_managed=true;drop_file_mock_ready=true;
- assert(drop_event(&gesture)&&drop_file_step()&&drop_file.phase==STY_DFS_MANAGED&&!drop_file.grant&&drop_file.drop==11);
+ assert(test_drag(&gesture)&&drop_file_step()&&drop_file.phase==STY_DFS_MANAGED&&!drop_file.grant&&drop_file.drop==11);
  assert(key(0x01,0)&&!drop_file_active()&&drop_notice==4);drop_file_mock_managed=drop_file_mock_ready=false;drop_notice=0;drop_cancels=0;
+ /* Blank/header or stale/duplicate events must not send the old selection. */
+ unsigned drag_requests_before=drop_file_requests,selected_before=v.selected;
+ drag_pointer(STY_POINTER_PRESS|1,500,390);drag_pointer(1,200,181);drag_pointer(STY_POINTER_RELEASE,900,450);
+ gesture.sequence=++drag_seq;assert(!drop_event(&gesture)&&drop_file_requests==drag_requests_before&&v.selected==selected_before);
+ drag_pointer(STY_POINTER_PRESS|1,200,181);drag_pointer(STY_POINTER_RELEASE,201,181);
+ gesture.sequence=++drag_seq;assert(!drop_event(&gesture)&&drop_file_requests==drag_requests_before);
+ drag_pointer(STY_POINTER_PRESS|1,200,181);drag_pointer(STY_POINTER_RELEASE,900,450);
+ ++v.rows[v.selected].revision;gesture.sequence=++drag_seq;assert(!drop_event(&gesture)&&drop_file_requests==drag_requests_before);--v.rows[v.selected].revision;
+ drag_pointer(STY_POINTER_PRESS|1,200,181);drag_pointer(STY_POINTER_RELEASE,900,450);
+ gesture.sequence=drag_seq+2;assert(!drop_event(&gesture)&&drop_file_requests==drag_requests_before);
+ /* A new explicit press supersedes a lost release; no stale pick survives. */
+ drag_pointer(STY_POINTER_PRESS|1,200,181);drag_pointer(STY_POINTER_PRESS|1,500,390);drag_pointer(STY_POINTER_RELEASE,900,450);
+ gesture.sequence=++drag_seq;assert(!drop_event(&gesture)&&drop_file_requests==drag_requests_before);
+ assert(!drop_event(&gesture)&&drop_file_requests==drag_requests_before);
  /* Empty lines are gaps rather than illegal zero-glyph text runs. */
  preview_mock_len=3;memcpy(preview_mock_data,"\n\nx",3);load();v.selected=1;
  assert(key(0x1c,0)&&render()&&has_text("x")&&preview.next==3);
@@ -702,13 +728,13 @@ int main(void){
  b[54]=255; b[59]=255; b[63]=255; b[67]=255;
  load();v.selected=1;
  assert(key(0x1c,0)&&preview.image&&render()&&patch_count==16);
- assert(drop_event(&gesture)&&drop_sender.id==11&&drop_sender.total==70);
+ assert(test_drag(&gesture)&&drop_sender.id==11&&drop_sender.total==70);
  assert(!drop_send_step()&&drop_sender.id&&drop_image_bytes==70&&!memcmp(drop_image,b,70));
  assert(!drop_send_step()&&drop_sender.id&&drop_notice==0);
  assert(drop_send_step()&&!drop_sender.id&&drop_sender.outcome==STY_DD_OK&&drop_notice==1);
  for(size_t i=0;i<sizeof drop_snapshot;i++)assert(!drop_snapshot[i]);
- drop_receipt_value=0;assert(drop_event(&gesture)&&!drop_send_step()&&drop_send_step()&&drop_notice==2);
- drop_receipt_error=STY_DD_STALE;assert(drop_event(&gesture)&&!drop_send_step()&&drop_send_step()&&drop_notice==3);
+ drop_receipt_value=0;assert(test_drag(&gesture)&&!drop_send_step()&&drop_send_step()&&drop_notice==2);
+ drop_receipt_error=STY_DD_STALE;assert(test_drag(&gesture)&&!drop_send_step()&&drop_send_step()&&drop_notice==3);
  drop_receipt_error=0;drop_receipt_value=1;drop_notice=0;
  assert(bmp_sample(&preview.content,&bmp,0,63)==0x0000ff);
  assert(bmp_sample(&preview.content,&bmp,63,63)==0xff0000);
@@ -731,6 +757,9 @@ int main(void){
  struct sty_event offer={.kind=STY_DROP,.code=STY_DROP_TEXT_OFFER,.size=8,.bytes={10}};
  assert(!drop_event(&offer)&&drop_cancels==1);
  assert(search_open()&&drop_event(&offer)&&drop_pending==10&&search.len==0&&render());
+ struct sty_event cancelled_offer={.kind=STY_DROP,.code=STY_DROP_CANCEL_NOTICE,.size=8,.bytes={10}};
+ assert(drop_event(&cancelled_offer)&&!drop_pending&&drop_notice==4&&search.active&&!search.len);
+ assert(drop_event(&offer)&&drop_pending==10);
  assert(key(0x01,0)&&!drop_pending&&!search.len&&drop_cancels==2&&search.active);
  assert(drop_event(&offer));drop_finish_fail=true;
  assert(key(0x1c,0)&&!search.len&&drop_cancels==3);drop_finish_fail=false;

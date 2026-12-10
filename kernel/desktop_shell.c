@@ -988,6 +988,8 @@ static bool keyboard(unsigned key, unsigned mods)
 #endif
     /* Cancel only the not-yet-published mouse gesture; Esc can still reach
      * a client and cancel its already published 72 transfer. */
+    if(key==0x01u&&!mods&&native_drag_armed){native_drag_cancel();return true;}
+    if(key==0x01u&&!mods&&!menu&&native_drop_escape(native_input.focus))return true;
     if(key==0x01u||key==0x44u)native_drag_cancel();
     /* Global shell shortcuts retain precedence; selecting a legacy window
      * clears native keyboard focus. The driver currently emits key presses. */
@@ -1900,7 +1902,8 @@ static bool mouse(const struct desk_event *event)
     if(ndb_route_pointer((struct nwc_service *)nwc_global(),&native_input,
                          width,work_area().h,mx,my,event->buttons&~2u,event->modifiers,
                          pressed,released,blocked)){
-        if(pressed&&!blocked&&native_input.capture&&
+        if(!native_input.pointer_delivered)native_drag_cancel();
+        if(pressed&&native_input.pointer_delivered&&!blocked&&native_input.capture&&
            ndb_task_get(nwc_global(),native_input.capture,&native_drag_source)&&
            !native_drag_source.minimized)
             native_drag_armed=true;

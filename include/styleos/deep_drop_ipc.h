@@ -25,4 +25,6 @@ enum dd_status dd_ipc_call(struct dd_ipc *,struct dd_endpoint caller,unsigned op
                            uint64_t id,uint8_t *span,size_t size,uint64_t now,
                            uint64_t *result);
 bool dd_ipc_reconcile(struct dd_ipc *,uint64_t now);
+/* Trusted focused-window Escape. No effect on unrelated or committed drops. */
+bool dd_ipc_escape(struct dd_ipc *,uint32_t window,uint64_t now);
 #endif

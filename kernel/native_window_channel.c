@@ -181,10 +181,14 @@ static void clear_input(struct nwc_service *s,struct nwc_port *p){
     zero(p->events,sizeof p->events);p->head=0;p->length=0;
     kr132_reclaim(&s->dynamic_input,sizeof *a);
 }
+static bool pointer_code_valid(uint32_t code){
+    return !(code&~31u)&&(!(code&NWC_POINTER_PRESS)||(code&1u))&&
+        (!(code&NWC_POINTER_RELEASE)||!(code&1u));
+}
 static bool event_valid(const struct nwc_event *e,uint32_t win,uint32_t seq){
     if(e->window_id!=win||e->sequence!=seq||e->size>NWC_TEXT_BYTES)return false;
     if(e->kind==NWC_POINTER){
-        if(e->size!=8||(e->code&~7u)||(e->modifiers&~15u)||e->down!=((e->code&1u)!=0))return false;
+        if(e->size!=8||!pointer_code_valid(e->code)||(e->modifiers&~15u)||e->down!=((e->code&1u)!=0))return false;
         for(unsigned k=8;k<NWC_TEXT_BYTES;k++)if(e->bytes[k])return false;
         return true;
     }
@@ -284,7 +288,7 @@ enum nwc_status nwc_send_text(struct nwc_service *s,uint32_t win,
 bool nwc_drop_event_valid(const struct nwc_event *event)
 {
     if (!event || event->kind != NWC_DEEP_DROP || event->size != 8 ||
-        (event->code != DD_REQUEST_TEXT && event->code != DD_TEXT_OFFER && event->code != DD_STREAM_OFFER) ||
+        (event->code != DD_REQUEST_TEXT && event->code != DD_TEXT_OFFER && event->code != DD_STREAM_OFFER && event->code != DD_CANCEL_NOTICE) ||
         event->down || event->modifiers) return false;
     uint8_t nonzero = 0;
     for (unsigned i = 0; i < 8; ++i) nonzero |= event->bytes[i];
@@ -371,7 +375,7 @@ static void wire_u32(uint8_t *p,uint32_t v)
 enum nwc_status nwc_send_pointer(struct nwc_service *s,uint32_t win,int32_t x,int32_t y,
                                  uint32_t buttons,uint32_t modifiers)
 {
-    if(!win || (buttons&~7u) || (modifiers&~15u))return NWC_INVALID;
+    if(!win || !pointer_code_valid(buttons) || (modifiers&~15u))return NWC_INVALID;
     struct nwc_event ev={0};
     ev.kind=NWC_POINTER;ev.code=buttons;ev.modifiers=modifiers;
     ev.down=(buttons&1u)!=0;ev.size=8;

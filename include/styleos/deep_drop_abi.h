@@ -44,5 +44,6 @@
 #define DD_EVENT_KIND 4
 #define DD_REQUEST_TEXT 1
 #define DD_TEXT_OFFER 2
+#define DD_CANCEL_NOTICE 4 /* trusted precommit cancellation, transfer id */
 #define DD_TEXT_LIMIT 1024
 #endif
