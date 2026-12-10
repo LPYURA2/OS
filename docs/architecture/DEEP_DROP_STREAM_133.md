@@ -152,3 +152,7 @@ Start and desktop Explorer shortcuts now request a new independent Explorer thro
 ## 133.29 — installed text object acceptance
 
 133.28 passed both CI jobs: 131073 binary bytes crossed two StyleFS disks through real pointer input and the trusted Save picker; both authenticated receipts and cold verification passed. This candidate uses two shipping Explorer processes, one short text preview and one active filename search. An independent keyboard reference is rendered and cleared before the real gesture; the field must remain empty before explicit consent, then match the reference pixel-for-pixel after exact authenticated accept/read/finish with the expected byte count. The original fixture is independently verified after logout and full root reclamation. CI uploads the relevant disposable-fixture frames. No runtime changes or demo applications. New guest result is pending; future document/media/browser applications require their own receiver integration and acceptance.
+
+## 133.29 — accepted system transport
+
+CI 48610287360 2/2 PASS. Actual text preview gesture, explicit consent, exact field rendering and byte count, source cold verification, binary cross-volume, minimized empty file, Escape and session regression passed in installed QEMU. Owner reiterates global transport of arbitrary files (images, video, text, documents, music and unknown extensions) between all compatible applications. Future receiver-specific integration and decoding are separate; no claim that unbuilt applications are supported. Proceed to Style Capsule.

@@ -1,0 +1,74 @@
+#include <styleos/style_capsule_133.h>
+#include <styleos/stylefs.h>
+#include "monocypher-ed25519.h"
+
+static uint32_t le32(const uint8_t *p){
+    return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
+}
+static uint64_t le64(const uint8_t *p){return le32(p)|((uint64_t)le32(p+4)<<32);}
+static bool same(const uint8_t *a,const uint8_t *b,size_t n){
+    unsigned diff=0;for(size_t i=0;i<n;i++)diff|=a[i]^b[i];return diff==0;
+}
+struct cursor {
+    sc133_read read;void *ctx;uint64_t at,total;crypto_sha512_ctx sha;
+};
+static enum sc133_status take(struct cursor *s,uint8_t *p,size_t n){
+    if(n>s->total-s->at)return SC133_INVALID;
+    if(!s->read(s->ctx,s->at,p,n))return SC133_IO;
+    crypto_sha512_update(&s->sha,p,n);s->at+=n;return SC133_OK;
+}
+/* Path components use the existing StyleFS name extent. No drive names,
+ * absolute paths, empty components, dot traversal or control bytes. */
+static enum sc133_status path(struct cursor *s,uint64_t n,bool single){
+    uint8_t buf[256];unsigned part=0;bool dots=true;
+    if(!n||n>s->total-s->at)return SC133_INVALID;
+    while(n){
+        size_t k=n>sizeof buf?sizeof buf:(size_t)n;
+        enum sc133_status rc=take(s,buf,k);if(rc!=SC133_OK)return rc;
+        for(size_t i=0;i<k;i++){
+            uint8_t c=buf[i];
+            if(c=='/'){
+                if(single||!part||(dots&&part<=2))return SC133_INVALID;
+                part=0;dots=true;continue;
+            }
+            if(c<32||c==127||c=='\\'||c==':'||part==SFS_NAME_MAX)return SC133_INVALID;
+            part++;if(c!='.')dots=false;
+        }
+        n-=k;
+    }
+    return !part||(dots&&part<=2)?SC133_INVALID:SC133_OK;
+}
+enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,
+                               const uint8_t key[32],struct sc133_manifest *out){
+    uint8_t h[SC133_HEADER],buf[1024],digest[64],zero[32]={0};
+    if(!read||!key||!out||total<SC133_HEADER||same(key,zero,32))return SC133_INVALID;
+    if(!read(ctx,0,h,sizeof h))return SC133_IO;
+    if(!same(h,(const uint8_t *)"STYCAP01",8)||le32(h+8)!=1||le32(h+12)!=0x8664)return SC133_INVALID;
+    uint64_t count=le64(h+16),bytes=le64(h+24);
+    if(!count||bytes!=total-SC133_HEADER||count>bytes/SC133_RECORD)return SC133_INVALID;
+    if(crypto_ed25519_check(h+SC133_SIGNED,key,h,SC133_SIGNED))return SC133_AUTH;
+    struct cursor s={.read=read,.ctx=ctx,.at=SC133_HEADER,.total=total};
+    crypto_sha512_init(&s.sha);
+    unsigned previous=0;
+    for(uint64_t i=0;i<count;i++){
+        enum sc133_status rc=take(&s,buf,SC133_RECORD);if(rc!=SC133_OK)return rc;
+        unsigned kind=le32(buf),flags=le32(buf+4);
+        uint64_t names=le64(buf+8),data=le64(buf+16);
+        if(kind<SC133_APP||kind>SC133_DATA||kind<previous||
+           (i==0?kind!=SC133_APP:kind==SC133_APP)||
+           (kind<=SC133_DEPENDENCY?flags||!data:flags>SC133_DIRECTORY||(flags&&data)))return SC133_INVALID;
+        previous=kind;
+        rc=path(&s,names,kind<=SC133_DEPENDENCY);if(rc!=SC133_OK)return rc;
+        if(data>s.total-s.at)return SC133_INVALID;
+        while(data){
+            size_t k=data>sizeof buf?sizeof buf:(size_t)data;
+            rc=take(&s,buf,k);if(rc!=SC133_OK)return rc;data-=k;
+        }
+    }
+    if(s.at!=total)return SC133_INVALID;
+    crypto_sha512_final(&s.sha,digest);
+    if(!same(digest,h+32,64))return SC133_AUTH;
+    struct sc133_manifest m={.records=count,.bytes=bytes};
+    for(unsigned i=0;i<64;i++)m.digest[i]=digest[i];
+    *out=m;return SC133_OK;
+}
