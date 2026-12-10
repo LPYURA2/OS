@@ -48,6 +48,24 @@ static inline bool ex133_context_pump(struct ex133_contexts *c,bool cursor_only)
  }while(p!=start);
  return false;
 }
+/* Reconcile every registered queue, not merely the primary window. A live
+ * inactive session is not equivalent to a terminated process. This only
+ * discards queue state; storage stays pinned until external users drain. */
+static inline bool ex133_context_any_scope(const struct ex133_contexts *c){
+ if(c)for(struct ex133_context *p=c->head;p;p=p->next)if(p->queue->scope.active)return true;
+ return false;
+}
+static inline void ex133_context_reconcile(struct ex133_contexts *c,const struct usr_runtime *u){
+ if(!c)return;
+ for(struct ex133_context *n=c->head;n;n=n->next){
+  struct ex112_queue *q=n->queue;if(!q->scope.active)continue;
+  struct nf85_owner o=q->scope.owner;struct pr_entry p;
+  const struct usr_session *session=u?usr_find(u,o.session):0;
+  if(!u||!u->processes||q->scope.users!=u||!pr_copy(u->processes,o.pid,&p)||!pr_is_live(u->processes,o.pid)||
+     p.scheduler_handle!=o.handle||p.page_root!=o.root||!session||session->state==USR_CLOSED||
+     (q->volume_count<=1&&!q->state&&(!q->scope.fs->active||q->scope.fs->mount_id!=q->scope.snapshot.mount)))ex112_discard(q);
+ }
+}
 /* Only after external borrowers are drained and the existing queue has
  * finished its own trusted discard. Never free a live cursor or receipt. */
 static inline bool ex133_context_detach(struct ex133_contexts *c,struct ex133_context *n){
@@ -62,7 +80,13 @@ static inline bool ex133_context_detach(struct ex133_contexts *c,struct ex133_co
 /* Stable storage from an already admitted supervisor physical pool. The
  * caller keeps the exact receipt outside that pool, serializes access, and
  * retires all external borrowers before detaching/releasing. No resize. */
-struct ex133_context_storage {struct ex133_context node;struct ex112_queue queue;};
+struct ex133_context_bank;
+struct ex133_catalog {
+ struct ex133_context_bank *bank;
+ struct pm132_lease leases[2]; /* old/new during a catalog move only */
+ size_t bytes[2];
+};
+struct ex133_context_storage {struct ex133_context node;struct ex112_queue queue;struct ex133_catalog catalog;};
 enum { EX133_CONTEXT_PAGES=(sizeof(struct ex133_context_storage)+BOOT_MEMORY_PAGE-1)/BOOT_MEMORY_PAGE };
 static inline struct ex133_context_storage *ex133_context_storage_at(const struct pm132 *pool,uint32_t owner,struct pm132_lease lease){
  if(!pool||!owner||lease.owner!=owner||lease.pages!=EX133_CONTEXT_PAGES||!pm132_live(pool,lease))return 0;
@@ -85,7 +109,7 @@ static inline struct ex133_context_storage *ex133_context_storage_acquire(struct
 static inline bool ex133_context_storage_release(struct pm132 *pool,uint32_t owner,struct pm132_lease *lease){
  if(!lease)return false;
  struct ex133_context_storage *s=ex133_context_storage_at(pool,owner,*lease);
- if(!s||s->node.queue||s->node.next||s->queue.scope.active||s->queue.state||s->queue.volume_count||s->queue.volume_heap||s->queue.preview_token||ex133_context_owns_cursor(&s->queue))return false;
+ if(!s||s->catalog.leases[0].generation||s->catalog.leases[1].generation||s->node.queue||s->node.next||s->queue.scope.active||s->queue.state||s->queue.volume_count||s->queue.volume_heap||s->queue.preview_token||ex133_context_owns_cursor(&s->queue))return false;
  if(!pm132_release(pool,owner,*lease))return false;
  *lease=(struct pm132_lease){0};return true;
 }
@@ -96,18 +120,21 @@ struct ex133_context_bank {
  struct pm132_table_store records;
  struct pm132_lease *leases;
  size_t capacity;
- uint32_t owner;
+ uint32_t owner,fixed_pages;
 };
 static inline bool ex133_context_bank_audit(const struct ex133_context_bank *b){
  if(!b||!b->owner||b->capacity>SIZE_MAX/sizeof *b->leases||
     !pm132_owner_matches_table(b->records.pool,b->owner,&b->records,b->leases,b->capacity))return false;
- for(size_t i=0;i<b->capacity;i++)if(b->leases[i].generation&&b->leases[i].pages!=EX133_CONTEXT_PAGES)return false;
+ for(size_t i=0;i<b->capacity;i++)if(b->leases[i].generation&&b->fixed_pages&&b->leases[i].pages!=b->fixed_pages)return false;
  return true;
 }
-static inline bool ex133_context_bank_start(struct ex133_context_bank *b,struct pm132 *pool,uint32_t owner,uint32_t metadata){
+static inline bool ex133_bank_start(struct ex133_context_bank *b,struct pm132 *pool,uint32_t owner,uint32_t metadata,uint32_t fixed_pages){
  if(!b||b->owner||b->leases||b->capacity||!owner||!metadata||owner==metadata||!pm132_owner_matches(pool,owner,0,0)||
     !pm132_table_start_shared(&b->records,pool,metadata))return false;
- b->owner=owner;return ex133_context_bank_audit(b);
+ b->owner=owner;b->fixed_pages=fixed_pages;return ex133_context_bank_audit(b);
+}
+static inline bool ex133_context_bank_start(struct ex133_context_bank *b,struct pm132 *pool,uint32_t owner,uint32_t metadata){
+ return ex133_bank_start(b,pool,owner,metadata,EX133_CONTEXT_PAGES);
 }
 static inline bool ex133_context_bank_reclaim(struct ex133_context_bank *b){
  if(!b->capacity)return true;
@@ -135,7 +162,7 @@ static inline bool ex133_context_bank_grow(struct ex133_context_bank *b){
  }
 }
 static inline struct ex133_context_storage *ex133_context_bank_acquire(struct ex133_context_bank *b,struct pm132_lease *out){
- if(!out||out->generation||out->pa||out->owner||out->pages||!ex133_context_bank_audit(b))return 0;
+ if(!b||b->fixed_pages!=EX133_CONTEXT_PAGES||!out||out->generation||out->pa||out->owner||out->pages||!ex133_context_bank_audit(b))return 0;
  size_t i=0;while(i<b->capacity&&b->leases[i].generation)++i;
  if(i==b->capacity&&!ex133_context_bank_grow(b))return 0;
  struct ex133_context_storage *s=ex133_context_storage_acquire(b->records.pool,b->owner,out);
@@ -143,12 +170,71 @@ static inline struct ex133_context_storage *ex133_context_bank_acquire(struct ex
  b->leases[i]=*out;return s;
 }
 static inline bool ex133_context_bank_release(struct ex133_context_bank *b,struct pm132_lease *lease){
- if(!lease||!lease->generation||!ex133_context_bank_audit(b))return false;
+ if(!b||b->fixed_pages!=EX133_CONTEXT_PAGES||!lease||!lease->generation||!ex133_context_bank_audit(b))return false;
  size_t i=0;for(;i<b->capacity;i++){
   struct pm132_lease l=b->leases[i];
   if(l.pa==lease->pa&&l.generation==lease->generation&&l.owner==lease->owner&&l.pages==lease->pages)break;
  }
  if(i==b->capacity||!ex133_context_storage_release(b->records.pool,b->owner,lease))return false;
  b->leases[i]=(struct pm132_lease){0};return ex133_context_bank_reclaim(b)&&ex133_context_bank_audit(b);
+}
+/* Each queue owns one catalog; old and new allocations coexist only while
+ * the existing Explorer catalog growth code copies the entries. Exact
+ * receipts are also registered under a separate shared pool owner. */
+static inline void *ex133_catalog_pointer(const struct ex133_context_bank *b,struct pm132_lease l){
+ if(!b||l.owner!=b->owner||!pm132_live(b->records.pool,l))return 0;
+ const struct pm132 *p=b->records.pool;
+ for(size_t i=0;i<p->count;i++){
+  const struct pm132_region *r=&p->regions[i];
+  if(l.pa>=r->pa&&(l.pa-r->pa)/BOOT_MEMORY_PAGE<r->pages)return (uint8_t*)r->mapping+(size_t)(l.pa-r->pa);
+ }
+ return 0;
+}
+static inline void *ex133_catalog_allocate(void *ctx,size_t n){
+ struct ex133_catalog *c=ctx;struct ex133_context_bank *b=c?c->bank:0;
+ if(!b||b->fixed_pages||!n||!ex133_context_bank_audit(b))return 0;
+ uint64_t pages=(n-1)/BOOT_MEMORY_PAGE+1;if(pages>UINT32_MAX)return 0;
+ unsigned slot=0;while(slot<2&&c->leases[slot].generation)++slot;if(slot==2)return 0;
+ size_t i=0;while(i<b->capacity&&b->leases[i].generation)++i;
+ if(i==b->capacity&&!ex133_context_bank_grow(b))return 0;
+ struct pm132_lease l={0};
+ if(!pm132_acquire(b->records.pool,b->owner,(uint32_t)pages,&l)){(void)ex133_context_bank_reclaim(b);return 0;}
+ void *p=ex133_catalog_pointer(b,l);
+ if(!p){(void)pm132_release(b->records.pool,b->owner,l);(void)ex133_context_bank_reclaim(b);return 0;}
+ b->leases[i]=c->leases[slot]=l;c->bytes[slot]=n;return p;
+}
+static inline bool ex133_catalog_release_exact(struct ex133_catalog *c,void *p,size_t n){
+ struct ex133_context_bank *b=c?c->bank:0;
+ if(!b||b->fixed_pages||!p||!n||!ex133_context_bank_audit(b))return false;
+ for(unsigned slot=0;slot<2;slot++)if(c->bytes[slot]==n&&ex133_catalog_pointer(b,c->leases[slot])==p){
+  struct pm132_lease l=c->leases[slot];size_t i=0;
+  for(;i<b->capacity;i++)if(b->leases[i].pa==l.pa&&b->leases[i].generation==l.generation&&b->leases[i].owner==l.owner&&b->leases[i].pages==l.pages)break;
+  if(i==b->capacity||!pm132_release(b->records.pool,b->owner,l))return false;
+  b->leases[i]=c->leases[slot]=(struct pm132_lease){0};c->bytes[slot]=0;
+  return ex133_context_bank_reclaim(b)&&ex133_context_bank_audit(b);
+ }
+ return false;
+}
+/* Preserve in-place growth when adjacent physical pages are available;
+ * otherwise the existing caller may allocate/copy/release. */
+static inline bool ex133_catalog_resize(void *ctx,void *p,size_t old,size_t n){
+ struct ex133_catalog *c=ctx;struct ex133_context_bank *b=c?c->bank:0;
+ if(!b||b->fixed_pages||!p||!old||!n||!ex133_context_bank_audit(b))return false;
+ size_t pages=(n-1)/BOOT_MEMORY_PAGE+1;if(pages>UINT32_MAX||pages>SIZE_MAX/BOOT_MEMORY_PAGE)return false;
+ for(unsigned slot=0;slot<2;slot++)if(c->bytes[slot]==old&&ex133_catalog_pointer(b,c->leases[slot])==p){
+  struct pm132_lease l=c->leases[slot];size_t i=0;
+  for(;i<b->capacity;i++)if(b->leases[i].pa==l.pa&&b->leases[i].generation==l.generation&&b->leases[i].owner==l.owner&&b->leases[i].pages==l.pages)break;
+  if(i==b->capacity||!pm132_resize(b->records.pool,b->owner,&l,(uint32_t)pages))return false;
+  size_t lo=n<old?n:old,hi=n<old?pages*BOOT_MEMORY_PAGE:n;
+  volatile uint8_t *bytes=p;for(size_t k=lo;k<hi;k++)bytes[k]=0;
+  b->leases[i]=c->leases[slot]=l;c->bytes[slot]=n;return true;
+ }
+ return false;
+}
+/* Caller provides the trusted failure policy for the void release callback. */
+static inline bool ex133_catalog_bind(struct ex133_context_storage *s,struct ex133_context_bank *b,void *(*allocate)(void *,size_t),void (*release)(void *,void *,size_t),bool (*resize)(void *,void *,size_t,size_t)){
+ if(!s||!b||b->fixed_pages||s->catalog.bank||!allocate||!release||!ex133_context_bank_audit(b))return false;
+ if(ex132_set_volume_allocator(&s->queue,(struct bs_allocator){&s->catalog,allocate,release,resize})!=PO64_OK)return false;
+ s->catalog.bank=b;return true;
 }
 #endif

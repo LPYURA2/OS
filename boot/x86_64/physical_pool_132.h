@@ -69,6 +69,7 @@ bool s132_pool_native_stats(struct pm132_stats *);
 struct ex133_context_storage;
 struct ex133_context_storage *s132_pool_context_acquire(struct pm132_lease *);
 bool s132_pool_context_release(struct pm132_lease *);
+bool s132_pool_context_catalog_bind(struct ex133_context_storage *);
 /* One pinned, exact-size supervisor-only execution-wave table. */
 void *s132_pool_wave_allocate(size_t);
 struct kr132_table;

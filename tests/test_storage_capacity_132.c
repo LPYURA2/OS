@@ -51,6 +51,7 @@ static void mount(unsigned i){
 }
 /* Multiple independent stable queues, including two clients of one volume.
  * These are real host scopes, not additional installed Explorer instances. */
+static void catalog_release(void *ctx,void *p,size_t n){assert(ex133_catalog_release_exact(ctx,p,n));}
 static void context_cases(struct usr_runtime *users,struct pr_table *processes,uint32_t sid,uint32_t other,uint32_t pid){
  enum { PAGES=3*EX133_CONTEXT_PAGES };
  static _Alignas(4096) uint8_t backing[PAGES*BOOT_MEMORY_PAGE];
@@ -69,6 +70,10 @@ static void context_cases(struct usr_runtime *users,struct pr_table *processes,u
  assert(ex133_context_storage_acquire(&context_pool,owner,&leases[2])==spare&&leases[2].generation!=old.generation);
  assert(!ex133_context_storage_release(&context_pool,owner,&old));
  assert(ex133_context_storage_release(&context_pool,owner,&leases[2]));
+ struct ex133_context_bank catalog_bank={0};
+ assert(ex133_bank_start(&catalog_bank,&context_pool,owner+1,owner+2,0));
+ assert(ex133_catalog_bind(b,&catalog_bank,ex133_catalog_allocate,catalog_release,ex133_catalog_resize));
+ assert(ex133_catalog_bind(c,&catalog_bank,ex133_catalog_allocate,catalog_release,ex133_catalog_resize));
  struct ex112_queue *peer=&b->queue,*independent=&c->queue;
  struct ex133_context a={0},duplicate={0};struct ex133_contexts contexts={0};
  struct pr_admission spec={PR_NATIVE_USER,0,17,69632,4096,"Explorer peer"};uint32_t p2,p3;
@@ -79,6 +84,23 @@ static void context_cases(struct usr_runtime *users,struct pr_table *processes,u
  assert(ex117_bind_volume(peer,&volumes[10],0)==PO64_OK);
  assert(ex111_open(&independent->scope,&volumes[0].objects,users,p3,18,73728,1)==PO64_OK);
  assert(ex117_bind_volume(independent,&volumes[0],0)==PO64_OK);
+ /* OOM on the first growth must leave the existing inline catalog intact. */
+ struct pm132_stats free_stats;assert(pm132_stats(&context_pool,&free_stats)&&free_stats.largest_run==free_stats.free);
+ struct pm132_lease catalog_hog={0};assert(pm132_acquire(&context_pool,owner+3,(uint32_t)free_stats.free,&catalog_hog));
+ for(unsigned i=0;i<EX115_VOLUME_MAX-1;i++)assert(ex131_admit_volume(peer,&volumes[i],0,1,true)==PO64_OK);
+ assert(ex131_admit_volume(peer,&volumes[EX115_VOLUME_MAX-1],0,1,true)==PO64_FULL&&peer->volume_count==EX115_VOLUME_MAX&&!peer->volume_heap);
+ assert(pm132_release(&context_pool,owner+3,catalog_hog));
+ for(unsigned i=0;i<COUNT;i++)if(i!=9){
+  if(i!=10&&i>=EX115_VOLUME_MAX-1)assert(ex131_admit_volume(peer,&volumes[i],0,1,true)==PO64_OK);
+  if(i!=0)assert(ex131_admit_volume(independent,&volumes[i],0,1,true)==PO64_OK);
+ }
+ assert(peer->volume_count==COUNT-1&&independent->volume_count==COUNT-1&&peer->volume_heap&&independent->volume_heap&&peer->volume_heap!=independent->volume_heap);
+ assert(ex133_context_bank_audit(&catalog_bank));
+ size_t peer_bytes=peer->volume_capacity*sizeof *peer->volume_heap;
+ assert(!ex133_catalog_release_exact(&c->catalog,peer->volume_heap,peer_bytes));
+ assert(!ex133_catalog_release_exact(&b->catalog,peer->volume_heap,peer_bytes-1));
+ assert(!ex133_catalog_resize(&c->catalog,peer->volume_heap,peer_bytes,peer_bytes+1));
+ assert(ex133_context_bank_audit(&catalog_bank));
  assert(ex133_context_attach(&contexts,&a,&queue)&&ex133_context_attach(&contexts,&b->node,peer)&&ex133_context_attach(&contexts,&c->node,independent));
  assert(!ex133_context_storage_release(&context_pool,owner,&leases[0])&&!ex133_context_storage_release(&context_pool,owner,&leases[1]));
  assert(!ex133_context_attach(&contexts,&duplicate,&queue)&&!ex133_context_detach(&contexts,&a));
@@ -108,9 +130,16 @@ static void context_cases(struct usr_runtime *users,struct pr_table *processes,u
  assert(ex140_submit_preview(&queue,pid,16,65536,request,sizeof request,&id1)==PO64_OK&&ex133_context_pump(&contexts,false)&&queue.preview_reader.active);
  assert(usr_select(users,other)==USR_OK&&!ex133_context_find(&contexts,pid,16,65536)&&!ex133_context_find(&contexts,p2,17,69632));
  assert(ex133_context_pump(&contexts,true)&&!queue.preview_reader.active&&!volumes[10].objects.busy);
+ ex133_context_reconcile(&contexts,users);assert(peer->scope.active&&independent->scope.active);
  assert(usr_select(users,sid)==USR_OK);
  assert(ex112_take(&queue,pid,16,65536,id1,whole,sizeof whole)==PO64_DENIED);
- ex112_discard(peer);ex112_discard(independent);
+ assert(pr_transition(processes,p2,17,PR_EXITED)==PR_OK);
+ ex133_context_reconcile(&contexts,users);
+ assert(!peer->scope.active&&independent->scope.active&&ex133_context_any_scope(&contexts));
+ assert(!peer->volume_heap&&independent->volume_heap&&independent->volume_count==COUNT-1&&ex133_context_bank_audit(&catalog_bank));
+ ex112_discard(independent);
+ assert(!catalog_bank.capacity&&!catalog_bank.leases&&ex133_context_bank_audit(&catalog_bank));
+ puts("Explorer catalog133: two independently growing catalogs, exact owner/size release and independent retirement PASS");
  assert(ex133_context_detach(&contexts,&b->node)&&ex133_context_detach(&contexts,&c->node)&&contexts.head==&a);
  assert(ex133_context_find(&contexts,pid,16,65536)==&queue&&!ex133_context_find(&contexts,p3,18,73728));
  assert(ex133_context_storage_release(&context_pool,owner,&leases[0])&&ex133_context_storage_release(&context_pool,owner,&leases[1]));

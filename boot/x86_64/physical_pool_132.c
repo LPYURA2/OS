@@ -57,7 +57,7 @@ static struct pm132_table_store file_store[PM132_FILE_OWNER_COUNT];
 static struct pm132_table_store runtime_store[16];
 static const struct kr132_table *drop_table;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
-static struct ex133_context_bank explorer_context_bank;
+static struct ex133_context_bank explorer_context_bank,explorer_catalog_bank;
 #endif
 static void *wave_storage;static size_t wave_bytes;
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
@@ -396,6 +396,7 @@ static bool start_owned(const struct pg_plan *plan,uint64_t root){
     !pm132_init_lazy_many(&session_pool,session_regions,nregions,session_marks)||
     !pm132_table_start_shared(&package_store,&session_pool,0x132a0002u)||
     !ex133_context_bank_start(&explorer_context_bank,&session_pool,PM132_EXPLORER_CONTEXT_OWNER,PM132_EXPLORER_RECEIPT_OWNER)||
+    !ex133_bank_start(&explorer_catalog_bank,&session_pool,PM132_EXPLORER_CATALOG_OWNER,PM132_EXPLORER_CATALOG_META_OWNER,0)||
 #else
     !pm132_init(&session_pool,&session_region,1)||
 #endif
@@ -627,6 +628,18 @@ bool s132_pool_accept_regions(void){
 struct ex133_context_storage *s132_pool_context_acquire(struct pm132_lease *lease){
  return auth_context()?ex133_context_bank_acquire(&explorer_context_bank,lease):0;
 }
+static void *explorer_catalog_allocate(void *ctx,size_t n){
+ return auth_context()?ex133_catalog_allocate(ctx,n):0;
+}
+static void explorer_catalog_release(void *ctx,void *p,size_t n){
+ if(!auth_context()||!ex133_catalog_release_exact(ctx,p,n))arch_halt();
+}
+static bool explorer_catalog_resize(void *ctx,void *p,size_t old,size_t n){
+ return auth_context()&&ex133_catalog_resize(ctx,p,old,n);
+}
+bool s132_pool_context_catalog_bind(struct ex133_context_storage *s){
+ return auth_context()&&ex133_catalog_bind(s,&explorer_catalog_bank,explorer_catalog_allocate,explorer_catalog_release,explorer_catalog_resize);
+}
 bool s132_pool_context_release(struct pm132_lease *lease){
  return auth_context()&&ex133_context_bank_release(&explorer_context_bank,lease);
 }
@@ -773,7 +786,7 @@ bool s132_pool_runtime_matches(void){
  bindings[14]=(struct pm132_table_binding){&runtime_store[14],0,0};
 #endif
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
- if(!pm132_table_matches(&package_store,package_data,package_bytes)||!ex133_context_bank_audit(&explorer_context_bank))return false;
+ if(!pm132_table_matches(&package_store,package_data,package_bytes)||!ex133_context_bank_audit(&explorer_context_bank)||!ex133_context_bank_audit(&explorer_catalog_bank))return false;
 #endif
  if(drop_table&&(!kr132_shape(drop_table,sizeof(struct dd_transfer))||drop_table->allocator.context!=&runtime_store[15]||
     drop_table->allocator.allocate!=runtime_allocate||drop_table->allocator.release!=runtime_release||drop_table->allocator.resize!=runtime_resize))return false;

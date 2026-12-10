@@ -484,7 +484,7 @@ static void s85_shared_release_scratch(void){
 static bool s85_shared_close(void){
  struct pv64_volume *v=&s34_work.shared_volume;struct s34_guard *g=&s34_work.shared_guard;
  if(!s34_work.shared_generation)return !v->attached&&!s34_work.shared_scratch.bytes;
- if(s133_explorer.scope.active)return false;
+ if(ex133_context_any_scope(&s133_contexts))return false;
  if(!native_drop_file_before_unmount(&v->objects))return false;
  if(g->ata.busy||g->ata.pending_flush||g->denied||g->ata.quarantined||
     v->objects.busy||v->objects.reader||v->objects.writer||v->objects.copy||disk863.s.block.busy)return false;
@@ -526,20 +526,9 @@ rollback:
 static struct kr132_allocator s132_file_allocator(unsigned);
 #endif
 void s88_native_file_reconcile(void){
- struct ex112_queue *ex=&s133_explorer;
- if(ex->scope.active){
-  const struct nf85_owner o=ex->scope.owner;
-  const struct usr_runtime *u=usr_global();
-  const struct pr_entry *p=u&&u->processes?pr_find(u->processes,o.pid):0;
-  const struct usr_session *session=u?usr_find(u,o.session):0;
-  if(!p||!pr_is_live(u->processes,o.pid)||p->scheduler_handle!=o.handle||
-     p->page_root!=o.root||!session||session->state==USR_CLOSED||
-     (ex->volume_count<=1&&!ex->state&&(!ex->scope.fs->active||ex->scope.fs->mount_id!=ex->scope.snapshot.mount)))
-   ex112_discard(ex);
- }
-
+ ex133_context_reconcile(&s133_contexts,usr_global());
 #ifdef STYLEOS_CLEAN_INSTALLED_130
- if(!ex->scope.active&&s34_work.shared_generation&&!s85_shared_close())fail("132-shared-scope-retire");
+ if(!ex133_context_any_scope(&s133_contexts)&&s34_work.shared_generation&&!s85_shared_close())fail("132-shared-scope-retire");
 #endif
  struct nf85_service *s=&s34_work.native_files;
  struct nf89_queue *q=&s34_work.native_queue;
@@ -2284,7 +2273,7 @@ static void s39_admit(void){
  if(s133_primary_storage||!(s133_primary_storage=s132_pool_context_acquire(&s133_primary_lease))||
     !ex133_context_attach(&s133_contexts,&s133_primary_storage->node,&s133_explorer))fail("133-explorer-context-start");
  if(bs_set_allocators(svc,s132_storage(1),s132_storage(2))!=BS_OK||
-    ex132_set_volume_allocator(&s133_explorer,s132_storage(3))!=PO64_OK||
+    !s132_pool_context_catalog_bind(s133_primary_storage)||
     !po64_configure_handles(&s34_work.volume.objects,s132_file_allocator(4))||
     !po64_configure_handles(&s34_work.shared_volume.objects,s132_file_allocator(5)))fail("132-table-start");
 #endif
