@@ -1,6 +1,7 @@
 #ifndef STYLEOS_EXPLORER_CONTEXTS_133_H
 #define STYLEOS_EXPLORER_CONTEXTS_133_H
 #include <styleos/explorer_queue_112.h>
+#include <styleos/physical_memory_132.h>
 /* Supervisor-owned, stable intrusive directory of queues. No relocation:
  * StyleFS holds exact cursor addresses. The caller owns node/queue storage,
  * and must drain Deep Drop and all filesystem references before unlinking.
@@ -57,5 +58,35 @@ static inline bool ex133_context_detach(struct ex133_contexts *c,struct ex133_co
  while(*link&&*link!=n)link=&(*link)->next;
  if(!*link)return false;
  *link=n->next;if(c->last==n)c->last=0;*n=(struct ex133_context){0};return true;
+}
+/* Stable storage from an already admitted supervisor physical pool. The
+ * caller keeps the exact receipt outside that pool, serializes access, and
+ * retires all external borrowers before detaching/releasing. No resize. */
+struct ex133_context_storage {struct ex133_context node;struct ex112_queue queue;};
+enum { EX133_CONTEXT_PAGES=(sizeof(struct ex133_context_storage)+BOOT_MEMORY_PAGE-1)/BOOT_MEMORY_PAGE };
+static inline struct ex133_context_storage *ex133_context_storage_at(const struct pm132 *pool,uint32_t owner,struct pm132_lease lease){
+ if(!pool||!owner||lease.owner!=owner||lease.pages!=EX133_CONTEXT_PAGES||!pm132_live(pool,lease))return 0;
+ for(size_t i=0;i<pool->count;i++){
+  const struct pm132_region *r=&pool->regions[i];
+  if(lease.pa>=r->pa&&(lease.pa-r->pa)/BOOT_MEMORY_PAGE<r->pages)
+   return (struct ex133_context_storage *)((uint8_t*)r->mapping+(size_t)(lease.pa-r->pa));
+ }
+ return 0;
+}
+static inline struct ex133_context_storage *ex133_context_storage_acquire(struct pm132 *pool,uint32_t owner,struct pm132_lease *lease){
+ if(!lease||lease->pa||lease->generation||lease->owner||lease->pages||!owner||!pm132_acquire(pool,owner,EX133_CONTEXT_PAGES,lease))return 0;
+ struct ex133_context_storage *s=ex133_context_storage_at(pool,owner,*lease);
+ if(!s&&pm132_release(pool,owner,*lease))*lease=(struct pm132_lease){0};
+ return s;
+}
+/* An allocation never registered, or one already detached after discard.
+ * The exact lease is the only release authority; stale receipts cannot free
+ * reused memory. No public syscall or general application allocator. */
+static inline bool ex133_context_storage_release(struct pm132 *pool,uint32_t owner,struct pm132_lease *lease){
+ if(!lease)return false;
+ struct ex133_context_storage *s=ex133_context_storage_at(pool,owner,*lease);
+ if(!s||s->node.queue||s->node.next||s->queue.scope.active||s->queue.state||s->queue.volume_count||s->queue.volume_heap||s->queue.preview_token||ex133_context_owns_cursor(&s->queue))return false;
+ if(!pm132_release(pool,owner,*lease))return false;
+ *lease=(struct pm132_lease){0};return true;
 }
 #endif

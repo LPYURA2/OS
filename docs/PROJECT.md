@@ -1,3 +1,27 @@
+# StyleOS — единая точка входа
+
+**Начинать здесь в актуальной рабочей ветке:** [feature/styleos-signature-functions-133](https://github.com/LPYURA2/OS/tree/feature/styleos-signature-functions-133). Основная ветка и принятая Alpha сохраняются отдельно. Исторические записи ниже оставлены для аудита; их статусы не следует считать текущими.
+
+| Раздел | Документ |
+|---|---|
+| Актуальный SHA, приёмка, ограничения и следующий этап | [CURRENT.md](CURRENT.md) |
+| Готовое сообщение для нового чата | [NEXT_CHAT.md](NEXT_CHAT.md) |
+| Цели и требования владельца | [STYLEOS_OWNER_REQUIREMENTS.md](STYLEOS_OWNER_REQUIREMENTS.md) |
+| Решения и их актуальные уточнения | [DECISIONS.md](DECISIONS.md), [ADR](adr/) |
+| Дорожная карта и идеи | [ROADMAP.md](ROADMAP.md), [STYLEOS-PREVIEW-ROADMAP.md](STYLEOS-PREVIEW-ROADMAP.md), [IDEAS.md](IDEAS.md) |
+| Исходный код, SDK, сборка | [SOURCE-AND-SDK.md](SOURCE-AND-SDK.md), [QUICKSTART.md](QUICKSTART.md) |
+| Архитектура | [Style Kernel](architecture/STYLE_KERNEL_0_1.md), [StyleFS](architecture/STYLEFS_KERNEL_CONTRACT_01.md), [все технические документы](architecture/) |
+| Фирменные функции | [Deep Drop, блок 133](architecture/DEEP_DROP_STREAM_133.md), [Офис — жизненный цикл](architecture/OFFICE_LIFECYCLE_ANIMATION.md) |
+| Дизайн | [Утверждённые ссылки на макеты](design/APPROVED_UI_REFERENCES.md) |
+| Проверки, история и refs | [TESTING.md](TESTING.md), [результаты](test-results/), [HISTORY.md](HISTORY.md), [BRANCHES.md](BRANCHES.md) |
+| Порядок разработки | [WORKFLOW.md](WORKFLOW.md), [AGENTS.md](../AGENTS.md) |
+
+## О проекте
+
+StyleOS — самостоятельная десктопная ОС с собственным ядром и файловой системой, а не дистрибутив другой ОС. Цель — удобство, стабильность, безопасность и производительность; не конкурировать с Windows/Linux ради конкуренции. Штатная проверенная база — Alpha 132.137 в ограниченном контуре x86-64/QEMU. ARM, телефоны, реальное железо, полноценный интернет, совместимость Windows/Android — направления, а не заявления о готовности. Независимые офисные приложения разрабатываются отдельно до согласованной интеграции.
+
+## История технических записей (не текущая точка продолжения)
+
 ## 2026-11-28 — Startup readiness requirement (88.2 candidate)
 Owner requires all mandatory services ready before interactive desktop; optional resources explicitly unavailable if not admitted. [Boot readiness contract](architecture/BOOT_READINESS_88.md), [owner requirements](STYLEOS_OWNER_REQUIREMENTS.md), [handoff](NEXT_CHAT_NATIVE_APPS_88.md). Stage 88.1 CI 46133339530 still running at observation; 88.2 strengthens live-volume startup barrier, no claim of full system readiness yet.
 
