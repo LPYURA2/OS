@@ -1,0 +1,40 @@
+#include <styleos/style_capsule_fs_133.h>
+#include "monocypher-ed25519.h"
+struct publish {
+ sc133_read read;void *ctx;bool (*cancel)(void *);void *authority;
+ uint64_t size,at;uint8_t header[SC133_HEADER],digest[64];crypto_sha512_ctx sha;
+};
+static bool read_bound(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ struct publish *s=ctx;
+ if(at>s->size||n>s->size-at||(s->cancel&&s->cancel(s->authority)))return false;
+ size_t i=0;
+ while(i<n&&at+i<SC133_HEADER){p[i]=s->header[at+i];i++;}
+ while(i<n){size_t k=n-i>1024?1024:n-i;if(!s->read(s->ctx,at+i,p+i,k))return false;i+=k;}
+ return true;
+}
+static bool copy_bound(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ struct publish *s=ctx;
+ if(at!=s->at||!read_bound(s,at,p,n))return false;
+ size_t skip=at<SC133_HEADER?(size_t)(SC133_HEADER-at):0;if(skip>n)skip=n;
+ crypto_sha512_update(&s->sha,p+skip,n-skip);s->at+=n;
+ if(s->at==s->size){
+  uint8_t digest[64];unsigned diff=0;crypto_sha512_final(&s->sha,digest);
+  for(unsigned i=0;i<64;i++)diff|=digest[i]^s->digest[i];
+  if(diff)return false;
+ }
+ return !s->cancel||!s->cancel(s->authority);
+}
+enum po64_status sc133_publish(struct po64_service *fs,struct po64_snapshot snap,
+ const struct sd64_key *dest,sc133_read read,void *ctx,uint64_t size,const uint8_t key[32],
+ bool (*cancel)(void *),void *authority,struct po64_row *out){
+ if(!fs||!dest||!read||!key||!out||size<SC133_HEADER||!sd64_key_valid(dest)||po134_stage_name(dest))return PO64_INVALID;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ struct publish s={.read=read,.ctx=ctx,.cancel=cancel,.authority=authority,.size=size};
+ if(!read(ctx,0,s.header,sizeof s.header))return PO64_IO;
+ struct sc133_manifest m={0};enum sc133_status rc=sc133_verify(read_bound,&s,size,key,&m);
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ if(rc!=SC133_OK)return rc==SC133_IO?PO64_IO:rc==SC133_AUTH?PO64_DENIED:PO64_INVALID;
+ for(unsigned i=0;i<64;i++)s.digest[i]=m.digest[i];
+ crypto_sha512_init(&s.sha);
+ return po64_create_file(fs,snap,dest,size,copy_bound,&s,out);
+}
