@@ -43,6 +43,22 @@ static enum ntp_status parse_member(const uint8_t *p,size_t n,size_t *index,
     return NTP_OK;
 }
 
+enum ntp_status ntp105_inspect(const uint8_t *p,size_t n,struct ntp105_view *out){
+ if(!p||!out)return NTP_ARGUMENT;
+ if(n<22||n>UINTPTR_MAX-(uintptr_t)p||!styleos_package_size_valid(n))return NTP_BOUNDS;
+ if(sizeof *out>UINTPTR_MAX-(uintptr_t)out||
+    !((uintptr_t)out+sizeof *out<=(uintptr_t)p||(uintptr_t)p+n<=(uintptr_t)out))return NTP_ARGUMENT;
+ size_t end=n-22;const uint8_t *e=p+end;
+ if(l32(e)!=UINT32_C(0x06054b50)||l16(e+4)||l16(e+6)||l16(e+8)!=2||l16(e+10)!=2||l16(e+20))return NTP_FORMAT;
+ size_t dir=l32(e+16),dirbytes=l32(e+12);
+ if(dir>n||dirbytes>n-dir||dir+dirbytes!=end)return NTP_BOUNDS;
+ size_t it=dir;struct member a,b;
+ enum ntp_status rc=parse_member(p,n,&it,"manifest.json",&a);if(rc!=NTP_OK)return rc;
+ rc=parse_member(p,n,&it,"bin/x86_64/app.elf",&b);if(rc!=NTP_OK)return rc;
+ if(it!=end||a.start!=0||a.end!=b.start||b.end!=dir||!a.size||a.size>NTR104_MANIFEST||!styleos_elf_size_valid(b.size))return NTP_FORMAT;
+ *out=(struct ntp105_view){a.data,b.data,a.size,b.size};return NTP_OK;
+}
+
 static enum ntp_status open_bounded105(bool extended,const uint8_t *p,size_t n,const uint8_t pkg_sha[32],
                          const uint8_t elf_sha[32],const uint8_t *manifest,
                          size_t manifest_bytes,struct ntp_payload *out)

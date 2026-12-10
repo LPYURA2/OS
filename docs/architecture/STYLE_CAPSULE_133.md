@@ -25,3 +25,7 @@ This verifier is host-tested code, not a shipping export/import service. Package
 ## 133.35 — open package admission dependency
 
 Do not require every future Capsule .tea to have a boot-seeded approval hash. The existing registry remains an integrity-pin cache; the new independently trusted publisher admission component is described in [TEA_OPEN_ADMISSION_133.md](TEA_OPEN_ADMISSION_133.md). Restore must verify each package against local trust/consent independently of the Capsule signature, without partial registration. Existing restore path remains unchanged until the new persistent catalog and installed integration are ready.
+
+## 133.36 — local unsigned software policy
+
+Capsule restore must support ordinary third-party apps without a vendor whitelist, including locally accepted unsigned .tea. Do not copy trust decisions or permissions automatically from the source installation. The destination must independently review and consent to exact packages using the open admission policy; signed Capsule authenticity is distinct from app trust. The new local review/admission and existing StyleFS installer are host-tested together, but Capsule restore/catalog integration remains open. See [TEA_OPEN_ADMISSION_133](TEA_OPEN_ADMISSION_133.md).

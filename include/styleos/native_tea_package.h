@@ -28,6 +28,10 @@ enum ntp_status ntp_open(const uint8_t *package, size_t length,
  * expanded ELF layout is checked separately. Legacy ntp_open unchanged. */
 enum ntp_status ntp105_open(const uint8_t *,size_t,const uint8_t[32],const uint8_t[32],
  const uint8_t *,size_t,struct ntp_payload *);
+/* Inspect canonical structure without pre-approved hashes. No trust or launch
+ * authority; views borrow the caller's immutable package. */
+struct ntp105_view { const uint8_t *manifest,*elf; size_t manifest_bytes,elf_bytes; };
+enum ntp_status ntp105_inspect(const uint8_t *,size_t,struct ntp105_view *);
 /* Sector zero: marker[8], version LE32, byte length LE32, sha256[32], zero[464]. */
 enum ntp_status ntp_disk_header(const uint8_t header[NTP_SECTOR_BYTES],
                                 const uint8_t expected_sha[32],
