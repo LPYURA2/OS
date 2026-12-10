@@ -164,7 +164,10 @@ bool native_drop_file_before_unmount(struct po64_service *fs){
 #endif
  return dd133_destination_before_unmount(&file_destination,&ipc,fs,now)&&dd133_file_before_unmount(&file_source,&ipc,fs,now);
 }
-void native_drop_file_pump(struct ex111_scope *scope,struct nf85_service *f){
+void native_drop_file_pump(struct ex133_contexts *contexts,struct nf85_service *f){
+ struct nf85_owner o=file_source.owner;
+ struct ex112_queue *q=ex133_context_find(contexts,o.pid,o.handle,o.root);
+ struct ex111_scope *scope=q?&q->scope:0;
  uint64_t now=ticks();
  (void)dd133_destination_pump(&file_destination,&ipc,&file_source,scope,now);
  (void)dd133_file_pump(&file_source,&ipc,scope,f,now);

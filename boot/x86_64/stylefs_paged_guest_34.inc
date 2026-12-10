@@ -29,7 +29,7 @@ enum { S34_OBJECTS=32,S34_RUNS=32 };
 #include <styleos/native_tea_stylefs.h>
 #if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_OWNED_SHELL_865)
 #include <styleos/native_file_85.h>
-#include <styleos/explorer_queue_112.h>
+#include <styleos/explorer_contexts_133.h>
 #include "native_executor_865.h"
 #include "native_deep_drop.h"
 #endif
@@ -295,6 +295,12 @@ static _Alignas(4096) union {
 } s34_storage;
 _Static_assert(sizeof s34_storage%4096==0,"whole pages");
 #define s34_work (s34_storage.value)
+#if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_OWNED_SHELL_865)
+/* The legacy primary is a stable registered queue. Additional nodes need
+ * audited allocation and session lifetime admission before launch. */
+static struct ex133_context s133_primary_context={.queue=&s34_work.explorer};
+static struct ex133_contexts s133_contexts={.head=&s133_primary_context};
+#endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
 /* Separate image-owned pages, never borrow the process arena. The mapping
  * is attested with the existing inherited and owned-root proof before use. */
@@ -575,14 +581,14 @@ void s90_native_file_pump(void){
 #endif
   /* The Explorer cursor exclusively owns the object workspace until
    * commit/cancel. It must still be pumped while the volume is busy. */
-  if(s34_work.explorer.cross.active||s34_work.explorer.preview_reader.active||
-     (s34_work.explorer.scope.active&&s34_work.explorer.scope.fs->copy==&s34_work.explorer.file))
-   (void)ex112_pump(&s34_work.explorer);
+  if(ex133_context_has_cursor(&s133_contexts)){
+   if(!ex133_context_pump(&s133_contexts,true))(void)ex133_context_pump(&s133_contexts,false);
+  }
   else{
    (void)nf102_pump(&s34_work.native_streams);
-   if(!q->files->fs->busy)(void)ex112_pump(&s34_work.explorer);
+   (void)ex133_context_pump(&s133_contexts,false);
   }
-  native_drop_file_pump(&s34_work.explorer.scope,&s34_work.native_files);
+  native_drop_file_pump(&s133_contexts,&s34_work.native_files);
 #ifdef STYLEOS_LIVE_VOLUME_44
   /* All old capabilities and Explorer rows expire after a native save.
    * Rebuild the trusted shell view, without changing the app's durable
@@ -702,10 +708,11 @@ enum po64_status s113_explorer_offer(uint32_t pid,uint64_t handle,uint64_t root,
 }
 enum po64_status s120_explorer_allow_edit(uint32_t pid,uint64_t handle,uint64_t root){
  if(!s865_executor_idle())return PO64_DENIED;
- return ex119_allow_edit(&s34_work.explorer.scope,pid,handle,root);
+ struct ex112_queue *q=ex133_context_find(&s133_contexts,pid,handle,root);
+ return q?ex119_allow_edit(&q->scope,pid,handle,root):PO64_DENIED;
 }
 bool s131_explorer_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
- return ex131_poll_input(&s34_work.explorer,pid,handle,root);
+ return ex131_poll_input(ex133_context_find(&s133_contexts,pid,handle,root),pid,handle,root);
 }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Only decode the volume receipt after the authorized take consumed it.
@@ -737,7 +744,8 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
 #endif
  *value=0;
  if(op>=EX113_ROW&&op<=EX153_STATE){
-  struct ex112_queue *q=&s34_work.explorer;
+  struct ex112_queue *q=ex133_context_find(&s133_contexts,pid,handle,root);
+  if(!q)return PO64_DENIED;
   if(op==EX135_SEARCH_POLL){if(token||address||size>1)return PO64_INVALID;return ex135_search_poll(q,pid,handle,root,size!=0);}
   if(op==EX131_PAUSE){if(address||size>1)return PO64_INVALID;return ex131_pause(q,pid,handle,root,token,size!=0);}
   if(op==EX131_CANCEL){if(address||size)return PO64_INVALID;return ex131_cancel(q,pid,handle,root,token);}

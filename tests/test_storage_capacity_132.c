@@ -1,6 +1,6 @@
 /* Real StyleFS instances on independent memory-backed devices. Host only. */
 #include <styleos/physical_memory_132.h>
-#include <styleos/explorer_queue_112.h>
+#include <styleos/explorer_contexts_133.h>
 #include <styleos/explorer_v1.h>
 #include <assert.h>
 #include <stdio.h>
@@ -48,6 +48,54 @@ static void mount(unsigned i){
  struct sd64_key key={.parent=1,.length=1,.name="a"};
  assert(po64_snapshot(&volumes[i].objects,&snap)==PO64_OK);
  assert(po64_create_file(&volumes[i].objects,snap,&key,513,source,&data,&row)==PO64_OK&&row.entry.target==2);
+}
+/* Multiple independent stable queues, including two clients of one volume.
+ * These are real host scopes, not additional installed Explorer instances. */
+static void context_cases(struct usr_runtime *users,struct pr_table *processes,uint32_t sid,uint32_t other,uint32_t pid){
+ static struct ex112_queue peer,independent;
+ struct ex133_context a={0},b={0},c={0},duplicate={0};struct ex133_contexts contexts={0};
+ struct pr_admission spec={PR_NATIVE_USER,0,17,69632,4096,"Explorer peer"};uint32_t p2,p3;
+ assert(pr_admit(processes,&spec,&p2)==PR_OK&&usr_bind(users,sid,p2,17)==USR_OK);
+ spec.scheduler_handle=18;spec.page_root=73728;
+ assert(pr_admit(processes,&spec,&p3)==PR_OK&&usr_bind(users,sid,p3,18)==USR_OK);
+ assert(ex111_open(&peer.scope,&volumes[10].objects,users,p2,17,69632,1)==PO64_OK);
+ assert(ex117_bind_volume(&peer,&volumes[10],0)==PO64_OK);
+ assert(ex111_open(&independent.scope,&volumes[0].objects,users,p3,18,73728,1)==PO64_OK);
+ assert(ex117_bind_volume(&independent,&volumes[0],0)==PO64_OK);
+ assert(ex133_context_attach(&contexts,&a,&queue)&&ex133_context_attach(&contexts,&b,&peer)&&ex133_context_attach(&contexts,&c,&independent));
+ assert(!ex133_context_attach(&contexts,&duplicate,&queue)&&!ex133_context_detach(&contexts,&a));
+ assert(ex133_context_find(&contexts,pid,16,65536)==&queue);
+ assert(ex133_context_find(&contexts,p2,17,69632)==&peer);
+ assert(ex133_context_find(&contexts,p3,18,73728)==&independent);
+ assert(!ex133_context_find(&contexts,p2,16,65536)&&!ex133_context_find(&contexts,pid,17,69632));
+ uint8_t request[EX140_REQUEST_BYTES],row[EX112_WIRE_BYTES],whole[EX151_PACKET_BYTES];
+ struct sty_ex_receipt at={queue.scope.snapshot.mount,queue.scope.snapshot.sequence,queue.scope.current};
+ uint64_t id1,id2,id3;
+ assert(sty_ex_verify_encode(request,sizeof request,at,0,2,1));
+ assert(ex140_submit_preview(&queue,pid,16,65536,request,sizeof request,&id1)==PO64_OK);
+ assert(ex133_context_pump(&contexts,false)&&queue.preview_reader.active&&volumes[10].objects.reader==&queue.preview_reader);
+ assert(ex133_context_has_cursor(&contexts)&&!ex133_context_detach(&contexts,&a));
+ assert(ex112_submit(&peer,p2,17,69632,1,0,&id2)==PO64_OK);
+ assert(ex112_submit(&independent,p3,18,73728,1,0,&id3)==PO64_OK);
+ assert(ex133_context_pump(&contexts,false)&&independent.state==2&&peer.state==1&&queue.preview_reader.active);
+ assert(ex112_take(&independent,p3,18,73728,id3,row,sizeof row)==PO64_OK);
+ assert(!ex133_context_pump(&contexts,false));
+ assert(ex133_context_pump(&contexts,true)&&!queue.preview_reader.active&&!volumes[10].objects.busy);
+ assert(ex112_take(&queue,p2,17,69632,id1,whole,sizeof whole)==PO64_DENIED);
+ assert(ex112_take(&queue,pid,16,65536,id1,whole,sizeof whole)==PO64_OK);
+ struct sty_ex_snapshot summary={0};assert(sty_ex_snapshot_decode(whole,sizeof whole,&summary)&&summary.total==513&&summary.count==513);
+ for(unsigned i=0;i<summary.count;i++)assert(whole[40+i]==10);
+ assert(ex133_context_pump(&contexts,false)&&peer.state==2);
+ assert(ex112_take(&peer,p2,17,69632,id2,row,sizeof row)==PO64_OK);
+ assert(ex140_submit_preview(&queue,pid,16,65536,request,sizeof request,&id1)==PO64_OK&&ex133_context_pump(&contexts,false)&&queue.preview_reader.active);
+ assert(usr_select(users,other)==USR_OK&&!ex133_context_find(&contexts,pid,16,65536)&&!ex133_context_find(&contexts,p2,17,69632));
+ assert(ex133_context_pump(&contexts,true)&&!queue.preview_reader.active&&!volumes[10].objects.busy);
+ assert(usr_select(users,sid)==USR_OK);
+ assert(ex112_take(&queue,pid,16,65536,id1,whole,sizeof whole)==PO64_DENIED);
+ ex112_discard(&peer);ex112_discard(&independent);
+ assert(ex133_context_detach(&contexts,&b)&&ex133_context_detach(&contexts,&c)&&contexts.head==&a);
+ assert(ex133_context_find(&contexts,pid,16,65536)==&queue&&!ex133_context_find(&contexts,p3,18,73728));
+ puts("Explorer contexts133: exact routing, independent queues, stable reader, busy mount isolation, session cancellation and retirement PASS");
 }
 static void test_exhaustion(void){
  /* Exhaust the available physical pool. Expansion must fail atomically,
@@ -117,6 +165,7 @@ int main(void){
  assert(ex112_submit(&queue,pid,16,65536,4,9,&id)==PO64_OK&&ex112_pump(&queue));
  assert(ex112_take(&queue,pid,16,65536,id,wire,sizeof wire)==PO64_STALE);
  assert(queue.scope.fs==&volumes[10].objects);
+ context_cases(&users,&processes,sid,other,pid);
  ex112_discard(&queue);assert(!queue.volume_count&&!queue.volume_heap&&pm132_table_matches(&tables[2],0,0));
  for(unsigned i=0;i<COUNT;i++){assert(pv64_close(&volumes[i])==PO64_OK);if(i!=9)assert(bs_detach(&block,generations[i])==BS_OK);}
  assert(!block.device_heap&&!block.grant_heap&&pm132_table_matches(&tables[0],0,0)&&pm132_table_matches(&tables[1],0,0));
