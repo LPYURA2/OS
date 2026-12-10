@@ -32,6 +32,7 @@
 #define DD_CALL_FILE_NAME 0x128
 #define DD_CALL_REPLACE 0x129 /* target explicitly approves existing WRITE grant */
 #define DD_CALL_REPLACE_RESULT 0x12a /* target-only durable result */
+#define DD_CALL_CREATE 0x12b /* target consents to previously admitted destination */
 #define DD_FILE_NAME_LIMIT 255
 #define DD_TYPE_BYTES 0
 #define DD_TYPE_UTF8  1

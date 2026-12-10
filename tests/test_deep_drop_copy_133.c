@@ -6,6 +6,7 @@
 #include <styleos/deep_drop_content_v1.h>
 #include <styleos/deep_drop_file_v1.h>
 #include <styleos/deep_drop_direct_copy_133.h>
+#include <styleos/deep_drop_destination_133.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -81,9 +82,10 @@ static struct dd_ipc ipc;
 static struct dd_endpoint src,dst,caller;
 static uint64_t now=1;
 static struct dd133_file_source replace_worker;
+static struct dd133_destination destination;
 struct sty_reply sty_call(uint64_t op,uint64_t id,uint64_t addr,uint64_t size){
  uint64_t v=0;uint8_t *p=(uint8_t *)(uintptr_t)addr;
- unsigned rc=op==STY_DROP_REPLACE?(unsigned)dd133_file_replace_request(&replace_worker,&ipc,caller,id,size,now):op>=STY_STREAM_ROPEN&&op<=STY_STREAM_WRESULT?
+ unsigned rc=op==STY_DROP_CREATE?(unsigned)dd133_destination_request(&destination,&ipc,caller,id,now):op==STY_DROP_REPLACE?(unsigned)dd133_file_replace_request(&replace_worker,&ipc,caller,id,size,now):op>=STY_STREAM_ROPEN&&op<=STY_STREAM_WRESULT?
   (unsigned)nf102_call(&streams,caller.pid,caller.generation,caller.root,op,id,p,size,&v):
   (unsigned)dd_ipc_call(&ipc,caller,(unsigned)op,id,p,size,now,&v);
  return (struct sty_reply){rc,v};
@@ -527,6 +529,64 @@ static void adopted_cases(struct nf85_owner a,struct nf85_owner d){
  struct pattern p={31,UINT64_MAX,0};assert(pp64_get(&b2,&l2,&w2,nodes2,128,current2,128,pair2.sequence,&dest,created,1,sink,&p)==PP64_OK&&p.seen==8193);
  puts("Deep Drop existing offer adoption PASS: same/cross-volume creation, destination consent, no overwrite, cancel, handoff cleanup and dual receipts");
 }
+static void destination_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other){
+ mount();struct ex111_scope sa={0},sb={0};open_scope(&sa,&fs,a,false);open_scope(&sb,&fs,d,false);
+ uint64_t id=replace_offer(&sa,a);const uint8_t name='g',existing='b';struct dd133_file_receipt r={0};
+ caller=dst;assert(sty_drop_create(id).status==DD_DENIED);
+ assert(dd133_destination_admit(&destination,&ipc,id,&sa,&name,1,now)==PO64_DENIED);
+ assert(dd133_destination_admit(&destination,&ipc,id,&sb,&name,1,now)==PO64_DENIED);
+ assert(ex119_allow_edit(&sb,d.pid,d.handle,d.root)==PO64_OK);
+ assert(dd133_destination_admit(&destination,&ipc,id,&sb,&name,1,now)==PO64_OK);
+ assert(!dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,now)&&!fs.busy);
+ now+=10000;
+ assert(dd133_destination_before_unmount(&destination,&ipc,&fs,now)&&!destination.offer&&!dd_pending(&ipc.broker));
+ replace_drain(&sa);id=replace_offer(&sa,a);
+ assert(dd133_destination_admit(&destination,&ipc,id,&sb,&existing,1,now)==PO64_OK);
+ caller=src;assert(sty_drop_create(id).status==DD_DENIED);caller=dst;
+ assert(sty_drop_create(id).status==DD_OK&&sty_drop_create(id).status==DD_BUSY);
+ assert(sty_drop_control(STY_DROP_ACCEPT,id).status==DD_BUSY);
+ assert(sty_drop_replace(id,123).status==DD_STALE);
+ assert(!dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,now)&&!fs.busy);
+ assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
+ assert(dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,++now)&&!destination.offer&&!fs.busy);
+ caller=dst;struct sty_reply q=sty_drop_replace_result(id);assert(q.status==DD_OK&&!q.value);
+ caller=src;q=sty_drop_receipt(id);assert(q.status==DD_OK&&!q.value);replace_drain(&sa);
+ id=replace_offer(&sa,a);assert(dd133_destination_admit(&destination,&ipc,id,&sb,&name,1,now)==PO64_OK);
+ caller=dst;assert(sty_drop_create(id).status==DD_OK);
+ assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
+ /* The original picker context can close; the one-shot lease owns its scope. */
+ ex111_close(&sb);
+ for(unsigned i=0;i<100&&destination.offer;i++)(void)dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,++now);
+ assert(!destination.offer&&!destination.scope.active&&!fs.busy&&!replace_worker.managed_fs);
+ caller=dst;q=sty_drop_replace_result(id);assert(q.status==DD_OK&&q.value==1);
+ caller=src;q=sty_drop_receipt(id);assert(q.status==DD_OK&&q.value==1);
+ struct po64_snapshot at;struct po64_row row;struct sd64_key keyg=key('g');
+ assert(po64_snapshot(&fs,&at)==PO64_OK&&po159_lookup(&fs,at,&keyg,&row)==PO64_OK);uint64_t created=row.entry.target;
+ ex111_close(&sa);cold();check('g',created,1,8193,31);
+ mount();assert(po64_mount_rw(&fs2,&b2,&l2,&w2,nodes2,128,current2,previous2,128)==PO64_OK);
+ open_scope(&sa,&fs,a,false);open_scope(&sb,&fs2,d,true);
+ id=replace_offer(&sa,a);assert(dd133_destination_admit(&destination,&ipc,id,&sb,&name,1,now)==PO64_OK);
+ caller=dst;assert(sty_drop_create(id).status==DD_OK);assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
+ assert(dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,++now)&&destination.copy.active);
+ assert(usr_select(&users,other)==USR_OK);assert(dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,++now)&&!destination.offer&&!fs.busy&&!fs2.busy);
+ assert(usr_select(&users,a.session)==USR_OK);assert(po159_lookup(&fs2,sb.snapshot,&keyg,&row)==PO64_END);
+ id=replace_offer(&sa,a);assert(dd133_destination_admit(&destination,&ipc,id,&sb,&name,1,now)==PO64_OK);
+ caller=dst;assert(sty_drop_create(id).status==DD_OK);assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
+ assert(dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,++now)&&destination.copy.active);
+ assert(dd133_destination_before_unmount(&destination,&ipc,&fs2,++now)&&!destination.offer&&!fs.busy&&!fs2.busy);
+ caller=dst;q=sty_drop_replace_result(id);assert(q.status==DD_OK&&!q.value);caller=src;q=sty_drop_receipt(id);assert(q.status==DD_OK&&!q.value);
+ id=replace_offer(&sa,a);assert(dd133_destination_admit(&destination,&ipc,id,&sb,&name,1,now)==PO64_OK);
+ caller=dst;assert(sty_drop_create(id).status==DD_OK);assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
+ for(unsigned i=0;i<100&&destination.offer;i++)(void)dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,++now);
+ assert(!destination.offer&&!destination.scope.active&&!fs.busy&&!fs2.busy&&!replace_worker.managed_fs);
+ caller=dst;q=sty_drop_replace_result(id);assert(q.status==DD_OK&&q.value==1);caller=src;q=sty_drop_receipt(id);assert(q.status==DD_OK&&q.value==1);
+ assert(po64_snapshot(&fs2,&at)==PO64_OK&&po159_lookup(&fs2,at,&keyg,&row)==PO64_OK);created=row.entry.target;
+ ex111_close(&sa);ex111_close(&sb);cold();check('a',2,1,8193,31);
+ assert(po64_unmount(&fs2)==PO64_OK);memcpy(disk2,durable2,sizeof disk2);attach2();
+ assert(pp64_mount(&b2,&l2,&w2.pair,nodes2,128,current2,128,&pair2)==PP64_OK);
+ struct pattern p={31,UINT64_MAX,0};assert(pp64_get(&b2,&l2,&w2,nodes2,128,current2,128,pair2.sequence,&keyg,created,1,sink,&p)==PP64_OK&&p.seen==8193);
+ puts("Deep Drop destination lease PASS: exact target consent, no competing accept, owned directory, same/cross-volume, session revoke, unmount and durable result");
+}
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -568,5 +628,6 @@ int main(void){
  managed_cases(a,d,other);
  replace_cases(a,d,other);
  adopted_cases(a,d);
+ destination_cases(a,d,other);
  puts("Deep Drop 133 broker copy PASS: two grants, wrong owner/rights, cancellation, session switch, verified durable copy 8193 bytes and empty file");return 0;
 }

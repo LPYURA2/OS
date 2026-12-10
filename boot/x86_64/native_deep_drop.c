@@ -1,10 +1,14 @@
 #include "native_deep_drop.h"
 #include <styleos/arch.h>
 #include <styleos/native_runtime_865.h>
+#ifdef STYLEOS_OWNED_SHELL_865
+#include "native_executor_865.h"
+#endif
 
 static struct dd_ipc ipc;
 #if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_OWNED_SHELL_865)
 static struct dd133_file_source file_source;
+static struct dd133_destination file_destination;
 #endif
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
 #include "physical_pool_132.h"
@@ -50,6 +54,14 @@ enum dd_status native_drop_call(const struct rt862_selection *t,unsigned op,uint
                                 uint64_t address,uint64_t size,uint64_t *result)
 {
     *result=0;
+    if(op==DD_CALL_CREATE){
+#if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_OWNED_SHELL_865)
+        if(address||size)return DD_INVALID;
+        return dd133_destination_request(&file_destination,&ipc,(struct dd_endpoint){.pid=t->pid,.generation=t->handle,.root=t->child_root},id,ticks());
+#else
+        return DD_INVALID;
+#endif
+    }
     if(op==DD_CALL_REPLACE){
 #if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_OWNED_SHELL_865)
         if(address)return DD_INVALID;
@@ -105,8 +117,17 @@ enum po64_status native_drop_file_take(struct nf85_owner o,uint8_t *p,size_t n){
 enum po64_status native_drop_file_cancel(struct nf85_owner o,uint64_t gesture){
  return dd133_file_cancel(&file_source,&ipc,o,gesture,ticks());
 }
-bool native_drop_file_before_unmount(struct po64_service *fs){return dd133_file_before_unmount(&file_source,&ipc,fs,ticks());}
+enum po64_status native_drop_file_admit_destination(uint64_t id,struct ex111_scope *approved,const uint8_t *name,size_t n){
+ if(!s865_executor_idle())return PO64_DENIED;
+ return dd133_destination_admit(&file_destination,&ipc,id,approved,name,n,ticks());
+}
+bool native_drop_file_before_unmount(struct po64_service *fs){
+ uint64_t now=ticks();
+ return dd133_destination_before_unmount(&file_destination,&ipc,fs,now)&&dd133_file_before_unmount(&file_source,&ipc,fs,now);
+}
 void native_drop_file_pump(struct ex111_scope *scope,struct nf85_service *f){
- (void)dd133_file_pump(&file_source,&ipc,scope,f,ticks());
+ uint64_t now=ticks();
+ (void)dd133_destination_pump(&file_destination,&ipc,&file_source,scope,now);
+ (void)dd133_file_pump(&file_source,&ipc,scope,f,now);
 }
 #endif

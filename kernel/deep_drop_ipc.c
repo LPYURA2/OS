@@ -117,6 +117,7 @@ enum dd_status dd_ipc_call(struct dd_ipc *s,struct dd_endpoint caller,unsigned o
     /* Supervisor-owned disk transaction: clients cannot inject payload or
      * manufacture its completion. They may observe or cancel before commit. */
     if(t->direct_copy&&op!=DD_CALL_STREAM_TYPE&&op!=DD_CALL_STREAM_PROGRESS&&op!=DD_CALL_STREAM_INFO&&op!=DD_CALL_FILE_NAME&&op!=DD_CALL_RECEIPT&&op!=DD_CALL_CANCEL&&op!=DD_CALL_REPLACE_RESULT)return DD_DENIED;
+    if(t->create_pending&&op==DD_CALL_ACCEPT)return DD_BUSY;
     if(t->supervisor_source&&(op==DD_CALL_STREAM_WRITE||op==DD_CALL_STREAM_SEAL_EMPTY))return DD_DENIED;
     switch (op) {
     case DD_CALL_STREAM_TYPE: return dd_stream_metadata(b,caller,id,now,false,result);

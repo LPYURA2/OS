@@ -75,7 +75,7 @@ static inline enum dd_status dd133_file_replace_request(struct dd133_file_source
  struct dd_transfer *t=dd_lookup(&ipc->broker,id);
  if(!t)return DD_STALE;
  if(caller.pid!=t->target.pid||caller.generation!=t->target.generation||caller.root!=t->target.root)return DD_DENIED;
- if(t->phase!=DD_OFFERED||j->replace_token||!t->supervisor_source)return DD_STALE;
+ if(t->phase!=DD_OFFERED||t->create_pending||j->replace_token||!t->supervisor_source)return DD_STALE;
  enum dd_status rc=dd_accept(&ipc->broker,t->target,id,now);if(rc!=DD_OK)return rc;
  j->replace_token=token;j->replace_owner=(struct nf85_owner){t->target.pid,j->owner.session,t->target.generation,t->target.root};
  t->direct_copy=t->replace_copy=true;return DD_OK;
