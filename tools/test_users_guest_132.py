@@ -16,6 +16,7 @@ import tempfile
 import time
 
 from install_stylefs import helper, install_signed_pool, run_image, create_shared_data, pool_sizes
+from deep_drop_format_fixtures_133 import make_fixtures
 from sign_installed_generation import sign
 from system_update import raw_public
 from test import firmware_path
@@ -335,7 +336,7 @@ def guest_multi_drop(d, target, source):
     print("GUEST133 Start launch, Escape before release and empty file to minimized Explorer PASS",flush=True)
 
 
-def guest_binary_cross_drop(d, b, protected=False):
+def guest_binary_cross_drop(d, b, protected=False, label="binary"):
     """Two real disks, real native processes, ordinary gesture, system Save.
     Only the original binary fixture is imported offline before boot.
     """
@@ -392,7 +393,7 @@ def guest_binary_cross_drop(d, b, protected=False):
     explorer_transition(d, "LOGOUT", source, bob[2]); explorer_transition(d, "LOGOUT", target, bob[2])
     welcome_ordinal(d, 3, 0)
     wait(d, b"STYLEOS SHARED132 RETIRED", seconds=120)
-    print("GUEST133 binary cross-volume Deep Drop via real picker and two authenticated receipts PASS",flush=True)
+    print(f"GUEST133 {label} cross-volume Deep Drop via real picker and two authenticated receipts PASS",flush=True)
 
 
 def guest_text_object_drop(d, b, text, protected=False):
@@ -1459,6 +1460,23 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
             run_image(program, "check-pool-profile-fixture", f, public, str(text_source), str(b[1]), "zz-text133.txt")
         print("GUEST133 text preview source independently reopened, exact bytes PASS",flush=True)
         verify(program, disk, public, pkg)
+        # Reuse the accepted file gesture, not a special media transport.
+        # Each fixture is imported only on the source disk. The guest is
+        # responsible for creating the destination, through real pointer input.
+        for media in make_fixtures(out / "format-fixtures"):
+            name = media.name
+            with disk.open("r+b") as f:
+                run_image(program, "put-pool-profile-fixture", f, public, str(media), str(b[1]), name)
+            with guest(out / ("format-" + media.suffix[1:]), disk, protected,
+                       memory_mib=memory_mib, peer=shared_drop, cpus=cpus) as d:
+                guest_binary_cross_drop(d, b, protected, label=name)
+                verify_root_lifecycle(d, 2, memory_mib)
+            with disk.open("rb") as f:
+                run_image(program, "check-pool-profile-fixture", f, public, str(media), str(b[1]), name)
+            with shared_drop.open("rb") as f:
+                run_image(program, "check-shared-file", f, name, str(media))
+            print(f"GUEST133 format {name}: {media.stat().st_size} bytes, both disks exact, sha256={hashlib.sha256(media.read_bytes()).hexdigest()} PASS",flush=True)
+            verify(program, disk, public, pkg)
     with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)
         verify_root_lifecycle(d, 1, memory_mib)

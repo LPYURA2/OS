@@ -156,3 +156,7 @@ Start and desktop Explorer shortcuts now request a new independent Explorer thro
 ## 133.29 — accepted system transport
 
 CI 48610287360 2/2 PASS. Actual text preview gesture, explicit consent, exact field rendering and byte count, source cold verification, binary cross-volume, minimized empty file, Escape and session regression passed in installed QEMU. Owner reiterates global transport of arbitrary files (images, video, text, documents, music and unknown extensions) between all compatible applications. Future receiver-specific integration and decoding are separate; no claim that unbuilt applications are supported. Proceed to Style Capsule.
+
+## 133.31 — additional real-format transport regression
+
+Owner requested real photo/document/music/video files. Generate valid JPEG, DOCX, PCM WAV melody and MP4 fixtures. Reuse the already accepted installed cross-volume pointer gesture, separate process IDs, trusted Save picker, terminal receipts, retirement and cold exact-byte verification on both disks for each distinct filename. Only fixture source is imported offline. No runtime changes, no format decoding claim. CI pending. Future receiver-specific integration remains part of application development.
