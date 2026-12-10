@@ -11,6 +11,7 @@ static struct dd133_file_source file_source;
 static struct dd133_destination file_destination;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 static struct dd133_picker file_picker;
+static struct dd133_picker_browser file_browser;
 #endif
 #endif
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
@@ -130,25 +131,37 @@ enum po64_status native_drop_file_admit_destination(uint64_t id,struct ex111_sco
  return dd133_destination_admit(&file_destination,&ipc,id,approved,name,n,ticks());
 }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-extern enum po64_status s133_drop_profile_scope(struct ex111_scope *,struct dd_endpoint,unsigned);
+extern enum po64_status s133_drop_root_scope(struct ex111_scope *,struct dd_endpoint,unsigned);
 uint64_t native_drop_picker_view(char *name,size_t cap){
  struct dd_transfer *t=dd133_picker_live(&file_picker,&ipc,ticks());
+ if(file_browser.offer&&(!t||file_browser.offer!=t->id))dd133_browser_clear(&file_browser);
  if(!name||!cap)return 0;
  if(!t||cap<=t->name_length){name[0]=0;return 0;}
  for(size_t i=0;i<t->name_length;i++)name[i]=(char)t->name[i];
  name[t->name_length]=0;return t->id;
 }
-bool native_drop_picker_choose(uint64_t id,unsigned place){
- if(!id||id!=file_picker.offer||!s865_executor_idle()||!dd133_picker_live(&file_picker,&ipc,ticks()))return false;
+bool native_drop_picker_browse(uint64_t id,unsigned root,struct dd133_picker_page *page){
+ if(!page||!id||id!=file_picker.offer||!s865_executor_idle()||!dd133_picker_live(&file_picker,&ipc,ticks()))return false;
  struct ex111_scope approved={0};
- enum po64_status rc=s133_drop_profile_scope(&approved,file_picker.target,place);
- if(rc==PO64_OK)rc=dd133_picker_choose(&file_picker,&file_destination,&ipc,&approved,ticks());
- ex111_close(&approved);return rc==PO64_OK;
+ enum po64_status rc=s133_drop_root_scope(&approved,file_picker.target,root);
+ if(rc==PO64_OK)rc=dd133_browser_open(&file_browser,&file_picker,&ipc,&approved,ticks());
+ ex111_close(&approved);if(rc!=PO64_OK)return false;*page=file_browser.page;return true;
 }
-void native_drop_picker_cancel(uint64_t id){if(id&&id==file_picker.offer)(void)dd133_picker_cancel(&file_picker,&ipc,ticks());}
+bool native_drop_picker_move(uint64_t id,unsigned action,struct dd133_picker_page *page){
+ if(!page||!id||id!=file_picker.offer||!s865_executor_idle()||dd133_browser_move(&file_browser,&file_picker,&ipc,action,ticks())!=PO64_OK)return false;
+ *page=file_browser.page;return true;
+}
+bool native_drop_picker_choose(uint64_t id){
+ return id&&id==file_picker.offer&&s865_executor_idle()&&dd133_browser_save(&file_browser,&file_picker,&file_destination,&ipc,ticks())==PO64_OK;
+}
+void native_drop_picker_cancel(uint64_t id){if(id&&id==file_picker.offer){(void)dd133_picker_cancel(&file_picker,&ipc,ticks());dd133_browser_clear(&file_browser);}}
+
 #endif
 bool native_drop_file_before_unmount(struct po64_service *fs){
  uint64_t now=ticks();
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(file_browser.scope.fs==fs){(void)dd133_picker_cancel(&file_picker,&ipc,now);dd133_browser_clear(&file_browser);}
+#endif
  return dd133_destination_before_unmount(&file_destination,&ipc,fs,now)&&dd133_file_before_unmount(&file_source,&ipc,fs,now);
 }
 void native_drop_file_pump(struct ex111_scope *scope,struct nf85_service *f){

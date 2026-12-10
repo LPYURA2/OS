@@ -625,6 +625,58 @@ static void picker_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other)
  struct pattern p={31,UINT64_MAX,0};assert(pp64_get(&b2,&l2,&w2,nodes2,128,current2,128,pair2.sequence,&k,created,1,sink,&p)==PP64_OK&&p.seen==8193);
  puts("Deep Drop picker PASS: exact target, no pre-consent write, cancellation, session expiry, verified basename and durable copy");
 }
+static unsigned browser_find(struct dd133_picker_browser *b,char name){
+ for(unsigned i=0;i<b->page.count;i++)if(b->page.folder[i]&&b->page.names[i][0]==name&&!b->page.names[i][1])return i;
+ return DD133_PICK_ROWS;
+}
+static void browser_cases(struct nf85_owner a,struct nf85_owner d,uint32_t other){
+ mount();assert(po64_mount_rw(&fs2,&b2,&l2,&w2,nodes2,128,current2,previous2,128)==PO64_OK);
+ struct ex111_scope sa={0},sb={0};open_scope(&sa,&fs,a,false);open_scope(&sb,&fs2,d,true);
+ for(uint8_t name='h';name<='o';name++)assert(ex119_edit(&sb,d.pid,d.handle,d.root,EX119_DIRECTORY,0,0,0,0,&name,1)==PO64_OK);
+ struct po64_row row;struct sd64_key outer=key('o');assert(po159_lookup(&fs2,sb.snapshot,&outer,&row)==PO64_OK);uint64_t folder=row.entry.target;
+ struct ex111_scope nested={0};assert(ex111_open(&nested,&fs2,&users,d.pid,d.handle,d.root,folder)==PO64_OK);
+ assert(ex119_allow_edit(&nested,d.pid,d.handle,d.root)==PO64_OK);
+ uint8_t name='q';assert(ex119_edit(&nested,d.pid,d.handle,d.root,EX119_DIRECTORY,0,0,0,0,&name,1)==PO64_OK);
+ struct sd64_key inner={.parent=folder,.length=1,.name={'q'}};assert(po159_lookup(&fs2,nested.snapshot,&inner,&row)==PO64_OK);uint64_t dest_dir=row.entry.target;
+ ex111_close(&nested);assert(ex119_refresh(&sb,d.pid,d.handle,d.root)==PO64_OK);
+ struct dd133_picker_browser browser={0};struct dd133_file_receipt r={0};
+ uint64_t id=replace_offer(&sa,a);caller=dst;assert(sty_drop_create(id).status==DD_OK);
+ assert(dd133_browser_open(&browser,&picker,&ipc,&sa,now)==PO64_DENIED);
+ assert(dd133_browser_open(&browser,&picker,&ipc,&sb,now)==PO64_OK&&browser.page.next&&!browser.page.previous&&!browser.page.up);
+ assert(dd133_browser_move(&browser,&picker,&ipc,DD133_PICK_UP,now)==PO64_DENIED);
+ assert(dd133_browser_move(&browser,&picker,&ipc,0,now)==PO64_DENIED); /* ordinary file */
+ assert(dd133_browser_move(&browser,&picker,&ipc,DD133_PICK_NEXT,++now)==PO64_OK&&browser.page.previous);
+ assert(dd133_browser_move(&browser,&picker,&ipc,DD133_PICK_PREV,++now)==PO64_OK&&!browser.page.previous);
+ unsigned found=browser_find(&browser,'o');
+ while(found==DD133_PICK_ROWS&&browser.page.next){assert(dd133_browser_move(&browser,&picker,&ipc,DD133_PICK_NEXT,++now)==PO64_OK);found=browser_find(&browser,'o');}
+ assert(found<DD133_PICK_ROWS&&dd133_browser_move(&browser,&picker,&ipc,found,++now)==PO64_OK&&browser.page.up&&browser.scope.current==folder&&browser.page.directory[0]=='o');
+ assert(dd133_browser_move(&browser,&picker,&ipc,0,++now)==PO64_OK&&browser.scope.current==dest_dir&&!browser.page.count&&browser.page.directory[0]=='q');
+ assert(dd133_browser_move(&browser,&picker,&ipc,DD133_PICK_UP,++now)==PO64_OK&&browser.scope.current==folder);
+ assert(dd133_browser_move(&browser,&picker,&ipc,0,++now)==PO64_OK&&browser.scope.current==dest_dir);
+ /* The displayed snapshot is not silently rebound to a changed namespace. */
+ name='p';assert(ex119_edit(&sb,d.pid,d.handle,d.root,EX119_DIRECTORY,0,0,0,0,&name,1)==PO64_OK);
+ assert(dd133_browser_save(&browser,&picker,&destination,&ipc,now)==PO64_STALE&&!destination.offer);
+ assert(dd133_browser_open(&browser,&picker,&ipc,&sb,now)==PO64_OK);
+ assert(usr_select(&users,other)==USR_OK&&!dd133_browser_live(&browser,&picker,&ipc,++now)&&!browser.offer);
+ assert(usr_select(&users,a.session)==USR_OK);replace_drain(&sa);
+ id=replace_offer(&sa,a);caller=dst;assert(sty_drop_create(id).status==DD_OK);
+ assert(dd133_file_take(&replace_worker,&ipc,a,&r,now)==PO64_OK);
+ assert(dd133_browser_open(&browser,&picker,&ipc,&sb,now)==PO64_OK);
+ found=browser_find(&browser,'o');while(found==DD133_PICK_ROWS&&browser.page.next){assert(dd133_browser_move(&browser,&picker,&ipc,DD133_PICK_NEXT,++now)==PO64_OK);found=browser_find(&browser,'o');}
+ assert(found<DD133_PICK_ROWS&&dd133_browser_move(&browser,&picker,&ipc,found,++now)==PO64_OK);
+ assert(dd133_browser_move(&browser,&picker,&ipc,0,++now)==PO64_OK&&browser.scope.current==dest_dir);
+ assert(dd133_browser_save(&browser,&picker,&destination,&ipc,now)==PO64_OK&&!browser.offer);
+ for(unsigned i=0;i<100&&destination.offer;i++)(void)dd133_destination_pump(&destination,&ipc,&replace_worker,&sa,++now);
+ assert(!destination.offer&&!fs.busy&&!fs2.busy&&!replace_worker.managed_fs);
+ caller=dst;assert(sty_drop_replace_result(id).value==1);caller=src;assert(sty_drop_receipt(id).value==1);
+ struct po64_snapshot at;struct sd64_key k={.parent=dest_dir,.length=1,.name={'a'}};
+ assert(po64_snapshot(&fs2,&at)==PO64_OK&&po159_lookup(&fs2,at,&k,&row)==PO64_OK&&row.bytes==8193);uint64_t created=row.entry.target;
+ ex111_close(&sa);ex111_close(&sb);cold();check('a',2,1,8193,31);
+ assert(po64_unmount(&fs2)==PO64_OK);memcpy(disk2,durable2,sizeof disk2);attach2();
+ assert(pp64_mount(&b2,&l2,&w2.pair,nodes2,128,current2,128,&pair2)==PP64_OK);
+ struct pattern p={31,UINT64_MAX,0};assert(pp64_get(&b2,&l2,&w2,nodes2,128,current2,128,pair2.sequence,&k,created,1,sink,&p)==PP64_OK&&p.seen==8193);
+ puts("Deep Drop directory browser PASS: paging, nested folders, no parent escape, stale snapshot, session revoke, durable nested copy");
+}
 int main(void){
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);
  assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
@@ -668,5 +720,6 @@ int main(void){
  adopted_cases(a,d);
  destination_cases(a,d,other);
  picker_cases(a,d,other);
+ browser_cases(a,d,other);
  puts("Deep Drop 133 broker copy PASS: two grants, wrong owner/rights, cancellation, session switch, verified durable copy 8193 bytes and empty file");return 0;
 }

@@ -133,4 +133,58 @@ static inline enum po64_status dd133_picker_choose(struct dd133_picker *p,struct
  if(dd133_destination_request(d,ipc,p->target,id,now)!=DD_OK){dd133_destination_clear(d);if(t)t->create_pending=true;return PO64_DENIED;}
  *p=(struct dd133_picker){0};return PO64_OK;
 }
+/* Trusted browser: a fixed-size viewport, not a directory or depth limit.
+ * Every navigation uses the exact scope snapshot and visible ordinal. */
+#include <styleos/deep_drop_picker_view.h>
+struct dd133_picker_browser {struct ex111_scope scope;uint64_t offer,first;struct dd133_picker_page page;};
+static inline void dd133_browser_clear(struct dd133_picker_browser *b){*b=(struct dd133_picker_browser){0};}
+static inline void dd133_browser_name(char *out,const struct sd64_key *key){
+ for(size_t i=0;i<key->length;i++)out[i]=(char)key->name[i];
+ out[key->length]=0;
+}
+static inline enum po64_status dd133_browser_page(struct dd133_picker_browser *b,struct ex111_scope *scope,uint64_t first){
+ struct dd133_picker_page page={0};struct po64_row row;uint64_t ordinal=0;
+ struct nf85_owner o=scope->owner;
+ enum po64_status rc=ex161_path_label(scope,&row,&ordinal);
+ if(rc==PO64_OK)dd133_browser_name(page.directory,&row.entry.key);
+ else if(rc!=PO64_END)return rc;
+ if(first>UINT64_MAX-DD133_PICK_ROWS)return PO64_INVALID;
+ for(unsigned i=0;i<=DD133_PICK_ROWS;i++){
+  rc=ex111_row(scope,o.pid,o.handle,o.root,first+i,&row);
+  if(rc==PO64_END)break;
+  if(rc!=PO64_OK)return rc;
+  if(i==DD133_PICK_ROWS){page.next=true;break;}
+  dd133_browser_name(page.names[i],&row.entry.key);page.folder[i]=row.entry.kind==SD64_DIRECTORY;page.count++;
+ }
+ page.previous=first!=0;page.up=scope->depth>1;b->scope=*scope;b->page=page;b->first=first;return PO64_OK;
+}
+static inline bool dd133_browser_live(struct dd133_picker_browser *b,struct dd133_picker *p,struct dd_ipc *ipc,uint64_t now){
+ struct dd_transfer *t=dd133_picker_live(p,ipc,now);
+ if(!t||b->offer!=t->id){dd133_browser_clear(b);return false;}
+ return b->scope.edit_allowed&&ex111_authorized(&b->scope,p->target.pid,p->target.generation,p->target.root)&&po64_snapshot_available(b->scope.fs,b->scope.snapshot);
+}
+static inline enum po64_status dd133_browser_open(struct dd133_picker_browser *b,struct dd133_picker *p,struct dd_ipc *ipc,struct ex111_scope *approved,uint64_t now){
+ struct dd_transfer *t=dd133_picker_live(p,ipc,now);if(!t)return PO64_STALE;
+ if(!approved||approved->users!=ipc->broker.channel->sessions||!approved->edit_allowed||!ex111_authorized(approved,p->target.pid,p->target.generation,p->target.root))return PO64_DENIED;
+ enum po64_status rc=dd133_browser_page(b,approved,0);
+ if(rc==PO64_OK){b->offer=t->id;dd133_direct_refresh(t,now);}return rc;
+}
+static inline enum po64_status dd133_browser_move(struct dd133_picker_browser *b,struct dd133_picker *p,struct dd_ipc *ipc,unsigned action,uint64_t now){
+ if(!dd133_browser_live(b,p,ipc,now))return PO64_STALE;
+ struct ex111_scope s=b->scope;struct nf85_owner o=s.owner;uint64_t first=b->first;enum po64_status rc=PO64_OK;
+ if(action==DD133_PICK_PREV&&b->page.previous)first-=DD133_PICK_ROWS;
+ else if(action==DD133_PICK_NEXT&&b->page.next)first+=DD133_PICK_ROWS;
+ else if(action==DD133_PICK_UP&&b->page.up){rc=ex111_up(&s,o.pid,o.handle,o.root);first=0;}
+ else if(action<b->page.count&&b->page.folder[action]){rc=ex111_enter(&s,o.pid,o.handle,o.root,first+action);first=0;}
+ else return PO64_DENIED;
+ if(rc==PO64_OK)rc=dd133_browser_page(b,&s,first);
+ if(rc==PO64_OK)dd133_direct_refresh(dd_lookup(&ipc->broker,b->offer),now);
+ return rc;
+}
+static inline enum po64_status dd133_browser_save(struct dd133_picker_browser *b,struct dd133_picker *p,struct dd133_destination *d,struct dd_ipc *ipc,uint64_t now){
+ if(!dd133_browser_live(b,p,ipc,now))return PO64_STALE;
+ enum po64_status rc=dd133_picker_choose(p,d,ipc,&b->scope,now);
+ if(rc==PO64_OK)dd133_browser_clear(b);
+ return rc;
+}
 #endif

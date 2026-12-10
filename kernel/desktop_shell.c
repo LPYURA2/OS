@@ -960,41 +960,63 @@ static bool update_keyboard(unsigned key,unsigned mods){
 }
 #endif
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
-/* Modal, trusted desktop picker. Only fixed personal places are selectable;
- * no filename, path or directory identity is supplied by the recipient. */
+/* Trusted modal browser. A six-row viewport can traverse all admitted
+ * directories; only the selected directory is approved for the exact offer. */
 static uint64_t drop_picker_id;
-static unsigned drop_picker_choice;
+static unsigned drop_picker_choice,drop_picker_root;
 static bool drop_picker_failed,drop_picker_capture;
 static char drop_picker_name[256];
-static const char *const drop_picker_places[]={"Личная папка","Документы","Загрузки","Изображения","Музыка","Видео","Проекты","Рабочий стол"};
-static struct desk_box drop_picker_box(void){int w=min(width-24,460),h=282;return (struct desk_box){(width-w)/2,(work_area().h-h)/2,w,h};}
-static struct desk_box drop_picker_row(unsigned i){struct desk_box b=drop_picker_box();int w=(b.w-36)/2;return (struct desk_box){b.x+12+(int)(i%2)*(w+12),b.y+78+(int)(i/2)*34,w,30};}
-static struct desk_box drop_picker_button(bool save){struct desk_box b=drop_picker_box();return (struct desk_box){b.x+(save?b.w-146:12),b.y+b.h-43,134,31};}
+static struct dd133_picker_page drop_picker_page;
+static struct desk_box drop_picker_box(void){int w=min(width-24,500),h=360;return (struct desk_box){(width-w)/2,(work_area().h-h)/2,w,h};}
+static struct desk_box drop_picker_row(unsigned i){struct desk_box b=drop_picker_box();return (struct desk_box){b.x+12,b.y+119+(int)i*28,b.w-24,26};}
+static struct desk_box drop_picker_button(bool save){struct desk_box b=drop_picker_box();return (struct desk_box){b.x+(save?b.w-146:12),b.y+b.h-40,134,30};}
+static struct desk_box drop_picker_root_button(unsigned i){struct desk_box b=drop_picker_box();int w=(b.w-36)/2;return (struct desk_box){b.x+12+(int)i*(w+12),b.y+65,w,28};}
+static struct desk_box drop_picker_nav(unsigned i){struct desk_box b=drop_picker_box();int w=(b.w-40)/3;return (struct desk_box){b.x+12+(int)i*(w+8),b.y+289,w,25};}
+static void drop_picker_browse(unsigned root){
+ if(native_drop_picker_browse(drop_picker_id,root,&drop_picker_page)){drop_picker_root=root;drop_picker_choice=0;drop_picker_failed=false;}
+ else drop_picker_failed=true;
+ shell_refreshed=true;
+}
+static void drop_picker_move(unsigned action){
+ if(native_drop_picker_move(drop_picker_id,action,&drop_picker_page)){drop_picker_choice=0;drop_picker_failed=false;}
+ else drop_picker_failed=true;
+ shell_refreshed=true;
+}
 static void drop_picker_sync(void){
  uint64_t id=native_drop_picker_view(drop_picker_name,sizeof drop_picker_name);
  if(id==drop_picker_id)return;
- drop_picker_id=id;drop_picker_failed=false;drop_picker_choice=1;shell_refreshed=true;
- if(id){menu=false;native_drag_cancel();native_input.capture=0;}
+ drop_picker_id=id;drop_picker_failed=false;drop_picker_choice=drop_picker_root=0;drop_picker_page=(struct dd133_picker_page){0};shell_refreshed=true;
+ if(id){menu=false;native_drag_cancel();native_input.capture=0;drop_picker_browse(0);}
 }
 static void drop_picker_finish(bool save){
- if(save&&!native_drop_picker_choose(drop_picker_id,drop_picker_choice)){drop_picker_failed=true;shell_refreshed=true;return;}
+ if(save&&(drop_picker_failed||!native_drop_picker_choose(drop_picker_id))){drop_picker_failed=true;shell_refreshed=true;return;}
  if(!save)native_drop_picker_cancel(drop_picker_id);
  drop_picker_sync();
 }
 static void drop_picker_draw(void){
  if(!drop_picker_id)return;
  struct desk_box b=drop_picker_box();desk_round(b,WINDOW);desk_outline(b,GOLD);
- desk_text(b.x+14,b.y+12,b.x+b.w-14,"Deep Drop — сохранить файл",LIGHT);
- desk_text(b.x+14,b.y+43,b.x+b.w-14,drop_picker_name,MUTED);
- for(unsigned i=0;i<8;i++){struct desk_box r=drop_picker_row(i);desk_round(r,i==drop_picker_choice?0x76572f:0x202c3e);desk_text(r.x+8,r.y+7,r.x+r.w-5,drop_picker_places[i],LIGHT);}
- if(drop_picker_failed)desk_text(b.x+14,b.y+218,b.x+b.w-14,"Папка недоступна. Выберите другую.",GOLD);
+ desk_text(b.x+14,b.y+10,b.x+b.w-14,"Deep Drop — сохранить файл",LIGHT);
+ desk_text(b.x+14,b.y+37,b.x+b.w-14,drop_picker_name,MUTED);
+ for(unsigned i=0;i<2;i++){struct desk_box r=drop_picker_root_button(i);desk_round(r,i==drop_picker_root?0x76572f:0x202c3e);desk_text(r.x+8,r.y+6,r.x+r.w-5,i?"Общий диск":"Личная папка",LIGHT);}
+ desk_text(b.x+14,b.y+99,b.x+b.w-14,drop_picker_failed?"Недоступно. Выберите папку или диск.":drop_picker_page.directory[0]?drop_picker_page.directory:drop_picker_root?"Общий диск":"Личная папка",drop_picker_failed?GOLD:LIGHT);
+ for(unsigned i=0;i<drop_picker_page.count;i++){struct desk_box r=drop_picker_row(i);desk_round(r,i==drop_picker_choice?0x34455e:0x202c3e);desk_text(r.x+8,r.y+5,r.x+38,drop_picker_page.folder[i]?"[+]":"·",drop_picker_page.folder[i]?GOLD:MUTED);desk_text(r.x+42,r.y+5,r.x+r.w-5,drop_picker_page.names[i],drop_picker_page.folder[i]?LIGHT:MUTED);}
+ if(!drop_picker_page.count&&!drop_picker_failed)desk_text(b.x+14,b.y+132,b.x+b.w-14,"Папка пуста",MUTED);
+ const char *const labels[]={"Вверх","Назад","Далее"};bool active[]={drop_picker_page.up,drop_picker_page.previous,drop_picker_page.next};
+ for(unsigned i=0;i<3;i++){struct desk_box r=drop_picker_nav(i);desk_round(r,0x202c3e);desk_text(r.x+8,r.y+4,r.x+r.w-4,labels[i],active[i]?LIGHT:MUTED);}
  struct desk_box a=drop_picker_button(false),z=drop_picker_button(true);desk_round(a,0x34455e);desk_round(z,0x76572f);
- desk_text(a.x+14,a.y+8,a.x+a.w-4,"Отмена (Esc)",LIGHT);desk_text(z.x+14,z.y+8,z.x+z.w-4,"Сохранить",LIGHT);
+ desk_text(a.x+14,a.y+7,a.x+a.w-4,"Отмена (Esc)",LIGHT);desk_text(z.x+14,z.y+7,z.x+z.w-4,"Сохранить",LIGHT);
 }
 static bool drop_picker_key(unsigned key,unsigned mods){
  if(!drop_picker_id)return false;
  if(!mods){if(key==0x01)drop_picker_finish(false);else if(key==0x1c)drop_picker_finish(true);
-  else if(key==0x148||key==0x150||key==0x14b||key==0x14d){unsigned delta=key==0x148?6:key==0x150?2:key==0x14b?7:1;drop_picker_choice=(drop_picker_choice+delta)%8;drop_picker_failed=false;shell_refreshed=true;}}
+  else if(key==0x147)drop_picker_browse(0);else if(key==0x14f)drop_picker_browse(1);
+  else if(key==0x14b&&drop_picker_page.up)drop_picker_move(DD133_PICK_UP);
+  else if(key==0x14d&&drop_picker_choice<drop_picker_page.count&&drop_picker_page.folder[drop_picker_choice])drop_picker_move(drop_picker_choice);
+  else if(key==0x149&&drop_picker_page.previous)drop_picker_move(DD133_PICK_PREV);
+  else if(key==0x151&&drop_picker_page.next)drop_picker_move(DD133_PICK_NEXT);
+  else if(key==0x148&&drop_picker_choice){drop_picker_choice--;shell_refreshed=true;}
+  else if(key==0x150&&drop_picker_choice+1<drop_picker_page.count){drop_picker_choice++;shell_refreshed=true;}}
  return true;
 }
 #endif
@@ -1900,7 +1922,12 @@ static bool mouse(const struct desk_event *event)
         if(pressed&&drop_picker_id){drop_picker_capture=true;
             if(contains(drop_picker_button(false),mx,my))drop_picker_finish(false);
             else if(contains(drop_picker_button(true),mx,my))drop_picker_finish(true);
-            else for(unsigned i=0;i<8;i++)if(contains(drop_picker_row(i),mx,my)){drop_picker_choice=i;drop_picker_failed=false;shell_refreshed=true;break;}}
+            else if(contains(drop_picker_root_button(0),mx,my))drop_picker_browse(0);
+            else if(contains(drop_picker_root_button(1),mx,my))drop_picker_browse(1);
+            else if(drop_picker_page.up&&contains(drop_picker_nav(0),mx,my))drop_picker_move(DD133_PICK_UP);
+            else if(drop_picker_page.previous&&contains(drop_picker_nav(1),mx,my))drop_picker_move(DD133_PICK_PREV);
+            else if(drop_picker_page.next&&contains(drop_picker_nav(2),mx,my))drop_picker_move(DD133_PICK_NEXT);
+            else for(unsigned i=0;i<drop_picker_page.count;i++)if(drop_picker_page.folder[i]&&contains(drop_picker_row(i),mx,my)){drop_picker_move(i);break;}}
         if(!down)drop_picker_capture=false;
         mouse_down=down;return false;
     }

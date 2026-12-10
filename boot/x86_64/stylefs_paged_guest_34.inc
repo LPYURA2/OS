@@ -1173,14 +1173,13 @@ static enum po64_status draft129_find(struct po64_service *s,struct po64_snapsho
 }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Only a selection from the trusted shell, resolved under the active profile. */
-enum po64_status s133_drop_profile_scope(struct ex111_scope *scope,struct dd_endpoint e,unsigned place){
- static const char *const places[]={0,"Документы","Загрузки","Изображения","Музыка","Видео","Проекты","Рабочий стол"};
+enum po64_status s133_drop_root_scope(struct ex111_scope *scope,struct dd_endpoint e,unsigned place){
  struct po64_service *fs=&s34_work.volume.objects;
- if(!scope||place>=sizeof places/sizeof *places||!s865_executor_idle()||!fs->namespace_root||!fs->namespace_account||!s132_authenticated_session())return PO64_DENIED;
- struct po64_snapshot at;enum po64_status rc=po64_snapshot(fs,&at);if(rc!=PO64_OK)return rc;
+ if(!scope||place>1||!s865_executor_idle()||!fs->namespace_root||!fs->namespace_account||!s132_authenticated_session())return PO64_DENIED;
  uint64_t dir=fs->namespace_root;
- if(place){struct po64_row row;rc=draft129_find(fs,at,dir,places[place],&row);if(rc!=PO64_OK)return rc;if(row.entry.kind!=SD64_DIRECTORY)return PO64_DENIED;dir=row.entry.target;}
- rc=ex111_open(scope,fs,usr_global(),e.pid,e.generation,e.root,dir);
+ /* Only the already admitted shared-data volume, never a foreign system disk. */
+ if(place){if(!s34_work.shared_generation||!s34_work.shared_volume.attached)return PO64_DENIED;fs=&s34_work.shared_volume.objects;dir=1;}
+ enum po64_status rc=ex111_open(scope,fs,usr_global(),e.pid,e.generation,e.root,dir);
  if(rc==PO64_OK)rc=ex119_allow_edit(scope,e.pid,e.generation,e.root);
  if(rc!=PO64_OK)ex111_close(scope);
  return rc;

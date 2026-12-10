@@ -154,7 +154,10 @@ void native_drop_gesture(uint32_t source_window,uint32_t target_window);
 bool native_drop_escape(uint32_t focused_window);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 uint64_t native_drop_picker_view(char *,size_t);
-bool native_drop_picker_choose(uint64_t,unsigned);
+#include <styleos/deep_drop_picker_view.h>
+bool native_drop_picker_browse(uint64_t,unsigned,struct dd133_picker_page *);
+bool native_drop_picker_move(uint64_t,unsigned,struct dd133_picker_page *);
+bool native_drop_picker_choose(uint64_t);
 void native_drop_picker_cancel(uint64_t);
 #endif
 /* Trusted panel release: exact observed task token, rollback on refusal.
