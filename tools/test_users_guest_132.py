@@ -450,10 +450,9 @@ def guest_catalog_launch(d, b, protected=False):
     wait(d, b"STYLEOS START132 APPS", seconds=120)
     marker = b"STYLEOS TEA133 CATALOG ENTRY ordinal=0x0000000000000000 "
     wait(d, marker, seconds=120)
-    keys(d, "up", "ret")
-    wait(d, marker, seconds=120, occurrence=2)
+    # One combined list: four built-ins followed by the installed app.
     d.screen("catalog-launch-menu")
-    keys(d, "ret")
+    keys(d, "up", "ret")
     receipt = wait(d, b"STYLEOS TEA133 CATALOG LAUNCH ", seconds=120)
     pid = re.search(rb"pid=(0x[0-9a-f]+)", receipt)[1]
     require(receipt.endswith(f"session=0x{bob[2]:016x}".encode()), "launch crossed user session")

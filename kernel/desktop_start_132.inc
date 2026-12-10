@@ -36,29 +36,33 @@ static const struct start132_item start132_builtin[]={
  {"Панель процессов",MI_MONITOR,SM_TASKS,START132_NONE}};
 #include <styleos/start_apps_132.h>
 /* The page is a transfer buffer, never a limit on the installed population. */
-enum { START132_APP_PAGE=4 };
+enum { START132_APP_PAGE=5 };
 static struct start132_item start132_apps[START132_APP_PAGE+2];
 static struct start132_app start132_installed[START132_APP_PAGE];
-static unsigned start132_apps_count;
+static unsigned start132_apps_count, start132_apps_builtin_count;
 static size_t start132_apps_offset;
 static void start132_apps_clear(void){
  for(unsigned i=0;i<START132_APP_PAGE;++i)start132_installed[i]=(struct start132_app){0};
  for(unsigned i=0;i<START132_APP_PAGE+2;++i)start132_apps[i]=(struct start132_item){0};
- start132_apps_count=0;start132_apps_offset=0;
+ start132_apps_count=0;start132_apps_builtin_count=0;start132_apps_offset=0;
 }
 static void start132_apps_refresh(size_t offset){
  start132_apps_clear();size_t count=0;bool more=false;start132_apps_offset=offset;
- if(!offset){
-  for(unsigned i=0;i<sizeof start132_builtin/sizeof *start132_builtin;i++)start132_apps[start132_apps_count++]=start132_builtin[i];
-  if(!s132_start_apps_page(0,start132_installed,1,&count,&more))start132_apps[start132_apps_count++]=(struct start132_item){"Каталог недоступен",MI_INFO,SM_UNAVAILABLE,START132_NONE};
-  else if(count)start132_apps[start132_apps_count++]=(struct start132_item){"Другие приложения",MI_GRID,SM_APP_NEXT,START132_NONE};
- }else{
-  if(s132_start_apps_page(offset-START132_APP_PAGE,start132_installed,START132_APP_PAGE,&count,&more)){
-   for(size_t i=0;i<count;i++)start132_apps[start132_apps_count++]=(struct start132_item){start132_installed[i].title,MI_GRID,SM_APP_LAUNCH,START132_NONE};
-  }else {more=false;start132_apps[start132_apps_count++]=(struct start132_item){"Каталог недоступен",MI_INFO,SM_UNAVAILABLE,START132_NONE};}
-  start132_apps[start132_apps_count++]=(struct start132_item){"Назад",MI_ARROW,SM_APP_PREVIOUS,START132_NONE};
-  if(more&&offset<=SIZE_MAX-START132_APP_PAGE)start132_apps[start132_apps_count++]=(struct start132_item){"Далее",MI_ARROW,SM_APP_NEXT,START132_NONE};
- }
+ const size_t builtin=sizeof start132_builtin/sizeof *start132_builtin;
+ /* One logical list: actual built-ins first, then all installed entries.
+  * Navigation rows do not consume app ordinals or application slots. */
+ for(size_t i=offset;i<builtin&&start132_apps_count<START132_APP_PAGE;i++)
+  start132_apps[start132_apps_count++]=start132_builtin[i];
+ start132_apps_builtin_count=start132_apps_count;
+ size_t installed_offset=offset>builtin?offset-builtin:0;
+ size_t remaining=START132_APP_PAGE-start132_apps_count;
+ if(remaining&&s132_start_apps_page(installed_offset,start132_installed,remaining,&count,&more)&&count<=remaining){
+  for(size_t i=0;i<count;i++)start132_apps[start132_apps_count++]=(struct start132_item){start132_installed[i].title,MI_GRID,SM_APP_LAUNCH,START132_NONE};
+ }else if(remaining){
+  more=false;start132_apps[start132_apps_count++]=(struct start132_item){"Каталог недоступен",MI_INFO,SM_UNAVAILABLE,START132_NONE};
+ }else more=true;
+ if(offset)start132_apps[start132_apps_count++]=(struct start132_item){"Назад",MI_ARROW,SM_APP_PREVIOUS,START132_NONE};
+ if(more&&offset<=SIZE_MAX-START132_APP_PAGE)start132_apps[start132_apps_count++]=(struct start132_item){"Далее",MI_ARROW,SM_APP_NEXT,START132_NONE};
 }
 static const struct start132_item start132_power[]={
  {"Перезагрузка",MI_RESTART,SM_RESTART,START132_NONE},
@@ -71,7 +75,7 @@ static const struct start132_item *start132_items(enum start132_page page,unsign
  MENU132_CASE(START132_PROFILE,start132_profile,"Профиль");
  MENU132_CASE(START132_SETTINGS,start132_settings,"Параметры");
  MENU132_CASE(START132_MANAGE,start132_manage,"Управление");
- case START132_APPS:*n=start132_apps_count;*heading="Приложения";return start132_apps;
+ case START132_APPS:*n=start132_apps_count;*heading="Все приложения";return start132_apps;
  MENU132_CASE(START132_POWER,start132_power,"Питание");
  MENU132_CASE(START132_PERSONAL,start132_personal,"Настройки пользователя");
  default:*n=0;*heading="";return 0;
@@ -133,7 +137,7 @@ static void start132_activate(const struct start132_item *item){
  }
  if(item->action==SM_APP_LAUNCH){
   size_t i=(size_t)(item-start132_apps);
-  if(i>=START132_APP_PAGE||!start132_apps_offset||!s132_start_app_launch(&start132_installed[i])){
+  if(i<start132_apps_builtin_count||i-start132_apps_builtin_count>=START132_APP_PAGE||!s132_start_app_launch(&start132_installed[i-start132_apps_builtin_count])){
    session_notice132="Запуск приложения не выполнен";shell_refreshed=true;return;
   }
   menu=false;start132_reset();shell_refreshed=true;return;

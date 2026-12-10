@@ -55,10 +55,27 @@ static void run(int w,int h,const char *prefix){width=w;height=h;mx=w-1;my=0;siz
  reset();hit(start132_row(6));power=false;hit(start132_side_row(start132_page,1));assert(!session_action132&&menu&&session_notice132);power=true;hit(start132_side_row(start132_page,1));assert(session_action132==5&&!menu);
  reset();allow=false;hit(start132_row(1));assert(menu&&!command);assert(start132_click(w-1,0)&&!menu&&!command);
  reset();assert(start132_key(0x150,0)&&start132_selection==0);assert(start132_key(0x14d,0)&&start132_page==START132_PROFILE&&start132_selection==0);assert(start132_key(0x14b,0)&&start132_page==START132_NONE);assert(start132_key(1,0)&&!menu);
- reset();local_catalog=true;installed_count=65;hit(start132_row(5));assert(start132_apps_count==5);hit(start132_side_row(start132_page,4));
- for(unsigned off=0;off<65;off+=4){assert(start132_apps_offset==off+4&&start132_installed[0].slot==off);if(off+4<65)hit(start132_side_row(start132_page,start132_apps_count-1));}
- assert(start132_apps_count==2&&start132_installed[0].slot==64);hit(start132_side_row(start132_page,0));assert(!menu&&launched==65);
+ /* One list: four real built-ins and the first installed app, no separate
+  * category. First-page launch, forward/back navigation, and every ordinal. */
+ reset();local_catalog=true;installed_count=65;hit(start132_row(5));
+ assert(start132_apps_count==6&&start132_apps_builtin_count==4&&start132_apps[4].action==SM_APP_LAUNCH&&start132_installed[0].slot==0);
+ hit(start132_side_row(start132_page,4));assert(!menu&&launched==1);
+ reset();hit(start132_row(5));hit(start132_side_row(start132_page,5));
+ assert(start132_apps_offset==5&&start132_apps_builtin_count==0&&start132_installed[0].slot==1);
+ struct desk_box full=start132_side(start132_page);assert(start132_apps_count==7&&full.y>=0&&full.y+full.h<=panel_box().y&&full.x+full.w<=w);
+ for(unsigned i=0;i<start132_apps_count;i++){struct desk_box b=start132_side_row(start132_page,i);assert(contains(full,b.x,b.y)&&contains(full,b.x+b.w-1,b.y+b.h-1));}
+ for(size_t i=0;i<n+2;i++)raw[i]=0xdeadbeef;
+ assert(desk_present(&(struct desk_damage){.all=true},scene)==(size_t)w*h);assert(raw[0]==0xdeadbeef&&raw[n+1]==0xdeadbeef);
+ for(int y=0;y<h;y++)for(size_t x=(size_t)w;x<stride;x++)assert(raw[1+(size_t)y*stride+x]==0xdeadbeef);
+ hit(start132_side_row(start132_page,5));assert(start132_apps_offset==0&&start132_installed[0].slot==0);
+ hit(start132_side_row(start132_page,5));
+ for(unsigned off=5;off<65;off+=5){assert(start132_apps_offset==off&&start132_installed[0].slot==off-4&&start132_apps_count==7);for(unsigned i=0;i<5;i++)assert(start132_installed[i].slot==off-4+i);hit(start132_side_row(start132_page,start132_apps_count-1));}
+ assert(start132_apps_count==5&&start132_installed[0].slot==61&&start132_installed[3].slot==64);
+ hit(start132_side_row(start132_page,3));assert(!menu&&launched==65);
+ reset();installed_count=1;hit(start132_row(5));assert(start132_apps_count==5&&start132_apps[4].action==SM_APP_LAUNCH);
+ assert(start132_key(0x148,0)&&start132_selection==4&&start132_key(0x1c,0)&&!menu&&launched==1);
+ reset();installed_count=0;hit(start132_row(5));assert(start132_apps_count==4&&start132_apps_builtin_count==4);
  reset();catalog_ok=false;hit(start132_row(5));assert(start132_apps_count==5&&start132_apps[4].action==SM_UNAVAILABLE);hit(start132_side_row(start132_page,4));assert(menu);catalog_ok=true;installed_count=0;local_catalog=false;
- free(raw);printf("START132 %dx%d: all panels, pixel bounds, profile/power/application actions, refusal, keyboard and outside-click PASS\n",w,h);
+ free(raw);printf("START132 %dx%d: all panels, pixel bounds, unified system/installed list, 65 app pagination, first-page launch, profile/power, refusal, keyboard and outside-click PASS\n",w,h);
 }
 int main(int argc,char **argv){run(800,600,0);run(1280,800,argc>1?argv[1]:0);run(1920,1080,0);return 0;}
