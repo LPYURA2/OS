@@ -48,6 +48,26 @@ enum usr_status usr_resolve_principal(const struct usr_runtime *s,uint32_t pid,
     *out=(struct usr_principal){t->account_id,t->id};
     return USR_OK;
 }
+enum usr_status usr_record_package(struct usr_runtime *s,uint32_t pid,uint64_t handle,uint64_t root,const uint8_t sha[32],uint64_t bytes){
+    if(!sha||!root||!bytes)return USR_INVALID;
+    struct usr_principal principal;
+    if(usr_resolve_principal(s,pid,handle,true,&principal)!=USR_OK)return USR_DENIED;
+    struct pr_entry p;
+    if(!pr_copy(s->processes,pid,&p)||p.state!=PR_READY||p.page_root!=root)return USR_DENIED;
+    struct usr_owner *o=(struct usr_owner *)owner(s,pid);
+    if(!o||o->package.bytes)return USR_BUSY;
+    struct usr_package_identity v={.root=root,.bytes=bytes};
+    for(unsigned i=0;i<32;i++)v.sha[i]=sha[i];
+    o->package=v;return USR_OK;
+}
+enum usr_status usr_resolve_package(const struct usr_runtime *s,uint32_t pid,uint64_t handle,uint64_t root,struct usr_package_identity *out,struct usr_principal *principal){
+    if(!out||!principal||!root)return USR_INVALID;
+    struct usr_principal who;
+    if(usr_resolve_principal(s,pid,handle,true,&who)!=USR_OK)return USR_DENIED;
+    const struct usr_owner *o=owner(s,pid);struct pr_entry p;
+    if(!o||!o->package.bytes||o->package.root!=root||!pr_copy(s->processes,pid,&p)||p.page_root!=root)return USR_DENIED;
+    *out=o->package;*principal=who;return USR_OK;
+}
 enum usr_status usr_init(struct usr_runtime *s,struct pr_table *p,
                          struct ws_service *w)
 {

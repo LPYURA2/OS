@@ -163,3 +163,25 @@ enum po64_status nas133_data_write(struct po64_service *fs,const struct usr_runt
  struct data_request d={.area=area,.path=path,.length=length,.id=id,.rev=rev,.input=buf};
  struct request q={.op=DATA_WRITE,.data=&d,.entry=e,.cap=n};return perform(fs,u,e->actor,&q);
 }
+
+static bool live_entry(const struct po64_service *fs,const struct usr_runtime *u,const struct nas133_live_call *call,struct nas133_entry *e){
+ struct nas133_binding actor;struct usr_package_identity pkg;struct usr_principal who;
+ if(!call||!bound(fs,u,&actor)||call->epoch!=actor.epoch||
+    usr_resolve_package(u,call->pid,call->handle,call->root,&pkg,&who)!=USR_OK||
+    who.account_id!=actor.account||who.session_id!=actor.session||!styleos_package_size_valid(pkg.bytes))return false;
+ *e=(struct nas133_entry){.actor=actor,.bytes=pkg.bytes};for(unsigned i=0;i<32;i++)e->sha[i]=pkg.sha[i];return true;
+}
+enum po64_status nas133_live_data_read(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_live_call *call,
+ enum nac133_area area,const uint8_t *path,size_t length,uint64_t offset,uint8_t *buf,size_t cap,bool approved,struct nac133_data_version *out){
+ if(!call||!path||!length||(!buf&&cap)||!out)return PO64_INVALID;
+ struct nas133_entry e;
+ if(!approved||!live_entry(fs,u,call,&e)){wipe(buf,cap);return PO64_DENIED;}
+ return nas133_data_read(fs,u,&e,area,path,length,offset,buf,cap,approved,out);
+}
+enum po64_status nas133_live_data_write(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_live_call *call,
+ enum nac133_area area,const uint8_t *path,size_t length,uint64_t id,uint64_t rev,const uint8_t *buf,size_t n,bool approved){
+ if(!call||!path||!length||(!buf&&n)||(!id!=!rev))return PO64_INVALID;
+ struct nas133_entry e;
+ if(!approved||!live_entry(fs,u,call,&e))return PO64_DENIED;
+ return nas133_data_write(fs,u,&e,area,path,length,id,rev,buf,n,approved);
+}

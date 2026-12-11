@@ -530,6 +530,8 @@ def catalog_open_external(d, b, protected=False):
     match = re.fullmatch(rb"STYLEOS TEA69 LAUNCHED pid=" + pid + rb" gen=(0x[0-9a-f]+) root=(0x[0-9a-f]+) window=0x[0-9a-f]+", launch)
     require(match, "missing exact launched process identity")
     gen, root = match.groups()
+    owner = b"STYLEOS TEA133 PACKAGE OWNER pid=" + pid + b" gen=" + gen + b" root=" + root
+    require(owner in d.uart.read_bytes().splitlines(), "missing verified installed package association")
     frame_receipt = wait(d, b"STYLEOS NATIVE FRAME pid=" + pid + b" gen=" + gen + b" root=" + root + b" ", seconds=120)
     require(b" status=0x0000000000000000 " in frame_receipt and frame_receipt.endswith(b" first=0x00000000002579a1"), "external package did not render its own frame")
     d.screen("catalog-launch-frame")

@@ -117,6 +117,38 @@ static void capsule_data_test(struct usr_runtime *u,const struct nas133_entry *a
  assert(DW(ae,NAC133_SETTINGS,"prefs",0,0,"x",1,true)==PO64_DENIED);
  puts("CAPSULE133 protected primary data: separate approval, relative paths, nested reads, ranges, exact revision replacement, new/empty files, dependency refusal and preserved other files PASS");
 }
+static void live_data_test(struct usr_runtime *u,const struct nas133_entry *ae,const struct nas133_entry *de){
+ uint32_t sid=u->selected_session,app=0,dep=0,child=0;uint64_t epoch=u->selection_epoch;
+ struct pr_admission spec={PR_NATIVE_USER,0,410,0x51000,4096,"Unknown external"};
+ assert(pr_admit(u->processes,&spec,&app)==PR_OK&&usr_bind(u,sid,app,410)==USR_OK);
+ struct nas133_live_call call={app,410,0x51000,epoch};
+ struct usr_package_identity identity;struct usr_principal who;
+ uint8_t out[16];struct nac133_data_version v={0};
+ #define LR(c,allow) nas133_live_data_read(&fs,u,c,NAC133_DATA,(const uint8_t *)"document.txt",12,0,out,sizeof out,allow,&v)
+ #define LW(c,allow) nas133_live_data_write(&fs,u,c,NAC133_DATA,(const uint8_t *)"live.txt",8,0,0,(const uint8_t *)"live",4,allow)
+ assert(LR(&call,true)==PO64_DENIED&&!v.id);
+ assert(usr_record_package(u,app,410,0x52000,ae->sha,ae->bytes)==USR_DENIED);
+ assert(usr_record_package(u,app,410,0x51000,ae->sha,ae->bytes)==USR_OK);
+ assert(usr_record_package(u,app,410,0x51000,de->sha,de->bytes)==USR_BUSY);
+ assert(usr_resolve_package(u,app,410,0x51000,&identity,&who)==USR_OK&&identity.bytes==ae->bytes&&!memcmp(identity.sha,ae->sha,32)&&who.session_id==sid);
+ memset(out,0xa5,sizeof out);assert(LR(&call,false)==PO64_DENIED&&!v.id);for(size_t i=0;i<sizeof out;i++)assert(!out[i]);
+ assert(LW(&call,false)==PO64_DENIED);
+ assert(LR(&call,true)==PO64_OK&&v.bytes==10&&!memcmp(out,"owner data",10));assert(LW(&call,true)==PO64_OK);
+ struct nas133_live_call forged=call;forged.root+=4096;assert(LR(&forged,true)==PO64_DENIED);forged=call;forged.handle++;assert(LR(&forged,true)==PO64_DENIED);
+ spec.scheduler_handle=411;spec.page_root=0x52000;assert(pr_admit(u->processes,&spec,&dep)==PR_OK&&usr_bind(u,sid,dep,411)==USR_OK);
+ assert(usr_record_package(u,dep,411,0x52000,de->sha,de->bytes)==USR_OK);
+ struct nas133_live_call d={dep,411,0x52000,epoch};assert(LR(&d,true)==PO64_DENIED&&LW(&d,true)==PO64_DENIED);
+ spec.parent_pid=app;spec.scheduler_handle=412;spec.page_root=0x53000;assert(pr_admit(u->processes,&spec,&child)==PR_OK&&usr_bind(u,sid,child,412)==USR_OK);
+ struct nas133_live_call c={child,412,0x53000,epoch};assert(LR(&c,true)==PO64_DENIED);
+ assert(usr_lock(u)==USR_OK);assert(LR(&call,true)==PO64_DENIED);assert(usr_select(u,sid)==USR_OK);
+ assert(LR(&call,true)==PO64_DENIED);call.epoch=u->selection_epoch;assert(LR(&call,true)==PO64_OK);
+ assert(pr_transition(u->processes,child,412,PR_EXITED)==PR_OK&&pr_transition(u->processes,dep,411,PR_EXITED)==PR_OK&&pr_transition(u->processes,app,410,PR_EXITED)==PR_OK);
+ assert(LR(&call,true)==PO64_DENIED);(void)usr_reconcile(u);
+ assert(pr_reap(u->processes,child,412)==PR_OK&&pr_reap(u->processes,dep,411)==PR_OK&&pr_reap(u->processes,app,410)==PR_OK);
+ #undef LR
+ #undef LW
+ puts("CAPSULE133 verified live package association: exact PID/handle/root/epoch, no child inheritance, immutable digest, separate approval, real data read/write, dependency and retired caller refusal PASS");
+}
 static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const struct ac132_login *alice,const struct ac132_login *bob,const struct ac132_identity *a,const struct nta133_review *first,const struct nta133_review *second,const char *path){
  FILE *f=fopen(path,"rb");assert(f);primary_n=fread(primary,1,sizeof primary,f);assert(primary_n&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
  uint8_t seed[32]={29};crypto_ed25519_key_pair(capsule_secret,capsule_key,seed);capsule_fixture(false);
@@ -145,6 +177,7 @@ static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const str
  }
  assert(ae.bytes&&de.bytes&&nas133_entry_at(&fs,u,2,&e)==PO64_END);
  capsule_data_test(u,&ae,&de);
+ live_data_test(u,&ae,&de);ae.actor.epoch=de.actor.epoch=u->selection_epoch;
  /* Flat install cannot duplicate a bundled package. */
  struct sd64_key src=key(a->profile_id,"External.tea");struct po64_row row=find(&src);struct nas133_ticket nt;
  assert(nas133_review(&fs,u,&row,scratch,sizeof scratch,&nt)==PO64_OK&&nas133_install(&fs,u,&nt,true,true,scratch,sizeof scratch)==PO64_DENIED);

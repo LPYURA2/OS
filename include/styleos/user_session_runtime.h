@@ -29,9 +29,12 @@ struct usr_session {
     uint64_t account_id; /* opaque authenticated identity, NOT a password */
     enum usr_state state;
 };
+/* Verified installed-package identity; only the trusted launch path records it. */
+struct usr_package_identity {uint64_t root,bytes;uint8_t sha[32];};
 struct usr_owner {
     uint32_t pid, session_id;
     uint64_t scheduler_handle; /* trusted kernel evidence, never sent to UI */
+    struct usr_package_identity package; /* zero unless verified installed launch */
 };
 struct usr_process_row {
     uint32_t pid, parent_pid;
@@ -99,6 +102,12 @@ struct usr_principal {
 };
 enum usr_status usr_resolve_principal(const struct usr_runtime *, uint32_t pid,
     uint64_t scheduler_handle, bool require_active, struct usr_principal *out);
+/* Supervisor only, under existing runtime serialization. The digest and
+ * length must come from the verified bytes actually launched. Never accept
+ * them from client IPC. A record is immutable for the lifetime of the owner;
+ * neither an ordinary child nor a similarly named process inherits it. */
+enum usr_status usr_record_package(struct usr_runtime *,uint32_t,uint64_t,uint64_t,const uint8_t[32],uint64_t);
+enum usr_status usr_resolve_package(const struct usr_runtime *,uint32_t,uint64_t,uint64_t,struct usr_package_identity *,struct usr_principal *);
 /* Preserve live apps across shell/compositor restart; drop dead bindings only
  * AFTER their windows are reaped. No cross-session window fallback. */
 size_t usr_reconcile(struct usr_runtime *);

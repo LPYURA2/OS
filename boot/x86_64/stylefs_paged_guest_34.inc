@@ -2497,8 +2497,16 @@ static bool s133_catalog_launch(const struct start132_app *entry){
   const size_t payload=n-review.payload_offset;
   const struct nts_pin pin={review.payload_sha,review.elf_sha,v.manifest,v.manifest_bytes,(uint32_t)payload};
   if(s865_native_launch_tea(scratch+review.payload_offset,payload,&pin,sid,review.title,(struct ws_bounds){100,80,640,400},&out)==PS_OK){
-   launched=sample69_publish_receipt(out);
-   arch_puts("STYLEOS TEA133 CATALOG LAUNCH");field("pid",out.pid);field("session",sid);arch_putc('\n');
+   const struct pr_entry *p=pr_find(pr_global(),out.pid);
+   if(!p||!p->scheduler_handle||!p->page_root)fail("133-catalog-launch-owner");
+   uint64_t gen=p->scheduler_handle,root=p->page_root;
+   if(usr_record_package((struct usr_runtime *)usr_global(),out.pid,gen,root,review.package_sha,bytes)!=USR_OK){
+    if(s865_native_stop(out.pid,gen,true)!=PS_OK)fail("133-catalog-package-rollback");
+   }else{
+    arch_puts("STYLEOS TEA133 PACKAGE OWNER");field("pid",out.pid);field("gen",gen);field("root",root);arch_putc('\n');
+    launched=sample69_publish_receipt(out);
+    arch_puts("STYLEOS TEA133 CATALOG LAUNCH");field("pid",out.pid);field("session",sid);arch_putc('\n');
+   }
   }
  }
  tea_scratch_release(scratch,n);return launched;

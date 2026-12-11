@@ -34,4 +34,14 @@ enum po64_status nas133_data_read(struct po64_service *,const struct usr_runtime
  enum nac133_area,const uint8_t *,size_t,uint64_t,uint8_t *,size_t,bool,struct nac133_data_version *);
 enum po64_status nas133_data_write(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,
  enum nac133_area,const uint8_t *,size_t,uint64_t,uint64_t,const uint8_t *,size_t,bool);
+/* Supervisor-only continuation evidence from an authenticated trap/queue,
+ * never from client-provided PID/digest. Epoch is captured with authorization;
+ * a lock or switch invalidates it even if the same process resumes. A true
+ * approval remains an external exact-path/operation local authorization.
+ * These helpers do not schedule IO or expose any user syscall. */
+struct nas133_live_call {uint32_t pid;uint64_t handle,root,epoch;};
+enum po64_status nas133_live_data_read(struct po64_service *,const struct usr_runtime *,const struct nas133_live_call *,
+ enum nac133_area,const uint8_t *,size_t,uint64_t,uint8_t *,size_t,bool,struct nac133_data_version *);
+enum po64_status nas133_live_data_write(struct po64_service *,const struct usr_runtime *,const struct nas133_live_call *,
+ enum nac133_area,const uint8_t *,size_t,uint64_t,uint64_t,const uint8_t *,size_t,bool);
 #endif
