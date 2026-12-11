@@ -7,7 +7,8 @@
  * below checks persistent identity, not authentication. Scratch is private,
  * exclusive and separate from all service storage and other arguments.
  * User/profile mounts cannot read or modify the protected catalog.
- * Initial path for genuinely unsigned ordinary v1 packages only. */
+ * Ordinary v1 ZIP or signed envelope. unsigned_only selects the exact
+ * reviewed kind (true unsigned, false signed); consent is mandatory for both. */
 enum po64_status nac133_install(struct po64_service *,const struct ac132_identity *,
  const struct po64_row *,const uint8_t[32],bool,bool,uint8_t *,size_t);
 /* Load and revalidate the exact installed bytes into trusted scratch;

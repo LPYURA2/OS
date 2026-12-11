@@ -21,6 +21,7 @@ from deep_drop_format_fixtures_133 import make_fixtures
 from sign_installed_generation import sign
 from system_update import raw_public
 from tea_package import pack
+from sign_tea_133 import sign_tea
 from build_native_sample_69 import make as make_native_fixture
 from test import firmware_path
 from test_desktop_v0 import Desktop
@@ -479,6 +480,7 @@ def guest_catalog_install(d, b, protected=False):
     review = b"STYLEOS TEA133 REVIEW status=0x0000000000000000"
     install = b"STYLEOS TEA133 INSTALL status="
     keys(d, "ret"); wait(d, review, seconds=120)
+    wait(d, b"STYLEOS TEA133 SIGNATURE VALID (publisher unverified)", seconds=120)
     d.screen("catalog-review")
     keys(d, "ret", "esc"); wait(d, b"STYLEOS TEA133 CANCEL", seconds=120)
     require(not any(l.startswith(install) for l in complete_serial_lines(d.uart.read_bytes())), "cancel or Enter repetition installed package")
@@ -1718,6 +1720,11 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
     if multi_explorer:
         external = out / "000-install.tea"
         catalog_fixture(out, external)
+        with tempfile.TemporaryDirectory(prefix="tea-guest-sign-") as temp:
+            folder = Path(temp); key = folder / "key.pem"; signed = folder / "signed.tea"
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)], check=True)
+            sign_tea(external, signed, key)
+            external.write_bytes(signed.read_bytes())
         with disk.open("r+b") as f:
             run_image(program, "put-pool-profile-fixture", f, public, str(external), str(b[1]), external.name)
         with guest(out / "catalog-install", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:

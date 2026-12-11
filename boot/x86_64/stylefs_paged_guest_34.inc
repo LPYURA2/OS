@@ -2419,10 +2419,12 @@ unsigned s133_tea_view(char *title,size_t capacity){
    }
   }
   tea133.state=rc==PO64_OK?2:4;arch_puts("STYLEOS TEA133 REVIEW");field("status",rc);arch_putc('\n');
+  if(rc==PO64_OK&&tea133.ticket.review.signed_package)arch_puts("STYLEOS TEA133 SIGNATURE VALID (publisher unverified)\n");
  }
  if(title&&capacity){size_t i=0;while(i+1<capacity&&i<sizeof tea133.ticket.review.title&&tea133.ticket.review.title[i]){title[i]=tea133.ticket.review.title[i];i++;}title[i]=0;}
  return tea133.state;
 }
+bool s133_tea_signed(void){return tea133.state==2&&tea133.ticket.review.signed_package;}
 /* All protected catalog access uses the same serialized storage boundary. */
 static bool tea133_prepare(struct po64_snapshot *old){
  struct po64_service *fs=&s34_work.volume.objects;struct s34_guard *g=&s34_work.guard;struct nf89_queue *q=&s34_work.native_queue;
@@ -2451,7 +2453,7 @@ void s133_tea_decide(bool accept){
  if(tea133_owner()&&tea133_prepare(&old)){
   struct po64_service *fs=&s34_work.volume.objects;
   size_t n=(size_t)tea133.ticket.source.bytes;uint8_t *scratch=tea_scratch_acquire(n);rc=PO64_FULL;
-  if(scratch){rc=nas133_install(fs,usr_global(),&tea133.ticket,true,true,scratch,n);tea_scratch_release(scratch,n);}
+  if(scratch){rc=nas133_install(fs,usr_global(),&tea133.ticket,!tea133.ticket.review.signed_package,true,scratch,n);tea_scratch_release(scratch,n);}
   rc=tea133_rebound(old,tea133.owner.session,rc);
  }
  tea133.state=rc==PO64_OK?3:4;arch_puts("STYLEOS TEA133 INSTALL");field("status",rc);arch_putc('\n');
@@ -2481,9 +2483,10 @@ static bool s133_catalog_launch(const struct start132_app *entry){
  struct nta133_review review;enum po64_status rc=nas133_load(fs,usr_global(),&e,scratch,n,&review,&bytes);
  rc=tea133_rebound(old,sid,rc);
  bool launched=false;struct ntp105_view v;struct s865_window_launch out={0};
- if(rc==PO64_OK&&bytes==n&&sid==entry->session&&s132_authenticated_session()==sid&&ntp105_inspect(scratch,n,&v)==NTP_OK){
-  const struct nts_pin pin={review.package_sha,review.elf_sha,v.manifest,v.manifest_bytes,(uint32_t)n};
-  if(s865_native_launch_tea(scratch,n,&pin,sid,review.title,(struct ws_bounds){100,80,640,400},&out)==PS_OK){
+ if(rc==PO64_OK&&bytes==n&&sid==entry->session&&s132_authenticated_session()==sid&&review.payload_offset<n&&ntp105_inspect(scratch+review.payload_offset,n-review.payload_offset,&v)==NTP_OK){
+  const size_t payload=n-review.payload_offset;
+  const struct nts_pin pin={review.payload_sha,review.elf_sha,v.manifest,v.manifest_bytes,(uint32_t)payload};
+  if(s865_native_launch_tea(scratch+review.payload_offset,payload,&pin,sid,review.title,(struct ws_bounds){100,80,640,400},&out)==PS_OK){
    launched=sample69_publish_receipt(out);
    arch_puts("STYLEOS TEA133 CATALOG LAUNCH");field("pid",out.pid);field("session",sid);arch_putc('\n');
   }

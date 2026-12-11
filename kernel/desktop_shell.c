@@ -1015,6 +1015,7 @@ static void drop_picker_draw(void){
 }
 extern unsigned s133_tea_view(char *,size_t);
 extern void s133_tea_decide(bool);
+extern bool s133_tea_signed(void);
 static unsigned tea133_modal;static bool tea133_capture;static char tea133_title[128];
 static struct desk_box tea133_box(void){int w=min(width-24,480),h=176;return (struct desk_box){(width-w)/2,(work_area().h-h)/2,w,h};}
 static struct desk_box tea133_button(bool yes){struct desk_box b=tea133_box();return (struct desk_box){b.x+(yes?b.w-146:12),b.y+b.h-40,134,30};}
@@ -1027,7 +1028,7 @@ static void tea133_draw(void){
  if(!tea133_modal)return;struct desk_box b=tea133_box();desk_round(b,WINDOW);desk_outline(b,GOLD);
  desk_text(b.x+14,b.y+12,b.x+b.w-14,"Установка приложения",LIGHT);
  desk_text(b.x+14,b.y+43,b.x+b.w-14,tea133_title,LIGHT);
- desk_text(b.x+14,b.y+76,b.x+b.w-14,tea133_modal==2?"Издатель не подтверждён":tea133_modal==3?"Пакет сохранён в каталоге":"Установка недоступна",GOLD);
+ desk_text(b.x+14,b.y+76,b.x+b.w-14,tea133_modal==2?(s133_tea_signed()?"Подпись верна. Издатель неизвестен":"Без подписи. Издатель неизвестен"):tea133_modal==3?"Пакет сохранён в каталоге":"Установка недоступна",GOLD);
  if(tea133_modal==2)desk_text(b.x+14,b.y+102,b.x+b.w-14,"Ctrl+Enter или кнопка установки",MUTED);
  if(tea133_modal==2){struct desk_box a=tea133_button(false);desk_round(a,0x34455e);desk_text(a.x+8,a.y+6,a.x+a.w-4,"Отмена",LIGHT);}
  struct desk_box z=tea133_button(true);desk_round(z,0x76572f);desk_text(z.x+8,z.y+6,z.x+z.w-4,tea133_modal==2?"Установить":"Закрыть",LIGHT);

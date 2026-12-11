@@ -2,6 +2,7 @@
 #include <styleos/native_tea_session_133.h>
 #include <styleos/profile_session_132.h>
 #include <styleos/explorer_contexts_133.h>
+#include "monocypher-ed25519.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -156,9 +157,33 @@ int main(int argc,char **argv){
  row=find(&src);assert(nas133_review(&fs,&u,&row,scratch,bytes,&ticket)==PO64_OK);
  assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_OK);
  f=fopen(argv[2],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
- struct nta133_review second;assert(nta133_review_local(pkg,bytes,&second)==NTA133_OK&&memcmp(review.package_sha,second.package_sha,32));
+ struct nta133_review second,plain;assert(nta133_review_local(pkg,bytes,&plain)==NTA133_OK&&memcmp(review.package_sha,plain.package_sha,32));
+ assert(bytes+NTA133_SIGNED_HEADER<=sizeof pkg);memmove(pkg+NTA133_SIGNED_HEADER,pkg,bytes);bytes+=NTA133_SIGNED_HEADER;
+ memcpy(pkg,"STYTSG01",8);uint8_t seed[32]={17},secret[64],msg[48];
+ crypto_ed25519_key_pair(secret,pkg+8,seed);memcpy(msg,"STYLEOS-TEA-SIG1",16);memcpy(msg+16,plain.package_sha,32);
+ crypto_ed25519_sign(pkg+40,secret,msg,sizeof msg);crypto_wipe(secret,sizeof secret);
+ assert(nta133_review_package(pkg,bytes,&second)==NTA133_OK&&second.signed_package&&second.payload_offset==NTA133_SIGNED_HEADER&&!memcmp(second.payload_sha,plain.package_sha,32));
+ assert(memcmp(second.package_sha,plain.package_sha,32)&&!memcmp(second.elf_sha,plain.elf_sha,32));
+ struct nta133_review unchanged=second;
+ pkg[40]^=1;assert(nta133_review_package(pkg,bytes,&second)==NTA133_SIGNATURE&&!memcmp(&second,&unchanged,sizeof second));pkg[40]^=1;
+ pkg[8]^=1;assert(nta133_review_package(pkg,bytes,&second)!=NTA133_OK);pkg[8]^=1;
+ uint8_t signature_fields[96];memcpy(signature_fields,pkg+8,96);memset(pkg+8,0,96);pkg[8]=pkg[40]=1;
+ assert(nta133_review_package(pkg,bytes,&second)==NTA133_SIGNATURE);memcpy(pkg+8,signature_fields,96);
+ pkg[0]^=1;assert(nta133_review_package(pkg,bytes,&second)!=NTA133_OK);pkg[0]^=1;
+ pkg[bytes-1]^=1;assert(nta133_review_package(pkg,bytes,&second)!=NTA133_OK);pkg[bytes-1]^=1;
+ assert(nta133_review_package(pkg,bytes-1,&second)!=NTA133_OK&&nta133_review_local(pkg,bytes,&second)!=NTA133_OK);
+ assert(nta133_review_package(pkg,bytes,&second)==NTA133_OK);
+ struct sd64_key bad=key(a.profile_id,"Broken.tea");pkg[40]^=1;
+ assert(po64_create_file(&fs,snap(),&bad,bytes,read_pkg,0,&row)==PO64_OK);
+ assert(nas133_review(&fs,&u,&row,scratch,bytes,&ticket)==PO64_DENIED);zeroed();pkg[40]^=1;
  struct sd64_key src2=key(a.profile_id,"Second.tea");assert(po64_create_file(&fs,snap(),&src2,bytes,read_pkg,0,&row)==PO64_OK);
- assert(nas133_review(&fs,&u,&row,scratch,bytes,&ticket)==PO64_OK&&nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_OK);
+ assert(nas133_review(&fs,&u,&row,scratch,bytes,&ticket)==PO64_OK&&ticket.review.signed_package);
+ assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_DENIED);
+ assert(nas133_install(&fs,&u,&ticket,false,false,scratch,bytes)==PO64_DENIED);
+ assert(nas133_install(&fs,&u,&ticket,false,true,scratch,bytes)==PO64_OK);
+ assert(usr_lock(&u)==USR_OK);cold();assert(ac132_enter_session(&fs,&u,&gate,7,0,&alice,&sid)==PO64_OK);
+ struct nas133_entry signed_entry={.actor={a.account_id,a.profile_id,u.selection_epoch,sid},.bytes=bytes};memcpy(signed_entry.sha,second.package_sha,32);
+ assert(nas133_load(&fs,&u,&signed_entry,scratch,bytes,&loaded,&n)==PO64_OK&&n==bytes&&loaded.signed_package&&!memcmp(scratch,pkg,bytes));
  struct start132_app page[2];size_t count=0;bool more=false;uint64_t serial=fs.serial;
  assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_OK&&count==2&&!more);
  assert(fs.serial==serial+2&&acquires==2&&releases==2&&fs.namespace_root==a.profile_id);
@@ -178,6 +203,7 @@ int main(int argc,char **argv){
  assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_BUSY&&!count&&!more&&fs.serial==serial);
  assert(po64_revoke(&fs,77,token)==PO64_OK);assert(usr_lock(&u)==USR_OK);
  assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_DENIED&&!count&&!more);
+ puts("TEA133 signed envelope: signature/key/weak-key/magic/payload/truncation refusal, exact kind consent, durable signed catalog PASS");
  puts("TEA133 catalog page: two packages, one remount per page, no lookahead payload read, exact identities, allocation/busy/locked refusal PASS");
  puts("TEA133 session catalog: review, exact consent, protected remount, busy refusal, stale ticket, enumeration, cold load, lock/switch isolation and removal PASS");
  puts("TEA133 protected persistent catalog: actual accounts, exact local consent, atomic copy, cold read, profile isolation, protected-name tamper, failure and removal PASS");

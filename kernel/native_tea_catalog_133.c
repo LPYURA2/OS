@@ -44,20 +44,21 @@ static enum po64_status read_package(struct po64_service *fs,struct po64_snapsho
  struct bytes b={scratch,(size_t)row->bytes,0};enum po64_status rc=po132_read_record(fs,s,row,sink,&b);
  if(rc!=PO64_OK)return rc;
  if(b.seen!=b.n)return PO64_IO;
- if(nta133_review_local(scratch,b.n,review)!=NTA133_OK||!equal(sha,review->package_sha,32))return PO64_DENIED;
+ if(nta133_review_package(scratch,b.n,review)!=NTA133_OK||!equal(sha,review->package_sha,32))return PO64_DENIED;
  return PO64_OK;
 }
 /* Caller scratch must not overlap any trusted mutable state. This is a
  * supervisor-only API, never a syscall or application-provided pointer. */
 enum po64_status nac133_install(struct po64_service *fs,const struct ac132_identity *a,const struct po64_row *row,const uint8_t sha[32],bool unsigned_only,bool consent,uint8_t *scratch,size_t cap){
  if(!row||!sha||!scratch||!styleos_package_size_valid(cap)||row->bytes>cap)return PO64_INVALID;
- if(!unsigned_only||!consent)return PO64_DENIED;
+ if(!consent)return PO64_DENIED;
  enum po64_status rc=actor_check(fs,a);if(rc!=PO64_OK)return rc;
  if(!fs->writable)return PO64_DENIED;
  struct po64_snapshot s;struct po132_route route;
  rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)return rc;
  rc=po132_directory_route(fs,s,a->profile_id,row->entry.key.parent,0,&route);if(rc!=PO64_OK)return rc;
  struct nta133_review review;rc=read_package(fs,s,row,sha,scratch,cap,&review);
+ if(rc==PO64_OK&&unsigned_only==review.signed_package)rc=PO64_DENIED;
  if(rc==PO64_OK){
   struct sd64_key dest;rc=location(fs,a,sha,true,&dest);
   if(rc==PO64_OK)rc=po64_snapshot(fs,&s);

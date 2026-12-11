@@ -20,7 +20,7 @@ enum po64_status nas133_review(struct po64_service *fs,const struct usr_runtime 
  t.source=*row;uint64_t token=0;struct buffer b={scratch,(size_t)row->bytes,0};
  rc=po64_grant(fs,406,&row->entry.key,row->entry.target,row->revision,&token);
  if(rc==PO64_OK){rc=po64_read(fs,406,token,collect,&b);if(fs->active){enum po64_status rr=po64_revoke(fs,406,token);if(rr!=PO64_OK)rc=rr;}}
- if(rc==PO64_OK&&(b.seen!=b.n||nta133_review_local(scratch,b.n,&t.review)!=NTA133_OK))rc=PO64_DENIED;
+ if(rc==PO64_OK&&(b.seen!=b.n||nta133_review_package(scratch,b.n,&t.review)!=NTA133_OK))rc=PO64_DENIED;
  wipe(scratch,cap);struct nas133_binding now;
  if(rc==PO64_OK&&(!bound(fs,u,&now)||!same(now,t.actor)||!po64_snapshot_available(fs,t.snapshot)))rc=PO64_STALE;
  if(rc==PO64_OK)*out=t;
@@ -89,7 +89,7 @@ static enum po64_status perform(struct po64_service *fs,const struct usr_runtime
 }
 enum po64_status nas133_install(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_ticket *t,bool unsigned_only,bool consent,uint8_t *scratch,size_t cap){
  if(!t||!scratch||!styleos_package_size_valid(cap)||t->source.bytes>cap)return PO64_INVALID;
- if(!unsigned_only||!consent)return PO64_DENIED;
+ if(!consent||unsigned_only==t->review.signed_package)return PO64_DENIED;
  if(!fs||!po64_snapshot_available(fs,t->snapshot))return PO64_STALE;
  struct request q={.op=INSTALL,.ticket=t,.scratch=scratch,.cap=cap,.unsigned_only=unsigned_only,.consent=consent};
  enum po64_status rc=perform(fs,u,t->actor,&q);wipe(scratch,cap);return rc;
