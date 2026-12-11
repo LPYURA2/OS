@@ -47,6 +47,35 @@ static bool export_cancel(void *ctx){struct export_source *s=ctx;const struct sc
 static bool export_sign(void *ctx,const uint8_t h[SC133_SIGNED],uint8_t sig[64]){struct export_source *s=ctx;
  return !export_cancel(s)&&s->request->stage->sign(s->request->stage->authority,h,sig);
 }
+static const uint8_t *export_path(const struct sc133_export_file *f,size_t *n){
+ *n=f->path?f->path_bytes:f->row.entry.key.length;return f->path?f->path:f->row.entry.key.name;
+}
+static bool path_equal(const uint8_t *a,size_t n,const uint8_t *b,size_t m){
+ if(n!=m)return false;
+ for(size_t i=0;i<n;i++)if(a[i]!=b[i])return false;
+ return true;
+}
+/* Resolve each explicitly selected path from the authenticated profile, not
+ * from a caller-selected parent. Validate the exact directory edges and row
+ * identity on the same immutable snapshot used to stream the bytes. */
+static enum po64_status export_validate(struct export_source *s,const struct sc133_export_file *f){
+ const struct po64_row *row=&f->row;struct po132_route route;
+ enum po64_status rc=po132_directory_route(s->fs,s->snapshot,s->account->profile_id,row->entry.key.parent,0,&route);
+ if(rc!=PO64_OK)return rc;
+ size_t n;const uint8_t *path=export_path(f,&n);
+ struct sd64_key k={.parent=s->account->profile_id};struct po64_row actual={0};
+ for(size_t i=0;i<n;i++){
+  uint8_t c=path[i];if(c=='/'){
+   rc=po159_lookup(s->fs,s->snapshot,&k,&actual);if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+   if(actual.entry.kind!=SD64_DIRECTORY)return PO64_DENIED;
+   k=(struct sd64_key){.parent=actual.entry.target};
+  }else k.name[k.length++]=c;
+ }
+ if(k.parent!=row->entry.key.parent||!path_equal(k.name,k.length,row->entry.key.name,row->entry.key.length))return PO64_STALE;
+ rc=po159_lookup(s->fs,s->snapshot,&k,&actual);if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+ if(actual.entry.kind!=row->entry.kind||actual.entry.target!=row->entry.target||actual.revision!=row->revision||actual.bytes!=row->bytes)return PO64_STALE;
+ return PO64_OK;
+}
 static bool export_describe(void *ctx,uint64_t ordinal,struct sc133_entry *out){
  struct export_source *s=ctx;struct installed_export *q=s->request;
  if(ordinal<q->app_count){
@@ -57,12 +86,9 @@ static bool export_describe(void *ctx,uint64_t ordinal,struct sc133_entry *out){
   s->package_name=nac133_package_key(1,e->sha);
   *out=(struct sc133_entry){ordinal?SC133_DEPENDENCY:SC133_APP,0,s->package_name.name,s->package_name.length,n};return true;
  }
- const struct sc133_export_file *f=&q->files[ordinal-q->app_count];const struct po64_row *row=&f->row;struct po132_route route;struct po64_row actual;
- s->error=po132_directory_route(s->fs,s->snapshot,s->account->profile_id,row->entry.key.parent,0,&route);
- if(s->error!=PO64_OK)return false;
- s->error=po159_lookup(s->fs,s->snapshot,&row->entry.key,&actual);if(s->error!=PO64_OK)return false;
- if(actual.entry.kind!=SD64_FILE||actual.entry.target!=row->entry.target||actual.revision!=row->revision||actual.bytes!=row->bytes){s->error=PO64_STALE;return false;}
- *out=(struct sc133_entry){f->area==NAC133_SETTINGS?SC133_SETTINGS:SC133_DATA,0,row->entry.key.name,row->entry.key.length,row->bytes};return true;
+ const struct sc133_export_file *f=&q->files[ordinal-q->app_count];const struct po64_row *row=&f->row;
+ size_t n;const uint8_t *path=export_path(f,&n);
+ *out=(struct sc133_entry){f->area==NAC133_SETTINGS?SC133_SETTINGS:SC133_DATA,row->entry.kind==SD64_DIRECTORY?SC133_DIRECTORY:0,path,n,row->bytes};return true;
 }
 static bool export_record(void *ctx,uint64_t ordinal,sc133_sink sink,void *sink_ctx){
  struct export_source *s=ctx;struct installed_export *q=s->request;
@@ -70,13 +96,20 @@ static bool export_record(void *ctx,uint64_t ordinal,sc133_sink sink,void *sink_
   for(size_t at=0;at<n;){size_t k=n-at>1024?1024:n-at;if(!sink(sink_ctx,at,s->scratch+at,k))return false;at+=k;}
   wipe(s->scratch,s->cap);return true;
  }
- s->error=po132_read_record(s->fs,s->snapshot,&q->files[ordinal-q->app_count].row,sink,sink_ctx);
+ const struct po64_row *row=&q->files[ordinal-q->app_count].row;
+ if(row->entry.kind==SD64_DIRECTORY)return true;
+ s->error=po132_read_record(s->fs,s->snapshot,row,sink,sink_ctx);
  return s->error==PO64_OK;
 }
 static enum po64_status export_installed(struct po64_service *fs,const struct usr_runtime *u,const struct ac132_identity *a,
  struct installed_export *q,uint8_t *scratch,size_t cap){
  struct export_source s={.fs=fs,.account=a,.users=u,.request=q,.scratch=scratch,.cap=cap};
  enum po64_status rc=po64_snapshot(fs,&s.snapshot);if(rc!=PO64_OK)return rc;
+ /* Validate the complete selected tree before writing even a partial archive. */
+ for(size_t i=0;i<q->file_count;i++){
+  if(export_cancel(&s))return PO64_CANCELLED;
+  rc=export_validate(&s,&q->files[i]);if(rc!=PO64_OK)return rc;
+ }
  const struct sc133_export_stage *t=q->stage;
  struct sc133_export_ops ops={.source=&s,.stage=t->storage,.authority=&s,.describe=export_describe,.write=t->write,.readback=t->read,.sign=export_sign,.cancelled=export_cancel};
  enum sc133_status status=sc133_export_stream(&ops,export_record,q->app_count+q->file_count,q->key,&q->result);
@@ -171,9 +204,19 @@ enum po64_status sc133_export_installed(struct po64_service *fs,const struct usr
  }
  for(size_t i=0;i<file_count;i++){
   const struct sc133_export_file *f=&files[i];const struct po64_row *row=&f->row;
-  if((f->area!=NAC133_SETTINGS&&f->area!=NAC133_DATA)||(i&&f->area<files[i-1].area)||row->entry.kind!=SD64_FILE||!row->revision||!sd64_key_valid(&row->entry.key)||po134_stage_name(&row->entry.key))return PO64_INVALID;
-  for(size_t j=0;j<i;j++)if(files[j].area==f->area&&files[j].row.entry.key.length==row->entry.key.length){
-   unsigned diff=0;for(size_t n=0;n<row->entry.key.length;n++)diff|=files[j].row.entry.key.name[n]^row->entry.key.name[n];if(!diff)return PO64_INVALID;}
+  if((f->area!=NAC133_SETTINGS&&f->area!=NAC133_DATA)||(i&&f->area<files[i-1].area)||
+     (row->entry.kind!=SD64_FILE&&row->entry.kind!=SD64_DIRECTORY)||
+     (row->entry.kind==SD64_FILE?!row->revision:row->revision||row->bytes)||
+     !sd64_key_valid(&row->entry.key)||po134_stage_name(&row->entry.key)||(!f->path!=!f->path_bytes))return PO64_INVALID;
+  size_t n;const uint8_t *path=export_path(f,&n);if(!nac133_data_path_valid(path,n))return PO64_INVALID;
+  size_t parent=0;for(size_t k=0;k<n;k++)if(path[k]=='/')parent=k;
+  bool parent_selected=!parent;
+  for(size_t j=0;j<i;j++)if(files[j].area==f->area){
+   size_t m;const uint8_t *other=export_path(&files[j],&m);
+   if(path_equal(path,n,other,m))return PO64_INVALID;
+   if(parent&&path_equal(path,parent,other,m)&&files[j].row.entry.kind==SD64_DIRECTORY)parent_selected=true;
+  }
+  if(!parent_selected)return PO64_INVALID;
  }
  struct installed_export e={apps,count,files,file_count,stage,key,{0}};
  struct request q={.op=EXPORT,.export=&e,.scratch=scratch,.cap=cap};

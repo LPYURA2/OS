@@ -36,15 +36,17 @@ enum po64_status sc133_prepare_install(struct po64_service *,const struct usr_ru
 enum po64_status sc133_commit_install(struct po64_service *,const struct usr_runtime *,struct sc133_restore_ticket *,
  sc133_read,void *,uint8_t *,size_t,bool,bool (*)(void *),void *);
 /* Private export of exact installed packages and explicitly selected profile
- * files. No directory walk or automatic secret/permission collection. First
- * package is primary; remaining entries are explicitly selected dependencies.
- * Profile files keep their basename and selected SETTINGS/DATA area. The
- * caller owns immutable selections, independent fresh staging and the key.
+ * files and directory metadata. No recursive collection or automatic secret/
+ * permission collection. First package is primary, then selected dependencies.
+ * Each selection has an exact profile-relative path (null/zero is allowed
+ * only for a direct child of the profile). Directory records contain no data;
+ * every intermediate directory must precede its children in the same area.
+ * The caller owns immutable selections/paths, independent staging and key.
  * All callbacks must be private, nonreentrant and independent of this mount.
  * Consent covers the complete list, destination and key, not package identity
  * alone. On failure discard staging, never treat it as a valid result.
  * Caller quiesces/rebinds normal contexts as for nas133_load. */
-struct sc133_export_file {enum nac133_area area;struct po64_row row;};
+struct sc133_export_file {enum nac133_area area;struct po64_row row;const uint8_t *path;size_t path_bytes;};
 struct sc133_export_stage {void *storage,*authority;
  bool (*write)(void *,uint64_t,const uint8_t *,size_t);sc133_read read;
  bool (*sign)(void *,const uint8_t[SC133_SIGNED],uint8_t[64]);bool (*cancel)(void *);};
