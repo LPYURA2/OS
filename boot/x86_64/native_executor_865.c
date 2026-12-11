@@ -835,6 +835,9 @@ static void retire865_identity(const struct rt862_selection *t,bool (*audit)(voi
     rt862_slot_const(&bank862,id)->pid!=t->pid||rt862_slot_const(&bank862,id)->handle!=t->handle||
     rt862_slot_const(&bank862,id)->root!=t->child_root||!audit(opaque))
   fail848("865-terminal-owner");
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ const enum pr_state final_state=p->state;
+#endif
  for(unsigned i=0;i<ws_capacity(runtime860->windows);i++)if(ws_records_const(runtime860->windows)[i].id&&
     ws_records_const(runtime860->windows)[i].owner_pid==t->pid)fail848("865-terminal-window");
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
@@ -846,6 +849,10 @@ static void retire865_identity(const struct rt862_selection *t,bool (*audit)(voi
     rt862_bank_release(&bank862,runtime860,t->safe_root,id,t->pid,t->handle,t->child_root)!=PS_OK||
     s865_process_exists(runtime860->dispatcher.registry,t->pid)||rt862_slot_const(&bank862,id)->pid||
     ps_slot_const(&runtime860->dispatcher,id)->pid||!audit(opaque))fail848("865-terminal-release");
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ arch_puts("STYLEOS NATIVE TERMINAL");fld848("pid",t->pid);fld848("gen",t->handle);
+ fld848("root",t->child_root);fld848("state",final_state);arch_putc('\n');
+#endif
 }
 
 void s865_retire_terminal(const struct rt862_selection *t,bool (*audit)(void *),

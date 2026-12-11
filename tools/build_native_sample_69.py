@@ -2,16 +2,18 @@
 The ordinary boot image contains approved package bytes, not linked app code."""
 import hashlib,struct,zipfile
 from tea_package import pack,inspect
-def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_probe_103=False,explorer_probe_121=False):
+def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_probe_103=False,explorer_probe_121=False,frame_size=(160,120)):
     code=bytearray()
     labels={};fix=[]
     def emit(b):code.extend(b)
     def mark(name):labels[name]=len(code)
     def jump(op,name):
         emit(op);fix.append((len(code),name));emit(b'\0'*4)
-    # Private data page: first rectangle (0,0,160,120,color).
+    # Private data page: first rectangle covers the entire admitted window.
+    width,height=frame_size
+    assert 0<width<=8192 and 0<height<=8192
     emit(b'\xbe\x00\x00\x00\x12')
-    for off,value in enumerate((0,0,160,120,color)):
+    for off,value in enumerate((0,0,width,height,color)):
         emit(b'\xc7\x46'+bytes([off*4])+struct.pack('<I',value))
     emit(b'\xb8\x03\x01\x00\x00\x31\xdb\x89\xf1\xba\x01\x00\x00\x00\xcd\x80')
     emit(b'\x85\xc0');jump(b'\x0f\x85','fail')

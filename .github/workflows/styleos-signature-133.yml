@@ -64,6 +64,7 @@ jobs:
           done
           bash tools/test_profile_session_132.sh build/drop-133/profile
           python3 tools/test_native_window_channel.py --output build/drop-133/window
+          python3 tools/test_catalog_guest_contract_133.py | tee build/drop-133/catalog-guest-contract.log
           python3 tools/test_native_desktop_bridge.py --output build/drop-133/desktop
       - uses: actions/upload-artifact@v4
         if: always()

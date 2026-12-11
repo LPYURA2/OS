@@ -399,6 +399,56 @@ def guest_binary_cross_drop(d, b, protected=False, label="binary"):
     print(f"GUEST133 {label} cross-volume Deep Drop via real picker and two authenticated receipts PASS",flush=True)
 
 
+def catalog_refresh_ready(lines, pid):
+    """A pre-F5 park is not completion of the requested refresh."""
+    delivered = b"STYLEOS TEA70 INPUT-COUNTS pid=" + pid + b" "
+    frame = b"STYLEOS NATIVE FRAME pid=" + pid + b" "
+    park = b"STYLEOS TEA70 PARK pid=" + pid + b" "
+    wake = b"STYLEOS TEA70 WAKE pid=" + pid + b" "
+    state = 0
+    for line in lines:
+        if line.startswith(delivered) and line.endswith(b" kind=0x0000000000000001 code=0x000000000000003f"):
+            state = 1
+        elif state >= 1 and line.startswith(frame):
+            state = 2 if b" status=0x0000000000000000 " in line else 1
+        elif state == 2 and line.startswith(park):
+            state = 3
+        elif state == 3 and line.startswith(wake):
+            state = 2
+    return state == 3
+
+
+def catalog_exit_ready(lines, pid, gen, root):
+    """Require the actual Q input and exact successfully retired identity."""
+    input_prefix = b"STYLEOS TEA70 INPUT-COUNTS pid=" + pid + b" gen=" + gen + b" "
+    terminal = b"STYLEOS NATIVE TERMINAL pid=" + pid + b" gen=" + gen + b" root=" + root
+    release = b"STYLEOS PM132 ROOT RELEASE "
+    q = freed = False
+    for line in lines:
+        if line.startswith(input_prefix) and line.endswith(b" kind=0x0000000000000001 code=0x0000000000000010"):
+            q = True
+        elif q and line.startswith(release) and b" root=" + root + b" " in line:
+            freed = True
+        elif line.startswith(terminal + b" "):
+            return q and freed and line == terminal + b" state=0x0000000000000004"
+    return False
+
+
+def catalog_wait_until(d, start, predicate, label):
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        lines = complete_serial_lines(d.uart.read_bytes())
+        for line in lines[start:]:
+            require(b" FAIL " not in line, line.decode(errors="replace"))
+        if predicate(lines[start:]):
+            return
+        if d.proc.poll() is not None:
+            break
+        time.sleep(.05)
+    print(d.uart.read_bytes()[-12000:].decode(errors="replace"), flush=True)
+    raise RuntimeError(label)
+
+
 def guest_catalog_install(d, b, protected=False):
     initial_welcome(d); keys(d, "down", "ret")
     if protected:
@@ -428,8 +478,10 @@ def guest_catalog_install(d, b, protected=False):
     keys(d, "ctrl-ret"); wait(d, install+b"0x0000000000000000", seconds=120)
     d.screen("catalog-installed")
     keys(d, "esc")
-    before = sum(l.startswith(park) for l in complete_serial_lines(d.uart.read_bytes()))
-    keys(d, "f5"); wait(d, park, seconds=120, occurrence=before+1)
+    before = len(complete_serial_lines(d.uart.read_bytes()))
+    keys(d, "f5")
+    catalog_wait_until(d, before, lambda lines: catalog_refresh_ready(lines, pid),
+                       "Explorer did not complete F5 and return to input wait")
     keys(d, "ctrl-alt-q"); view(d, "APPS_LOGOUT"); keys(d, "ret")
     explorer_transition(d, "LOGOUT", pid, bob[2]); welcome_ordinal(d, 3, 0)
     print("GUEST133 protected catalog UI: review, repeated Enter refusal, cancel, explicit install, logout PASS", flush=True)
@@ -456,13 +508,19 @@ def guest_catalog_launch(d, b, protected=False):
     receipt = wait(d, b"STYLEOS TEA133 CATALOG LAUNCH ", seconds=120)
     pid = re.search(rb"pid=(0x[0-9a-f]+)", receipt)[1]
     require(receipt.endswith(f"session=0x{bob[2]:016x}".encode()), "launch crossed user session")
-    frame_receipt = wait(d, b"STYLEOS NATIVE FRAME pid=" + pid + b" ", seconds=120)
+    launch = wait(d, b"STYLEOS TEA69 LAUNCHED pid=" + pid + b" ", seconds=120)
+    match = re.fullmatch(rb"STYLEOS TEA69 LAUNCHED pid=" + pid + rb" gen=(0x[0-9a-f]+) root=(0x[0-9a-f]+) window=0x[0-9a-f]+", launch)
+    require(match, "missing exact launched process identity")
+    gen, root = match.groups()
+    frame_receipt = wait(d, b"STYLEOS NATIVE FRAME pid=" + pid + b" gen=" + gen + b" root=" + root + b" ", seconds=120)
     require(b" status=0x0000000000000000 " in frame_receipt and frame_receipt.endswith(b" first=0x00000000002579a1"), "external package did not render its own frame")
     d.screen("catalog-launch-frame")
     # The current session transition still requires closing ordinary apps.
-    # Exit through the fixture's normal Q action, then verify resource release.
+    # Verify a normal exit of this exact process, not an earlier shell root.
+    before = len(complete_serial_lines(d.uart.read_bytes()))
     d.click(150, 145); keys(d, "q")
-    wait(d, b"STYLEOS PM132 ROOT RELEASE ", seconds=120)
+    catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root),
+                       "external app did not consume Q and exit normally with exact root release")
     keys(d, "ctrl-alt-q"); welcome_ordinal(d, 3, 0)
     print("GUEST133 external installed app cold Start launch, authenticated process frame and logout PASS", flush=True)
 
@@ -471,7 +529,7 @@ def catalog_fixture(out, external):
     # A disposable real graphical app, not shipped in the OS. Use the existing
     # native fixture builder, add the current ABI's writable zero-fill segment.
     folder = out / "catalog-fixture"; folder.mkdir()
-    make_native_fixture(folder, 0, "External", 0x2579a1)
+    make_native_fixture(folder, 0, "External", 0x2579a1, frame_size=(640, 400))
     elf = folder / "External.elf"
     blob = bytearray(elf.read_bytes()); require(len(blob) <= 8192, "fixture code extent")
     blob.extend(bytes(8192-len(blob)))
