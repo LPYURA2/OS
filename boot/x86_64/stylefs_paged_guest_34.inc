@@ -2233,7 +2233,7 @@ static bool s133_request_ordinary_close(struct usr_runtime *u,uint32_t sid){
  if(!ordinary)return false;
  if(desk_terminal_screen_132(s132_surface,"Завершение сеанса","Запросить закрытие приложений?","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("133-close-render");
  arch_puts("STYLEOS USER VIEW132 CLOSE_APPS\n");
- for(;;){unsigned k=s132_setup_key();if(k==1)return true;if(k==0x1c||k==0x11c)break;}
+ for(;;){unsigned k=s132_setup_key();if(k==1){arch_puts("STYLEOS USER CLOSE_APPS132 CANCELLED");field("session",sid);arch_putc('\n');return true;}if(k==0x1c||k==0x11c)break;}
  if(s132_authenticated_session()!=sid||!s865_executor_idle()||!native_audit(0))return true;
  s133_close_requested=true;
  for(size_t i=0;i<usr_owner_capacity(u);++i){

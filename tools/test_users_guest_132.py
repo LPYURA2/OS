@@ -418,6 +418,15 @@ def catalog_refresh_ready(lines, pid):
     return state == 3
 
 
+def catalog_live_input(lines, pid, gen, code):
+    """Ordinary clients poll nonblocking INPUT, not the approved PARK path."""
+    prefix = b"STYLEOS TEA70 INPUT-COUNTS pid=" + pid + b" gen=" + gen + b" "
+    terminal = b"STYLEOS NATIVE TERMINAL pid=" + pid + b" gen=" + gen + b" "
+    suffix = f" kind=0x0000000000000001 code=0x{code:016x}".encode()
+    return (any(line.startswith(prefix) and line.endswith(suffix) for line in lines)
+            and not any(line.startswith(terminal) for line in lines))
+
+
 def catalog_exit_ready(lines, pid, gen, root, code=0x10):
     """Require the actual close input and exact successfully retired identity."""
     input_prefix = b"STYLEOS TEA70 INPUT-COUNTS pid=" + pid + b" gen=" + gen + b" "
@@ -515,10 +524,20 @@ def guest_catalog_launch(d, b, protected=False):
     frame_receipt = wait(d, b"STYLEOS NATIVE FRAME pid=" + pid + b" gen=" + gen + b" root=" + root + b" ", seconds=120)
     require(b" status=0x0000000000000000 " in frame_receipt and frame_receipt.endswith(b" first=0x00000000002579a1"), "external package did not render its own frame")
     d.screen("catalog-launch-frame")
-    # Request a cooperative close from logout; cancellation must not send it.
-    wait(d, b"STYLEOS TEA70 PARK pid=" + pid + b" ", seconds=120)
+    # A third-party client is not admitted to the historical blocking-input
+    # registry. Prove real input delivery instead of waiting for a PARK that
+    # cannot occur. Also prove that cancellation leaves the same app alive.
+    before = len(complete_serial_lines(d.uart.read_bytes()))
+    d.click(150, 145); keys(d, "a")
+    catalog_wait_until(d, before, lambda lines: catalog_live_input(lines, pid, gen, 0x1e),
+                       "external app did not consume initial ordinary input")
     before = len(complete_serial_lines(d.uart.read_bytes()))
     keys(d, "ctrl-alt-q"); view(d, "CLOSE_APPS"); keys(d, "esc")
+    wait(d, b"STYLEOS USER CLOSE_APPS132 CANCELLED session=" + f"0x{bob[2]:016x}".encode(), seconds=120)
+    after_cancel = len(complete_serial_lines(d.uart.read_bytes()))
+    keys(d, "esc"); d.click(150, 145); keys(d, "a")
+    catalog_wait_until(d, after_cancel, lambda lines: catalog_live_input(lines, pid, gen, 0x1e),
+                       "cancelled logout did not preserve the external app")
     keys(d, "ctrl-alt-q"); view(d, "CLOSE_APPS", 2)
     require(not any(l.startswith(b"STYLEOS TEA133 CLOSE REQUEST") for l in complete_serial_lines(d.uart.read_bytes())[before:]), "cancel sent close request")
     keys(d, "ret")

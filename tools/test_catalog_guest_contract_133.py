@@ -4,7 +4,7 @@ import struct
 import tempfile
 from zipfile import ZipFile
 from build_native_sample_69 import make
-from test_users_guest_132 import catalog_fixture, catalog_refresh_ready, catalog_exit_ready
+from test_users_guest_132 import catalog_fixture, catalog_refresh_ready, catalog_exit_ready, catalog_live_input
 
 
 def rect(elf):
@@ -49,7 +49,13 @@ def main():
     close=q.replace(b'code=0x0000000000000010',b'code=0x000000000000003e')
     assert not catalog_exit_ready([q, release, terminal], pid, gen, root,0x3e)
     assert catalog_exit_ready([close, release, terminal], pid, gen, root,0x3e)
-    print('TEA133 guest contract: exact frame geometry, fresh F5 completion, exact Q/normal exit/root release PASS')
+    ordinary = input_prefix+b' kind=0x0000000000000001 code=0x000000000000001e'
+    assert catalog_live_input([ordinary], pid, gen, 0x1e)
+    assert not catalog_live_input([park, frame], pid, gen, 0x1e)
+    assert not catalog_live_input([ordinary.replace(gen, b'0x0000000000000018')], pid, gen, 0x1e)
+    assert not catalog_live_input([ordinary, terminal], pid, gen, 0x1e)
+    assert not catalog_live_input([q], pid, gen, 0x1e)
+    print('TEA133 guest contract: exact frame geometry, fresh F5, live nonblocking input, exact close/normal exit/root release PASS')
 
 
 if __name__ == '__main__':
