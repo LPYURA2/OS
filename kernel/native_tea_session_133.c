@@ -1,4 +1,5 @@
 #include <styleos/native_tea_session_133.h>
+#include <styleos/style_capsule_session_133.h>
 static void wipe(uint8_t *p,size_t n){volatile uint8_t *v=p;while(n--)*v++=0;}
 static bool bound(const struct po64_service *fs,const struct usr_runtime *u,struct nas133_binding *out){
  if(!fs||!u||!u->ready||!fs->active||!fs->writable||!fs->namespace_root||!fs->namespace_parent||!fs->namespace_account||!fs->namespace_session)return false;
@@ -28,8 +29,13 @@ enum po64_status nas133_review(struct po64_service *fs,const struct usr_runtime 
 }
 struct actor_find {struct nas133_binding binding;struct ac132_identity identity;bool found;};
 static bool actor_visit(void *ctx,const struct ac132_summary *a){struct actor_find *f=ctx;if(a->ready&&a->identity.account_id==f->binding.account&&a->identity.profile_id==f->binding.profile){f->identity=a->identity;f->found=true;}return true;}
-enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE};
-struct request {enum operation op;const struct nas133_ticket *ticket;const struct nas133_entry *entry;uint64_t ordinal;uint8_t *scratch;size_t cap;bool unsigned_only,consent;struct nas133_entry result;struct nta133_review review;size_t bytes;
+enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE,CAPSULE};
+struct capsule_request {const struct sc133_restore_ticket *ticket;sc133_read read;void *ctx;bool (*cancel)(void *);void *authority;};
+struct capsule_guard {const struct usr_runtime *u;const struct capsule_request *q;};
+static bool capsule_cancelled(void *ctx){struct capsule_guard *g=ctx;
+ return !selected(g->u,g->q->ticket->actor)||(g->q->cancel&&g->q->cancel(g->q->authority));
+}
+struct request {enum operation op;const struct capsule_request *capsule;const struct nas133_ticket *ticket;const struct nas133_entry *entry;uint64_t ordinal;uint8_t *scratch;size_t cap;bool unsigned_only,consent;struct nas133_entry result;struct nta133_review review;size_t bytes;
  struct start132_app *page;size_t page_cap,used;bool more;uint8_t *(*acquire)(size_t);void (*release)(uint8_t *,size_t);};
 static enum po64_status page_read(struct po64_service *fs,const struct ac132_identity *a,struct nas133_binding actor,struct request *q){
  uint64_t ordinal=q->ordinal;
@@ -75,6 +81,10 @@ static enum po64_status perform(struct po64_service *fs,const struct usr_runtime
   case LOAD:rc=nac133_load(fs,&f.identity,q->entry->sha,q->scratch,q->cap,&q->review,&q->bytes);if(rc==PO64_OK&&q->bytes!=q->entry->bytes)rc=PO64_STALE;break;
   case REMOVE:rc=nac133_remove(fs,&f.identity,q->entry->sha,q->consent);break;
   case PAGE:rc=page_read(fs,&f.identity,actor,q);break;
+  case CAPSULE:{const struct capsule_request *c=q->capsule;const struct sc133_restore_ticket *t=c->ticket;
+   struct capsule_guard g={u,c};struct po64_row published;
+   rc=sc133_publish_capsule(fs,&f.identity,c->read,c->ctx,t->total,t->key,&t->manifest,q->scratch,q->cap,capsule_cancelled,&g,&published);break;}
+
   }
  }
  if(!fs->active||rc==PO64_UNCERTAIN||rc==PO64_CORRUPT||!selected(u,actor)){
@@ -119,4 +129,18 @@ enum po64_status nas133_remove(struct po64_service *fs,const struct usr_runtime 
  if(!e)return PO64_INVALID;
  if(!consent)return PO64_DENIED;
  struct request q={.op=REMOVE,.entry=e,.consent=consent};return perform(fs,u,e->actor,&q);
+}
+
+enum po64_status sc133_commit_install(struct po64_service *fs,const struct usr_runtime *u,struct sc133_restore_ticket *t,
+ sc133_read read,void *ctx,uint8_t *scratch,size_t cap,bool consent,bool (*cancel)(void *),void *authority){
+ if(!t)return PO64_INVALID;
+ if(!t->pending)return PO64_STALE;
+ struct sc133_restore_ticket ticket=*t;sc133_cancel_restore(t);
+ if(!read||!scratch||!cap)return PO64_INVALID;
+ if(!consent||!ticket.install)return PO64_DENIED;
+ if(!fs||!po64_snapshot_available(fs,ticket.snapshot))return PO64_STALE;
+ struct nas133_binding actor;if(!bound(fs,u,&actor)||!same(actor,ticket.actor))return PO64_STALE;
+ struct capsule_request c={&ticket,read,ctx,cancel,authority};
+ struct request q={.op=CAPSULE,.capsule=&c,.scratch=scratch,.cap=cap};
+ return perform(fs,u,ticket.actor,&q);
 }

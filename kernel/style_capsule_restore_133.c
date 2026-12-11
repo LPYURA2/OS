@@ -1,5 +1,6 @@
 #include <styleos/style_capsule_restore_133.h>
 #include <styleos/native_tea_local_133.h>
+#include <styleos/native_tea_catalog_133.h>
 #include "monocypher-ed25519.h"
 
 struct restore {
@@ -55,7 +56,7 @@ static enum po64_status read_path(struct restore *r,uint64_t n,uint64_t parent,b
  *out=k;return PO64_OK;
 }
 static enum po64_status stage_record(struct restore *r,const struct sd64_key *k,unsigned kind,unsigned flags,uint64_t bytes,
- const struct ntr104_registry *registry,uint8_t *scratch,size_t cap){
+ const struct ntr104_registry *registry,const struct ac132_identity *actor,uint64_t bundle,uint8_t *scratch,size_t cap){
  struct po64_snapshot s;struct po64_row row;enum po64_status rc=po64_snapshot(r->fs,&s);if(rc!=PO64_OK)return rc;
  if(flags)return mkdir_new(r,k,&row);
  if(kind<=SC133_DEPENDENCY){
@@ -66,9 +67,19 @@ static enum po64_status stage_record(struct restore *r,const struct sd64_key *k,
   unsigned slot=0;
   struct nta133_review review;
   if(registry?ntr104_match(registry,scratch,n,&slot)!=NTR104_OK:nta133_review_package(scratch,n,&review)!=NTA133_OK){wipe(scratch,n);return PO64_DENIED;}
-  struct memory m={scratch,n};
-  rc=cancelled(r)?PO64_CANCELLED:po64_create_file(r->fs,s,k,bytes,memory_read,&m,&row);
-  wipe(scratch,n);return rc;
+  struct memory m={scratch,n};struct sd64_key dest=*k;
+  if(actor){
+   rc=nac133_package_absent(r->fs,actor,review.package_sha);
+   if(rc!=PO64_OK){wipe(scratch,n);return rc;}
+   dest=nac133_package_key(k->parent,review.package_sha);
+  }
+  rc=cancelled(r)?PO64_CANCELLED:po64_create_file(r->fs,s,&dest,bytes,memory_read,&m,&row);
+  wipe(scratch,n);
+  if(rc==PO64_OK&&actor&&kind==SC133_APP){
+   struct sd64_key primary=key(bundle,"primary");struct memory digest={review.package_sha,32};
+   rc=po64_snapshot(r->fs,&s);if(rc==PO64_OK)rc=po64_create_file(r->fs,s,&primary,32,memory_read,&digest,&row);
+  }
+  return rc;
  }
  r->file_at=0;r->file_bytes=bytes;r->fault=PO64_OK;
  rc=po64_create_file(r->fs,s,k,bytes,bytes?stream:0,r,&row);
@@ -90,7 +101,7 @@ static bool apart(const void *p,size_t n,const void *q,size_t m){
  ((uintptr_t)p+n<=(uintptr_t)q||(uintptr_t)q+m<=(uintptr_t)p);
 }
 static enum po64_status restore_tree(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
- sc133_read read,void *ctx,uint64_t total,const uint8_t pk[32],const struct ntr104_registry *registry,const struct sc133_manifest *expected,
+ sc133_read read,void *ctx,uint64_t total,const uint8_t pk[32],const struct ntr104_registry *registry,const struct sc133_manifest *expected,const struct ac132_identity *actor,
  uint8_t *scratch,size_t cap,bool consent,bool (*cancel)(void *),void *authority,struct po64_row *out){
  if(!fs||!fs->active||!fs->block||!fs->work||!dest||!read||!pk||(!registry&&!expected)||!scratch||!cap||!out||!sd64_key_valid(dest)||po134_stage_name(dest)||
     (registry&&!ntr104_external(registry,scratch,cap))||(expected&&!apart(scratch,cap,expected,sizeof *expected))||!apart(scratch,cap,out,sizeof *out)||!apart(scratch,cap,dest,sizeof *dest)||
@@ -98,7 +109,7 @@ static enum po64_status restore_tree(struct po64_service *fs,struct po64_snapsho
     !apart(scratch,cap,fs->work,sizeof *fs->work)||!apart(scratch,cap,fs->nodes,fs->node_cap*sizeof *fs->nodes)||
     !apart(scratch,cap,fs->runs,fs->run_cap*sizeof *fs->runs)||
     (fs->previous&&!apart(scratch,cap,fs->previous,fs->run_cap*sizeof *fs->previous))||!po64_handle_separate(fs,scratch,cap))return PO64_INVALID;
- if(!consent||!fs->namespace_root)return PO64_DENIED;
+ if(!consent||(actor?fs->namespace_root||fs->namespace_account||fs->namespace_session:!fs->namespace_root))return PO64_DENIED;
  if(!po64_snapshot_available(fs,snap))return PO64_STALE;
  struct restore r={.fs=fs,.read=read,.ctx=ctx,.cancel=cancel,.authority=authority,.at=SC133_HEADER,.total=total};
  if(cancelled(&r))return PO64_CANCELLED;
@@ -118,7 +129,10 @@ static enum po64_status restore_tree(struct po64_service *fs,struct po64_snapsho
  rc=po64_mkdir(fs,snap,&stage,0);
  if(rc!=PO64_OK)return rc; /* no deletion of a pre-existing colliding name */
  const char *names[]={"app","dependencies","settings","data"};uint64_t roots[4];
- for(unsigned i=0;i<4;i++){struct sd64_key k=key(id,names[i]);rc=mkdir_new(&r,&k,&row);if(rc!=PO64_OK)goto fail;roots[i]=row.entry.target;}
+ for(unsigned i=0;i<4;i++){
+  if(actor&&i==1){roots[i]=roots[0];continue;}
+  struct sd64_key k=key(id,actor&&i==0?"packages":names[i]);rc=mkdir_new(&r,&k,&row);if(rc!=PO64_OK)goto fail;roots[i]=row.entry.target;
+ }
  crypto_sha512_init(&r.sha);unsigned prev=0;
  for(uint64_t i=0;i<m.records;i++){
   uint8_t h[SC133_RECORD];if(!take(&r,h,sizeof h)){rc=r.fault;goto fail;}
@@ -128,7 +142,7 @@ static enum po64_status restore_tree(struct po64_service *fs,struct po64_snapsho
   prev=kind;struct sd64_key k;
   rc=read_path(&r,n,roots[kind-1],kind<=SC133_DEPENDENCY,&k);if(rc!=PO64_OK)goto fail;
   if(bytes>total-r.at){rc=PO64_INVALID;goto fail;}
-  rc=stage_record(&r,&k,kind,flags,bytes,registry,scratch,cap);if(rc!=PO64_OK)goto fail;
+  rc=stage_record(&r,&k,kind,flags,bytes,registry,actor,id,scratch,cap);if(rc!=PO64_OK)goto fail;
  }
  if(r.at!=total){rc=PO64_INVALID;goto fail;}
  uint8_t digest[64];crypto_sha512_final(&r.sha,digest);unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=digest[i]^m.digest[i];
@@ -146,11 +160,22 @@ enum po64_status sc133_restore_tree(struct po64_service *fs,struct po64_snapshot
  sc133_read read,void *ctx,uint64_t total,const uint8_t pk[32],const struct ntr104_registry *registry,
  uint8_t *scratch,size_t cap,bool consent,bool (*cancel)(void *),void *authority,struct po64_row *out){
  if(!registry)return PO64_INVALID;
- return restore_tree(fs,snap,dest,read,ctx,total,pk,registry,0,scratch,cap,consent,cancel,authority,out);
+ return restore_tree(fs,snap,dest,read,ctx,total,pk,registry,0,0,scratch,cap,consent,cancel,authority,out);
 }
 enum po64_status sc133_restore_reviewed_tree(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
  sc133_read read,void *ctx,uint64_t total,const uint8_t pk[32],const struct sc133_manifest *expected,
  uint8_t *scratch,size_t cap,bool (*cancel)(void *),void *authority,struct po64_row *out){
  if(!expected)return PO64_INVALID;
- return restore_tree(fs,snap,dest,read,ctx,total,pk,0,expected,scratch,cap,true,cancel,authority,out);
+ return restore_tree(fs,snap,dest,read,ctx,total,pk,0,expected,0,scratch,cap,true,cancel,authority,out);
+}
+
+enum po64_status sc133_publish_capsule(struct po64_service *fs,const struct ac132_identity *actor,
+ sc133_read read,void *ctx,uint64_t total,const uint8_t pk[32],const struct sc133_manifest *expected,
+ uint8_t *scratch,size_t cap,bool (*cancel)(void *),void *authority,struct po64_row *out){
+ if(!actor||!expected||!read||!pk||!scratch||!cap||!out)return PO64_INVALID;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ struct sd64_key dest;enum po64_status rc=nac133_capsule_target(fs,actor,expected->digest,&dest);
+ if(rc!=PO64_OK)return rc;
+ struct po64_snapshot s;rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)return rc;
+ return restore_tree(fs,s,&dest,read,ctx,total,pk,0,expected,actor,scratch,cap,true,cancel,authority,out);
 }

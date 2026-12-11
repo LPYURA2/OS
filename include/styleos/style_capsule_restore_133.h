@@ -18,4 +18,11 @@ enum po64_status sc133_restore_tree(struct po64_service *,struct po64_snapshot,
 enum po64_status sc133_restore_reviewed_tree(struct po64_service *,struct po64_snapshot,
  const struct sd64_key *,sc133_read,void *,uint64_t,const uint8_t[32],
  const struct sc133_manifest *,uint8_t *,size_t,bool (*)(void *),void *,struct po64_row *);
+#include <styleos/accounts_132.h>
+/* Internal protected-mount primitive, not a syscall. Caller authenticates
+ * the exact actor, validates/consumes consent, and serializes the mount.
+ * One durable rename publishes the packages, settings and data together. */
+enum po64_status sc133_publish_capsule(struct po64_service *,const struct ac132_identity *,
+ sc133_read,void *,uint64_t,const uint8_t[32],const struct sc133_manifest *,
+ uint8_t *,size_t,bool (*)(void *),void *,struct po64_row *);
 #endif

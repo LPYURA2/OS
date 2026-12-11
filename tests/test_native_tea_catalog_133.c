@@ -1,5 +1,6 @@
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
+#include <styleos/style_capsule_session_133.h>
 #include <styleos/profile_session_132.h>
 #include <styleos/explorer_contexts_133.h>
 #include "monocypher-ed25519.h"
@@ -44,6 +45,90 @@ static void zeroed(void){for(size_t i=0;i<bytes;i++)assert(!scratch[i]);}
 static unsigned acquires,releases,refuse;
 static uint8_t *page_acquire(size_t n){assert(n<=sizeof scratch);++acquires;return acquires==refuse?0:scratch;}
 static void page_release(uint8_t *p,size_t n){assert(p==scratch);for(size_t i=0;i<n;i++)assert(!p[i]);++releases;}
+static uint8_t capsule[2*NTP105_MAX_PACKAGE+4096],primary[NTP105_MAX_PACKAGE],capsule_key[32],capsule_secret[64];
+static size_t capsule_n,primary_n;static unsigned capsule_pass;static bool capsule_mutate,capsule_stop,capsule_last;
+static void put(uint8_t *p,uint64_t v,unsigned n){while(n--){*p++=(uint8_t)v;v>>=8;}}
+static void append(unsigned kind,const char *name,const uint8_t *data,size_t n){size_t len=strlen(name);assert(capsule_n+24+len+n<=sizeof capsule);
+ uint8_t *p=capsule+capsule_n;put(p,kind,4);put(p+4,0,4);put(p+8,len,8);put(p+16,n,8);memcpy(p+24,name,len);memcpy(p+24+len,data,n);capsule_n+=24+len+n;}
+static void resign_capsule(void){crypto_sha512(capsule+32,capsule+SC133_HEADER,capsule_n-SC133_HEADER);crypto_ed25519_sign(capsule+96,capsule_secret,capsule,96);}
+static void capsule_fixture(bool duplicate){
+ capsule_n=SC133_HEADER;append(SC133_APP,"app.tea",primary,primary_n);
+ append(SC133_DEPENDENCY,"dep.tea",duplicate?primary:pkg,duplicate?primary_n:bytes);
+ append(SC133_SETTINGS,"settings.ini",(const uint8_t *)"graphite",8);append(SC133_DATA,"document.txt",(const uint8_t *)"owner data",10);
+ memcpy(capsule,"STYCAP01",8);put(capsule+8,1,4);put(capsule+12,0x8664,4);put(capsule+16,4,8);put(capsule+24,capsule_n-SC133_HEADER,8);resign_capsule();
+}
+static bool read_capsule(void *ctx,uint64_t at,uint8_t *p,size_t n){(void)ctx;if(at>capsule_n||n>capsule_n-at||n>1024)return false;
+ if(at==SC133_HEADER)capsule_pass++;
+ memcpy(p,capsule+at,n);if(capsule_pass>=2&&at+n==capsule_n){capsule_last=true;if(capsule_mutate)p[n-1]^=1;}return true;}
+static bool cancel_capsule(void *ctx){(void)ctx;return capsule_stop&&capsule_last;}
+static struct sc133_restore_ticket ct;static struct sc133_package_review cr[2];static struct sc133_package_list cl;
+static enum po64_status prepare_capsule(struct usr_runtime *u){capsule_pass=0;capsule_last=false;
+ return sc133_prepare_install(&fs,u,read_capsule,0,capsule_n,capsule_key,scratch,sizeof scratch,cr,2,&cl,cancel_capsule,0,&ct);}
+static enum po64_status commit_capsule(struct usr_runtime *u,bool consent){capsule_pass=0;capsule_last=false;
+ return sc133_commit_install(&fs,u,&ct,read_capsule,0,scratch,sizeof scratch,consent,cancel_capsule,0);}
+static void expect_empty(struct usr_runtime *u){struct nas133_entry e={0};assert(nas133_entry_at(&fs,u,0,&e)==PO64_END&&!e.actor.session);}
+struct exact {const uint8_t *p;size_t n,seen;};
+static bool check_data(void *ctx,uint64_t at,const uint8_t *p,size_t n){struct exact *e=ctx;assert(at==e->seen&&at<=e->n&&n<=e->n-at&&!memcmp(p,e->p+at,n));e->seen+=n;return true;}
+static void exact_file(uint64_t parent,const char *name,const uint8_t *data,size_t n){struct sd64_key k=key(parent,name);struct po64_row row=find(&k);struct exact e={data,n,0};assert(row.bytes==n&&po132_read_record(&fs,snap(),&row,check_data,&e)==PO64_OK&&e.seen==n);}
+static bool read_plain_dependency(void *ctx,uint64_t at,uint8_t *p,size_t n){(void)ctx;size_t len=bytes-NTA133_SIGNED_HEADER;
+ if(at>len||n>len-at)return false;
+ memcpy(p,pkg+NTA133_SIGNED_HEADER+at,n);return true;}
+static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const struct ac132_login *alice,const struct ac132_login *bob,const struct ac132_identity *a,const struct nta133_review *first,const struct nta133_review *second,const char *path){
+ FILE *f=fopen(path,"rb");assert(f);primary_n=fread(primary,1,sizeof primary,f);assert(primary_n&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
+ uint8_t seed[32]={29};crypto_ed25519_key_pair(capsule_secret,capsule_key,seed);capsule_fixture(false);
+ uint32_t sid; cold();assert(ac132_enter_session(&fs,u,gate,8,0,alice,&sid)==PO64_OK);
+ assert(prepare_capsule(u)==PO64_OK&&cl.count==2&&!cr[0].tea.signed_package&&cr[1].tea.signed_package);
+ assert(commit_capsule(u,false)==PO64_DENIED&&commit_capsule(u,true)==PO64_STALE);
+ assert(prepare_capsule(u)==PO64_OK);struct po64_row ignored={0};assert(sc133_commit_restore(&fs,u,&ct,read_capsule,0,scratch,sizeof scratch,true,0,0,&ignored)==PO64_DENIED);
+ /* Both packages already present as ordinary installs: reject and leave both. */
+ assert(prepare_capsule(u)==PO64_OK&&commit_capsule(u,true)==PO64_DENIED);
+ struct nas133_entry e={0};assert(nas133_entry_at(&fs,u,0,&e)==PO64_OK&&nas133_remove(&fs,u,&e,true)==PO64_OK);
+ assert(nas133_entry_at(&fs,u,0,&e)==PO64_OK&&nas133_remove(&fs,u,&e,true)==PO64_OK);expect_empty(u);
+ capsule_fixture(true);assert(prepare_capsule(u)==PO64_OK&&commit_capsule(u,true)==PO64_DENIED);expect_empty(u);capsule_fixture(false);
+ assert(prepare_capsule(u)==PO64_OK);capsule[capsule_n-1]^=1;resign_capsule();assert(commit_capsule(u,true)==PO64_DENIED);capsule[capsule_n-1]^=1;resign_capsule();expect_empty(u);
+ assert(prepare_capsule(u)==PO64_OK);capsule_mutate=true;assert(commit_capsule(u,true)==PO64_DENIED);capsule_mutate=false;expect_empty(u);
+ assert(prepare_capsule(u)==PO64_OK);capsule_stop=true;assert(commit_capsule(u,true)==PO64_CANCELLED);capsule_stop=false;expect_empty(u);
+ assert(prepare_capsule(u)==PO64_OK);assert(usr_lock(u)==USR_OK);assert(commit_capsule(u,true)==PO64_STALE);cold();assert(ac132_enter_session(&fs,u,gate,9,0,alice,&sid)==PO64_OK);
+ assert(prepare_capsule(u)==PO64_OK);fail=writes+100;enum po64_status io=commit_capsule(u,true);assert(io==PO64_IO||io==PO64_UNCERTAIN);assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,10,0,alice,&sid)==PO64_OK);expect_empty(u);
+ assert(prepare_capsule(u)==PO64_OK&&commit_capsule(u,true)==PO64_OK);assert(commit_capsule(u,true)==PO64_STALE);
+ assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,11,0,alice,&sid)==PO64_OK);
+ struct start132_app page[2];size_t count=0;bool more=false;assert(nas133_page(&fs,u,0,page,2,&count,&more,page_acquire,page_release)==PO64_OK&&count==2&&!more);
+ struct nas133_entry ae={0},de={0};
+ for(uint64_t i=0;i<2;i++){assert(nas133_entry_at(&fs,u,i,&e)==PO64_OK);struct nta133_review loaded;size_t n;
+  assert(nas133_load(&fs,u,&e,scratch,sizeof scratch,&loaded,&n)==PO64_OK);
+  if(!memcmp(e.sha,first->package_sha,32)){ae=e;assert(n==primary_n&&!memcmp(scratch,primary,n)&&!loaded.signed_package);}
+  else{de=e;assert(!memcmp(e.sha,second->package_sha,32)&&n==bytes&&!memcmp(scratch,pkg,n)&&loaded.signed_package);}
+ }
+ assert(ae.bytes&&de.bytes&&nas133_entry_at(&fs,u,2,&e)==PO64_END);
+ /* Flat install cannot duplicate a bundled package. */
+ struct sd64_key src=key(a->profile_id,"External.tea");struct po64_row row=find(&src);struct nas133_ticket nt;
+ assert(nas133_review(&fs,u,&row,scratch,sizeof scratch,&nt)==PO64_OK&&nas133_install(&fs,u,&nt,true,true,scratch,sizeof scratch)==PO64_DENIED);
+ /* A normal flat install remains first; paging across the bundle boundary
+  * must expose all three exact digests without skipping or duplicating. */
+ struct sd64_key third=key(a->profile_id,"Third.tea");size_t plain_n=bytes-NTA133_SIGNED_HEADER;
+ assert(po64_create_file(&fs,snap(),&third,plain_n,read_plain_dependency,0,&row)==PO64_OK);
+ assert(nas133_review(&fs,u,&row,scratch,sizeof scratch,&nt)==PO64_OK&&nas133_install(&fs,u,&nt,true,true,scratch,sizeof scratch)==PO64_OK);
+ uint8_t plain_sha[32];nte_sha256(pkg+NTA133_SIGNED_HEADER,plain_n,plain_sha);
+ assert(nas133_page(&fs,u,0,page,2,&count,&more,page_acquire,page_release)==PO64_OK&&count==2&&more&&!memcmp(page[0].digest,plain_sha,32));
+ struct nas133_entry flat={0};assert(nas133_entry_at(&fs,u,0,&flat)==PO64_OK&&!memcmp(flat.sha,plain_sha,32));
+ assert(nas133_page(&fs,u,1,page,2,&count,&more,page_acquire,page_release)==PO64_OK&&count==2&&!more&&memcmp(page[0].digest,page[1].digest,32));
+ assert((!memcmp(page[0].digest,first->package_sha,32)&&!memcmp(page[1].digest,second->package_sha,32))||(!memcmp(page[1].digest,first->package_sha,32)&&!memcmp(page[0].digest,second->package_sha,32)));
+ assert(nas133_remove(&fs,u,&flat,true)==PO64_OK);
+ /* Another profile cannot enumerate or load these protected packages. */
+ assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,12,0,bob,&sid)==PO64_OK);expect_empty(u);
+ struct nta133_review loaded;size_t n;assert(nas133_load(&fs,u,&ae,scratch,sizeof scratch,&loaded,&n)==PO64_DENIED);
+ assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,13,0,alice,&sid)==PO64_OK);
+ /* Remove primary only. Its data and the independent dependency survive. */
+ for(uint64_t i=0;i<2;i++){assert(nas133_entry_at(&fs,u,i,&e)==PO64_OK);if(!memcmp(e.sha,first->package_sha,32)){ae=e;break;}}
+ assert(nas133_remove(&fs,u,&ae,true)==PO64_OK);assert(nas133_entry_at(&fs,u,0,&e)==PO64_OK&&!memcmp(e.sha,second->package_sha,32));assert(nas133_entry_at(&fs,u,1,&e)==PO64_END);
+ assert(usr_lock(u)==USR_OK);cold();
+ struct sd64_key target;assert(nac133_capsule_target(&fs,a,capsule+32,&target)==PO64_OK);row=find(&target);uint64_t root=row.entry.target;
+ struct sd64_key k=key(root,"settings");uint64_t settings=find(&k).entry.target;k=key(root,"data");uint64_t data=find(&k).entry.target;
+ exact_file(root,"primary",first->package_sha,32);exact_file(settings,"settings.ini",(const uint8_t *)"graphite",8);exact_file(data,"document.txt",(const uint8_t *)"owner data",10);
+ assert(nac133_load(&fs,a,first->package_sha,scratch,sizeof scratch,&loaded,&n)==PO64_END);
+ assert(nac133_load(&fs,a,second->package_sha,scratch,sizeof scratch,&loaded,&n)==PO64_OK&&n==bytes&&!memcmp(scratch,pkg,n));
+ puts("CAPSULE133 protected catalog publication: exact session consent, duplicate/refusal/mutation/cancel/write failure, cold ordinary/mixed page/load/remove, cross-profile isolation, retained settings/data PASS");
+}
 int main(int argc,char **argv){
  assert(argc==3);FILE *f=fopen(argv[1],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
  struct nta133_review review;assert(nta133_review_local(pkg,bytes,&review)==NTA133_OK);
@@ -203,6 +288,7 @@ int main(int argc,char **argv){
  assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_BUSY&&!count&&!more&&fs.serial==serial);
  assert(po64_revoke(&fs,77,token)==PO64_OK);assert(usr_lock(&u)==USR_OK);
  assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_DENIED&&!count&&!more);
+ capsule_test(&u,&gate,&alice,&bob,&a,&review,&second,argv[1]);
  puts("TEA133 signed envelope: signature/key/weak-key/magic/payload/truncation refusal, exact kind consent, durable signed catalog PASS");
  puts("TEA133 catalog page: two packages, one remount per page, no lookahead payload read, exact identities, allocation/busy/locked refusal PASS");
  puts("TEA133 session catalog: review, exact consent, protected remount, busy refusal, stale ticket, enumeration, cold load, lock/switch isolation and removal PASS");

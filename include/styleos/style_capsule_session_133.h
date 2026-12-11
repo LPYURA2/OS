@@ -16,7 +16,7 @@ struct sc133_restore_ticket {
  uint64_t total;
  uint8_t key[32];
  struct sc133_manifest manifest;
- bool pending;
+ bool pending,install;
 };
 enum po64_status sc133_prepare_restore(struct po64_service *,const struct usr_runtime *,const struct sd64_key *,
  sc133_read,void *,uint64_t,const uint8_t[32],uint8_t *,size_t,
@@ -25,4 +25,14 @@ enum po64_status sc133_prepare_restore(struct po64_service *,const struct usr_ru
 void sc133_cancel_restore(struct sc133_restore_ticket *);
 enum po64_status sc133_commit_restore(struct po64_service *,const struct usr_runtime *,struct sc133_restore_ticket *,
  sc133_read,void *,uint8_t *,size_t,bool,bool (*)(void *),void *,struct po64_row *);
+/* Separate install consent; cannot be used for ordinary tree restore.
+ * Commit uses the existing serialized protected-catalog remount. The source
+ * must be supervisor-owned and independent of that mount. As with ordinary
+ * installation, callers must rebind all file/UI contexts after remount. */
+enum po64_status sc133_prepare_install(struct po64_service *,const struct usr_runtime *,
+ sc133_read,void *,uint64_t,const uint8_t[32],uint8_t *,size_t,
+ struct sc133_package_review *,size_t,struct sc133_package_list *,
+ bool (*)(void *),void *,struct sc133_restore_ticket *);
+enum po64_status sc133_commit_install(struct po64_service *,const struct usr_runtime *,struct sc133_restore_ticket *,
+ sc133_read,void *,uint8_t *,size_t,bool,bool (*)(void *),void *);
 #endif

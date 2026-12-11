@@ -19,4 +19,10 @@ enum po64_status nac133_load(struct po64_service *,const struct ac132_identity *
 enum po64_status nac133_remove(struct po64_service *,const struct ac132_identity *,const uint8_t[32],bool);
 /* Protected catalog ordinal, never an authorization to launch. */
 enum po64_status nac133_entry_at(struct po64_service *,const struct ac132_identity *,uint64_t,uint8_t[32],uint64_t *);
+/* Supervisor-only protected Capsule publication helpers. The caller has
+ * authenticated this exact identity, verified the capsule and obtained
+ * local consent. Target creates empty catalog roots, never an app entry. */
+struct sd64_key nac133_package_key(uint64_t,const uint8_t[32]);
+enum po64_status nac133_capsule_target(struct po64_service *,const struct ac132_identity *,const uint8_t[64],struct sd64_key *);
+enum po64_status nac133_package_absent(struct po64_service *,const struct ac132_identity *,const uint8_t[32]);
 #endif
