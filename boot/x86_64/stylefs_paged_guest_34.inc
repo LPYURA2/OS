@@ -2219,7 +2219,35 @@ static bool s133_multi_transition(bool logout,bool switching,bool clean,bool *ch
  if(!logout&&!switching&&!*changed&&(!(parent&&s42_load(parent,first))&&!s42_load(v->objects.namespace_root,0)))fail("133-lock-view");
  return true;
 }
+/* A logout request cannot synchronously wait for a client to save while
+ * the supervisor has stopped dispatch. Ask, return to the desktop, then
+ * let the user retry logout after normal process retirement. */
+static bool s133_close_requested;
+bool s133_session_close_requested(void){return s133_close_requested;}
+static bool s133_request_ordinary_close(struct usr_runtime *u,uint32_t sid){
+ bool ordinary=false;
+ for(size_t i=0;i<usr_owner_capacity(u);++i){
+  const struct usr_owner *o=&usr_owner_records_const(u)[i];
+  if(o->pid&&o->session_id==sid&&!s865_system_explorer_owner(o->pid,sid))ordinary=true;
+ }
+ if(!ordinary)return false;
+ if(desk_terminal_screen_132(s132_surface,"Завершение сеанса","Запросить закрытие приложений?","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("133-close-render");
+ arch_puts("STYLEOS USER VIEW132 CLOSE_APPS\n");
+ for(;;){unsigned k=s132_setup_key();if(k==1)return true;if(k==0x1c||k==0x11c)break;}
+ if(s132_authenticated_session()!=sid||!s865_executor_idle()||!native_audit(0))return true;
+ s133_close_requested=true;
+ for(size_t i=0;i<usr_owner_capacity(u);++i){
+  const struct usr_owner *o=&usr_owner_records_const(u)[i];
+  if(!o->pid||o->session_id!=sid||s865_system_explorer_owner(o->pid,sid))continue;
+  const struct pr_entry *p=pr_find(pr_global(),o->pid);
+  enum nwc_status rc=NWC_DENIED;
+  if(p&&p->scheduler_handle==o->scheduler_handle)rc=nwc_request_close_owner((struct nwc_service*)nwc_global(),sid,o->pid,o->scheduler_handle,p->page_root);
+  arch_puts("STYLEOS TEA133 CLOSE REQUEST");field("pid",o->pid);field("session",sid);field("status",rc);arch_putc('\n');
+ }
+ return true;
+}
 bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed){
+ s133_close_requested=false;
  if(!changed||(logout&&switching))return s87_transition_refused(1,PO64_INVALID);*changed=false;
  arch_puts("STYLEOS USER TRANSITION132 REQUEST");field("logout",logout);field("switch",switching);field("clean",clean);arch_putc('\n');
  struct s34_guard *g=&s34_work.guard;struct pv64_volume *v=&s34_work.volume;struct po64_service *fs=&v->objects;
@@ -2238,6 +2266,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
   enum po64_status storage=os132_machine_storage_ready_extra(v,u,true,&s34_work.shared_volume);
   if(storage!=PO64_OK)return s87_transition_refused(6,storage);
  }
+ if(logout&&s133_request_ordinary_close(u,s132_authenticated_session()))return false;
  if(ex133_context_active_count(&s133_contexts)>1||(!ex->scope.active&&ex133_context_any_scope(&s133_contexts)))return s133_multi_transition(logout,switching,clean,changed);
  uint32_t sid=s132_authenticated_session();uint64_t root=fs->namespace_root;
  /* Native system Explorer may remain resident at an exact input wait.

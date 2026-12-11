@@ -2,7 +2,7 @@
 The ordinary boot image contains approved package bytes, not linked app code."""
 import hashlib,struct,zipfile
 from tea_package import pack,inspect
-def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_probe_103=False,explorer_probe_121=False,frame_size=(160,120)):
+def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_probe_103=False,explorer_probe_121=False,frame_size=(160,120),close_on_alt_f4=False):
     code=bytearray()
     labels={};fix=[]
     def emit(b):code.extend(b)
@@ -236,7 +236,12 @@ def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_pr
     emit(b'\x85\xc0');jump(b'\x0f\x85','poll')
     emit(b'\xbf\x00\x01\x00\x12')
     emit(b'\x83\x7f\x0c\x01');jump(b'\x0f\x85','poll') # key event
+    if close_on_alt_f4:
+        emit(b'\x83\x7f\x10\x3e');jump(b'\x0f\x85','check_q')
+        emit(b'\x83\x7f\x14\x04');jump(b'\x0f\x84','exit')
+        mark('check_q')
     emit(b'\x83\x7f\x10\x10');jump(b'\x0f\x85','poll') # Q
+    if close_on_alt_f4:mark('exit')
     emit(b'\xb8\x02\x00\x00\x00\xcd\x80')
     mark('fail');emit(b'\x0f\x0b')
     for off,target in fix:struct.pack_into('<i',code,off,labels[target]-(off+4))

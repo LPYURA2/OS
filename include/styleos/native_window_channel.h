@@ -231,6 +231,10 @@ size_t nwc_task_page(const struct nwc_service *,size_t first,struct nwc_task *,s
 /* Serialized safe-root compositor action; exact snapshot and current session
  * required, including the old minimized bit. No focus or event mutation. */
 enum nwc_status nwc_task_set_minimized(struct nwc_service *,const struct nwc_task *,bool);
+/* Supervisor-only cooperative close of an exact active owner. Restore a
+ * minimized window so the application can show its save dialog. This only
+ * posts the existing Alt+F4 close convention, never terminates the process. */
+enum nwc_status nwc_request_close_owner(struct nwc_service *,uint32_t,uint32_t,uint64_t,uint64_t);
 /* Discard stale ports after the process/window service reconciles exit/fault;
  * do not kill a process, delete a window or free physical RAM here. */
 /* Exact FIFO ownership/sequence audit, including all spill records. */

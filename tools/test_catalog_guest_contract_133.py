@@ -46,6 +46,9 @@ def main():
     assert not catalog_exit_ready([q, release.replace(root,b'0x000000000a42a000'), terminal], pid, gen, root)
     assert not catalog_exit_ready([q, release, terminal[:-1]+b'5'], pid, gen, root)
     assert catalog_exit_ready([q, release, terminal], pid, gen, root)
+    close=q.replace(b'code=0x0000000000000010',b'code=0x000000000000003e')
+    assert not catalog_exit_ready([q, release, terminal], pid, gen, root,0x3e)
+    assert catalog_exit_ready([close, release, terminal], pid, gen, root,0x3e)
     print('TEA133 guest contract: exact frame geometry, fresh F5 completion, exact Q/normal exit/root release PASS')
 
 

@@ -418,14 +418,14 @@ def catalog_refresh_ready(lines, pid):
     return state == 3
 
 
-def catalog_exit_ready(lines, pid, gen, root):
-    """Require the actual Q input and exact successfully retired identity."""
+def catalog_exit_ready(lines, pid, gen, root, code=0x10):
+    """Require the actual close input and exact successfully retired identity."""
     input_prefix = b"STYLEOS TEA70 INPUT-COUNTS pid=" + pid + b" gen=" + gen + b" "
     terminal = b"STYLEOS NATIVE TERMINAL pid=" + pid + b" gen=" + gen + b" root=" + root
     release = b"STYLEOS PM132 ROOT RELEASE "
     q = freed = False
     for line in lines:
-        if line.startswith(input_prefix) and line.endswith(b" kind=0x0000000000000001 code=0x0000000000000010"):
+        if line.startswith(input_prefix) and line.endswith(f" kind=0x0000000000000001 code=0x{code:016x}".encode()):
             q = True
         elif q and line.startswith(release) and b" root=" + root + b" " in line:
             freed = True
@@ -515,12 +515,16 @@ def guest_catalog_launch(d, b, protected=False):
     frame_receipt = wait(d, b"STYLEOS NATIVE FRAME pid=" + pid + b" gen=" + gen + b" root=" + root + b" ", seconds=120)
     require(b" status=0x0000000000000000 " in frame_receipt and frame_receipt.endswith(b" first=0x00000000002579a1"), "external package did not render its own frame")
     d.screen("catalog-launch-frame")
-    # The current session transition still requires closing ordinary apps.
-    # Verify a normal exit of this exact process, not an earlier shell root.
+    # Request a cooperative close from logout; cancellation must not send it.
+    wait(d, b"STYLEOS TEA70 PARK pid=" + pid + b" ", seconds=120)
     before = len(complete_serial_lines(d.uart.read_bytes()))
-    d.click(150, 145); keys(d, "q")
-    catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root),
-                       "external app did not consume Q and exit normally with exact root release")
+    keys(d, "ctrl-alt-q"); view(d, "CLOSE_APPS"); keys(d, "esc")
+    keys(d, "ctrl-alt-q"); view(d, "CLOSE_APPS", 2)
+    require(not any(l.startswith(b"STYLEOS TEA133 CLOSE REQUEST") for l in complete_serial_lines(d.uart.read_bytes())[before:]), "cancel sent close request")
+    keys(d, "ret")
+    wait(d, b"STYLEOS TEA133 CLOSE REQUEST pid="+pid+b" session="+f"0x{bob[2]:016x}".encode()+b" status=0x0000000000000000", seconds=120)
+    catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root, 0x3e),
+                       "external app did not consume close and exit normally with exact root release")
     # Remove through the same list, with separate review and explicit consent.
     d.click(60, frame.h - 28); view(d, "START", 2)
     d.click(100, frame.h - 138)
@@ -546,7 +550,7 @@ def catalog_fixture(out, external):
     # A disposable real graphical app, not shipped in the OS. Use the existing
     # native fixture builder, add the current ABI's writable zero-fill segment.
     folder = out / "catalog-fixture"; folder.mkdir()
-    make_native_fixture(folder, 0, "External", 0x2579a1, frame_size=(640, 400))
+    make_native_fixture(folder, 0, "External", 0x2579a1, frame_size=(640, 400), close_on_alt_f4=True)
     elf = folder / "External.elf"
     blob = bytearray(elf.read_bytes()); require(len(blob) <= 8192, "fixture code extent")
     blob.extend(bytes(8192-len(blob)))

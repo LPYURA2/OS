@@ -86,6 +86,7 @@ static const char *session_notice132;
 /* Owner layout: single primary list and one contextual flyout. */
 static bool start132_key(unsigned key,unsigned mods);
 extern bool s132_session_transition(bool,bool,bool,bool *);
+extern bool s133_session_close_requested(void);
 extern const char *s132_profile_name(void);
 extern bool s132_request_restart(void);
 extern bool s132_request_poweroff(void);
@@ -2301,7 +2302,8 @@ static void session_transition132(void){
     bool changed=false;
     if(!s132_session_transition(logout,switching,clean,&changed)){
         session_notice132=logout||switching?"Сохраните файлы и закройте приложения":"Дождитесь завершения файловых операций";
-        menu=true;shell_refreshed=true;
+        menu=!s133_session_close_requested();shell_refreshed=true;
+        if(!menu)start132_reset();
         (void)desk_present(&(struct desk_damage){.all=true},draw);return;
     }
     menu=false;start132_reset();session_notice132=0;drag=-1;drag_moved=false;mouse_down=false;

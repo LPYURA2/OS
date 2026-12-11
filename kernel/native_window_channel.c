@@ -277,6 +277,24 @@ enum nwc_status nwc_post_keyboard(struct nwc_service *s,uint32_t win,uint32_t co
  if(ev.size>1)for(unsigned i=ev.size-1;i>0;--i){ev.bytes[i]=(uint8_t)(0x80|(cp&63));cp>>=6;}
  return enqueue(s,win,&ev);
 }
+enum nwc_status nwc_request_close_owner(struct nwc_service *s,uint32_t sid,uint32_t pid,uint64_t handle,uint64_t root){
+    if(!consistent(s))return NWC_NOT_READY;
+    if(!sid||!pid||!handle||!root||(root&4095u))return NWC_INVALID;
+    if(s->sessions->selected_session!=sid)return NWC_DENIED;
+    const struct nwc_port *match=0;
+    for(unsigned i=0;i<nwc_capacity(s);++i){
+        const struct nwc_port *p=&nwc_records_const(s)[i];
+        if(p->owner_pid!=pid)continue;
+        if(match||p->session_id!=sid||!authentic(p,pid,handle,root)||!task_allowed(s,p))return NWC_DENIED;
+        match=p;
+    }
+    if(!match)return NWC_MISSING;
+    struct nwc_task t=task_token(s,match);
+    if(t.minimized&&nwc_task_set_minimized(s,&t,false)!=NWC_OK)return NWC_DENIED;
+    enum nwc_status rc=nwc_send_key(s,t.window_id,0x3eu,4u,true);
+    if(rc!=NWC_OK&&t.minimized){t.minimized=false;if(nwc_task_set_minimized(s,&t,true)!=NWC_OK)return NWC_STALE;}
+    return rc;
+}
 enum nwc_status nwc_send_text(struct nwc_service *s,uint32_t win,
                               const uint8_t *src,size_t len)
 {

@@ -277,6 +277,23 @@ int main(void)
     assert(nwc_post_keyboard(&ipc,win_a,0x2c,0,0xd800)==NWC_INVALID);
     assert(nwc_post_keyboard(&ipc,win_b,0x2c,0,'z')==NWC_DENIED);
     assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_EMPTY);
+    /* Cooperative session close must not kill a task or deliver to a peer. */
+    assert(nwc_request_close_owner(&ipc,sid_b,pid_a,16,65536)==NWC_DENIED);
+    assert(nwc_request_close_owner(&ipc,sid_a,pid_a,17,65536)==NWC_DENIED);
+    assert(nwc_request_close_owner(&ipc,sid_a,pid_a,16,131072)==NWC_DENIED);
+    assert(nwc_request_close_owner(&ipc,sid_a,pid_b,32,131072)==NWC_DENIED);
+    assert(ws_set_minimized(&windows,pid_a,win_a,true)==WS_OK);
+    assert(nwc_request_close_owner(&ipc,sid_a,pid_a,16,65536)==NWC_OK);
+    assert(!ws_find(&windows,win_a)->minimized&&pr_find(&processes,pid_a)->state==PR_READY);
+    assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_OK&&event.kind==NWC_KEY&&event.code==0x3e&&event.modifiers==4&&event.down);
+    assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_EMPTY);
+    for(unsigned i=0;i<NWC_EVENTS;++i)assert(nwc_send_key(&ipc,win_a,'A',0,true)==NWC_OK);
+    assert(ws_set_minimized(&windows,pid_a,win_a,true)==WS_OK);
+    assert(nwc_request_close_owner(&ipc,sid_a,pid_a,16,65536)==NWC_FULL&&ws_find(&windows,win_a)->minimized);
+    assert(ws_set_minimized(&windows,pid_a,win_a,false)==WS_OK);
+    for(unsigned i=0;i<NWC_EVENTS;++i)assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_OK&&event.code=='A');
+    assert(nwc_receive(&ipc,pid_a,16,65536,win_a,&event)==NWC_EMPTY);
+    puts("TEA133 cooperative close: exact owner, peer refusal, minimized restore, queue refusal and live process PASS");
     puts("EXPLORER131 keyboard layout and exact live port PASS");
     puts("EXPLORER124 32 text runs atomic publication and refusal PASS");
     assert(ws_close_app(&windows,pid_a,win_a)==WS_OK);
