@@ -40,8 +40,11 @@ static void mount(void){assert(po64_mount_rw(&fs,&b,&l,&w,nodes,128,current,prev
 static void cold(void){if(fs.active)assert(po64_unmount(&fs)==PO64_OK);reopen();mount();}
 static bool read_pkg(void *ctx,uint64_t at,uint8_t *p,size_t n){(void)ctx;if(at>bytes||n>bytes-at)return false;memcpy(p,pkg+at,n);return true;}
 static void zeroed(void){for(size_t i=0;i<bytes;i++)assert(!scratch[i]);}
+static unsigned acquires,releases,refuse;
+static uint8_t *page_acquire(size_t n){assert(n<=sizeof scratch);++acquires;return acquires==refuse?0:scratch;}
+static void page_release(uint8_t *p,size_t n){assert(p==scratch);for(size_t i=0;i<n;i++)assert(!p[i]);++releases;}
 int main(int argc,char **argv){
- assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
+ assert(argc==3);FILE *f=fopen(argv[1],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
  struct nta133_review review;assert(nta133_review_local(pkg,bytes,&review)==NTA133_OK);
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);mount();
  uint64_t system=mkdir(1,"System"),data=mkdir(1,"Data"),users=mkdir(data,"Users");
@@ -149,6 +152,33 @@ int main(int argc,char **argv){
  assert(nas133_entry_at(&fs,&u,0,&none)==PO64_END);
  assert(po159_lookup(&fs,snap(),&cat,&catrow)==PO64_DENIED);
  assert(fs.namespace_session==sid&&fs.namespace_account==a.account_id);
+ /* Two genuinely distinct packages and one scoped remount per page. */
+ row=find(&src);assert(nas133_review(&fs,&u,&row,scratch,bytes,&ticket)==PO64_OK);
+ assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_OK);
+ f=fopen(argv[2],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
+ struct nta133_review second;assert(nta133_review_local(pkg,bytes,&second)==NTA133_OK&&memcmp(review.package_sha,second.package_sha,32));
+ struct sd64_key src2=key(a.profile_id,"Second.tea");assert(po64_create_file(&fs,snap(),&src2,bytes,read_pkg,0,&row)==PO64_OK);
+ assert(nas133_review(&fs,&u,&row,scratch,bytes,&ticket)==PO64_OK&&nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_OK);
+ struct start132_app page[2];size_t count=0;bool more=false;uint64_t serial=fs.serial;
+ assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_OK&&count==2&&!more);
+ assert(fs.serial==serial+2&&acquires==2&&releases==2&&fs.namespace_root==a.profile_id);
+ assert(page[0].local&&page[1].local&&page[0].session==sid&&page[1].session==sid&&page[0].account==a.account_id&&page[1].profile==a.profile_id);
+ assert(memcmp(page[0].digest,page[1].digest,32)&&memcmp(page[0].digest,page[1].digest,32)<0);
+ for(unsigned i=0;i<2;i++){const struct nta133_review *expected=!memcmp(page[i].digest,review.package_sha,32)?&review:&second;assert(!memcmp(page[i].digest,expected->package_sha,32)&&!strcmp(page[i].title,expected->title));}
+ struct start132_app first=page[0],last=page[1];serial=fs.serial;
+ assert(nas133_page(&fs,&u,0,page,1,&count,&more,page_acquire,page_release)==PO64_OK&&count==1&&more&&!memcmp(page[0].digest,first.digest,32));
+ assert(fs.serial==serial+2&&acquires==3&&releases==3);
+ assert(nas133_page(&fs,&u,1,page,1,&count,&more,page_acquire,page_release)==PO64_OK&&count==1&&!more&&!memcmp(page[0].digest,last.digest,32));
+ assert(nas133_page(&fs,&u,0,0,0,&count,&more,page_acquire,page_release)==PO64_OK&&!count&&more&&acquires==4);
+ assert(nas133_page(&fs,&u,2,page,2,&count,&more,page_acquire,page_release)==PO64_OK&&!count&&!more&&acquires==4);
+ refuse=acquires+2;serial=fs.serial;
+ assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_FULL&&!count&&!more&&!page[0].local&&!page[1].local);
+ assert(fs.serial==serial+2&&releases==5&&fs.namespace_session==sid);refuse=0;
+ row=find(&src);assert(po64_grant(&fs,77,&row.entry.key,row.entry.target,row.revision,&token)==PO64_OK);serial=fs.serial;
+ assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_BUSY&&!count&&!more&&fs.serial==serial);
+ assert(po64_revoke(&fs,77,token)==PO64_OK);assert(usr_lock(&u)==USR_OK);
+ assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_DENIED&&!count&&!more);
+ puts("TEA133 catalog page: two packages, one remount per page, no lookahead payload read, exact identities, allocation/busy/locked refusal PASS");
  puts("TEA133 session catalog: review, exact consent, protected remount, busy refusal, stale ticket, enumeration, cold load, lock/switch isolation and removal PASS");
  puts("TEA133 protected persistent catalog: actual accounts, exact local consent, atomic copy, cold read, profile isolation, protected-name tamper, failure and removal PASS");
 }

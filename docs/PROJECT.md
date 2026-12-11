@@ -6,7 +6,7 @@
 |---|---|
 | Актуальный SHA, приёмка, ограничения и следующий этап | [CURRENT.md](CURRENT.md) |
 | Готовое сообщение для нового чата | [NEXT_CHAT.md](NEXT_CHAT.md) |
-| Цели и требования владельца | [STYLEOS_OWNER_REQUIREMENTS.md](STYLEOS_OWNER_REQUIREMENTS.md) |
+| Цели и требования владельца | [STYLEOS_OWNER_REQUIREMENTS.md](STYLEOS_OWNER_REQUIREMENTS.md), [Функциональная концепция 11.12.2026](STYLEOS_FUNCTIONAL_CONCEPT.md) |
 | Решения и их актуальные уточнения | [DECISIONS.md](DECISIONS.md), [ADR](adr/) |
 | Дорожная карта и идеи | [ROADMAP.md](ROADMAP.md), [STYLEOS-PREVIEW-ROADMAP.md](STYLEOS-PREVIEW-ROADMAP.md), [IDEAS.md](IDEAS.md) |
 | Исходный код, SDK, сборка | [SOURCE-AND-SDK.md](SOURCE-AND-SDK.md), [QUICKSTART.md](QUICKSTART.md) |

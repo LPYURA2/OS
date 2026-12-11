@@ -2,6 +2,7 @@
 #define STYLEOS_NATIVE_TEA_SESSION_133_H
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/user_session_runtime.h>
+#include <styleos/start_apps_132.h>
 /* Supervisor-only, serialized call with all desktop/IPC/storage consumers
  * quiesced. Never dispatch applications or pump events during the private
  * remount. A successful remount invalidates old snapshots; caller must
@@ -15,5 +16,11 @@ enum po64_status nas133_review(struct po64_service *,const struct usr_runtime *,
 enum po64_status nas133_install(struct po64_service *,const struct usr_runtime *,const struct nas133_ticket *,bool,bool,uint8_t *,size_t);
 enum po64_status nas133_entry_at(struct po64_service *,const struct usr_runtime *,uint64_t,struct nas133_entry *);
 enum po64_status nas133_load(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,uint8_t *,size_t,struct nta133_review *,size_t *);
+/* One serialized remount per menu page, including its lookahead. Trusted
+ * scratch allocator callbacks must not dispatch, reenter storage or expose
+ * memory to clients. No retained package or launch authority. On failure
+ * count/more and all output slots are cleared. cap==0 probes for more. */
+enum po64_status nas133_page(struct po64_service *,const struct usr_runtime *,uint64_t,
+ struct start132_app *,size_t,size_t *,bool *,uint8_t *(*)(size_t),void (*)(uint8_t *,size_t));
 enum po64_status nas133_remove(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,bool);
 #endif

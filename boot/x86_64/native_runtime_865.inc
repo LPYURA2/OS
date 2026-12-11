@@ -1187,7 +1187,7 @@ if(index==1){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include <styleos/start_apps_132.h>
 static enum po64_status s132_start_apps_parent(uint64_t *);
-static enum po64_status s133_catalog_at(uint64_t,struct start132_app *);
+static enum po64_status s133_catalog_page(uint64_t,struct start132_app *,size_t,size_t *,bool *);
 static bool s133_catalog_launch(const struct start132_app *);
 static bool s133_catalog_remove(const struct start132_app *);
 /* Page through approved packages actually installed in the selected profile.
@@ -1210,13 +1210,9 @@ bool s132_start_apps_page(size_t offset,struct start132_app *out,size_t cap,size
   out[used++]=entry;
  }
  if(!*more){
-  uint64_t ordinal=offset-skipped;
-  for(;;){struct start132_app entry={0};rc=s133_catalog_at(ordinal,&entry);
-   if(rc==PO64_END)break;
-   if(rc!=PO64_OK)return false;
-   if(used==cap){*more=true;break;}
-   out[used++]=entry;if(ordinal==UINT64_MAX)return false;++ordinal;
-  }
+  size_t local=0;rc=s133_catalog_page(offset-skipped,out+used,cap-used,&local,more);
+  if(rc!=PO64_OK||local>cap-used)return false;
+  used+=local;
  }
  if(s132_authenticated_session()!=sid)return false;
  *count=used;return true;

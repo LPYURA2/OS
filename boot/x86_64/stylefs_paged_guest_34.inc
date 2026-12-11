@@ -2458,23 +2458,16 @@ void s133_tea_decide(bool accept){
 }
 /* The shell receives only a copied identity and reviewed title. The original
  * package is never kept in a menu cache, nor admitted by a filename. */
-static enum po64_status s133_catalog_at(uint64_t ordinal,struct start132_app *out){
- if(!out)return PO64_INVALID;
+static enum po64_status s133_catalog_page(uint64_t ordinal,struct start132_app *out,size_t cap,size_t *count,bool *more){
+ if(!count||!more||(cap&&!out))return PO64_INVALID;
+ *count=0;*more=false;
  struct po64_snapshot old;if(!tea133_prepare(&old))return PO64_BUSY;
  struct po64_service *fs=&s34_work.volume.objects;uint32_t sid=s132_authenticated_session();
- struct nas133_entry e={0};struct nta133_review review;size_t bytes=0;
- enum po64_status rc=nas133_entry_at(fs,usr_global(),ordinal,&e);
- if(rc==PO64_OK){
-  size_t n=(size_t)e.bytes;uint8_t *scratch=tea_scratch_acquire(n);rc=PO64_FULL;
-  if(scratch){rc=nas133_load(fs,usr_global(),&e,scratch,n,&review,&bytes);tea_scratch_release(scratch,n);}
- }
+ enum po64_status rc=nas133_page(fs,usr_global(),ordinal,out,cap,count,more,tea_scratch_acquire,tea_scratch_release);
  rc=tea133_rebound(old,sid,rc);
- if(rc==PO64_OK){
-  struct start132_app entry={.session=sid,.local=true,.account=e.actor.account,.profile=e.actor.profile,.epoch=e.actor.epoch,.bytes=e.bytes};
-  for(unsigned i=0;i<32;i++)entry.digest[i]=e.sha[i];
-  for(size_t i=0;i<sizeof entry.title;i++)entry.title[i]=review.title[i];
-  *out=entry;
-  arch_puts("STYLEOS TEA133 CATALOG ENTRY");field("ordinal",ordinal);field("session",sid);arch_putc('\n');
+ if(rc!=PO64_OK){*count=0;*more=false;return rc;}
+ for(size_t i=0;i<*count;i++){
+  arch_puts("STYLEOS TEA133 CATALOG ENTRY");field("ordinal",ordinal+i);field("session",sid);arch_putc('\n');
  }
  return rc;
 }

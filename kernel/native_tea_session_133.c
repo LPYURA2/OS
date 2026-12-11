@@ -28,8 +28,29 @@ enum po64_status nas133_review(struct po64_service *fs,const struct usr_runtime 
 }
 struct actor_find {struct nas133_binding binding;struct ac132_identity identity;bool found;};
 static bool actor_visit(void *ctx,const struct ac132_summary *a){struct actor_find *f=ctx;if(a->ready&&a->identity.account_id==f->binding.account&&a->identity.profile_id==f->binding.profile){f->identity=a->identity;f->found=true;}return true;}
-enum operation {INSTALL,ENTRY,LOAD,REMOVE};
-struct request {enum operation op;const struct nas133_ticket *ticket;const struct nas133_entry *entry;uint64_t ordinal;uint8_t *scratch;size_t cap;bool unsigned_only,consent;struct nas133_entry result;struct nta133_review review;size_t bytes;};
+enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE};
+struct request {enum operation op;const struct nas133_ticket *ticket;const struct nas133_entry *entry;uint64_t ordinal;uint8_t *scratch;size_t cap;bool unsigned_only,consent;struct nas133_entry result;struct nta133_review review;size_t bytes;
+ struct start132_app *page;size_t page_cap,used;bool more;uint8_t *(*acquire)(size_t);void (*release)(uint8_t *,size_t);};
+static enum po64_status page_read(struct po64_service *fs,const struct ac132_identity *a,struct nas133_binding actor,struct request *q){
+ uint64_t ordinal=q->ordinal;
+ for(;;){
+  struct nas133_entry e={.actor=actor};enum po64_status rc=nac133_entry_at(fs,a,ordinal,e.sha,&e.bytes);
+  if(rc==PO64_END)return PO64_OK;
+  if(rc!=PO64_OK)return rc;
+  if(q->used==q->page_cap){q->more=true;return PO64_OK;}
+  size_t n=(size_t)e.bytes,got=0;uint8_t *scratch=q->acquire(n);if(!scratch)return PO64_FULL;
+  struct nta133_review review;rc=nac133_load(fs,a,e.sha,scratch,n,&review,&got);
+  wipe(scratch,n);q->release(scratch,n);
+  if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+  if(got!=n)return PO64_STALE;
+  struct start132_app item={.session=actor.session,.local=true,.account=actor.account,.profile=actor.profile,.epoch=actor.epoch,.bytes=e.bytes};
+  for(unsigned i=0;i<32;i++)item.digest[i]=e.sha[i];
+  for(size_t i=0;i<sizeof item.title;i++)item.title[i]=review.title[i];
+  q->page[q->used++]=item;
+  if(ordinal==UINT64_MAX)return PO64_FULL;
+  ++ordinal;
+ }
+}
 static enum po64_status perform(struct po64_service *fs,const struct usr_runtime *u,struct nas133_binding actor,struct request *q){
  struct nas133_binding before;if(!bound(fs,u,&before)||!same(before,actor))return PO64_DENIED;
  if(!fs->block||fs->block->busy||fs->busy||fs->reader||fs->writer||fs->copy||fs->hold_count)return PO64_BUSY;
@@ -53,6 +74,7 @@ static enum po64_status perform(struct po64_service *fs,const struct usr_runtime
   case ENTRY:q->result.actor=actor;rc=nac133_entry_at(fs,&f.identity,q->ordinal,q->result.sha,&q->result.bytes);break;
   case LOAD:rc=nac133_load(fs,&f.identity,q->entry->sha,q->scratch,q->cap,&q->review,&q->bytes);if(rc==PO64_OK&&q->bytes!=q->entry->bytes)rc=PO64_STALE;break;
   case REMOVE:rc=nac133_remove(fs,&f.identity,q->entry->sha,q->consent);break;
+  case PAGE:rc=page_read(fs,&f.identity,actor,q);break;
   }
  }
  if(!fs->active||rc==PO64_UNCERTAIN||rc==PO64_CORRUPT||!selected(u,actor)){
@@ -81,6 +103,17 @@ enum po64_status nas133_load(struct po64_service *fs,const struct usr_runtime *u
  if(!e||!scratch||!out||!bytes||!styleos_package_size_valid(cap)||e->bytes>cap)return PO64_INVALID;
  struct request q={.op=LOAD,.entry=e,.scratch=scratch,.cap=cap};enum po64_status rc=perform(fs,u,e->actor,&q);
  if(rc==PO64_OK){*out=q.review;*bytes=q.bytes;}else wipe(scratch,cap);return rc;
+}
+enum po64_status nas133_page(struct po64_service *fs,const struct usr_runtime *u,uint64_t ordinal,
+ struct start132_app *out,size_t cap,size_t *count,bool *more,uint8_t *(*acquire)(size_t),void (*release)(uint8_t *,size_t)){
+ if(!count||!more||(cap&&!out)||cap>SIZE_MAX/sizeof *out||!acquire||!release)return PO64_INVALID;
+ *count=0;*more=false;for(size_t i=0;i<cap;i++)out[i]=(struct start132_app){0};
+ struct nas133_binding actor;if(!bound(fs,u,&actor))return PO64_DENIED;
+ struct request q={.op=PAGE,.ordinal=ordinal,.page=out,.page_cap=cap,.acquire=acquire,.release=release};
+ enum po64_status rc=perform(fs,u,actor,&q);
+ if(rc==PO64_OK){*count=q.used;*more=q.more;}
+ else for(size_t i=0;i<q.used;i++)out[i]=(struct start132_app){0};
+ return rc;
 }
 enum po64_status nas133_remove(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_entry *e,bool consent){
  if(!e)return PO64_INVALID;
