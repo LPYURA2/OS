@@ -49,6 +49,11 @@ def main():
     close=q.replace(b'code=0x0000000000000010',b'code=0x000000000000003e')
     assert not catalog_exit_ready([q, release, terminal], pid, gen, root,0x3e)
     assert catalog_exit_ready([close, release, terminal], pid, gen, root,0x3e)
+    ack=b'STYLEOS TEA133 CLOSE ACK'+identity+b' root='+root+b' request=0x000000000000002a decision=0x0000000000000001'
+    assert not catalog_exit_ready([close, release, terminal], pid, gen, root,0x3e,True)
+    assert not catalog_exit_ready([ack,close,release,terminal], pid, gen, root,0x3e,True)
+    assert not catalog_exit_ready([close,ack[:-1]+b'2',release,terminal], pid, gen, root,0x3e,True)
+    assert catalog_exit_ready([close,ack,release,terminal], pid, gen, root,0x3e,True)
     ordinary = input_prefix+b' kind=0x0000000000000001 code=0x000000000000001e'
     assert catalog_live_input([ordinary], pid, gen, 0x1e)
     assert not catalog_live_input([park, frame], pid, gen, 0x1e)

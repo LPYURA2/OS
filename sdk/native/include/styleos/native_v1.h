@@ -68,6 +68,19 @@ static inline struct sty_reply sty_thread_join(uint64_t id){return sty_call(0x16
 /* A worker terminates itself; main retains process ownership. On an older
  * kernel or invalid main-thread call this function returns an error. */
 static inline uint64_t sty_thread_exit(uint64_t result){return sty_call(0x161,result,0,0).status;}
+/* Cooperative session close (installed ABI extension 0x175). Query after
+ * Alt+F4 to obtain the current request; success opts this process into
+ * explicit acknowledgement. Stop edits/workers, commit pending saves,
+ * then report SAVED and exit normally. DECLINE cancels automatic terminal
+ * action. STALE means no current request; never reuse an old token.
+ * This is the app's assertion, not an OS proof of arbitrary app data. */
+enum sty_close_status {STY_CLOSE_OK,STY_CLOSE_INVALID,STY_CLOSE_STALE};
+enum sty_close_decision {STY_CLOSE_SAVED=1,STY_CLOSE_DECLINE=2};
+static inline struct sty_reply sty_close_query(void){return sty_call(0x175,0,0,0);}
+static inline struct sty_reply sty_close_reply(uint64_t request,enum sty_close_decision decision){
+ if(!request||(decision!=STY_CLOSE_SAVED&&decision!=STY_CLOSE_DECLINE))return (struct sty_reply){STY_CLOSE_INVALID,0};
+ return sty_call(0x175,request,decision,0);
+}
 static inline uint32_t sty_le32(const uint8_t *p){
  return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
 }

@@ -374,6 +374,17 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
   fld848("root",ticket->child_root);fld848("op",op);fld848("reply",reply);arch_putc('\n');
  }
  const uint64_t operation=pending860.gpr[0];
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(kind==RT865_SYSCALL&&operation==0x175u){
+  extern unsigned s133_close_call(uint32_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t *);
+  struct rt862_bank_slot *slot=&rt862_records(&bank862)[id];
+  S865_PROCESS_READ(caller,runtime860->dispatcher.registry,ticket->pid);
+  if(!caller||caller->state!=PR_READY||caller->scheduler_handle!=ticket->handle||caller->page_root!=ticket->child_root||
+     slot->pid!=ticket->pid||slot->handle!=ticket->handle||slot->root!=ticket->child_root||root848()!=safe||(flags848()&0x200))fail848("133-close-owner");
+  uint64_t value=0;unsigned status=s133_close_call(ticket->pid,ticket->handle,ticket->child_root,pending860.gpr[1],pending860.gpr[2],pending860.gpr[3],&value);
+  slot->context.gpr[0]=status;slot->context.gpr[3]=value;
+ }
+#endif
  if(kind==RT865_SYSCALL&&operation>=NF91_READ&&operation<=EX153_STATE){
   S865_PROCESS_READ(caller,runtime860->dispatcher.registry,ticket->pid);
   struct rt862_bank_slot *slot=&rt862_records(&bank862)[id];

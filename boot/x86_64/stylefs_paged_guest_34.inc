@@ -2224,6 +2224,16 @@ static bool s133_multi_transition(bool logout,bool switching,bool clean,bool *ch
 #include <styleos/session_close_133.h>
 static bool s133_close_requested;
 static struct lc133_pending s133_pending;
+static uint64_t s133_close_serial;
+unsigned s133_close_call(uint32_t pid,uint64_t gen,uint64_t root,uint64_t request,uint64_t decision,uint64_t length,uint64_t *value){
+ if(!value)return LC133_INVALID;
+ *value=0;if(length)return LC133_INVALID;
+ const struct usr_runtime *u=usr_global();
+ if(lc133_poll(&s133_pending,s132_authenticated_session(),u->selection_epoch,pr_global()->next_pid)!=LC133_WAIT)return LC133_STALE;
+ enum lc133_reply rc=lc133_reply_close(&s133_pending,pid,gen,root,request,decision,value);
+ if(rc==LC133_OK&&request){arch_puts("STYLEOS TEA133 CLOSE ACK");field("pid",pid);field("gen",gen);field("root",root);field("request",request);field("decision",decision);arch_putc('\n');}
+ return rc;
+}
 bool s133_session_close_requested(void){return s133_close_requested;}
 void s133_session_close_cancel(void){
  if(!s133_pending.owners)return;
@@ -2263,7 +2273,7 @@ static bool s133_request_ordinary_close(const struct usr_runtime *u,uint32_t sid
  if(desk_terminal_screen_132(s132_surface,title,"Запросить закрытие приложений?","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("133-close-render");
  arch_puts("STYLEOS USER VIEW132 CLOSE_APPS\n");
  for(;;){unsigned k=s132_setup_key();if(k==1){arch_puts("STYLEOS USER CLOSE_APPS132 CANCELLED");field("session",sid);arch_putc('\n');return true;}if(k==0x1c||k==0x11c)break;}
- if(s132_authenticated_session()!=sid||!s865_executor_idle()||!native_audit(0)||count>SIZE_MAX/sizeof(struct lc133_owner))return true;
+ if(s132_authenticated_session()!=sid||!s865_executor_idle()||!native_audit(0)||count>SIZE_MAX/sizeof(struct lc133_owner)||s133_close_serial==UINT64_MAX)return true;
  struct lc133_owner *owners=s132_pool_close_allocate(count*sizeof(*owners));if(!owners)return true;
  size_t n=0;
  for(size_t i=0;i<usr_owner_capacity(u);++i){
@@ -2271,10 +2281,10 @@ static bool s133_request_ordinary_close(const struct usr_runtime *u,uint32_t sid
   if(!o->pid||o->session_id!=sid||s865_system_explorer_owner(o->pid,sid))continue;
   const struct pr_entry *p=pr_find(pr_global(),o->pid);
   if(n==count||!p||p->scheduler_handle!=o->scheduler_handle){if(!s132_pool_close_release(owners,count*sizeof(*owners)))fail("133-close-release");return true;}
-  owners[n++]=(struct lc133_owner){o->pid,o->scheduler_handle,p->page_root,false};
+  owners[n++]=(struct lc133_owner){.pid=o->pid,.generation=o->scheduler_handle,.root=p->page_root};
  }
  if(n!=count){if(!s132_pool_close_release(owners,count*sizeof(*owners)))fail("133-close-release");return true;}
- s133_pending=(struct lc133_pending){owners,count,count,sid,pr_global()->next_pid,u->selection_epoch,false,action};
+ s133_pending=(struct lc133_pending){owners,count,count,sid,pr_global()->next_pid,u->selection_epoch,false,action,++s133_close_serial};
  s133_close_requested=true;
  for(size_t i=0;i<count;i++){
   const struct lc133_owner *o=&owners[i];

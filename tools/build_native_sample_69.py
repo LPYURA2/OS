@@ -2,7 +2,7 @@
 The ordinary boot image contains approved package bytes, not linked app code."""
 import hashlib,struct,zipfile
 from tea_package import pack,inspect
-def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_probe_103=False,explorer_probe_121=False,frame_size=(160,120),close_on_alt_f4=False):
+def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_probe_103=False,explorer_probe_121=False,frame_size=(160,120),close_on_alt_f4=False,close_ack=False):
     code=bytearray()
     labels={};fix=[]
     def emit(b):code.extend(b)
@@ -238,8 +238,26 @@ def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_pr
     emit(b'\x83\x7f\x0c\x01');jump(b'\x0f\x85','poll') # key event
     if close_on_alt_f4:
         emit(b'\x83\x7f\x10\x3e');jump(b'\x0f\x85','check_q')
-        emit(b'\x83\x7f\x14\x04');jump(b'\x0f\x84','exit')
+        emit(b'\x83\x7f\x14\x04');jump(b'\x0f\x85','poll')
+        if close_ack:
+            # This fixture has no editable data; query exact request and acknowledge.
+            emit(b'\xb8\x75\x01\x00\x00\x31\xdb\x31\xc9\x31\xd2\xcd\x80')
+            emit(b'\x85\xc0');jump(b'\x0f\x85','poll')
+            emit(b'\x48\x89\xd3') # request token from RDX
+            # D marks the next close as declined (fixture-only private data).
+            emit(b'\x80\xbe\x00\x02\x00\x00\x00');jump(b'\x0f\x84','saved_ack')
+            emit(b'\xc6\x86\x00\x02\x00\x00\x00')
+            emit(b'\xb8\x75\x01\x00\x00\xb9\x02\x00\x00\x00\x31\xd2\xcd\x80');jump(b'\xe9','poll')
+            mark('saved_ack')
+            emit(b'\xb8\x75\x01\x00\x00\xb9\x01\x00\x00\x00\x31\xd2\xcd\x80')
+            emit(b'\x85\xc0');jump(b'\x0f\x85','poll')
+        jump(b'\xe9','exit')
         mark('check_q')
+        if close_ack:
+            emit(b'\x83\x7f\x10\x20');jump(b'\x0f\x85','normal_q')
+            emit(b'\x83\x7f\x18\x01');jump(b'\x0f\x85','poll')
+            emit(b'\xc6\x86\x00\x02\x00\x00\x01');jump(b'\xe9','poll')
+            mark('normal_q')
     emit(b'\x83\x7f\x10\x10');jump(b'\x0f\x85','poll') # Q
     if close_on_alt_f4:mark('exit')
     emit(b'\xb8\x02\x00\x00\x00\xcd\x80')

@@ -428,17 +428,20 @@ def catalog_live_input(lines, pid, gen, code):
             and not any(line.startswith(terminal) for line in lines))
 
 
-def catalog_exit_ready(lines, pid, gen, root, code=0x10):
+def catalog_exit_ready(lines, pid, gen, root, code=0x10, require_ack=False):
     """Require the actual close input and exact successfully retired identity."""
     input_prefix = b"STYLEOS TEA70 INPUT-COUNTS pid=" + pid + b" gen=" + gen + b" "
     terminal = b"STYLEOS NATIVE TERMINAL pid=" + pid + b" gen=" + gen + b" root=" + root
     release = b"STYLEOS PM132 ROOT RELEASE "
-    q = freed = False
+    ack_prefix = b"STYLEOS TEA133 CLOSE ACK pid=" + pid + b" gen=" + gen + b" root=" + root + b" request="
+    q = freed = ack = False
     for line in lines:
         if line.startswith(input_prefix) and line.endswith(f" kind=0x0000000000000001 code=0x{code:016x}".encode()):
             q = True
+        elif q and line.startswith(ack_prefix) and re.fullmatch(re.escape(ack_prefix)+rb"0x[0-9a-f]{16} decision=0x0000000000000001", line):
+            ack = line[len(ack_prefix):len(ack_prefix)+18] != b"0x0000000000000000"
         elif q and line.startswith(release) and b" root=" + root + b" " in line:
-            freed = True
+            freed = not require_ack or ack
         elif line.startswith(terminal + b" "):
             return q and freed and line == terminal + b" state=0x0000000000000004"
     return False
@@ -545,12 +548,31 @@ def guest_catalog_launch(d, b, protected=False):
     keys(d, "esc"); d.click(150, 145); keys(d, "a")
     catalog_wait_until(d, after_cancel, lambda lines: catalog_live_input(lines, pid, gen, 0x1e),
                        "cancelled logout did not preserve the external app")
+    # The fixture declines the next request after receiving D. The app must
+    # remain alive and the exact pending action must be cancelled by SDK.
+    start = len(complete_serial_lines(d.uart.read_bytes()))
+    keys(d, "d")
+    catalog_wait_until(d, start, lambda lines: catalog_live_input(lines, pid, gen, 0x20),
+                       "external app did not consume decline fixture input")
     keys(d, "ctrl-alt-q"); view(d, "CLOSE_APPS", 2)
     require(not any(l.startswith(b"STYLEOS TEA133 CLOSE REQUEST") for l in complete_serial_lines(d.uart.read_bytes())[before:]), "cancel sent close request")
     keys(d, "ret")
-    wait(d, b"STYLEOS TEA133 CLOSE REQUEST pid="+pid+b" session="+f"0x{bob[2]:016x}".encode()+b" status=0x0000000000000000", seconds=120)
-    catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root, 0x3e),
+    wait(d, b"STYLEOS USER CLOSE_APPS132 ABORTED", seconds=120)
+    ack = b"STYLEOS TEA133 CLOSE ACK pid="+pid+b" gen="+gen+b" root="+root+b" request="
+    rejected = [line for line in complete_serial_lines(d.uart.read_bytes())[start:] if re.fullmatch(re.escape(ack)+rb"0x[0-9a-f]{16} decision=0x0000000000000002", line)]
+    require(len(rejected)==1, "missing exact SDK decline")
+    rejected_token = rejected[0][len(ack):len(ack)+18]
+    before = len(complete_serial_lines(d.uart.read_bytes()))
+    keys(d, "esc"); d.click(150,145); keys(d, "a")
+    catalog_wait_until(d, before, lambda lines: catalog_live_input(lines, pid, gen, 0x1e),
+                       "SDK decline did not preserve the same external process")
+    before = len(complete_serial_lines(d.uart.read_bytes()))
+    keys(d, "ctrl-alt-q"); view(d, "CLOSE_APPS", 3); keys(d, "ret")
+    wait(d, b"STYLEOS TEA133 CLOSE REQUEST pid="+pid+b" session="+f"0x{bob[2]:016x}".encode()+b" status=0x0000000000000000", seconds=120, occurrence=2)
+    catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root, 0x3e, require_ack=True),
                        "external app did not consume close and exit normally with exact root release")
+    accepted = [line for line in complete_serial_lines(d.uart.read_bytes())[before:] if re.fullmatch(re.escape(ack)+rb"0x[0-9a-f]{16} decision=0x0000000000000001", line)]
+    require(len(accepted)==1 and accepted[0][len(ack):len(ack)+18]!=rejected_token, "SDK reused previous request")
     wait(d, b"STYLEOS USER CLOSE_APPS132 COMPLETE action=0x0000000000000002", seconds=120)
     welcome_ordinal(d, 3, 0)
     keys(d, "down", "ret")
@@ -580,7 +602,7 @@ def guest_catalog_launch(d, b, protected=False):
     wait(d, b"STYLEOS START132 APPS", seconds=120, occurrence=4)
     d.screen("catalog-removed")
     keys(d, "esc", "esc", "ctrl-alt-q"); welcome_ordinal(d, 5, 0)
-    print("GUEST133 external installed app cold Start launch, authenticated process frame, automatic logout, remove/cancel PASS", flush=True)
+    print("GUEST133 external installed app cold Start launch, authenticated process frame, SDK decline/save, automatic logout, remove/cancel PASS", flush=True)
 
 
 
@@ -603,7 +625,7 @@ def guest_catalog_terminal(d, a, b, action, protected=False):
         keys(d, "ret")
     view(d, "CLOSE_APPS"); d.screen("catalog-terminal-review"); keys(d, "ret")
     wait(d, b"STYLEOS TEA133 CLOSE REQUEST pid="+pid+b" session="+f"0x{bob[2]:016x}".encode()+b" status=0x0000000000000000", seconds=120)
-    catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root, 0x3e),
+    catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root, 0x3e, require_ack=True),
                        "terminal action did not obtain exact normal process retirement")
     wait(d, b"STYLEOS USER CLOSE_APPS132 COMPLETE action="+f"0x{action:016x}".encode(), seconds=120)
     if action == 4:
@@ -626,7 +648,7 @@ def catalog_fixture(out, external):
     # A disposable real graphical app, not shipped in the OS. Use the existing
     # native fixture builder, add the current ABI's writable zero-fill segment.
     folder = out / "catalog-fixture"; folder.mkdir()
-    make_native_fixture(folder, 0, "External", 0x2579a1, frame_size=(640, 400), close_on_alt_f4=True)
+    make_native_fixture(folder, 0, "External", 0x2579a1, frame_size=(640, 400), close_on_alt_f4=True, close_ack=True)
     elf = folder / "External.elf"
     blob = bytearray(elf.read_bytes()); require(len(blob) <= 8192, "fixture code extent")
     blob.extend(bytes(8192-len(blob)))
