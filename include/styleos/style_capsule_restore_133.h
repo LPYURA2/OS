@@ -11,4 +11,11 @@ enum po64_status sc133_restore_tree(struct po64_service *,struct po64_snapshot,
  const struct sd64_key *,sc133_read,void *,uint64_t,const uint8_t[32],
  const struct ntr104_registry *,uint8_t *,size_t,bool,
  bool (*)(void *),void *,struct po64_row *);
+/* Internal supervisor primitive: only call after session-bound review and
+ * explicit consent to the exact authenticated manifest. No pins/whitelist;
+ * every package is revalidated by ordinary .tea admission before publication.
+ * Does not register or install any package. Same scoped-tree guarantees. */
+enum po64_status sc133_restore_reviewed_tree(struct po64_service *,struct po64_snapshot,
+ const struct sd64_key *,sc133_read,void *,uint64_t,const uint8_t[32],
+ const struct sc133_manifest *,uint8_t *,size_t,bool (*)(void *),void *,struct po64_row *);
 #endif

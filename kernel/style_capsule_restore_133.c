@@ -1,4 +1,5 @@
 #include <styleos/style_capsule_restore_133.h>
+#include <styleos/native_tea_local_133.h>
 #include "monocypher-ed25519.h"
 
 struct restore {
@@ -58,11 +59,13 @@ static enum po64_status stage_record(struct restore *r,const struct sd64_key *k,
  struct po64_snapshot s;struct po64_row row;enum po64_status rc=po64_snapshot(r->fs,&s);if(rc!=PO64_OK)return rc;
  if(flags)return mkdir_new(r,k,&row);
  if(kind<=SC133_DEPENDENCY){
-  if(bytes>cap||!styleos_package_size_valid(bytes))return PO64_DENIED;
+  if(!styleos_package_size_valid(bytes))return PO64_DENIED;
+  if(bytes>cap)return registry?PO64_DENIED:PO64_FULL;
   size_t n=(size_t)bytes;
   for(size_t i=0;i<n;){size_t k2=n-i>1024?1024:n-i;if(!take(r,scratch+i,k2)){wipe(scratch,n);return r->fault;}i+=k2;}
   unsigned slot=0;
-  if(ntr104_match(registry,scratch,n,&slot)!=NTR104_OK){wipe(scratch,n);return PO64_DENIED;}
+  struct nta133_review review;
+  if(registry?ntr104_match(registry,scratch,n,&slot)!=NTR104_OK:nta133_review_package(scratch,n,&review)!=NTA133_OK){wipe(scratch,n);return PO64_DENIED;}
   struct memory m={scratch,n};
   rc=cancelled(r)?PO64_CANCELLED:po64_create_file(r->fs,s,k,bytes,memory_read,&m,&row);
   wipe(scratch,n);return rc;
@@ -86,11 +89,11 @@ static bool apart(const void *p,size_t n,const void *q,size_t m){
  return p&&q&&n&&m&&n<=UINTPTR_MAX-(uintptr_t)p&&m<=UINTPTR_MAX-(uintptr_t)q&&
  ((uintptr_t)p+n<=(uintptr_t)q||(uintptr_t)q+m<=(uintptr_t)p);
 }
-enum po64_status sc133_restore_tree(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
- sc133_read read,void *ctx,uint64_t total,const uint8_t pk[32],const struct ntr104_registry *registry,
+static enum po64_status restore_tree(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
+ sc133_read read,void *ctx,uint64_t total,const uint8_t pk[32],const struct ntr104_registry *registry,const struct sc133_manifest *expected,
  uint8_t *scratch,size_t cap,bool consent,bool (*cancel)(void *),void *authority,struct po64_row *out){
- if(!fs||!fs->active||!fs->block||!fs->work||!dest||!read||!pk||!registry||!scratch||!cap||!out||!sd64_key_valid(dest)||po134_stage_name(dest)||
-    !ntr104_external(registry,scratch,cap)||!apart(scratch,cap,out,sizeof *out)||!apart(scratch,cap,dest,sizeof *dest)||
+ if(!fs||!fs->active||!fs->block||!fs->work||!dest||!read||!pk||(!registry&&!expected)||!scratch||!cap||!out||!sd64_key_valid(dest)||po134_stage_name(dest)||
+    (registry&&!ntr104_external(registry,scratch,cap))||(expected&&!apart(scratch,cap,expected,sizeof *expected))||!apart(scratch,cap,out,sizeof *out)||!apart(scratch,cap,dest,sizeof *dest)||
     !apart(scratch,cap,pk,32)||!apart(scratch,cap,fs,sizeof *fs)||!bs_external(fs->block,scratch,cap)||
     !apart(scratch,cap,fs->work,sizeof *fs->work)||!apart(scratch,cap,fs->nodes,fs->node_cap*sizeof *fs->nodes)||
     !apart(scratch,cap,fs->runs,fs->run_cap*sizeof *fs->runs)||
@@ -102,6 +105,10 @@ enum po64_status sc133_restore_tree(struct po64_service *fs,struct po64_snapshot
  struct sc133_manifest m={0};enum sc133_status verified=sc133_verify(read,ctx,total,pk,&m);
  if(cancelled(&r))return PO64_CANCELLED;
  if(verified!=SC133_OK)return verified==SC133_AUTH?PO64_DENIED:verified==SC133_IO?PO64_IO:PO64_INVALID;
+ if(expected){
+  unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=m.digest[i]^expected->digest[i];
+  if(diff||m.records!=expected->records||m.bytes!=expected->bytes)return PO64_DENIED;
+ }
  struct po64_row row;enum po64_status rc=po159_lookup(fs,snap,dest,&row);
  if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
  if(!fs->pair.id_floor||fs->pair.id_floor==UINT64_MAX)return PO64_FULL;
@@ -133,4 +140,17 @@ enum po64_status sc133_restore_tree(struct po64_service *fs,struct po64_snapshot
  row.entry.key=*dest;*out=row;return PO64_OK;
 fail:
  return abort_stage(&r,&stage,id,rc);
+}
+/* The legacy pin path remains available to its trusted callers. */
+enum po64_status sc133_restore_tree(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
+ sc133_read read,void *ctx,uint64_t total,const uint8_t pk[32],const struct ntr104_registry *registry,
+ uint8_t *scratch,size_t cap,bool consent,bool (*cancel)(void *),void *authority,struct po64_row *out){
+ if(!registry)return PO64_INVALID;
+ return restore_tree(fs,snap,dest,read,ctx,total,pk,registry,0,scratch,cap,consent,cancel,authority,out);
+}
+enum po64_status sc133_restore_reviewed_tree(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
+ sc133_read read,void *ctx,uint64_t total,const uint8_t pk[32],const struct sc133_manifest *expected,
+ uint8_t *scratch,size_t cap,bool (*cancel)(void *),void *authority,struct po64_row *out){
+ if(!expected)return PO64_INVALID;
+ return restore_tree(fs,snap,dest,read,ctx,total,pk,0,expected,scratch,cap,true,cancel,authority,out);
 }
