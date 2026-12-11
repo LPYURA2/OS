@@ -47,6 +47,8 @@ bool s132_pool_table_resize(unsigned,void *,size_t,size_t);
 /* Allocated child page tables share the admitted metadata pool; exact
  * lease set must match the ledger before walking any child tree. */
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
+void *s132_pool_close_allocate(size_t);
+bool s132_pool_close_release(void *,size_t);
 bool s132_pool_root_acquire(unsigned id,uint32_t pages);
 bool s132_pool_root_release(unsigned id);
 bool s132_pool_roots_match(void);

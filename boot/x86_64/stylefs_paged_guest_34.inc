@@ -2219,29 +2219,58 @@ static bool s133_multi_transition(bool logout,bool switching,bool clean,bool *ch
  if(!logout&&!switching&&!*changed&&(!(parent&&s42_load(parent,first))&&!s42_load(v->objects.namespace_root,0)))fail("133-lock-view");
  return true;
 }
-/* A logout request cannot synchronously wait for a client to save while
- * the supervisor has stopped dispatch. Ask, return to the desktop, then
- * let the user retry logout after normal process retirement. */
+/* Keep a pending logout only for the exact accepted owners, until their
+ * audited normal retirement. Dispatch remains live while clients save. */
+#include <styleos/session_close_133.h>
 static bool s133_close_requested;
+static struct lc133_pending s133_pending;
 bool s133_session_close_requested(void){return s133_close_requested;}
+void s133_session_close_cancel(void){
+ if(!s133_pending.owners)return;
+ if(!s132_pool_close_release(s133_pending.owners,s133_pending.count*sizeof(struct lc133_owner)))fail("133-close-release");
+ s133_pending=(struct lc133_pending){0};
+}
+void s133_close_retired(uint32_t pid,uint64_t gen,uint64_t root,bool normal){lc133_retired(&s133_pending,pid,gen,root,normal);}
+unsigned s133_session_close_poll(void){
+ const struct usr_runtime *u=usr_global();
+ enum lc133_result rc=lc133_poll(&s133_pending,s132_authenticated_session(),u->selection_epoch,pr_global()->next_pid);
+ if(rc==LC133_WAIT){
+  for(size_t i=0;i<s133_pending.count;i++){
+   const struct lc133_owner *o=&s133_pending.owners[i];if(o->retired)continue;
+   const struct pr_entry *p=pr_find(pr_global(),o->pid);
+   if(!p||p->scheduler_handle!=o->generation||p->page_root!=o->root){rc=LC133_CANCEL;break;}
+  }
+ }
+ if(rc==LC133_READY||rc==LC133_CANCEL){s133_session_close_cancel();arch_puts(rc==LC133_READY?"STYLEOS USER CLOSE_APPS132 COMPLETE\n":"STYLEOS USER CLOSE_APPS132 ABORTED\n");}
+ return rc;
+}
 static bool s133_request_ordinary_close(struct usr_runtime *u,uint32_t sid){
- bool ordinary=false;
+ size_t count=0;
  for(size_t i=0;i<usr_owner_capacity(u);++i){
   const struct usr_owner *o=&usr_owner_records_const(u)[i];
-  if(o->pid&&o->session_id==sid&&!s865_system_explorer_owner(o->pid,sid))ordinary=true;
+  if(o->pid&&o->session_id==sid&&!s865_system_explorer_owner(o->pid,sid))++count;
  }
- if(!ordinary)return false;
+ if(!count)return false;
  if(desk_terminal_screen_132(s132_surface,"Завершение сеанса","Запросить закрытие приложений?","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("133-close-render");
  arch_puts("STYLEOS USER VIEW132 CLOSE_APPS\n");
  for(;;){unsigned k=s132_setup_key();if(k==1){arch_puts("STYLEOS USER CLOSE_APPS132 CANCELLED");field("session",sid);arch_putc('\n');return true;}if(k==0x1c||k==0x11c)break;}
- if(s132_authenticated_session()!=sid||!s865_executor_idle()||!native_audit(0))return true;
- s133_close_requested=true;
+ if(s132_authenticated_session()!=sid||!s865_executor_idle()||!native_audit(0)||count>SIZE_MAX/sizeof(struct lc133_owner))return true;
+ struct lc133_owner *owners=s132_pool_close_allocate(count*sizeof(*owners));if(!owners)return true;
+ size_t n=0;
  for(size_t i=0;i<usr_owner_capacity(u);++i){
   const struct usr_owner *o=&usr_owner_records_const(u)[i];
   if(!o->pid||o->session_id!=sid||s865_system_explorer_owner(o->pid,sid))continue;
   const struct pr_entry *p=pr_find(pr_global(),o->pid);
-  enum nwc_status rc=NWC_DENIED;
-  if(p&&p->scheduler_handle==o->scheduler_handle)rc=nwc_request_close_owner((struct nwc_service*)nwc_global(),sid,o->pid,o->scheduler_handle,p->page_root);
+  if(n==count||!p||p->scheduler_handle!=o->scheduler_handle){if(!s132_pool_close_release(owners,count*sizeof(*owners)))fail("133-close-release");return true;}
+  owners[n++]=(struct lc133_owner){o->pid,o->scheduler_handle,p->page_root,false};
+ }
+ if(n!=count){if(!s132_pool_close_release(owners,count*sizeof(*owners)))fail("133-close-release");return true;}
+ s133_pending=(struct lc133_pending){owners,count,count,sid,pr_global()->next_pid,u->selection_epoch,false};
+ s133_close_requested=true;
+ for(size_t i=0;i<count;i++){
+  const struct lc133_owner *o=&owners[i];
+  enum nwc_status rc=nwc_request_close_owner((struct nwc_service*)nwc_global(),sid,o->pid,o->generation,o->root);
+  if(rc!=NWC_OK)s133_pending.failed=true;
   arch_puts("STYLEOS TEA133 CLOSE REQUEST");field("pid",o->pid);field("session",sid);field("status",rc);arch_putc('\n');
  }
  return true;

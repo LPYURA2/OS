@@ -87,6 +87,10 @@ static const char *session_notice132;
 static bool start132_key(unsigned key,unsigned mods);
 extern bool s132_session_transition(bool,bool,bool,bool *);
 extern bool s133_session_close_requested(void);
+#include <styleos/session_close_133.h>
+extern unsigned s133_session_close_poll(void);
+extern void s133_session_close_cancel(void);
+static bool close133_waiting,close133_capture;
 extern const char *s132_profile_name(void);
 extern bool s132_request_restart(void);
 extern bool s132_request_poweroff(void);
@@ -1050,6 +1054,11 @@ static bool drop_picker_key(unsigned key,unsigned mods){
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
 static bool new_explorer_requested;
 #endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+static struct desk_box close133_box(void){int w=width>440?420:width-20;return (struct desk_box){(width-w)/2,6,w,32};}
+static struct desk_box close133_cancel_box(void){struct desk_box b=close133_box();return (struct desk_box){b.x+b.w-100,b.y+3,96,26};}
+static void close133_cancel_ui(void){s133_session_close_cancel();close133_waiting=false;shell_refreshed=true;}
+#endif
 static bool keyboard(unsigned key, unsigned mods)
 {
     last_file_click.at = 0;
@@ -1064,6 +1073,7 @@ static bool keyboard(unsigned key, unsigned mods)
     if(update_keyboard(key,mods))return true;
 #endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(close133_waiting&&mods==(DESK_CTRL|DESK_ALT)&&key==1){close133_cancel_ui();return true;}
     if(mods==(DESK_CTRL|DESK_ALT)&&(key==0x26||key==0x10||key==0x1f)){
         session_action132=key==0x26?1:key==0x10?2:4;return true;
     }
@@ -1907,6 +1917,8 @@ static void draw(void)
     desk_text(width - 59, panel.y + 16, width - 4, clock_text, LIGHT);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     start132_draw();
+    if(close133_waiting){struct desk_box b=close133_box(),a=close133_cancel_box();desk_round(b,PANEL);desk_outline(b,GOLD);
+        desk_text(b.x+10,b.y+8,a.x-4,"Выход: сохраните данные",LIGHT);desk_round(a,0x34455e);desk_text(a.x+8,a.y+5,a.x+a.w-4,"Отмена",LIGHT);}
 #else
     if (menu && desk_clip_visible(menu_box())) {
         struct desk_box m = menu_box();
@@ -1950,6 +1962,13 @@ static bool mouse(const struct desk_event *event)
 #endif
     bool down = (event->buttons & 1) != 0;
     bool pressed = down && !mouse_down;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(close133_capture||(close133_waiting&&pressed&&contains(close133_box(),mx,my))){
+        if(close133_waiting&&pressed){close133_capture=true;if(contains(close133_cancel_box(),mx,my))close133_cancel_ui();}
+        if(!down)close133_capture=false;
+        mouse_down=down;return false;
+    }
+#endif
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
     if(tea133_modal||tea133_capture){
         if(pressed&&tea133_modal){tea133_capture=true;if(contains(tea133_button(true),mx,my))tea133_finish(true);else if(tea133_modal==2&&contains(tea133_button(false),mx,my))tea133_finish(false);}
@@ -2279,6 +2298,7 @@ void desk132_end_profile(void){
         for(size_t i=0;i<PA_MAX_ROWS;i++)process_rows[i]=process_next[i]=(struct pa_row){0};
 }
 static void session_transition132(void){
+    if(close133_waiting)close133_cancel_ui();
     bool reboot=session_action132==3,logout=session_action132==2,switching=session_action132==4,poweroff=session_action132==5;session_action132=0;
     if(update_visible){session_notice132="Закройте окно обновлений";menu=true;shell_refreshed=true;return;}
     if((logout||reboot||poweroff)&&desk_sessions_has_unsaved(desk_sessions_global())){
@@ -2302,7 +2322,8 @@ static void session_transition132(void){
     bool changed=false;
     if(!s132_session_transition(logout,switching,clean,&changed)){
         session_notice132=logout||switching?"Сохраните файлы и закройте приложения":"Дождитесь завершения файловых операций";
-        menu=!s133_session_close_requested();shell_refreshed=true;
+        close133_waiting=s133_session_close_requested();
+        menu=!close133_waiting;shell_refreshed=true;
         if(!menu)start132_reset();
         (void)desk_present(&(struct desk_damage){.all=true},draw);return;
     }
@@ -2419,6 +2440,10 @@ static void desktop_shell_step(void *opaque)
     }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     if(session_action132){session_transition132();return;}
+    if(close133_waiting){unsigned state=s133_session_close_poll();
+        if(state==LC133_READY){close133_waiting=false;session_action132=2;session_transition132();return;}
+        if(state!=LC133_WAIT){close133_waiting=false;session_notice132="Автоматический выход отменён";menu=true;shell_refreshed=true;}
+    }
 #if defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
     if(new_explorer_requested){new_explorer_requested=false;open_system_explorer(true);shell_refreshed=true;}
 #endif

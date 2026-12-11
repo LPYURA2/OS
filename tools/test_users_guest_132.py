@@ -544,6 +544,14 @@ def guest_catalog_launch(d, b, protected=False):
     wait(d, b"STYLEOS TEA133 CLOSE REQUEST pid="+pid+b" session="+f"0x{bob[2]:016x}".encode()+b" status=0x0000000000000000", seconds=120)
     catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root, 0x3e),
                        "external app did not consume close and exit normally with exact root release")
+    wait(d, b"STYLEOS USER CLOSE_APPS132 COMPLETE", seconds=120)
+    welcome_ordinal(d, 3, 0)
+    keys(d, "down", "ret")
+    if protected:
+        view(d, "SECRET", 2); keys(d, "t", "e", "a", "7", "ret")
+    reopened = session(wait(d, SESSION, seconds=120, occurrence=2))
+    require(reopened[:2] == b[:2] and reopened[2] != bob[2], "automatic logout did not return to same account with new session")
+    wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120)
     # Remove through the same list, with separate review and explicit consent.
     d.click(60, frame.h - 28); view(d, "START", 2)
     d.click(100, frame.h - 138)
@@ -561,8 +569,8 @@ def guest_catalog_launch(d, b, protected=False):
     wait(d, remove+b"0x0000000000000000", seconds=120)
     wait(d, b"STYLEOS START132 APPS", seconds=120, occurrence=4)
     d.screen("catalog-removed")
-    keys(d, "esc", "esc", "ctrl-alt-q"); welcome_ordinal(d, 3, 0)
-    print("GUEST133 external installed app cold Start launch, authenticated process frame, remove/cancel and logout PASS", flush=True)
+    keys(d, "esc", "esc", "ctrl-alt-q"); welcome_ordinal(d, 5, 0)
+    print("GUEST133 external installed app cold Start launch, authenticated process frame, automatic logout, remove/cancel PASS", flush=True)
 
 
 def catalog_fixture(out, external):

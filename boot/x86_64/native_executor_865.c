@@ -852,6 +852,8 @@ static void retire865_identity(const struct rt862_selection *t,bool (*audit)(voi
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  arch_puts("STYLEOS NATIVE TERMINAL");fld848("pid",t->pid);fld848("gen",t->handle);
  fld848("root",t->child_root);fld848("state",final_state);arch_putc('\n');
+ extern void s133_close_retired(uint32_t,uint64_t,uint64_t,bool);
+ s133_close_retired(t->pid,t->handle,t->child_root,t->dispatch!=0&&final_state==PR_EXITED);
 #endif
 }
 
