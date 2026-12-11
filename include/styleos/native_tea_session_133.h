@@ -70,6 +70,9 @@ enum po64_status nas133_job_submit(struct nas133_jobs *,const struct nas133_live
  * until the next queue mutation. Decide only after displaying this exact
  * operation and obtaining local consent, never from a client-supplied bit. */
 enum po64_status nas133_job_review(struct nas133_jobs *,uint64_t,struct nas133_job_info *);
+/* Oldest pending review, without disk IO. Exact ID is retained by the
+ * trusted presentation/decision path, never chosen by the app. */
+enum po64_status nas133_job_next_review(struct nas133_jobs *,uint64_t *,struct nas133_job_info *);
 enum po64_status nas133_job_decide(struct nas133_jobs *,uint64_t,bool);
 enum po64_status nas133_job_cancel(struct nas133_jobs *,const struct nas133_live_call *,uint64_t);
 size_t nas133_jobs_reconcile(struct nas133_jobs *);

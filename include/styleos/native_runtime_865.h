@@ -118,6 +118,18 @@ bool s865_native_copy_data(unsigned,uint32_t,uint64_t,uint64_t,uint64_t,void *,s
 /* Supervisor-only bridge on the live mounted volume. No app-facing ABI. */
 void s88_native_file_reconcile(void);
 void s90_native_file_pump(void);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#include <styleos/native_tea_session_133.h>
+/* Internal safe-root bridge, not an app-facing API. Review returns borrowed
+ * supervisor spans; a presentation must bind approval to the exact ID.
+ * Do not pass client pointers, approval flags or client-supplied identity. */
+enum po64_status s133_capsule_submit(const struct nas133_live_call *,enum nas133_job_op,
+ enum nac133_area,const uint8_t *,size_t,uint64_t,uint64_t,uint64_t,const uint8_t *,size_t,uint64_t *);
+enum po64_status s133_capsule_review(uint64_t *,struct nas133_job_info *);
+enum po64_status s133_capsule_decide(uint64_t,bool);
+enum po64_status s133_capsule_take(const struct nas133_live_call *,uint64_t,uint8_t *,size_t,struct nac133_data_version *,enum po64_status *);
+enum po64_status s133_capsule_cancel(const struct nas133_live_call *,uint64_t);
+#endif
 /* Trusted supervisor only: authorize one directory for exact live owner.
  * No implicit grant from application identity or supplied filename. */
 enum po64_status s113_explorer_offer(uint32_t,uint64_t,uint64_t,uint64_t);

@@ -265,6 +265,16 @@ enum po64_status nas133_job_review(struct nas133_jobs *q,uint64_t id,struct nas1
  if(j->state!=JOB_DRAFT&&j->state!=JOB_REVIEWED)return PO64_BUSY;
  *out=j->info;j->state=JOB_REVIEWED;return PO64_OK;
 }
+enum po64_status nas133_job_next_review(struct nas133_jobs *q,uint64_t *id,struct nas133_job_info *out){
+ if(!jobs_ready(q)||!id||!out)return PO64_INVALID;
+ if(q->busy)return PO64_BUSY;
+ (void)nas133_jobs_reconcile(q);
+ for(struct nas133_job *j=q->head;j;j=j->next)if(j->state==JOB_DRAFT||j->state==JOB_REVIEWED){
+  if(!job_storage_live(q,j))return PO64_STALE;
+  *id=j->serial;*out=j->info;j->state=JOB_REVIEWED;return PO64_OK;
+ }
+ return PO64_END;
+}
 enum po64_status nas133_job_decide(struct nas133_jobs *q,uint64_t id,bool approve){
  if(!jobs_ready(q)||!id)return PO64_INVALID;
  if(q->busy)return PO64_BUSY;

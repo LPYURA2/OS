@@ -532,6 +532,8 @@ def catalog_open_external(d, b, protected=False):
     gen, root = match.groups()
     owner = b"STYLEOS TEA133 PACKAGE OWNER pid=" + pid + b" gen=" + gen + b" root=" + root
     require(owner in d.uart.read_bytes().splitlines(), "missing verified installed package association")
+    require(d.uart.read_bytes().splitlines().count(b"STYLEOS CAPSULE133 QUEUE-READY") == 1,
+            "missing or duplicate installed Capsule queue initialization")
     frame_receipt = wait(d, b"STYLEOS NATIVE FRAME pid=" + pid + b" gen=" + gen + b" root=" + root + b" ", seconds=120)
     require(b" status=0x0000000000000000 " in frame_receipt and frame_receipt.endswith(b" first=0x00000000002579a1"), "external package did not render its own frame")
     d.screen("catalog-launch-frame")

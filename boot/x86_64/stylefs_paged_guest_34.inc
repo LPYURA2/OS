@@ -552,8 +552,13 @@ rollback:
 #endif
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 static struct kr132_allocator s132_file_allocator(unsigned);
+static struct nas133_jobs capsule133_jobs;
+static void capsule133_pump(void);
 #endif
 void s88_native_file_reconcile(void){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ (void)nas133_jobs_reconcile(&capsule133_jobs);
+#endif
  ex133_context_reconcile(&s133_contexts,usr_global());
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  s133_retire_contexts();
@@ -582,6 +587,13 @@ void s88_native_file_reconcile(void){
  if(!s34_work.native_streams.queue){
   if(nf102_start(&s34_work.native_streams,q)!=PO64_OK)return;
  }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ if(!capsule133_jobs.fs){
+  if(nas133_jobs_start(&capsule133_jobs,&s34_work.volume.objects,usr_global(),
+     (struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release})!=PO64_OK)fail("133-capsule-queue-start");
+  arch_puts("STYLEOS CAPSULE133 QUEUE-READY\n");
+ }
+#endif
  (void)nf102_reconcile(&s34_work.native_streams);
  /* Cursor cancellation can release the exclusive object service. */
  (void)nf85_reconcile(s);
@@ -663,6 +675,9 @@ void s90_native_file_pump(void){
   (void)before;
 #endif
  }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+ capsule133_pump();
+#endif
 }
 /* Trusted callers only. Queue owns copies; no app VAs or direct syscall. */
 enum po64_status s90_native_file_submit(uint32_t pid,uint64_t handle,uint64_t root,
@@ -2456,6 +2471,44 @@ static enum po64_status tea133_rebound(struct po64_snapshot old,uint32_t sid,enu
   if(!ok){(void)pv64_close(&s34_work.volume);s34_work.root_view.valid=false;rc=PO64_UNCERTAIN;}
  }
  return rc;
+}
+/* All Capsule data jobs use the same exclusive remount/rebind as ordinary
+ * package installation. Only the safe poll executes storage IO. These
+ * entry points are supervisor-only; no user syscall or grant UI yet. */
+struct capsule133_gate {struct po64_snapshot old;uint32_t sid;};
+static bool capsule133_gate_begin(void *ctx){
+ struct capsule133_gate *g=ctx;g->sid=s132_authenticated_session();
+ return g->sid&&tea133_prepare(&g->old);
+}
+static enum po64_status capsule133_gate_finish(void *ctx,enum po64_status rc){
+ struct capsule133_gate *g=ctx;return tea133_rebound(g->old,g->sid,rc);
+}
+static void capsule133_pump(void){
+ if(!s865_executor_idle()||!capsule133_jobs.fs)return;
+ struct capsule133_gate g={0};(void)nas133_jobs_pump(&capsule133_jobs,capsule133_gate_begin,capsule133_gate_finish,&g);
+}
+enum po64_status s133_capsule_submit(const struct nas133_live_call *caller,enum nas133_job_op op,
+ enum nac133_area area,const uint8_t *path,size_t length,uint64_t offset,uint64_t id,uint64_t revision,
+ const uint8_t *data,size_t bytes,uint64_t *request){
+ if(!s865_executor_idle()||!capsule133_jobs.fs)return PO64_DENIED;
+ return nas133_job_submit(&capsule133_jobs,caller,op,area,path,length,offset,id,revision,data,bytes,request);
+}
+enum po64_status s133_capsule_review(uint64_t *id,struct nas133_job_info *out){
+ if(!s865_executor_idle()||!capsule133_jobs.fs)return PO64_DENIED;
+ return nas133_job_next_review(&capsule133_jobs,id,out);
+}
+enum po64_status s133_capsule_decide(uint64_t id,bool approve){
+ if(!s865_executor_idle()||!capsule133_jobs.fs)return PO64_DENIED;
+ return nas133_job_decide(&capsule133_jobs,id,approve);
+}
+enum po64_status s133_capsule_take(const struct nas133_live_call *caller,uint64_t id,uint8_t *out,size_t cap,
+ struct nac133_data_version *version,enum po64_status *status){
+ if(!s865_executor_idle()||!capsule133_jobs.fs)return PO64_DENIED;
+ return nas133_job_take(&capsule133_jobs,caller,id,out,cap,version,status);
+}
+enum po64_status s133_capsule_cancel(const struct nas133_live_call *caller,uint64_t id){
+ if(!s865_executor_idle()||!capsule133_jobs.fs)return PO64_DENIED;
+ return nas133_job_cancel(&capsule133_jobs,caller,id);
 }
 void s133_tea_decide(bool accept){
  if(tea133.state!=2||!accept){if(tea133.state==2)arch_puts("STYLEOS TEA133 CANCEL\n");tea133_reset();return;}

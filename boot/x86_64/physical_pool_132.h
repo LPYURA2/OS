@@ -68,6 +68,8 @@ struct nr132_bank;
 struct nr132_bank *s132_pool_native_open(void);
 bool s132_pool_native_matches(const struct nr132_bank *);
 bool s132_pool_native_stats(struct pm132_stats *);
+void *s132_pool_capsule_allocate(void *,size_t);
+void s132_pool_capsule_release(void *,void *,size_t);
 struct ex133_context_storage;
 struct ex133_context_storage *s132_pool_context_acquire(struct pm132_lease *);
 bool s132_pool_context_release(struct pm132_lease *);

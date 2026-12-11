@@ -3,6 +3,7 @@
 #include <styleos/style_capsule_session_133.h>
 #include <styleos/profile_session_132.h>
 #include <styleos/explorer_contexts_133.h>
+#include <styleos/capsule_pool_133.h>
 #include "monocypher-ed25519.h"
 #include <assert.h>
 #include <stdio.h>
@@ -118,13 +119,37 @@ static void capsule_data_test(struct usr_runtime *u,const struct nas133_entry *a
  assert(DW(ae,NAC133_SETTINGS,"prefs",0,0,"x",1,true)==PO64_DENIED);
  puts("CAPSULE133 protected primary data: separate approval, relative paths, nested reads, ranges, exact revision replacement, new/empty files, dependency refusal and preserved other files PASS");
 }
+enum { JOB_PAGES=128 };
+static _Alignas(4096) uint8_t job_memory[JOB_PAGES*BOOT_MEMORY_PAGE];
+static struct pm132_page job_marks[JOB_PAGES];
+static struct pm132_region job_region={0x100000,JOB_PAGES,job_memory,job_marks,sizeof job_marks};
+static struct pm132 job_pool;
+static struct ex133_context_bank job_bank;
 struct job_test_memory {size_t active,allocations,releases;bool refuse;};
-static void *job_alloc(void *ctx,size_t n){struct job_test_memory *m=ctx;if(m->refuse)return 0;void *p=malloc(n);if(p){m->active++;m->allocations++;}return p;}
-static void job_release(void *ctx,void *p,size_t n){struct job_test_memory *m=ctx;for(size_t i=0;i<n;i++)assert(!((uint8_t *)p)[i]);assert(m->active);m->active--;m->releases++;free(p);}
+static void job_pool_test_start(void){
+ assert(!job_bank.capacity);
+ if(!job_pool.ready)assert(pm132_init(&job_pool,&job_region,1)&&ex133_bank_start(&job_bank,&job_pool,0x13300001,0x13300002,0));
+ assert(cap133_pool_audit(&job_bank));
+ void *a=cap133_pool_allocate(&job_bank,17),*b=cap133_pool_allocate(&job_bank,9001);
+ assert(a&&b&&a!=b&&cap133_pool_audit(&job_bank));
+ memset(a,0x55,17);memset(b,0x7e,9001);
+ assert(!cap133_pool_release(&job_bank,a,18)&&!cap133_pool_release(&job_bank,(uint8_t *)a+1,17));
+ assert(!cap133_pool_allocate(&job_bank,SIZE_MAX));
+ struct pm132_stats st;assert(pm132_stats(&job_pool,&st));
+ struct pm132_lease hog={0};assert(pm132_acquire(&job_pool,0x13300003,(uint32_t)st.free,&hog));
+ assert(!cap133_pool_allocate(&job_bank,1)&&cap133_pool_audit(&job_bank));
+ assert(pm132_release(&job_pool,hog.owner,hog)&&cap133_pool_release(&job_bank,a,17)&&!cap133_pool_release(&job_bank,a,17));
+ assert(cap133_pool_release(&job_bank,b,9001)&&!job_bank.capacity&&cap133_pool_audit(&job_bank));
+ assert(pm132_stats(&job_pool,&st)&&!st.used);
+ puts("CAPSULE133 kernel pool adapter: distinct owner/metadata, exact size, multi-page, exhaustion, bad pointer/size refusal, full retirement PASS");
+}
+static void *job_alloc(void *ctx,size_t n){struct job_test_memory *m=ctx;if(m->refuse)return 0;void *p=cap133_pool_allocate(&job_bank,n);if(p){m->active++;m->allocations++;}return p;}
+static void job_release(void *ctx,void *p,size_t n){struct job_test_memory *m=ctx;for(size_t i=0;i<n;i++)assert(!((uint8_t *)p)[i]);assert(m->active);m->active--;m->releases++;assert(cap133_pool_release(&job_bank,p,n));}
 struct job_test_gate {bool blocked,broken;unsigned starts,finishes;struct po64_snapshot old;};
 static bool job_gate(void *ctx){struct job_test_gate *g=ctx;if(g->blocked)return false;g->starts++;return po64_snapshot(&fs,&g->old)==PO64_OK;}
 static enum po64_status job_rebound(void *ctx,enum po64_status rc){struct job_test_gate *g=ctx;g->finishes++;return g->broken?PO64_UNCERTAIN:rc;}
 static void queued_data_test(struct usr_runtime *u,struct nas133_live_call *call,const struct nas133_live_call *dep){
+ job_pool_test_start();
  struct job_test_memory m={0};struct job_test_gate g={0};struct nas133_jobs q={0};
  struct nas133_job_info info;struct nac133_data_version v={0};enum po64_status result=PO64_IO;
  uint8_t out[32],path[]="queued.txt",input[]="queued",doc[]="document.txt";uint64_t id=0,other=0,last;
@@ -136,7 +161,7 @@ static void queued_data_test(struct usr_runtime *u,struct nas133_live_call *call
  last=id;path[0]='X';input[0]='X';
  assert(nas133_job_decide(&q,id,true)==PO64_BUSY);
  assert(!nas133_jobs_pump(&q,job_gate,job_rebound,&g));
- assert(nas133_job_review(&q,id,&info)==PO64_OK&&info.caller.pid==call->pid&&info.bytes==6&&!memcmp(info.path,"queued.txt",10)&&!memcmp(info.input,"queued",6));
+ assert(nas133_job_next_review(&q,&other,&info)==PO64_OK&&other==id&&info.caller.pid==call->pid&&info.bytes==6&&!memcmp(info.path,"queued.txt",10)&&!memcmp(info.input,"queued",6));
  assert(nas133_job_decide(&q,id,true)==PO64_OK&&nas133_job_decide(&q,id,true)==PO64_BUSY);
  assert(nas133_job_cancel(&q,dep,id)==PO64_DENIED);
  assert(nas133_job_take(&q,dep,id,out,sizeof out,&v,&result)==PO64_DENIED);
@@ -198,6 +223,8 @@ static void queued_data_test(struct usr_runtime *u,struct nas133_live_call *call
  assert(usr_select(u,info.app.actor.session)==USR_OK);call->epoch=u->selection_epoch;
  assert(nas133_job_take(&q,call,id,out,sizeof out,&v,&result)==PO64_DENIED);
  assert(m.allocations==m.releases&&g.starts==g.finishes&&!q.head);
+ struct pm132_stats stats;assert(pm132_stats(&job_pool,&stats)&&!stats.used&&!job_bank.capacity&&cap133_pool_audit(&job_bank));
+ assert(nas133_job_next_review(&q,&other,&info)==PO64_END);
  puts("CAPSULE133 deferred private IO: exact copied request/review, no submit/take disk IO, busy gate, cancellation, FIFO, stale read, dependency denial, rebind refusal, durable uncertain receipt, 9001-byte read, 65 requests and epoch retirement PASS");
 }
 static void live_data_test(struct usr_runtime *u,const struct nas133_entry *ae,const struct nas133_entry *de){
@@ -237,6 +264,7 @@ static enum po64_status queued_failed_write(struct usr_runtime *u,const struct n
  uint32_t pid=0,sid=u->selected_session;struct pr_admission spec={PR_NATIVE_USER,0,413,0x54000,4096,"External fault test"};
  assert(pr_admit(u->processes,&spec,&pid)==PR_OK&&usr_bind(u,sid,pid,413)==USR_OK&&usr_record_package(u,pid,413,0x54000,ae->sha,ae->bytes)==USR_OK);
  struct nas133_live_call call={pid,413,0x54000,u->selection_epoch};
+ job_pool_test_start();
  struct job_test_memory m={0};struct job_test_gate g={0};struct nas133_jobs q={0};
  struct nas133_job_info info;struct nac133_data_version v={0};enum po64_status rc=PO64_OK;uint64_t id=0;
  assert(nas133_jobs_start(&q,&fs,u,(struct nas133_job_memory){&m,job_alloc,job_release})==PO64_OK);
