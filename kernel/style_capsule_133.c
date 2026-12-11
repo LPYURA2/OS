@@ -102,10 +102,20 @@ static enum sc133_status emit(const struct sc133_export_ops *o,crypto_sha512_ctx
     if(!o->write(o->stage,*at,p,n))return SC133_IO;
     crypto_sha512_update(sha,p,n);*at+=n;return SC133_OK;
 }
-enum sc133_status sc133_export(const struct sc133_export_ops *o,uint64_t count,
+struct export_stream {const struct sc133_export_ops *ops;crypto_sha512_ctx *sha;uint64_t *at,seen,bytes;enum sc133_status rc;};
+static bool stream_emit(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct export_stream *s=ctx;
+ if(s->rc!=SC133_OK)return false;
+ if(at!=s->seen||at>s->bytes||n>s->bytes-at||!p||!n){s->rc=SC133_INVALID;return false;}
+ /* Bound writes to the original streaming transport's chunk size. */
+ for(size_t done=0;done<n;){size_t k=n-done>1024?1024:n-done;
+  s->rc=emit(s->ops,s->sha,s->at,p+done,k);if(s->rc!=SC133_OK)return false;done+=k;}
+ s->seen+=n;return true;
+}
+static enum sc133_status export_impl(const struct sc133_export_ops *o,sc133_stream stream,uint64_t count,
                                const uint8_t key[32],struct sc133_manifest *out){
     uint8_t h[SC133_HEADER]={0},buf[1024],zero[32]={0};
-    if(!o||!o->describe||!o->data||!o->write||!o->readback||!o->sign||!count||!key||!out||same(key,zero,32))return SC133_INVALID;
+    if(!o||!o->describe||(!o->data&&!stream)||!o->write||!o->readback||!o->sign||!count||!key||!out||same(key,zero,32))return SC133_INVALID;
     crypto_sha512_ctx sha;crypto_sha512_init(&sha);
     uint64_t at=SC133_HEADER;unsigned previous=0;
     for(uint64_t i=0;i<count;i++){
@@ -125,7 +135,13 @@ enum sc133_status sc133_export(const struct sc133_export_ops *o,uint64_t count,
             size_t k=e.name_bytes-n>sizeof buf?sizeof buf:e.name_bytes-n;
             rc=emit(o,&sha,&at,e.name+n,k);if(rc!=SC133_OK)return rc;n+=k;
         }
-        for(uint64_t n=0;n<e.data_bytes;){
+        if(stream){
+            struct export_stream s={.ops=o,.sha=&sha,.at=&at,.bytes=e.data_bytes};
+            bool ok=stream(o->source,i,stream_emit,&s);
+            if(s.rc!=SC133_OK)return s.rc;
+            if(stopped(o))return SC133_CANCELLED;
+            if(!ok||s.seen!=s.bytes)return SC133_IO;
+        }else for(uint64_t n=0;n<e.data_bytes;){
             if(stopped(o))return SC133_CANCELLED;
             size_t k=e.data_bytes-n>sizeof buf?sizeof buf:(size_t)(e.data_bytes-n);
             if(!o->data(o->source,i,n,buf,k))return SC133_IO;
@@ -145,4 +161,9 @@ enum sc133_status sc133_export(const struct sc133_export_ops *o,uint64_t count,
     if(stopped(o))return SC133_CANCELLED;
     if(m.records!=count||m.bytes!=at-SC133_HEADER||!same(m.digest,h+32,64))return SC133_AUTH;
     *out=m;return SC133_OK;
+}
+enum sc133_status sc133_export(const struct sc133_export_ops *o,uint64_t count,const uint8_t key[32],struct sc133_manifest *out){return export_impl(o,0,count,key,out);}
+enum sc133_status sc133_export_stream(const struct sc133_export_ops *o,sc133_stream stream,uint64_t count,const uint8_t key[32],struct sc133_manifest *out){
+ if(!stream)return SC133_INVALID;
+ return export_impl(o,stream,count,key,out);
 }

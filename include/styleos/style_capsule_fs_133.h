@@ -9,4 +9,9 @@
 enum po64_status sc133_publish(struct po64_service *,struct po64_snapshot,
  const struct sd64_key *,sc133_read,void *,uint64_t,const uint8_t[32],
  bool (*)(void *),void *,struct po64_row *);
+/* Bind publication to the authenticated manifest returned by export/review;
+ * even a different validly signed capsule must not replace the exact output. */
+enum po64_status sc133_publish_exact(struct po64_service *,struct po64_snapshot,
+ const struct sd64_key *,sc133_read,void *,uint64_t,const uint8_t[32],const struct sc133_manifest *,
+ bool (*)(void *),void *,struct po64_row *);
 #endif

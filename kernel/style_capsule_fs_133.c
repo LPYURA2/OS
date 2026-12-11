@@ -24,9 +24,9 @@ static bool copy_bound(void *ctx,uint64_t at,uint8_t *p,size_t n){
  }
  return !s->cancel||!s->cancel(s->authority);
 }
-enum po64_status sc133_publish(struct po64_service *fs,struct po64_snapshot snap,
+static enum po64_status publish(struct po64_service *fs,struct po64_snapshot snap,
  const struct sd64_key *dest,sc133_read read,void *ctx,uint64_t size,const uint8_t key[32],
- bool (*cancel)(void *),void *authority,struct po64_row *out){
+ const struct sc133_manifest *expected,bool (*cancel)(void *),void *authority,struct po64_row *out){
  if(!fs||!dest||!read||!key||!out||size<SC133_HEADER||!sd64_key_valid(dest)||po134_stage_name(dest))return PO64_INVALID;
  if(cancel&&cancel(authority))return PO64_CANCELLED;
  struct publish s={.read=read,.ctx=ctx,.cancel=cancel,.authority=authority,.size=size};
@@ -34,7 +34,19 @@ enum po64_status sc133_publish(struct po64_service *fs,struct po64_snapshot snap
  struct sc133_manifest m={0};enum sc133_status rc=sc133_verify(read_bound,&s,size,key,&m);
  if(cancel&&cancel(authority))return PO64_CANCELLED;
  if(rc!=SC133_OK)return rc==SC133_IO?PO64_IO:rc==SC133_AUTH?PO64_DENIED:PO64_INVALID;
+ if(expected){unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=expected->digest[i]^m.digest[i];
+  if(diff||expected->records!=m.records||expected->bytes!=m.bytes)return PO64_DENIED;}
  for(unsigned i=0;i<64;i++)s.digest[i]=m.digest[i];
  crypto_sha512_init(&s.sha);
  return po64_create_file(fs,snap,dest,size,copy_bound,&s,out);
+}
+enum po64_status sc133_publish(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
+ sc133_read read,void *ctx,uint64_t size,const uint8_t key[32],bool (*cancel)(void *),void *authority,struct po64_row *out){
+ return publish(fs,snap,dest,read,ctx,size,key,0,cancel,authority,out);
+}
+enum po64_status sc133_publish_exact(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
+ sc133_read read,void *ctx,uint64_t size,const uint8_t key[32],const struct sc133_manifest *expected,
+ bool (*cancel)(void *),void *authority,struct po64_row *out){
+ if(!expected)return PO64_INVALID;
+ return publish(fs,snap,dest,read,ctx,size,key,expected,cancel,authority,out);
 }

@@ -27,4 +27,10 @@ struct sc133_export_ops {
     bool (*cancelled)(void *);
 };
 enum sc133_status sc133_export(const struct sc133_export_ops *,uint64_t,const uint8_t[32],struct sc133_manifest *);
+/* Streaming variant: source emits one record in exact increasing offsets.
+ * Sink refusal must terminate the producer; no storage reentry. This allows
+ * large selected StyleFS files to pass once, without a whole-file buffer. */
+typedef bool (*sc133_sink)(void *,uint64_t,const uint8_t *,size_t);
+typedef bool (*sc133_stream)(void *,uint64_t,sc133_sink,void *);
+enum sc133_status sc133_export_stream(const struct sc133_export_ops *,sc133_stream,uint64_t,const uint8_t[32],struct sc133_manifest *);
 #endif

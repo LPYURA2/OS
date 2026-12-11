@@ -35,4 +35,20 @@ enum po64_status sc133_prepare_install(struct po64_service *,const struct usr_ru
  bool (*)(void *),void *,struct sc133_restore_ticket *);
 enum po64_status sc133_commit_install(struct po64_service *,const struct usr_runtime *,struct sc133_restore_ticket *,
  sc133_read,void *,uint8_t *,size_t,bool,bool (*)(void *),void *);
+/* Private export of exact installed packages and explicitly selected profile
+ * files. No directory walk or automatic secret/permission collection. First
+ * package is primary; remaining entries are explicitly selected dependencies.
+ * Profile files keep their basename and selected SETTINGS/DATA area. The
+ * caller owns immutable selections, independent fresh staging and the key.
+ * All callbacks must be private, nonreentrant and independent of this mount.
+ * Consent covers the complete list, destination and key, not package identity
+ * alone. On failure discard staging, never treat it as a valid result.
+ * Caller quiesces/rebinds normal contexts as for nas133_load. */
+struct sc133_export_file {enum nac133_area area;struct po64_row row;};
+struct sc133_export_stage {void *storage,*authority;
+ bool (*write)(void *,uint64_t,const uint8_t *,size_t);sc133_read read;
+ bool (*sign)(void *,const uint8_t[SC133_SIGNED],uint8_t[64]);bool (*cancel)(void *);};
+enum po64_status sc133_export_installed(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
+ const struct nas133_entry *,size_t,const struct sc133_export_file *,size_t,const struct sc133_export_stage *,
+ const uint8_t[32],uint8_t *,size_t,bool,struct sc133_manifest *);
 #endif

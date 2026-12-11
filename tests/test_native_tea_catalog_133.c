@@ -1,6 +1,7 @@
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_capsule_session_133.h>
+#include <styleos/style_capsule_fs_133.h>
 #include <styleos/profile_session_132.h>
 #include <styleos/explorer_contexts_133.h>
 #include <styleos/capsule_pool_133.h>
@@ -276,6 +277,93 @@ static enum po64_status queued_failed_write(struct usr_runtime *u,const struct n
  assert(pr_transition(u->processes,pid,413,PR_EXITED)==PR_OK);(void)usr_reconcile(u);assert(pr_reap(u->processes,pid,413)==PR_OK);
  puts("CAPSULE133 queued write failure: terminal failure/uncertain receipt, no retry, released private allocation PASS");return rc;
 }
+static uint8_t exported[2*NTP105_MAX_PACKAGE+20000],selected_data[9001];
+static size_t exported_n;static bool export_stop,export_fail;static unsigned signatures;
+static struct sd64_key exported_key;
+static struct sc133_manifest exported_manifest;
+static uint8_t exported_primary_sha[32],exported_dependency_sha[32];
+static bool export_stage_write(void *ctx,uint64_t off,const uint8_t *p,size_t n){(void)ctx;
+ if(export_fail||off>sizeof exported||n>sizeof exported-off)return false;
+ memcpy(exported+off,p,n);if(off+n>exported_n)exported_n=(size_t)(off+n);return true;
+}
+static bool export_stage_read(void *ctx,uint64_t off,uint8_t *p,size_t n){(void)ctx;
+ if(off>exported_n||n>exported_n-off)return false;
+ memcpy(p,exported+off,n);return true;
+}
+static bool export_stage_sign(void *ctx,const uint8_t h[SC133_SIGNED],uint8_t sig[64]){(void)ctx;signatures++;crypto_ed25519_sign(sig,capsule_secret,h,SC133_SIGNED);return true;}
+static bool export_stage_cancel(void *ctx){(void)ctx;return export_stop;}
+static bool read_selected(void *ctx,uint64_t off,uint8_t *p,size_t n){const uint8_t *v=ctx;memcpy(p,v+off,n);return true;}
+static void export_test(struct usr_runtime *u,const struct nas133_entry *flat,const struct nas133_entry *dep,const struct po64_row *download){
+ struct nas133_entry apps[2]={*flat,*dep};struct sc133_export_file files[3];
+ memcpy(exported_primary_sha,flat->sha,32);memcpy(exported_dependency_sha,dep->sha,32);
+ uint64_t profile=flat->actor.profile;
+ struct sd64_key prefs=key(profile,"Export-settings.ini"),doc=key(profile,"Export-document.bin"),empty=key(profile,"Export-empty.txt"),hidden=key(profile,"Export-not-selected.txt"),dest=key(profile,"Portable.capsule");
+ for(size_t i=0;i<sizeof selected_data;i++)selected_data[i]=(uint8_t)(i*19+7);
+ assert(po64_create_file(&fs,snap(),&prefs,8,read_selected,(void *)"graphite",&files[0].row)==PO64_OK);files[0].area=NAC133_SETTINGS;
+ assert(po64_create_file(&fs,snap(),&doc,sizeof selected_data,read_selected,selected_data,&files[1].row)==PO64_OK);files[1].area=NAC133_DATA;
+ assert(po64_create_empty(&fs,snap(),&empty,0)==PO64_OK);files[2]=(struct sc133_export_file){NAC133_DATA,find(&empty)};
+ struct po64_row ignore;assert(po64_create_file(&fs,snap(),&hidden,6,read_selected,(void *)"secret",&ignore)==PO64_OK);
+ /* The primary must come from the installed catalog, not its download. */
+ assert(po64_change_file(&fs,snap(),download,0)==PO64_OK);
+ struct sc133_export_stage stage={0,0,export_stage_write,export_stage_read,export_stage_sign,export_stage_cancel};
+ struct sc133_manifest m={0};struct po64_snapshot selected=snap();
+ #define EXPORT(s,allow) sc133_export_installed(&fs,u,s,apps,2,files,3,&stage,capsule_key,scratch,sizeof scratch,allow,&m)
+ assert(EXPORT(selected,false)==PO64_DENIED&&!exported_n&&!signatures);
+ struct nas133_entry saved=apps[1];apps[1]=apps[0];assert(EXPORT(selected,true)==PO64_INVALID&&!exported_n);apps[1]=saved;
+ apps[1].actor.profile++;assert(EXPORT(selected,true)==PO64_DENIED&&!exported_n);apps[1]=saved;
+ struct po64_snapshot stale=selected;stale.sequence--;assert(EXPORT(stale,true)==PO64_STALE&&!exported_n);
+ struct po64_row exact=files[1].row;files[1].row.revision++;assert(EXPORT(selected,true)==PO64_STALE&&!signatures&&!m.records);files[1].row=exact;
+ exported_n=0;files[1].row.entry.key.parent=1;assert(EXPORT(snap(),true)==PO64_DENIED&&!signatures&&!m.records);files[1].row=exact;
+ exported_n=0;export_stop=true;assert(EXPORT(snap(),true)==PO64_CANCELLED&&!signatures&&!m.records);export_stop=false;
+ exported_n=0;export_fail=true;assert(EXPORT(snap(),true)==PO64_IO&&!signatures&&!m.records);export_fail=false;
+ exported_n=0;assert(EXPORT(snap(),true)==PO64_OK&&m.records==5&&signatures==1&&exported_n==m.bytes+SC133_HEADER);
+ exported_manifest=m;exported_key=dest;struct po64_row out={0};struct sc133_manifest bad=m;bad.digest[0]^=1;
+ assert(sc133_publish_exact(&fs,snap(),&dest,export_stage_read,0,exported_n,capsule_key,&bad,0,0,&out)==PO64_DENIED&&!out.entry.target);
+ /* Even an independently valid signature cannot substitute the selected archive. */
+ uint8_t old=exported[exported_n-1];exported[exported_n-1]='z';
+ crypto_sha512(exported+32,exported+SC133_HEADER,exported_n-SC133_HEADER);crypto_ed25519_sign(exported+96,capsule_secret,exported,96);
+ assert(sc133_verify(export_stage_read,0,exported_n,capsule_key,&bad)==SC133_OK&&memcmp(bad.digest,m.digest,64));
+ assert(sc133_publish_exact(&fs,snap(),&dest,export_stage_read,0,exported_n,capsule_key,&m,0,0,&out)==PO64_DENIED&&!out.entry.target);
+ exported[exported_n-1]=old;crypto_sha512(exported+32,exported+SC133_HEADER,exported_n-SC133_HEADER);crypto_ed25519_sign(exported+96,capsule_secret,exported,96);
+ assert(sc133_publish_exact(&fs,snap(),&dest,export_stage_read,0,exported_n,capsule_key,&m,0,0,&out)==PO64_OK&&out.bytes==exported_n);
+ assert(sc133_publish_exact(&fs,snap(),&dest,export_stage_read,0,exported_n,capsule_key,&m,0,0,&out)==PO64_DENIED);
+ struct exact e={exported,exported_n,0};uint64_t token=0;assert(po64_grant(&fs,77,&dest,out.entry.target,out.revision,&token)==PO64_OK);
+ assert(po64_read(&fs,77,token,check_data,&e)==PO64_OK&&e.seen==exported_n&&po64_revoke(&fs,77,token)==PO64_OK);
+ #undef EXPORT
+ puts("CAPSULE133 installed export: exact ordinary package without download, signed dependency, explicitly selected real StyleFS files, empty/9001-byte stream, duplicate/foreign/stale/refusal/cancel/IO, exact atomic publication and no overwrite PASS");
+}
+/* Cold disk copy of the exact file; simulate transfer, not retained RAM state. */
+static bool reload_export(void *ctx,uint64_t at,const uint8_t *p,size_t n){(void)ctx;
+ if(at!=exported_n||at>sizeof exported||n>sizeof exported-at)return false;
+ memcpy(exported+at,p,n);exported_n+=n;return true;
+}
+static void cold_export_read(void){
+ struct po64_row archive=find(&exported_key);memset(exported,0,sizeof exported);exported_n=0;
+ assert(po132_read_record(&fs,snap(),&archive,reload_export,0)==PO64_OK&&exported_n==archive.bytes);
+ struct sc133_manifest m;
+ assert(sc133_verify(export_stage_read,0,exported_n,capsule_key,&m)==SC133_OK&&m.records==exported_manifest.records&&m.bytes==exported_manifest.bytes&&!memcmp(m.digest,exported_manifest.digest,64));
+ puts("CAPSULE133 exported archive read from cold StyleFS, exact authenticated manifest PASS");
+}
+static void export_import_test(struct usr_runtime *u){
+ struct sc133_restore_ticket t={0};struct sc133_package_review rows[2];struct sc133_package_list list;
+ assert(sc133_prepare_install(&fs,u,export_stage_read,0,exported_n,capsule_key,scratch,sizeof scratch,rows,2,&list,0,0,&t)==PO64_OK);
+ assert(list.count==2&&list.manifest.records==5&&!memcmp(list.manifest.digest,exported_manifest.digest,64));
+ assert(!rows[0].tea.signed_package&&rows[1].tea.signed_package&&!memcmp(rows[0].tea.package_sha,exported_primary_sha,32)&&!memcmp(rows[1].tea.package_sha,exported_dependency_sha,32));
+ assert(sc133_commit_install(&fs,u,&t,export_stage_read,0,scratch,sizeof scratch,true,0,0)==PO64_OK);
+ struct nas133_entry app={0},dep={0};for(unsigned i=0;i<2;i++){struct nas133_entry e;
+  assert(nas133_entry_at(&fs,u,i,&e)==PO64_OK);if(!memcmp(e.sha,exported_primary_sha,32))app=e;else dep=e;}
+ assert(app.bytes&&dep.bytes);struct nta133_review loaded;size_t n;
+ assert(nas133_load(&fs,u,&app,scratch,sizeof scratch,&loaded,&n)==PO64_OK&&n==app.bytes&&!memcmp(scratch,pkg+NTA133_SIGNED_HEADER,n));
+ assert(nas133_load(&fs,u,&dep,scratch,sizeof scratch,&loaded,&n)==PO64_OK&&n==bytes&&!memcmp(scratch,pkg,n));
+ uint8_t out[9001];struct nac133_data_version v={0};
+ assert(DR(&app,NAC133_SETTINGS,"Export-settings.ini",0,out,sizeof out,true,&v)==PO64_OK&&v.copied==8&&!memcmp(out,"graphite",8));
+ assert(DR(&app,NAC133_DATA,"Export-document.bin",0,out,sizeof out,true,&v)==PO64_OK&&v.copied==sizeof out&&!memcmp(out,selected_data,sizeof out));
+ assert(DR(&app,NAC133_DATA,"Export-empty.txt",0,out,sizeof out,true,&v)==PO64_OK&&!v.copied&&!v.bytes);
+ assert(DR(&app,NAC133_DATA,"Export-not-selected.txt",0,out,sizeof out,true,&v)==PO64_END);
+ assert(DR(&dep,NAC133_DATA,"Export-document.bin",0,out,sizeof out,true,&v)==PO64_DENIED);
+ assert(nas133_remove(&fs,u,&app,true)==PO64_OK&&nas133_remove(&fs,u,&dep,true)==PO64_OK);expect_empty(u);
+ puts("CAPSULE133 real exported archive imported by second authenticated profile: exact signed/unsigned packages, settings/data/empty file, unselected exclusion, dependency isolation PASS");
+}
 static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const struct ac132_login *alice,const struct ac132_login *bob,const struct ac132_identity *a,const struct nta133_review *first,const struct nta133_review *second,const char *path){
  FILE *f=fopen(path,"rb");assert(f);primary_n=fread(primary,1,sizeof primary,f);assert(primary_n&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
  uint8_t seed[32]={29};crypto_ed25519_key_pair(capsule_secret,capsule_key,seed);capsule_fixture(false);
@@ -320,11 +408,13 @@ static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const str
  assert((!memcmp(page[0].digest,first->package_sha,32)&&!memcmp(page[1].digest,second->package_sha,32))||(!memcmp(page[1].digest,first->package_sha,32)&&!memcmp(page[0].digest,second->package_sha,32)));
  uint8_t data_out[16];struct nac133_data_version dv={0};
  assert(DR(&flat,NAC133_DATA,"document.txt",0,data_out,sizeof data_out,true,&dv)==PO64_DENIED);
+ export_test(u,&flat,&de,&row);
  assert(nas133_remove(&fs,u,&flat,true)==PO64_OK);
  /* Another profile cannot enumerate or load these protected packages. */
  assert(usr_lock(u)==USR_OK);
  assert(DR(&ae,NAC133_DATA,"document.txt",0,data_out,sizeof data_out,true,&dv)==PO64_DENIED);
- cold();assert(ac132_enter_session(&fs,u,gate,12,0,bob,&sid)==PO64_OK);expect_empty(u);
+ cold();cold_export_read();assert(ac132_enter_session(&fs,u,gate,12,0,bob,&sid)==PO64_OK);expect_empty(u);
+ export_import_test(u);
  assert(DR(&ae,NAC133_DATA,"document.txt",0,data_out,sizeof data_out,true,&dv)==PO64_DENIED);
  struct nta133_review loaded;size_t n;assert(nas133_load(&fs,u,&ae,scratch,sizeof scratch,&loaded,&n)==PO64_DENIED);
  assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,13,0,alice,&sid)==PO64_OK);
