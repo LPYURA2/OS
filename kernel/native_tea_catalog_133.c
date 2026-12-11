@@ -215,6 +215,17 @@ static enum po64_status capsule_area(struct po64_service *fs,const struct ac132_
  if(rc==PO64_OK)*parent=dir.entry.target;
  return rc;
 }
+bool nac133_data_path_valid(const uint8_t *path,size_t length){
+ if(!path||!length)return false;
+ struct sd64_key k={.parent=1};
+ for(size_t i=0;i<length;i++){
+  uint8_t c=path[i];if(c=='/'){
+   if(!sd64_key_valid(&k)||po134_stage_name(&k))return false;
+   k=(struct sd64_key){.parent=1};
+  }else{if(c==':'||k.length==SD64_NAME)return false;k.name[k.length++]=c;}
+ }
+ return sd64_key_valid(&k)&&!po134_stage_name(&k);
+}
 static enum po64_status data_path(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],
  enum nac133_area area,const uint8_t *path,size_t length,struct po64_snapshot *s,struct sd64_key *out){
  if(!sha||!path||!length)return PO64_INVALID;

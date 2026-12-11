@@ -185,3 +185,138 @@ enum po64_status nas133_live_data_write(struct po64_service *fs,const struct usr
  if(!approved||!live_entry(fs,u,call,&e))return PO64_DENIED;
  return nas133_data_write(fs,u,&e,area,path,length,id,rev,buf,n,approved);
 }
+
+/* The private deferred path is deliberately separate from a raw syscall.
+ * In particular, a client cannot set approval or choose a package digest. */
+enum job_state { JOB_DRAFT,JOB_REVIEWED,JOB_APPROVED,JOB_DONE };
+struct nas133_job {
+ struct nas133_job *next;
+ uint64_t serial;
+ struct nas133_job_info info;
+ enum job_state state;
+ enum po64_status status;
+ struct po64_snapshot completion;
+ struct nac133_data_version version;
+ size_t allocation;
+ uint8_t payload[];
+};
+static bool jobs_ready(const struct nas133_jobs *q){return q&&q->fs&&q->users&&q->memory.allocate&&q->memory.release;}
+static bool job_call_equal(const struct nas133_live_call *a,const struct nas133_live_call *b){
+ return a&&b&&a->pid==b->pid&&a->handle==b->handle&&a->root==b->root&&a->epoch==b->epoch;
+}
+static bool job_actor_live(const struct nas133_jobs *q,const struct nas133_job *j){
+ const struct nas133_job_info *i=&j->info;
+ struct usr_package_identity pkg;struct usr_principal who;
+ if(!selected(q->users,i->app.actor)||i->caller.epoch!=i->app.actor.epoch||
+    usr_resolve_package(q->users,i->caller.pid,i->caller.handle,i->caller.root,&pkg,&who)!=USR_OK||
+    who.account_id!=i->app.actor.account||who.session_id!=i->app.actor.session||pkg.bytes!=i->app.bytes)return false;
+ unsigned diff=0;for(unsigned n=0;n<32;n++)diff|=pkg.sha[n]^i->app.sha[n];return !diff;
+}
+static bool job_storage_live(const struct nas133_jobs *q,const struct nas133_job *j){
+ struct nas133_binding a;return bound(q->fs,q->users,&a)&&same(a,j->info.app.actor);
+}
+static struct nas133_job **job_find(struct nas133_jobs *q,uint64_t id){
+ struct nas133_job **link=&q->head;while(*link&&(*link)->serial!=id)link=&(*link)->next;return link;
+}
+static void job_free(struct nas133_jobs *q,struct nas133_job **link){
+ struct nas133_job *j=*link;size_t n=j->allocation;*link=j->next;wipe((uint8_t *)j,n);q->memory.release(q->memory.ctx,j,n);
+}
+static void job_finish(struct nas133_job *j,enum po64_status rc){
+ if(rc!=PO64_OK||j->info.op==NAS133_JOB_WRITE){wipe(j->payload+j->info.length,j->info.bytes);j->version=(struct nac133_data_version){0};}
+ j->status=rc;j->state=JOB_DONE;
+}
+enum po64_status nas133_jobs_start(struct nas133_jobs *q,struct po64_service *fs,const struct usr_runtime *u,struct nas133_job_memory m){
+ if(!q||!fs||!u||!m.allocate||!m.release||q->fs||q->users||q->memory.allocate||q->memory.release||q->head||q->serial||q->busy)return PO64_INVALID;
+ *q=(struct nas133_jobs){.fs=fs,.users=u,.memory=m};return PO64_OK;
+}
+size_t nas133_jobs_reconcile(struct nas133_jobs *q){
+ if(!jobs_ready(q)||q->busy)return 0;
+ q->busy=true;size_t count=0;
+ struct nas133_job **link=&q->head;
+ while(*link){if(!job_actor_live(q,*link)){job_free(q,link);count++;}else link=&(*link)->next;}
+ q->busy=false;return count;
+}
+enum po64_status nas133_job_submit(struct nas133_jobs *q,const struct nas133_live_call *call,enum nas133_job_op op,
+ enum nac133_area area,const uint8_t *path,size_t length,uint64_t offset,uint64_t id,uint64_t revision,const uint8_t *data,size_t bytes,uint64_t *request){
+ if(!jobs_ready(q)||!call||!request||(area!=NAC133_SETTINGS&&area!=NAC133_DATA)||
+    (op!=NAS133_JOB_READ&&op!=NAS133_JOB_WRITE)||length>SIZE_MAX-sizeof(struct nas133_job)||
+    bytes>SIZE_MAX-sizeof(struct nas133_job)-length||!nac133_data_path_valid(path,length)||
+    (op==NAS133_JOB_READ&&(data||id||revision))||(op==NAS133_JOB_WRITE&&(offset||(!id!=!revision)||(!data&&bytes))))return PO64_INVALID;
+ if(q->busy)return PO64_BUSY;
+ struct nas133_entry e;if(!live_entry(q->fs,q->users,call,&e))return PO64_DENIED;
+ (void)nas133_jobs_reconcile(q);
+ if(q->serial==UINT64_MAX)return PO64_FULL;
+ q->busy=true;size_t n=sizeof(struct nas133_job)+length+bytes;
+ struct nas133_job *j=q->memory.allocate(q->memory.ctx,n);
+ if(!j){q->busy=false;return PO64_FULL;}
+ wipe((uint8_t *)j,n);j->allocation=n;j->serial=++q->serial;
+ j->info=(struct nas133_job_info){.caller=*call,.app=e,.op=op,.area=area,.path=j->payload,
+  .input=op==NAS133_JOB_WRITE?j->payload+length:0,.length=length,.bytes=bytes,.offset=offset,.id=id,.revision=revision};
+ for(size_t i=0;i<length;i++)j->payload[i]=path[i];
+ if(op==NAS133_JOB_WRITE)for(size_t i=0;i<bytes;i++)j->payload[length+i]=data[i];
+ struct nas133_job **link=&q->head;while(*link)link=&(*link)->next;*link=j;
+ *request=j->serial;q->busy=false;return PO64_OK;
+}
+enum po64_status nas133_job_review(struct nas133_jobs *q,uint64_t id,struct nas133_job_info *out){
+ if(!jobs_ready(q)||!id||!out)return PO64_INVALID;
+ if(q->busy)return PO64_BUSY;
+ (void)nas133_jobs_reconcile(q);struct nas133_job *j=*job_find(q,id);
+ if(!j||!job_storage_live(q,j))return PO64_STALE;
+ if(j->state!=JOB_DRAFT&&j->state!=JOB_REVIEWED)return PO64_BUSY;
+ *out=j->info;j->state=JOB_REVIEWED;return PO64_OK;
+}
+enum po64_status nas133_job_decide(struct nas133_jobs *q,uint64_t id,bool approve){
+ if(!jobs_ready(q)||!id)return PO64_INVALID;
+ if(q->busy)return PO64_BUSY;
+ (void)nas133_jobs_reconcile(q);struct nas133_job *j=*job_find(q,id);
+ if(!j||!job_storage_live(q,j))return PO64_STALE;
+ if(j->state!=JOB_REVIEWED)return PO64_BUSY;
+ if(approve)j->state=JOB_APPROVED;else job_finish(j,PO64_CANCELLED);
+ return PO64_OK;
+}
+enum po64_status nas133_job_cancel(struct nas133_jobs *q,const struct nas133_live_call *call,uint64_t id){
+ if(!jobs_ready(q)||!call||!id)return PO64_INVALID;
+ if(q->busy)return PO64_BUSY;
+ (void)nas133_jobs_reconcile(q);struct nas133_job *j=*job_find(q,id);
+ if(!j||!job_call_equal(call,&j->info.caller))return PO64_DENIED;
+ if(j->state==JOB_DONE)return PO64_BUSY;
+ job_finish(j,PO64_CANCELLED);return PO64_OK;
+}
+bool nas133_jobs_pump(struct nas133_jobs *q,bool (*gate)(void *),enum po64_status (*finish)(void *,enum po64_status),void *ctx){
+ if(!jobs_ready(q)||q->busy||!gate||!finish)return false;
+ (void)nas133_jobs_reconcile(q);struct nas133_job *j=q->head;
+ while(j&&j->state!=JOB_APPROVED)j=j->next;
+ if(!j)return false;
+ if(!job_storage_live(q,j)){job_finish(j,PO64_STALE);return true;}
+ q->busy=true;
+ if(!gate(ctx)){q->busy=false;return false;}
+ const struct nas133_job_info *i=&j->info;uint8_t *data=j->payload+i->length;
+ enum po64_status rc=PO64_STALE;
+ if(job_actor_live(q,j)&&job_storage_live(q,j)){
+  if(i->op==NAS133_JOB_READ)rc=nas133_live_data_read(q->fs,q->users,&i->caller,i->area,i->path,i->length,i->offset,data,i->bytes,true,&j->version);
+  else rc=nas133_live_data_write(q->fs,q->users,&i->caller,i->area,i->path,i->length,i->id,i->revision,data,i->bytes,true);
+ }
+ enum po64_status rebound=finish(ctx,rc);
+ /* The rebind callback can downgrade a result, but cannot turn a failed
+  * transaction into success. After a successful write, a failed rebind is
+  * an uncertain receipt, not a cancellation or a safe automatic retry. */
+ if(rebound!=rc){rc=PO64_UNCERTAIN;}
+ if(rc==PO64_OK&&i->op==NAS133_JOB_READ){
+  if(po64_snapshot(q->fs,&j->completion)!=PO64_OK)rc=PO64_STALE;
+ }
+ job_finish(j,rc);q->busy=false;return true;
+}
+enum po64_status nas133_job_take(struct nas133_jobs *q,const struct nas133_live_call *call,uint64_t id,
+ uint8_t *out,size_t cap,struct nac133_data_version *version,enum po64_status *status){
+ if(!jobs_ready(q)||!call||!id||(!out&&cap)||!version||!status)return PO64_INVALID;
+ if(q->busy)return PO64_BUSY;
+ (void)nas133_jobs_reconcile(q);struct nas133_job **link=job_find(q,id);struct nas133_job *j=*link;
+ if(!j||!job_call_equal(call,&j->info.caller))return PO64_DENIED;
+ if(j->state!=JOB_DONE)return PO64_BUSY;
+ if(j->status==PO64_OK&&j->info.op==NAS133_JOB_READ&&
+    (!job_storage_live(q,j)||!po64_snapshot_available(q->fs,j->completion)))job_finish(j,PO64_STALE);
+ if(j->version.copied>cap)return PO64_FULL;
+ for(size_t i=0;i<j->version.copied;i++)out[i]=j->payload[j->info.length+i];
+ *version=j->version;*status=j->status;
+ q->busy=true;job_free(q,link);q->busy=false;return PO64_OK;
+}

@@ -35,6 +35,8 @@ enum po64_status nac133_package_absent(struct po64_service *,const struct ac132_
  * A write creates only when id/revision are both zero; otherwise replacement
  * requires the exact existing ID and revision. No implicit overwrite. */
 enum nac133_area { NAC133_SETTINGS=1, NAC133_DATA=2 };
+/* Pure syntax check, no namespace lookup or file access. */
+bool nac133_data_path_valid(const uint8_t *,size_t);
 struct nac133_data_version {uint64_t id,revision,bytes;size_t copied;};
 enum po64_status nac133_data_read(struct po64_service *,const struct ac132_identity *,const uint8_t[32],
  enum nac133_area,const uint8_t *,size_t,uint64_t,uint8_t *,size_t,struct nac133_data_version *);

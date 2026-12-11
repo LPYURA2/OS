@@ -6,6 +6,7 @@
 #include "monocypher-ed25519.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 enum {D=2+16*8,I=2+16*8,F=4096,N=2+D+I+F};
 static uint8_t disk[N][512],durable[N][512];
@@ -14,8 +15,8 @@ static struct pp64_stream_workspace w;
 static struct dc64_node nodes[128];
 static struct sfs64_run current[128],previous[128];
 static struct pp64_pair pair;
-static unsigned writes,fail;
-static bool rd(void *c,uint64_t n,uint8_t *p){(void)c;if(n>=N)return false;memcpy(p,disk[n],512);return true;}
+static unsigned writes,fail,reads;
+static bool rd(void *c,uint64_t n,uint8_t *p){(void)c;if(n>=N)return false;++reads;memcpy(p,disk[n],512);return true;}
 static bool wr(void *c,uint64_t n,const uint8_t *p){(void)c;assert(n<N);if(++writes==fail)return false;memcpy(disk[n],p,512);return true;}
 static bool fl(void *c){(void)c;memcpy(durable,disk,sizeof disk);return true;}
 static void attach(void){
@@ -117,6 +118,88 @@ static void capsule_data_test(struct usr_runtime *u,const struct nas133_entry *a
  assert(DW(ae,NAC133_SETTINGS,"prefs",0,0,"x",1,true)==PO64_DENIED);
  puts("CAPSULE133 protected primary data: separate approval, relative paths, nested reads, ranges, exact revision replacement, new/empty files, dependency refusal and preserved other files PASS");
 }
+struct job_test_memory {size_t active,allocations,releases;bool refuse;};
+static void *job_alloc(void *ctx,size_t n){struct job_test_memory *m=ctx;if(m->refuse)return 0;void *p=malloc(n);if(p){m->active++;m->allocations++;}return p;}
+static void job_release(void *ctx,void *p,size_t n){struct job_test_memory *m=ctx;for(size_t i=0;i<n;i++)assert(!((uint8_t *)p)[i]);assert(m->active);m->active--;m->releases++;free(p);}
+struct job_test_gate {bool blocked,broken;unsigned starts,finishes;struct po64_snapshot old;};
+static bool job_gate(void *ctx){struct job_test_gate *g=ctx;if(g->blocked)return false;g->starts++;return po64_snapshot(&fs,&g->old)==PO64_OK;}
+static enum po64_status job_rebound(void *ctx,enum po64_status rc){struct job_test_gate *g=ctx;g->finishes++;return g->broken?PO64_UNCERTAIN:rc;}
+static void queued_data_test(struct usr_runtime *u,struct nas133_live_call *call,const struct nas133_live_call *dep){
+ struct job_test_memory m={0};struct job_test_gate g={0};struct nas133_jobs q={0};
+ struct nas133_job_info info;struct nac133_data_version v={0};enum po64_status result=PO64_IO;
+ uint8_t out[32],path[]="queued.txt",input[]="queued",doc[]="document.txt";uint64_t id=0,other=0,last;
+ assert(nas133_jobs_start(&q,&fs,u,(struct nas133_job_memory){&m,job_alloc,job_release})==PO64_OK);
+ unsigned before_r=reads,before_w=writes;
+ assert(nas133_job_submit(&q,call,NAS133_JOB_WRITE,NAC133_DATA,(const uint8_t *)"../escape",9,0,0,0,input,6,&id)==PO64_INVALID&&!id);
+ m.refuse=true;assert(nas133_job_submit(&q,call,NAS133_JOB_WRITE,NAC133_DATA,path,10,0,0,0,input,6,&id)==PO64_FULL&&!id);m.refuse=false;
+ assert(nas133_job_submit(&q,call,NAS133_JOB_WRITE,NAC133_DATA,path,10,0,0,0,input,6,&id)==PO64_OK);
+ last=id;path[0]='X';input[0]='X';
+ assert(nas133_job_decide(&q,id,true)==PO64_BUSY);
+ assert(!nas133_jobs_pump(&q,job_gate,job_rebound,&g));
+ assert(nas133_job_review(&q,id,&info)==PO64_OK&&info.caller.pid==call->pid&&info.bytes==6&&!memcmp(info.path,"queued.txt",10)&&!memcmp(info.input,"queued",6));
+ assert(nas133_job_decide(&q,id,true)==PO64_OK&&nas133_job_decide(&q,id,true)==PO64_BUSY);
+ assert(nas133_job_cancel(&q,dep,id)==PO64_DENIED);
+ assert(nas133_job_take(&q,dep,id,out,sizeof out,&v,&result)==PO64_DENIED);
+ assert(nas133_job_take(&q,call,id,out,sizeof out,&v,&result)==PO64_BUSY);
+ g.blocked=true;assert(!nas133_jobs_pump(&q,job_gate,job_rebound,&g));g.blocked=false;
+ assert(reads==before_r&&writes==before_w&&!g.starts&&!g.finishes);
+ assert(nas133_jobs_pump(&q,job_gate,job_rebound,&g)&&g.starts==1&&g.finishes==1);
+ assert(nas133_job_cancel(&q,call,id)==PO64_BUSY);
+ assert(nas133_job_take(&q,call,id,0,0,&v,&result)==PO64_OK&&result==PO64_OK&&!v.copied&&!m.active);
+ assert(nas133_job_take(&q,call,id,0,0,&v,&result)==PO64_DENIED);
+ assert(nas133_job_submit(&q,call,NAS133_JOB_READ,NAC133_DATA,(const uint8_t *)"queued.txt",10,0,0,0,0,sizeof out,&id)==PO64_OK&&id>last);
+ assert(nas133_job_review(&q,id,&info)==PO64_OK&&nas133_job_decide(&q,id,true)==PO64_OK);
+ assert(nas133_jobs_pump(&q,job_gate,job_rebound,&g));
+ before_r=reads;before_w=writes;
+ assert(nas133_job_take(&q,call,id,out,1,&v,&result)==PO64_FULL);
+ assert(nas133_job_take(&q,call,id,out,sizeof out,&v,&result)==PO64_OK&&result==PO64_OK&&v.copied==6&&!memcmp(out,"queued",6));
+ assert(reads==before_r&&writes==before_w&&!m.active);
+ /* Multiple pending requests: approved jobs can run while other jobs are
+  * awaiting consent. Completed reads expire after a later remount. */
+ assert(nas133_job_submit(&q,call,NAS133_JOB_READ,NAC133_DATA,doc,12,0,0,0,0,sizeof out,&id)==PO64_OK);
+ assert(nas133_job_submit(&q,call,NAS133_JOB_READ,NAC133_DATA,doc,12,0,0,0,0,sizeof out,&other)==PO64_OK&&other>id);
+ assert(nas133_job_review(&q,id,&info)==PO64_OK&&nas133_job_decide(&q,id,true)==PO64_OK);
+ assert(nas133_job_review(&q,other,&info)==PO64_OK&&nas133_job_decide(&q,other,true)==PO64_OK);
+ assert(nas133_jobs_pump(&q,job_gate,job_rebound,&g)&&nas133_jobs_pump(&q,job_gate,job_rebound,&g));
+ memset(out,0xa5,sizeof out);assert(nas133_job_take(&q,call,id,out,sizeof out,&v,&result)==PO64_OK&&result==PO64_STALE&&!v.copied&&out[0]==0xa5);
+ assert(nas133_job_take(&q,call,other,out,sizeof out,&v,&result)==PO64_OK&&result==PO64_OK&&v.copied==10&&!memcmp(out,"owner data",10));
+ /* Decline, cancel and an unauthorized dependency may never write. */
+ before_w=writes;before_r=reads;
+ assert(nas133_job_submit(&q,call,NAS133_JOB_WRITE,NAC133_DATA,(const uint8_t *)"declined",8,0,0,0,input,6,&id)==PO64_OK);
+ assert(nas133_job_review(&q,id,&info)==PO64_OK&&nas133_job_decide(&q,id,false)==PO64_OK);
+ assert(nas133_job_take(&q,call,id,0,0,&v,&result)==PO64_OK&&result==PO64_CANCELLED);
+ assert(nas133_job_submit(&q,call,NAS133_JOB_WRITE,NAC133_DATA,(const uint8_t *)"cancelled",9,0,0,0,input,6,&id)==PO64_OK);
+ assert(nas133_job_cancel(&q,call,id)==PO64_OK&&nas133_job_take(&q,call,id,0,0,&v,&result)==PO64_OK&&result==PO64_CANCELLED);
+ assert(writes==before_w&&reads==before_r&&!m.active);
+ assert(nas133_job_submit(&q,dep,NAS133_JOB_READ,NAC133_DATA,doc,12,0,0,0,0,sizeof out,&id)==PO64_OK);
+ assert(nas133_job_review(&q,id,&info)==PO64_OK&&nas133_job_decide(&q,id,true)==PO64_OK&&nas133_jobs_pump(&q,job_gate,job_rebound,&g));
+ assert(nas133_job_take(&q,dep,id,out,sizeof out,&v,&result)==PO64_OK&&result==PO64_DENIED&&!v.copied);
+ /* A failed rebind never exposes read output, nor reports a write as
+  * safely cancelled after its possible durable publication. */
+ assert(nas133_job_submit(&q,call,NAS133_JOB_READ,NAC133_DATA,doc,12,0,0,0,0,sizeof out,&id)==PO64_OK);
+ assert(nas133_job_review(&q,id,&info)==PO64_OK&&nas133_job_decide(&q,id,true)==PO64_OK);g.broken=true;
+ assert(nas133_jobs_pump(&q,job_gate,job_rebound,&g)&&nas133_job_take(&q,call,id,out,sizeof out,&v,&result)==PO64_OK&&result==PO64_UNCERTAIN&&!v.copied);g.broken=false;
+ /* A successful durable write is not reported as cancelled after a failed
+  * normal-context rebind. It is never executed twice. */
+ assert(nas133_job_submit(&q,call,NAS133_JOB_WRITE,NAC133_DATA,(const uint8_t *)"uncertain.txt",13,0,0,0,(const uint8_t *)"durable",7,&id)==PO64_OK);
+ assert(nas133_job_review(&q,id,&info)==PO64_OK&&nas133_job_decide(&q,id,true)==PO64_OK);g.broken=true;
+ assert(nas133_jobs_pump(&q,job_gate,job_rebound,&g)&&!nas133_jobs_pump(&q,job_gate,job_rebound,&g));g.broken=false;
+ assert(nas133_job_take(&q,call,id,0,0,&v,&result)==PO64_OK&&result==PO64_UNCERTAIN);
+ assert(nas133_live_data_read(&fs,u,call,NAC133_DATA,(const uint8_t *)"uncertain.txt",13,0,out,sizeof out,true,&v)==PO64_OK&&v.copied==7&&!memcmp(out,"durable",7));
+ /* A whole request is resource-sized, not restricted to the legacy 4 KiB
+  * file transport window. The existing broker still verifies the file. */
+ uint8_t large[9001];assert(nas133_job_submit(&q,call,NAS133_JOB_READ,NAC133_DATA,(const uint8_t *)"large.bin",9,0,0,0,0,sizeof large,&id)==PO64_OK);
+ assert(nas133_job_review(&q,id,&info)==PO64_OK&&nas133_job_decide(&q,id,true)==PO64_OK&&nas133_jobs_pump(&q,job_gate,job_rebound,&g));
+ assert(nas133_job_take(&q,call,id,large,sizeof large,&v,&result)==PO64_OK&&result==PO64_OK&&v.copied==sizeof large);
+ for(size_t i=0;i<sizeof large;i++)assert(large[i]==(uint8_t)(i*17u+13u));
+ /* No fixed request-count quota; real allocation failures are explicit. */
+ for(unsigned i=0;i<65;i++)assert(nas133_job_submit(&q,call,NAS133_JOB_READ,NAC133_DATA,doc,12,0,0,0,0,1,&id)==PO64_OK);
+ assert(m.active==65&&usr_lock(u)==USR_OK&&nas133_jobs_reconcile(&q)==65&&!m.active);
+ assert(usr_select(u,info.app.actor.session)==USR_OK);call->epoch=u->selection_epoch;
+ assert(nas133_job_take(&q,call,id,out,sizeof out,&v,&result)==PO64_DENIED);
+ assert(m.allocations==m.releases&&g.starts==g.finishes&&!q.head);
+ puts("CAPSULE133 deferred private IO: exact copied request/review, no submit/take disk IO, busy gate, cancellation, FIFO, stale read, dependency denial, rebind refusal, durable uncertain receipt, 9001-byte read, 65 requests and epoch retirement PASS");
+}
 static void live_data_test(struct usr_runtime *u,const struct nas133_entry *ae,const struct nas133_entry *de){
  uint32_t sid=u->selected_session,app=0,dep=0,child=0;uint64_t epoch=u->selection_epoch;
  struct pr_admission spec={PR_NATIVE_USER,0,410,0x51000,4096,"Unknown external"};
@@ -142,12 +225,28 @@ static void live_data_test(struct usr_runtime *u,const struct nas133_entry *ae,c
  struct nas133_live_call c={child,412,0x53000,epoch};assert(LR(&c,true)==PO64_DENIED);
  assert(usr_lock(u)==USR_OK);assert(LR(&call,true)==PO64_DENIED);assert(usr_select(u,sid)==USR_OK);
  assert(LR(&call,true)==PO64_DENIED);call.epoch=u->selection_epoch;assert(LR(&call,true)==PO64_OK);
+ d.epoch=call.epoch;queued_data_test(u,&call,&d);
  assert(pr_transition(u->processes,child,412,PR_EXITED)==PR_OK&&pr_transition(u->processes,dep,411,PR_EXITED)==PR_OK&&pr_transition(u->processes,app,410,PR_EXITED)==PR_OK);
  assert(LR(&call,true)==PO64_DENIED);(void)usr_reconcile(u);
  assert(pr_reap(u->processes,child,412)==PR_OK&&pr_reap(u->processes,dep,411)==PR_OK&&pr_reap(u->processes,app,410)==PR_OK);
  #undef LR
  #undef LW
  puts("CAPSULE133 verified live package association: exact PID/handle/root/epoch, no child inheritance, immutable digest, separate approval, real data read/write, dependency and retired caller refusal PASS");
+}
+static enum po64_status queued_failed_write(struct usr_runtime *u,const struct nas133_entry *ae,struct nac133_data_version old){
+ uint32_t pid=0,sid=u->selected_session;struct pr_admission spec={PR_NATIVE_USER,0,413,0x54000,4096,"External fault test"};
+ assert(pr_admit(u->processes,&spec,&pid)==PR_OK&&usr_bind(u,sid,pid,413)==USR_OK&&usr_record_package(u,pid,413,0x54000,ae->sha,ae->bytes)==USR_OK);
+ struct nas133_live_call call={pid,413,0x54000,u->selection_epoch};
+ struct job_test_memory m={0};struct job_test_gate g={0};struct nas133_jobs q={0};
+ struct nas133_job_info info;struct nac133_data_version v={0};enum po64_status rc=PO64_OK;uint64_t id=0;
+ assert(nas133_jobs_start(&q,&fs,u,(struct nas133_job_memory){&m,job_alloc,job_release})==PO64_OK);
+ assert(nas133_job_submit(&q,&call,NAS133_JOB_WRITE,NAC133_SETTINGS,(const uint8_t *)"prefs/active",12,0,old.id,old.revision,(const uint8_t *)"bad",3,&id)==PO64_OK);
+ assert(nas133_job_review(&q,id,&info)==PO64_OK&&nas133_job_decide(&q,id,true)==PO64_OK);
+ fail=writes+1;
+ assert(nas133_jobs_pump(&q,job_gate,job_rebound,&g)&&!nas133_jobs_pump(&q,job_gate,job_rebound,&g));
+ assert(nas133_job_take(&q,&call,id,0,0,&v,&rc)==PO64_OK&&(rc==PO64_IO||rc==PO64_UNCERTAIN)&&!m.active);
+ assert(pr_transition(u->processes,pid,413,PR_EXITED)==PR_OK);(void)usr_reconcile(u);assert(pr_reap(u->processes,pid,413)==PR_OK);
+ puts("CAPSULE133 queued write failure: terminal failure/uncertain receipt, no retry, released private allocation PASS");return rc;
 }
 static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const struct ac132_login *alice,const struct ac132_login *bob,const struct ac132_identity *a,const struct nta133_review *first,const struct nta133_review *second,const char *path){
  FILE *f=fopen(path,"rb");assert(f);primary_n=fread(primary,1,sizeof primary,f);assert(primary_n&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
@@ -206,7 +305,7 @@ static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const str
  assert(DR(&ae,NAC133_SETTINGS,"prefs/active",0,data_out,sizeof data_out,true,&dv)==PO64_OK&&dv.copied==7&&!memcmp(data_out,"updated",7));
  assert(DR(&ae,NAC133_DATA,"new.txt",0,data_out,sizeof data_out,true,&dv)==PO64_OK&&dv.copied==8&&!memcmp(data_out,"new data",8));
  assert(DR(&ae,NAC133_SETTINGS,"prefs/active",0,data_out,sizeof data_out,true,&dv)==PO64_OK);
- fail=writes+1;enum po64_status bad_write=DW(&ae,NAC133_SETTINGS,"prefs/active",dv.id,dv.revision,"bad",3,true);
+ enum po64_status bad_write=queued_failed_write(u,&ae,dv);
  assert(bad_write==PO64_IO||bad_write==PO64_UNCERTAIN);assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,14,0,alice,&sid)==PO64_OK);
  for(uint64_t i=0;i<2;i++){assert(nas133_entry_at(&fs,u,i,&e)==PO64_OK);if(!memcmp(e.sha,first->package_sha,32)){ae=e;break;}}
  assert(DR(&ae,NAC133_SETTINGS,"prefs/active",0,data_out,sizeof data_out,true,&dv)==PO64_OK&&dv.copied==7&&!memcmp(data_out,"updated",7));
@@ -216,7 +315,7 @@ static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const str
  assert(usr_lock(u)==USR_OK);cold();
  struct sd64_key target;assert(nac133_capsule_target(&fs,a,capsule+32,&target)==PO64_OK);row=find(&target);uint64_t root=row.entry.target;
  struct sd64_key k=key(root,"settings");uint64_t settings=find(&k).entry.target;k=key(root,"data");uint64_t data=find(&k).entry.target;
- exact_file(root,"primary",first->package_sha,32);exact_file(settings,"settings.ini",(const uint8_t *)"graphite",8);exact_file(data,"document.txt",(const uint8_t *)"owner data",10);
+ exact_file(root,"primary",first->package_sha,32);exact_file(settings,"settings.ini",(const uint8_t *)"graphite",8);exact_file(data,"document.txt",(const uint8_t *)"owner data",10);exact_file(data,"queued.txt",(const uint8_t *)"queued",6);exact_file(data,"uncertain.txt",(const uint8_t *)"durable",7);
  k=key(settings,"prefs");exact_file(find(&k).entry.target,"active",(const uint8_t *)"updated",7);exact_file(data,"new.txt",(const uint8_t *)"new data",8);exact_file(data,"empty.txt",(const uint8_t *)"",0);
  assert(nac133_load(&fs,a,first->package_sha,scratch,sizeof scratch,&loaded,&n)==PO64_END);
  assert(nac133_load(&fs,a,second->package_sha,scratch,sizeof scratch,&loaded,&n)==PO64_OK&&n==bytes&&!memcmp(scratch,pkg,n));
