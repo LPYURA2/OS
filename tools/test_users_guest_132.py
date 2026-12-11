@@ -462,7 +462,7 @@ def catalog_wait_until(d, start, predicate, label):
     raise RuntimeError(label)
 
 
-def guest_catalog_install(d, b, protected=False):
+def guest_catalog_install(d, b, protected=False, expected_signed=True):
     initial_welcome(d); keys(d, "down", "ret")
     if protected:
         view(d, "SECRET"); keys(d, "t", "e", "a", "7", "ret")
@@ -483,13 +483,17 @@ def guest_catalog_install(d, b, protected=False):
     review = b"STYLEOS TEA133 REVIEW status=0x0000000000000000"
     install = b"STYLEOS TEA133 INSTALL status="
     keys(d, "ret"); wait(d, review, seconds=120)
-    wait(d, b"STYLEOS TEA133 SIGNATURE VALID (publisher unverified)", seconds=120)
+    signature = b"STYLEOS TEA133 SIGNATURE VALID (publisher unverified)"
+    if expected_signed:
+        wait(d, signature, seconds=120)
     d.screen("catalog-review")
     keys(d, "ret", "esc"); wait(d, b"STYLEOS TEA133 CANCEL", seconds=120)
     require(not any(l.startswith(install) for l in complete_serial_lines(d.uart.read_bytes())), "cancel or Enter repetition installed package")
     keys(d, "ret"); wait(d, review, seconds=120, occurrence=2)
     d.screen("catalog-confirm")
     keys(d, "ctrl-ret"); wait(d, install+b"0x0000000000000000", seconds=120)
+    if not expected_signed:
+        require(signature not in d.uart.read_bytes(), "unsigned package reported a valid signature")
     d.screen("catalog-installed")
     keys(d, "esc")
     before = len(complete_serial_lines(d.uart.read_bytes()))
@@ -1740,37 +1744,43 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
             print(f"GUEST133 format {name}: {media.stat().st_size} bytes, both disks exact, sha256={hashlib.sha256(media.read_bytes()).hexdigest()} PASS",flush=True)
             verify(program, disk, public, pkg)
     if multi_explorer:
-        external = out / "000-install.tea"
-        catalog_fixture(out, external)
+        unsigned = out / "000-a.tea"
+        signed = out / "000-install.tea"
+        catalog_fixture(out, unsigned)
         with tempfile.TemporaryDirectory(prefix="tea-guest-sign-") as temp:
-            folder = Path(temp); key = folder / "key.pem"; signed = folder / "signed.tea"
+            key = Path(temp) / "key.pem"
             subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)], check=True)
-            sign_tea(external, signed, key)
-            external.write_bytes(signed.read_bytes())
-        with disk.open("r+b") as f:
-            run_image(program, "put-pool-profile-fixture", f, public, str(external), str(b[1]), external.name)
-        with guest(out / "catalog-install", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
-            guest_catalog_install(d, b, protected)
-            verify_root_lifecycle(d, 1, memory_mib)
-        name = f"{b[0]:016x}-{b[1]:016x}/{hashlib.sha256(external.read_bytes()).hexdigest()}.tea"
-        with disk.open("rb") as f:
-            run_image(program, "check-pool-installed-app", f, public, str(external), str(b[1]), name)
-        print("GUEST133 protected installed package cold exact bytes PASS", flush=True)
-        for action in (4, 3, 5):
-            with guest(out / f"catalog-terminal-{action}", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
-                guest_catalog_terminal(d, a, b, action, protected)
+            sign_tea(unsigned, signed, key)
+        # Add unsigned only after removing signed. Its name sorts before the
+        # remaining download, so opening the first row selects the new source.
+        for expected_signed, external, prefix in ((True, signed, ""), (False, unsigned, "unsigned-")):
+            kind = "signed" if expected_signed else "unsigned"
+            with disk.open("r+b") as f:
+                run_image(program, "put-pool-profile-fixture", f, public, str(external), str(b[1]), external.name)
+            with guest(out / (prefix + "catalog-install"), disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
+                guest_catalog_install(d, b, protected, expected_signed=expected_signed)
                 verify_root_lifecycle(d, 1, memory_mib)
+            name = f"{b[0]:016x}-{b[1]:016x}/{hashlib.sha256(external.read_bytes()).hexdigest()}.tea"
             with disk.open("rb") as f:
                 run_image(program, "check-pool-installed-app", f, public, str(external), str(b[1]), name)
+            print(f"GUEST133 {kind} protected installed package cold exact bytes PASS", flush=True)
+            for action in (4, 3, 5):
+                with guest(out / (prefix + f"catalog-terminal-{action}"), disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
+                    guest_catalog_terminal(d, a, b, action, protected)
+                    verify_root_lifecycle(d, 1, memory_mib)
+                with disk.open("rb") as f:
+                    run_image(program, "check-pool-installed-app", f, public, str(external), str(b[1]), name)
+                    run_image(program, "check-pool-profile-fixture", f, public, str(external), str(b[1]), external.name)
+            with guest(out / (prefix + "catalog-launch"), disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
+                guest_catalog_launch(d, b, protected)
+                verify_root_lifecycle(d, 1, memory_mib)
+            with disk.open("rb") as f:
+                run_image(program, "absent-pool-installed-app", f, public, str(external), str(b[1]), name)
                 run_image(program, "check-pool-profile-fixture", f, public, str(external), str(b[1]), external.name)
-        with guest(out / "catalog-launch", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
-            guest_catalog_launch(d, b, protected)
-            verify_root_lifecycle(d, 1, memory_mib)
-        with disk.open("rb") as f:
-            run_image(program, "absent-pool-installed-app", f, public, str(external), str(b[1]), name)
-            run_image(program, "check-pool-profile-fixture", f, public, str(external), str(b[1]), external.name)
-        print("GUEST133 removed protected entry absent on cold disk, original download exact PASS", flush=True)
-        verify(program, disk, public, pkg)
+            with disk.open("rb") as f:
+                run_image(program, "check-pool-profile-fixture", f, public, str(out / "format-fixtures" / "a3-document.docx"), str(b[1]), "a3-document.docx")
+            print(f"GUEST133 {kind} removed protected entry absent on cold disk, original download and unrelated DOCX exact PASS", flush=True)
+            verify(program, disk, public, pkg)
     with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)
         verify_root_lifecycle(d, 1, memory_mib)
