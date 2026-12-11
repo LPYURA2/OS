@@ -187,3 +187,98 @@ enum po64_status nac133_entry_at(struct po64_service *fs,const struct ac132_iden
   if(i==UINT64_MAX)return PO64_FULL;
  }
 }
+
+/* Resolve the exact *currently installed* primary of a published bundle.
+ * The old primary marker of an uninstalled bundle grants nothing; dependencies
+ * and a normal reinstall of the same digest cannot inherit the old data. */
+static enum po64_status capsule_area(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],
+ enum nac133_area area,struct po64_snapshot *s,uint64_t *parent){
+ if(area!=NAC133_SETTINGS&&area!=NAC133_DATA)return PO64_INVALID;
+ enum po64_status rc=actor_check(fs,a);if(rc!=PO64_OK)return rc;
+ struct sd64_key direct;rc=location(fs,a,sha,false,&direct);if(rc!=PO64_OK)return rc;
+ rc=po64_snapshot(fs,s);if(rc!=PO64_OK)return rc;
+ struct po64_row pkg,marker,dir;
+ rc=find_package(fs,*s,&direct,&pkg);if(rc!=PO64_OK)return rc;
+ uint8_t digest[32];if(!package_row(&pkg,digest)||!equal(digest,sha,32))return PO64_CORRUPT;
+ if(pkg.entry.key.parent==direct.parent)return PO64_DENIED;
+ uint64_t bundle;
+ rc=po132_directory_parent(fs,*s,pkg.entry.key.parent,&bundle);if(rc!=PO64_OK)return rc;
+ struct sd64_key k=key(bundle,"primary");rc=po159_lookup(fs,*s,&k,&marker);
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_CORRUPT:rc;
+ if(marker.entry.kind!=SD64_FILE||marker.bytes!=32)return PO64_CORRUPT;
+ struct bytes b={digest,32,0};rc=po132_read_record(fs,*s,&marker,sink,&b);
+ if(rc!=PO64_OK)return rc;
+ if(b.seen!=32)return PO64_CORRUPT;
+ if(!equal(digest,sha,32))return PO64_DENIED;
+ k=key(bundle,area==NAC133_SETTINGS?"settings":"data");rc=po159_lookup(fs,*s,&k,&dir);
+ if(rc==PO64_END||(rc==PO64_OK&&dir.entry.kind!=SD64_DIRECTORY))return PO64_CORRUPT;
+ if(rc==PO64_OK)*parent=dir.entry.target;
+ return rc;
+}
+static enum po64_status data_path(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],
+ enum nac133_area area,const uint8_t *path,size_t length,struct po64_snapshot *s,struct sd64_key *out){
+ if(!sha||!path||!length)return PO64_INVALID;
+ uint64_t parent;enum po64_status rc=capsule_area(fs,a,sha,area,s,&parent);if(rc!=PO64_OK)return rc;
+ struct sd64_key k={.parent=parent};
+ for(size_t i=0;i<length;i++){
+  uint8_t c=path[i];if(c=='/'){
+   if(i==length-1||!sd64_key_valid(&k)||po134_stage_name(&k))return PO64_INVALID;
+   struct po64_row r;rc=po159_lookup(fs,*s,&k,&r);if(rc!=PO64_OK)return rc;
+   if(r.entry.kind!=SD64_DIRECTORY)return PO64_DENIED;
+   k=(struct sd64_key){.parent=r.entry.target};
+  }else{if(c==':'||k.length==SD64_NAME)return PO64_INVALID;k.name[k.length++]=c;}
+ }
+ if(!sd64_key_valid(&k)||po134_stage_name(&k))return PO64_INVALID;
+ *out=k;return PO64_OK;
+}
+struct data_range {uint8_t *p;size_t cap,copied;uint64_t offset,total,seen;};
+static bool range_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct data_range *r=ctx;if(at!=r->seen||at>r->total||n>r->total-at)return false;
+ r->seen+=n;
+ if(r->seen<=r->offset||r->copied==r->cap)return true;
+ size_t skip=at<r->offset?(size_t)(r->offset-at):0;
+ size_t take=n-skip;if(take>r->cap-r->copied)take=r->cap-r->copied;
+ for(size_t i=0;i<take;i++)r->p[r->copied+i]=p[skip+i];
+ r->copied+=take;return true;
+}
+enum po64_status nac133_data_read(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],
+ enum nac133_area area,const uint8_t *path,size_t length,uint64_t offset,uint8_t *buf,size_t cap,struct nac133_data_version *out){
+ if(!out||(!buf&&cap))return PO64_INVALID;
+ struct po64_snapshot s;struct sd64_key k;struct po64_row r;
+ enum po64_status rc=data_path(fs,a,sha,area,path,length,&s,&k);
+ if(rc==PO64_OK)rc=po159_lookup(fs,s,&k,&r);
+ if(rc==PO64_OK&&r.entry.kind!=SD64_FILE)rc=PO64_DENIED;
+ if(rc==PO64_OK&&offset>r.bytes)rc=PO64_INVALID;
+ if(rc==PO64_OK){
+  struct data_range w={.p=buf,.cap=cap,.offset=offset,.total=r.bytes};
+  rc=po132_read_record(fs,s,&r,range_sink,&w);
+  uint64_t n=r.bytes-offset;if(n>cap)n=cap;
+  if(rc==PO64_OK&&(w.seen!=r.bytes||w.copied!=n))rc=PO64_IO;
+  if(rc==PO64_OK){if(cap>w.copied)wipe(buf+w.copied,cap-w.copied);*out=(struct nac133_data_version){r.entry.target,r.revision,r.bytes,w.copied};return rc;}
+ }
+ wipe(buf,cap);return rc;
+}
+struct data_input {const uint8_t *p;size_t n;};
+static bool data_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ const struct data_input *b=ctx;if(at>b->n||n>b->n-at)return false;
+ for(size_t i=0;i<n;i++)p[i]=b->p[at+i];
+ return true;
+}
+enum po64_status nac133_data_write(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],
+ enum nac133_area area,const uint8_t *path,size_t length,uint64_t id,uint64_t rev,const uint8_t *buf,size_t n){
+ if((!buf&&n)||(!id!=!rev))return PO64_INVALID;
+ struct po64_snapshot s;struct sd64_key k;struct po64_row r;
+ enum po64_status rc=data_path(fs,a,sha,area,path,length,&s,&k);if(rc!=PO64_OK)return rc;
+ if(!fs->writable)return PO64_DENIED;
+ rc=po159_lookup(fs,s,&k,&r);
+ struct data_input b={buf,n};
+ if(!id){if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+  return po64_create_file(fs,s,&k,n,n?data_source:0,&b,&r);}
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+ if(r.entry.kind!=SD64_FILE||r.entry.target!=id||r.revision!=rev)return PO64_STALE;
+ uint64_t token=0;rc=po64_grant_access(fs,407,&k,id,rev,PO64_WRITE,&token);if(rc!=PO64_OK)return rc;
+ rc=po64_write(fs,407,token,n,n?data_source:0,&b);
+ /* Success revokes all handles; cancelled write may retain the grant. */
+ if(rc!=PO64_OK&&fs->active){enum po64_status rr=po64_revoke(fs,407,token);if(rr!=PO64_OK)return rr;}
+ return rc;
+}

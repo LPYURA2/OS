@@ -23,4 +23,15 @@ enum po64_status nas133_load(struct po64_service *,const struct usr_runtime *,co
 enum po64_status nas133_page(struct po64_service *,const struct usr_runtime *,uint64_t,
  struct start132_app *,size_t,size_t *,bool *,uint8_t *(*)(size_t),void (*)(uint8_t *,size_t));
 enum po64_status nas133_remove(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,bool);
+/* Private supervisor bridge, using the existing serialized remount. The
+ * supplied entry must come from the supervisor's authenticated live process
+ * association, not a menu row or any client packet. approved is a separate
+ * local authorization for this exact path and operation; package identity
+ * alone is NOT permission. Callers must rebind normal file contexts after
+ * remount and keep all storage, callbacks and buffers private/disjoint.
+ * No runtime syscall/SDK binding is provided by this component. */
+enum po64_status nas133_data_read(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,
+ enum nac133_area,const uint8_t *,size_t,uint64_t,uint8_t *,size_t,bool,struct nac133_data_version *);
+enum po64_status nas133_data_write(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,
+ enum nac133_area,const uint8_t *,size_t,uint64_t,uint64_t,const uint8_t *,size_t,bool);
 #endif

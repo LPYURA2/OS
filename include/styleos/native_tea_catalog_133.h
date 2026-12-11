@@ -25,4 +25,19 @@ enum po64_status nac133_entry_at(struct po64_service *,const struct ac132_identi
 struct sd64_key nac133_package_key(uint64_t,const uint8_t[32]);
 enum po64_status nac133_capsule_target(struct po64_service *,const struct ac132_identity *,const uint8_t[64],struct sd64_key *);
 enum po64_status nac133_package_absent(struct po64_service *,const struct ac132_identity *,const uint8_t[32]);
+/* Supervisor-only Capsule data operations. Never expose a raw catalog mount,
+ * inode ID, or caller-selected package identity to an application. SHA must
+ * identify the installed primary package in the authenticated account;
+ * dependencies and flat installs have no implicit access. Path is relative to
+ * settings or data, length-delimited UTF-8 (no absolute/parent/staging paths).
+ * Buffers, path, result and identity are trusted disjoint private storage.
+ * Read returns an independently verified range and exact file revision.
+ * A write creates only when id/revision are both zero; otherwise replacement
+ * requires the exact existing ID and revision. No implicit overwrite. */
+enum nac133_area { NAC133_SETTINGS=1, NAC133_DATA=2 };
+struct nac133_data_version {uint64_t id,revision,bytes;size_t copied;};
+enum po64_status nac133_data_read(struct po64_service *,const struct ac132_identity *,const uint8_t[32],
+ enum nac133_area,const uint8_t *,size_t,uint64_t,uint8_t *,size_t,struct nac133_data_version *);
+enum po64_status nac133_data_write(struct po64_service *,const struct ac132_identity *,const uint8_t[32],
+ enum nac133_area,const uint8_t *,size_t,uint64_t,uint64_t,const uint8_t *,size_t);
 #endif

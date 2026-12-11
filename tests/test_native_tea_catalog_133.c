@@ -54,8 +54,10 @@ static void resign_capsule(void){crypto_sha512(capsule+32,capsule+SC133_HEADER,c
 static void capsule_fixture(bool duplicate){
  capsule_n=SC133_HEADER;append(SC133_APP,"app.tea",primary,primary_n);
  append(SC133_DEPENDENCY,"dep.tea",duplicate?primary:pkg,duplicate?primary_n:bytes);
- append(SC133_SETTINGS,"settings.ini",(const uint8_t *)"graphite",8);append(SC133_DATA,"document.txt",(const uint8_t *)"owner data",10);
- memcpy(capsule,"STYCAP01",8);put(capsule+8,1,4);put(capsule+12,0x8664,4);put(capsule+16,4,8);put(capsule+24,capsule_n-SC133_HEADER,8);resign_capsule();
+ append(SC133_SETTINGS,"settings.ini",(const uint8_t *)"graphite",8);
+ size_t dir_at=capsule_n;append(SC133_SETTINGS,"prefs",(const uint8_t *)"",0);put(capsule+dir_at+4,SC133_DIRECTORY,4);
+ append(SC133_SETTINGS,"prefs/active",(const uint8_t *)"original",8);append(SC133_DATA,"document.txt",(const uint8_t *)"owner data",10);
+ memcpy(capsule,"STYCAP01",8);put(capsule+8,1,4);put(capsule+12,0x8664,4);put(capsule+16,6,8);put(capsule+24,capsule_n-SC133_HEADER,8);resign_capsule();
 }
 static bool read_capsule(void *ctx,uint64_t at,uint8_t *p,size_t n){(void)ctx;if(at>capsule_n||n>capsule_n-at||n>1024)return false;
  if(at==SC133_HEADER)capsule_pass++;
@@ -73,6 +75,48 @@ static void exact_file(uint64_t parent,const char *name,const uint8_t *data,size
 static bool read_plain_dependency(void *ctx,uint64_t at,uint8_t *p,size_t n){(void)ctx;size_t len=bytes-NTA133_SIGNED_HEADER;
  if(at>len||n>len-at)return false;
  memcpy(p,pkg+NTA133_SIGNED_HEADER+at,n);return true;}
+#define DR(e,area,path,off,buf,n,allow,out) nas133_data_read(&fs,u,e,area,(const uint8_t *)path,sizeof(path)-1,off,buf,n,allow,out)
+#define DW(e,area,path,id,rev,buf,n,allow) nas133_data_write(&fs,u,e,area,(const uint8_t *)path,sizeof(path)-1,id,rev,(const uint8_t *)buf,n,allow)
+static void capsule_data_test(struct usr_runtime *u,const struct nas133_entry *ae,const struct nas133_entry *de){
+ uint8_t out[16];struct nac133_data_version v={0},before={0};
+ memset(out,0xa5,sizeof out);assert(DR(ae,NAC133_SETTINGS,"settings.ini",0,out,sizeof out,false,&v)==PO64_DENIED&&!v.id);
+ for(size_t i=0;i<sizeof out;i++)assert(!out[i]);
+ assert(DR(de,NAC133_DATA,"document.txt",0,out,sizeof out,true,&v)==PO64_DENIED&&!v.id);
+ assert(DW(de,NAC133_DATA,"intruder",0,0,"x",1,true)==PO64_DENIED);
+ assert(DR(ae,NAC133_SETTINGS,"settings.ini",2,out,3,true,&v)==PO64_OK&&v.id&&v.revision&&v.bytes==8&&v.copied==3&&!memcmp(out,"aph",3));
+ before=v;assert(DR(ae,NAC133_SETTINGS,"settings.ini",8,out,sizeof out,true,&v)==PO64_OK&&v.copied==0);
+ for(size_t i=0;i<sizeof out;i++)assert(!out[i]);
+ assert(DR(ae,NAC133_SETTINGS,"settings.ini",9,out,sizeof out,true,&v)==PO64_INVALID&&v.id==before.id&&v.revision==before.revision&&v.copied==0);
+ assert(DR(ae,NAC133_DATA,"../primary",0,out,sizeof out,true,&v)==PO64_INVALID);
+ assert(DR(ae,NAC133_DATA,"/document.txt",0,out,sizeof out,true,&v)==PO64_INVALID);
+ assert(DR(ae,NAC133_DATA,"document.txt/",0,out,sizeof out,true,&v)==PO64_INVALID);
+ assert(DR(ae,NAC133_SETTINGS,"prefs/../settings.ini",0,out,sizeof out,true,&v)==PO64_INVALID);
+ assert(DR(ae,NAC133_SETTINGS,"prefs//active",0,out,sizeof out,true,&v)==PO64_INVALID);
+ assert(DR(ae,NAC133_SETTINGS,"prefs\\active",0,out,sizeof out,true,&v)==PO64_INVALID);
+ assert(DR(ae,NAC133_SETTINGS,"prefs:active",0,out,sizeof out,true,&v)==PO64_INVALID);
+ assert(DW(ae,NAC133_DATA,".style-copy-0000000000000001",0,0,"x",1,true)==PO64_INVALID);
+ assert(DR(ae,NAC133_SETTINGS,"prefs/active",0,out,sizeof out,true,&v)==PO64_OK&&v.copied==8&&!memcmp(out,"original",8));
+ before=v;
+ assert(DW(ae,NAC133_SETTINGS,"prefs/active",v.id,v.revision,"updated",7,false)==PO64_DENIED);
+ assert(DW(ae,NAC133_SETTINGS,"prefs/active",0,0,"updated",7,true)==PO64_DENIED);
+ assert(DW(ae,NAC133_SETTINGS,"prefs/active",v.id+1,v.revision,"updated",7,true)==PO64_STALE);
+ assert(DW(ae,NAC133_SETTINGS,"prefs/active",v.id,v.revision,"updated",7,true)==PO64_OK);
+ assert(DW(ae,NAC133_SETTINGS,"prefs/active",before.id,before.revision,"stale",5,true)==PO64_STALE);
+ assert(DR(ae,NAC133_SETTINGS,"prefs/active",0,out,sizeof out,true,&v)==PO64_OK&&v.id==before.id&&v.revision!=before.revision&&v.copied==7&&!memcmp(out,"updated",7));
+ assert(DW(ae,NAC133_DATA,"new.txt",0,0,"new data",8,true)==PO64_OK);
+ assert(DW(ae,NAC133_DATA,"empty.txt",0,0,0,0,true)==PO64_OK);
+ assert(DR(ae,NAC133_DATA,"empty.txt",0,out,sizeof out,true,&v)==PO64_OK&&v.bytes==0&&v.copied==0);
+ assert(DR(ae,NAC133_DATA,"new.txt",0,out,sizeof out,true,&v)==PO64_OK&&v.bytes==8&&v.copied==8&&!memcmp(out,"new data",8));
+ static uint8_t large[9001];for(size_t i=0;i<sizeof large;i++)large[i]=(uint8_t)(i*17u+13u);
+ assert(DW(ae,NAC133_DATA,"large.bin",0,0,large,sizeof large,true)==PO64_OK);
+ assert(DR(ae,NAC133_DATA,"large.bin",4090,out,sizeof out,true,&v)==PO64_OK&&v.bytes==sizeof large&&v.copied==sizeof out&&!memcmp(out,large+4090,sizeof out));
+ assert(DR(ae,NAC133_DATA,"large.bin",8998,out,sizeof out,true,&v)==PO64_OK&&v.copied==3&&!memcmp(out,large+8998,3));
+ for(size_t i=3;i<sizeof out;i++)assert(!out[i]);
+ assert(DR(ae,NAC133_DATA,"document.txt",0,out,sizeof out,true,&v)==PO64_OK&&v.bytes==10&&!memcmp(out,"owner data",10));
+ assert(DW(ae,NAC133_DATA,"missing/child",0,0,"x",1,true)==PO64_END);
+ assert(DW(ae,NAC133_SETTINGS,"prefs",0,0,"x",1,true)==PO64_DENIED);
+ puts("CAPSULE133 protected primary data: separate approval, relative paths, nested reads, ranges, exact revision replacement, new/empty files, dependency refusal and preserved other files PASS");
+}
 static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const struct ac132_login *alice,const struct ac132_login *bob,const struct ac132_identity *a,const struct nta133_review *first,const struct nta133_review *second,const char *path){
  FILE *f=fopen(path,"rb");assert(f);primary_n=fread(primary,1,sizeof primary,f);assert(primary_n&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
  uint8_t seed[32]={29};crypto_ed25519_key_pair(capsule_secret,capsule_key,seed);capsule_fixture(false);
@@ -100,6 +144,7 @@ static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const str
   else{de=e;assert(!memcmp(e.sha,second->package_sha,32)&&n==bytes&&!memcmp(scratch,pkg,n)&&loaded.signed_package);}
  }
  assert(ae.bytes&&de.bytes&&nas133_entry_at(&fs,u,2,&e)==PO64_END);
+ capsule_data_test(u,&ae,&de);
  /* Flat install cannot duplicate a bundled package. */
  struct sd64_key src=key(a->profile_id,"External.tea");struct po64_row row=find(&src);struct nas133_ticket nt;
  assert(nas133_review(&fs,u,&row,scratch,sizeof scratch,&nt)==PO64_OK&&nas133_install(&fs,u,&nt,true,true,scratch,sizeof scratch)==PO64_DENIED);
@@ -113,20 +158,36 @@ static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const str
  struct nas133_entry flat={0};assert(nas133_entry_at(&fs,u,0,&flat)==PO64_OK&&!memcmp(flat.sha,plain_sha,32));
  assert(nas133_page(&fs,u,1,page,2,&count,&more,page_acquire,page_release)==PO64_OK&&count==2&&!more&&memcmp(page[0].digest,page[1].digest,32));
  assert((!memcmp(page[0].digest,first->package_sha,32)&&!memcmp(page[1].digest,second->package_sha,32))||(!memcmp(page[1].digest,first->package_sha,32)&&!memcmp(page[0].digest,second->package_sha,32)));
+ uint8_t data_out[16];struct nac133_data_version dv={0};
+ assert(DR(&flat,NAC133_DATA,"document.txt",0,data_out,sizeof data_out,true,&dv)==PO64_DENIED);
  assert(nas133_remove(&fs,u,&flat,true)==PO64_OK);
  /* Another profile cannot enumerate or load these protected packages. */
- assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,12,0,bob,&sid)==PO64_OK);expect_empty(u);
+ assert(usr_lock(u)==USR_OK);
+ assert(DR(&ae,NAC133_DATA,"document.txt",0,data_out,sizeof data_out,true,&dv)==PO64_DENIED);
+ cold();assert(ac132_enter_session(&fs,u,gate,12,0,bob,&sid)==PO64_OK);expect_empty(u);
+ assert(DR(&ae,NAC133_DATA,"document.txt",0,data_out,sizeof data_out,true,&dv)==PO64_DENIED);
  struct nta133_review loaded;size_t n;assert(nas133_load(&fs,u,&ae,scratch,sizeof scratch,&loaded,&n)==PO64_DENIED);
  assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,13,0,alice,&sid)==PO64_OK);
  /* Remove primary only. Its data and the independent dependency survive. */
  for(uint64_t i=0;i<2;i++){assert(nas133_entry_at(&fs,u,i,&e)==PO64_OK);if(!memcmp(e.sha,first->package_sha,32)){ae=e;break;}}
- assert(nas133_remove(&fs,u,&ae,true)==PO64_OK);assert(nas133_entry_at(&fs,u,0,&e)==PO64_OK&&!memcmp(e.sha,second->package_sha,32));assert(nas133_entry_at(&fs,u,1,&e)==PO64_END);
+ assert(DR(&ae,NAC133_SETTINGS,"prefs/active",0,data_out,sizeof data_out,true,&dv)==PO64_OK&&dv.copied==7&&!memcmp(data_out,"updated",7));
+ assert(DR(&ae,NAC133_DATA,"new.txt",0,data_out,sizeof data_out,true,&dv)==PO64_OK&&dv.copied==8&&!memcmp(data_out,"new data",8));
+ assert(DR(&ae,NAC133_SETTINGS,"prefs/active",0,data_out,sizeof data_out,true,&dv)==PO64_OK);
+ fail=writes+1;enum po64_status bad_write=DW(&ae,NAC133_SETTINGS,"prefs/active",dv.id,dv.revision,"bad",3,true);
+ assert(bad_write==PO64_IO||bad_write==PO64_UNCERTAIN);assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,14,0,alice,&sid)==PO64_OK);
+ for(uint64_t i=0;i<2;i++){assert(nas133_entry_at(&fs,u,i,&e)==PO64_OK);if(!memcmp(e.sha,first->package_sha,32)){ae=e;break;}}
+ assert(DR(&ae,NAC133_SETTINGS,"prefs/active",0,data_out,sizeof data_out,true,&dv)==PO64_OK&&dv.copied==7&&!memcmp(data_out,"updated",7));
+ assert(nas133_remove(&fs,u,&ae,true)==PO64_OK);
+ assert(DR(&ae,NAC133_DATA,"document.txt",0,data_out,sizeof data_out,true,&dv)==PO64_END);
+ assert(nas133_entry_at(&fs,u,0,&e)==PO64_OK&&!memcmp(e.sha,second->package_sha,32));assert(nas133_entry_at(&fs,u,1,&e)==PO64_END);
  assert(usr_lock(u)==USR_OK);cold();
  struct sd64_key target;assert(nac133_capsule_target(&fs,a,capsule+32,&target)==PO64_OK);row=find(&target);uint64_t root=row.entry.target;
  struct sd64_key k=key(root,"settings");uint64_t settings=find(&k).entry.target;k=key(root,"data");uint64_t data=find(&k).entry.target;
  exact_file(root,"primary",first->package_sha,32);exact_file(settings,"settings.ini",(const uint8_t *)"graphite",8);exact_file(data,"document.txt",(const uint8_t *)"owner data",10);
+ k=key(settings,"prefs");exact_file(find(&k).entry.target,"active",(const uint8_t *)"updated",7);exact_file(data,"new.txt",(const uint8_t *)"new data",8);exact_file(data,"empty.txt",(const uint8_t *)"",0);
  assert(nac133_load(&fs,a,first->package_sha,scratch,sizeof scratch,&loaded,&n)==PO64_END);
  assert(nac133_load(&fs,a,second->package_sha,scratch,sizeof scratch,&loaded,&n)==PO64_OK&&n==bytes&&!memcmp(scratch,pkg,n));
+ puts("CAPSULE133 data recovery: cold exact updated bytes, write failure, revoked primary and retained data PASS");
  puts("CAPSULE133 protected catalog publication: exact session consent, duplicate/refusal/mutation/cancel/write failure, cold ordinary/mixed page/load/remove, cross-profile isolation, retained settings/data PASS");
 }
 int main(int argc,char **argv){

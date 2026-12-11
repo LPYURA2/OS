@@ -29,13 +29,14 @@ enum po64_status nas133_review(struct po64_service *fs,const struct usr_runtime 
 }
 struct actor_find {struct nas133_binding binding;struct ac132_identity identity;bool found;};
 static bool actor_visit(void *ctx,const struct ac132_summary *a){struct actor_find *f=ctx;if(a->ready&&a->identity.account_id==f->binding.account&&a->identity.profile_id==f->binding.profile){f->identity=a->identity;f->found=true;}return true;}
-enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE,CAPSULE};
+enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE,CAPSULE,DATA_READ,DATA_WRITE};
 struct capsule_request {const struct sc133_restore_ticket *ticket;sc133_read read;void *ctx;bool (*cancel)(void *);void *authority;};
 struct capsule_guard {const struct usr_runtime *u;const struct capsule_request *q;};
 static bool capsule_cancelled(void *ctx){struct capsule_guard *g=ctx;
  return !selected(g->u,g->q->ticket->actor)||(g->q->cancel&&g->q->cancel(g->q->authority));
 }
-struct request {enum operation op;const struct capsule_request *capsule;const struct nas133_ticket *ticket;const struct nas133_entry *entry;uint64_t ordinal;uint8_t *scratch;size_t cap;bool unsigned_only,consent;struct nas133_entry result;struct nta133_review review;size_t bytes;
+struct data_request {enum nac133_area area;const uint8_t *path;size_t length;uint64_t offset,id,rev;const uint8_t *input;struct nac133_data_version result;};
+struct request {enum operation op;struct data_request *data;const struct capsule_request *capsule;const struct nas133_ticket *ticket;const struct nas133_entry *entry;uint64_t ordinal;uint8_t *scratch;size_t cap;bool unsigned_only,consent;struct nas133_entry result;struct nta133_review review;size_t bytes;
  struct start132_app *page;size_t page_cap,used;bool more;uint8_t *(*acquire)(size_t);void (*release)(uint8_t *,size_t);};
 static enum po64_status page_read(struct po64_service *fs,const struct ac132_identity *a,struct nas133_binding actor,struct request *q){
  uint64_t ordinal=q->ordinal;
@@ -81,6 +82,8 @@ static enum po64_status perform(struct po64_service *fs,const struct usr_runtime
   case LOAD:rc=nac133_load(fs,&f.identity,q->entry->sha,q->scratch,q->cap,&q->review,&q->bytes);if(rc==PO64_OK&&q->bytes!=q->entry->bytes)rc=PO64_STALE;break;
   case REMOVE:rc=nac133_remove(fs,&f.identity,q->entry->sha,q->consent);break;
   case PAGE:rc=page_read(fs,&f.identity,actor,q);break;
+  case DATA_READ:{struct data_request *d=q->data;rc=nac133_data_read(fs,&f.identity,q->entry->sha,d->area,d->path,d->length,d->offset,q->scratch,q->cap,&d->result);break;}
+  case DATA_WRITE:{struct data_request *d=q->data;rc=nac133_data_write(fs,&f.identity,q->entry->sha,d->area,d->path,d->length,d->id,d->rev,d->input,q->cap);break;}
   case CAPSULE:{const struct capsule_request *c=q->capsule;const struct sc133_restore_ticket *t=c->ticket;
    struct capsule_guard g={u,c};struct po64_row published;
    rc=sc133_publish_capsule(fs,&f.identity,c->read,c->ctx,t->total,t->key,&t->manifest,q->scratch,q->cap,capsule_cancelled,&g,&published);break;}
@@ -143,4 +146,20 @@ enum po64_status sc133_commit_install(struct po64_service *fs,const struct usr_r
  struct capsule_request c={&ticket,read,ctx,cancel,authority};
  struct request q={.op=CAPSULE,.capsule=&c,.scratch=scratch,.cap=cap};
  return perform(fs,u,ticket.actor,&q);
+}
+
+enum po64_status nas133_data_read(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_entry *e,
+ enum nac133_area area,const uint8_t *path,size_t length,uint64_t offset,uint8_t *buf,size_t cap,bool approved,struct nac133_data_version *out){
+ if(!e||!out||!path||!length||(!buf&&cap))return PO64_INVALID;
+ if(!approved){wipe(buf,cap);return PO64_DENIED;}
+ struct data_request d={.area=area,.path=path,.length=length,.offset=offset};
+ struct request q={.op=DATA_READ,.data=&d,.entry=e,.scratch=buf,.cap=cap};
+ enum po64_status rc=perform(fs,u,e->actor,&q);if(rc==PO64_OK)*out=d.result;else wipe(buf,cap);return rc;
+}
+enum po64_status nas133_data_write(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_entry *e,
+ enum nac133_area area,const uint8_t *path,size_t length,uint64_t id,uint64_t rev,const uint8_t *buf,size_t n,bool approved){
+ if(!e||!path||!length||(!buf&&n)||(!id!=!rev))return PO64_INVALID;
+ if(!approved)return PO64_DENIED;
+ struct data_request d={.area=area,.path=path,.length=length,.id=id,.rev=rev,.input=buf};
+ struct request q={.op=DATA_WRITE,.data=&d,.entry=e,.cap=n};return perform(fs,u,e->actor,&q);
 }
