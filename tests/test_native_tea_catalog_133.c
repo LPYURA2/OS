@@ -371,12 +371,46 @@ static void cold_export_read(void){
  assert(sc133_verify(export_stage_read,0,exported_n,capsule_key,&m)==SC133_OK&&m.records==exported_manifest.records&&m.bytes==exported_manifest.bytes&&!memcmp(m.digest,exported_manifest.digest,64));
  puts("CAPSULE133 exported archive read from cold StyleFS, exact authenticated manifest PASS");
 }
-static void export_import_test(struct usr_runtime *u){
- struct sc133_restore_ticket t={0};struct sc133_package_review rows[2];struct sc133_package_list list;
- assert(sc133_prepare_install(&fs,u,export_stage_read,0,exported_n,capsule_key,scratch,sizeof scratch,rows,2,&list,0,0,&t)==PO64_OK);
+static bool stop_midcopy(void *ctx){unsigned *n=ctx;return ++*n>=3;}
+static void export_import_test(struct usr_runtime *u,const struct po64_row *foreign){
+ job_pool_test_start();struct job_test_memory mem={0};
+ struct nas133_job_memory memory={&mem,job_alloc,job_release};
+ struct sc133_file_ticket t={0};struct sc133_package_review rows[2];struct sc133_package_list list={0};
+ struct sd64_key src=key(fs.namespace_root,"Downloaded.capsule");struct po64_row source;
+ assert(po64_create_file(&fs,snap(),&src,exported_n,export_stage_read,0,&source)==PO64_OK);
+ #define PREP(row,pk,slots,cancel,ctx) sc133_prepare_file_install(&fs,u,row,memory,pk,scratch,sizeof scratch,rows,slots,&list,cancel,ctx,&t)
+ #define COMMIT(yes) sc133_commit_file_install(&fs,u,&t,scratch,sizeof scratch,yes,0,0)
+ unsigned before=writes;struct po64_row wrong=source;wrong.revision++;
+ assert(PREP(&wrong,capsule_key,2,0,0)==PO64_STALE&&!mem.active&&!t.stage);
+ assert(PREP(foreign,capsule_key,2,0,0)==PO64_DENIED&&!mem.active&&!t.stage);
+ mem.refuse=true;assert(PREP(&source,capsule_key,2,0,0)==PO64_FULL&&!mem.active);mem.refuse=false;
+ unsigned calls=0;assert(PREP(&source,capsule_key,2,stop_midcopy,&calls)==PO64_CANCELLED&&calls>=3&&!mem.active&&!t.stage);
+ uint8_t wrong_key[32]={1};assert(PREP(&source,wrong_key,2,0,0)==PO64_DENIED&&!mem.active&&!t.stage);
+ assert(PREP(&source,capsule_key,1,0,0)==PO64_FULL&&!mem.active&&!t.stage);
+ assert(PREP(&source,capsule_key,2,0,0)==PO64_OK&&mem.active==1&&t.bytes==exported_n&&!memcmp(t.stage,exported,exported_n));
+ assert(PREP(&source,capsule_key,2,0,0)==PO64_BUSY&&mem.active==1);
+ assert(COMMIT(false)==PO64_DENIED&&COMMIT(true)==PO64_STALE&&!mem.active&&!t.stage);
+ assert(PREP(&source,capsule_key,2,0,0)==PO64_OK);sc133_cancel_file_install(&t);assert(COMMIT(true)==PO64_STALE&&!mem.active);
+ assert(PREP(&source,capsule_key,2,0,0)==PO64_OK);assert(writes==before);t.stage[t.bytes-1]^=1;
+ assert(COMMIT(true)==PO64_DENIED&&!mem.active&&!t.stage);
+ expect_empty(u);
+ assert(PREP(&source,capsule_key,2,0,0)==PO64_OK);uint32_t sid=u->selected_session;
+ assert(usr_lock(u)==USR_OK&&usr_select(u,sid)==USR_OK);
+ assert(COMMIT(true)==PO64_STALE&&!mem.active);expect_empty(u);
+ assert(PREP(&source,capsule_key,2,0,0)==PO64_OK);
+ struct sd64_key other=key(fs.namespace_root,"Unrelated.txt");assert(po64_create_empty(&fs,snap(),&other,0)==PO64_OK);
+ assert(COMMIT(true)==PO64_STALE&&!mem.active);expect_empty(u);
+ assert(PREP(&source,capsule_key,2,0,0)==PO64_OK);
  assert(list.count==2&&list.manifest.records==10&&!memcmp(list.manifest.digest,exported_manifest.digest,64));
  assert(!rows[0].tea.signed_package&&rows[1].tea.signed_package&&!memcmp(rows[0].tea.package_sha,exported_primary_sha,32)&&!memcmp(rows[1].tea.package_sha,exported_dependency_sha,32));
- assert(sc133_commit_install(&fs,u,&t,export_stage_read,0,scratch,sizeof scratch,true,0,0)==PO64_OK);
+ assert(COMMIT(true)==PO64_OK&&COMMIT(true)==PO64_STALE&&!mem.active&&!t.stage);
+ struct pm132_stats stats;assert(mem.allocations==mem.releases&&pm132_stats(&job_pool,&stats)&&!stats.used&&!job_bank.capacity&&cap133_pool_audit(&job_bank));
+ struct po64_row retained=find(&src);struct exact check={exported,exported_n,0};uint64_t token=0;
+ assert(retained.entry.target==source.entry.target&&retained.revision==source.revision&&retained.bytes==source.bytes);
+ assert(po64_grant(&fs,77,&src,retained.entry.target,retained.revision,&token)==PO64_OK&&po64_read(&fs,77,token,check_data,&check)==PO64_OK&&check.seen==exported_n&&po64_revoke(&fs,77,token)==PO64_OK);
+ #undef PREP
+ #undef COMMIT
+ puts("CAPSULE133 selected-file import: scoped exact row, private PM132 stage, foreign/stale/key/resource/cancel/tamper/epoch refusal, one-shot consent, unchanged source and full memory retirement PASS");
  struct nas133_entry app={0},dep={0};for(unsigned i=0;i<2;i++){struct nas133_entry e;
   assert(nas133_entry_at(&fs,u,i,&e)==PO64_OK);if(!memcmp(e.sha,exported_primary_sha,32))app=e;else dep=e;}
  assert(app.bytes&&dep.bytes);struct nta133_review loaded;size_t n;
@@ -444,8 +478,8 @@ static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const str
  /* Another profile cannot enumerate or load these protected packages. */
  assert(usr_lock(u)==USR_OK);
  assert(DR(&ae,NAC133_DATA,"document.txt",0,data_out,sizeof data_out,true,&dv)==PO64_DENIED);
- cold();cold_export_read();assert(ac132_enter_session(&fs,u,gate,12,0,bob,&sid)==PO64_OK);expect_empty(u);
- export_import_test(u);
+ cold();cold_export_read();struct po64_row foreign=find(&exported_key);assert(ac132_enter_session(&fs,u,gate,12,0,bob,&sid)==PO64_OK);expect_empty(u);
+ export_import_test(u,&foreign);
  assert(DR(&ae,NAC133_DATA,"document.txt",0,data_out,sizeof data_out,true,&dv)==PO64_DENIED);
  struct nta133_review loaded;size_t n;assert(nas133_load(&fs,u,&ae,scratch,sizeof scratch,&loaded,&n)==PO64_DENIED);
  assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,13,0,alice,&sid)==PO64_OK);

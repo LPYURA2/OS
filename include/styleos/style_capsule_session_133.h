@@ -53,4 +53,23 @@ struct sc133_export_stage {void *storage,*authority;
 enum po64_status sc133_export_installed(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
  const struct nas133_entry *,size_t,const struct sc133_export_file *,size_t,const struct sc133_export_stage *,
  const uint8_t[32],uint8_t *,size_t,bool,struct sc133_manifest *);
+/* Private selected-file import. Read through the current scoped grant, then
+ * keep a stable copy independent of the protected catalog remount. Allocation
+ * is resource-sized; a whole archive must fit the supplied private allocator.
+ * Initialize to zero, never copy a live ticket. All spans, allocator callbacks
+ * and key are trusted/disjoint; the caller owns the exact local consent UI.
+ * No application authority or trust in a filename/extension is implied. */
+struct sc133_file_ticket {
+ struct sc133_restore_ticket review;
+ struct po64_row source;
+ struct nas133_job_memory memory;
+ uint8_t *stage;
+ size_t bytes;
+};
+enum po64_status sc133_prepare_file_install(struct po64_service *,const struct usr_runtime *,const struct po64_row *,
+ struct nas133_job_memory,const uint8_t[32],uint8_t *,size_t,struct sc133_package_review *,size_t,
+ struct sc133_package_list *,bool (*)(void *),void *,struct sc133_file_ticket *);
+void sc133_cancel_file_install(struct sc133_file_ticket *);
+enum po64_status sc133_commit_file_install(struct po64_service *,const struct usr_runtime *,struct sc133_file_ticket *,
+ uint8_t *,size_t,bool,bool (*)(void *),void *);
 #endif
