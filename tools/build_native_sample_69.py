@@ -2,7 +2,7 @@
 The ordinary boot image contains approved package bytes, not linked app code."""
 import hashlib,struct,zipfile
 from tea_package import pack,inspect
-def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_probe_103=False,explorer_probe_121=False,frame_size=(160,120),close_on_alt_f4=False,close_ack=False):
+def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_probe_103=False,explorer_probe_121=False,frame_size=(160,120),close_on_alt_f4=False,close_ack=False,capsule_probe=False):
     code=bytearray()
     labels={};fix=[]
     def emit(b):code.extend(b)
@@ -258,6 +258,44 @@ def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_pr
             emit(b'\x83\x7f\x18\x01');jump(b'\x0f\x85','poll')
             emit(b'\xc6\x86\x00\x02\x00\x00\x01');jump(b'\xe9','poll')
             mark('normal_q')
+    if capsule_probe:
+        # Disposable third-party application: C requests a private Capsule
+        # read, verifies refusal/no leaked bytes, and repaints with a marker.
+        # It is installed normally, not a boot-pinned or restored app.
+        emit(b'\x83\x7f\x10\x2e');jump(b'\x0f\x85','capsule_q')
+        emit(b'\x83\x7f\x18\x01');jump(b'\x0f\x85','poll')
+        path=b'projects/independent/external-document.txt'
+        def words(at, data):
+            data=data.ljust((len(data)+3)//4*4,b'\0')
+            for i in range(0,len(data),4):emit(b'\xc7\x86'+struct.pack('<I',at+i)+data[i:i+4])
+        words(0x300,struct.pack('<9Q',1,2,0x12000380,len(path),0,16,0,0,0))
+        words(0x380,path)
+        def capcall(op,addr,n):
+            emit(b'\xb8'+struct.pack('<I',op)+b'\xb9'+struct.pack('<I',addr)+b'\xba'+struct.pack('<I',n)+b'\xcd\x80')
+        def capstatus(rc):
+            emit(b'\x83\xf8'+bytes([rc]));jump(b'\x0f\x85','fail')
+        emit(b'\x31\xdb');capcall(0x176,0x12000ff0,72);capstatus(1)
+        capcall(0x176,0x12000300,72);capstatus(0)
+        emit(b'\x48\x85\xd2');jump(b'\x0f\x84','fail');emit(b'\x48\x89\xd3')
+        capcall(0x178,0x12000ff0,56);capstatus(1)
+        words(0x400,b'\xa5'*56)
+        mark('capsule_take');capcall(0x178,0x12000400,56)
+        emit(b'\x83\xf8\x04');jump(b'\x0f\x84','capsule_take');capstatus(0)
+        emit(b'\x48\x83\xfa\x28');jump(b'\x0f\x85','fail')
+        # The receipt is either locally cancelled (8) or denied (2) by
+        # the ordinary protected broker; the flat install has no data scope.
+        emit(b'\x48\x83\xbe'+struct.pack('<I',0x400)+b'\x08');jump(b'\x0f\x84','capsule_cancelled')
+        emit(b'\x48\x83\xbe'+struct.pack('<I',0x400)+b'\x02');jump(b'\x0f\x85','fail')
+        emit(b'\xc7\x46\x10'+struct.pack('<I',0x357a52));jump(b'\xe9','capsule_check')
+        mark('capsule_cancelled');emit(b'\xc7\x46\x10'+struct.pack('<I',0x367aa2))
+        mark('capsule_check')
+        for off in (0x408,0x410,0x418,0x420):
+            emit(b'\x48\x83\xbe'+struct.pack('<I',off)+b'\x00');jump(b'\x0f\x85','fail')
+        for off in range(0x428,0x438,4):
+            emit(b'\x81\xbe'+struct.pack('<I',off)+b'\xa5'*4);jump(b'\x0f\x85','fail')
+        capcall(0x178,0x12000400,56);capstatus(2)
+        emit(b'\xb8\x03\x01\x00\x00\x31\xdb\x89\xf1\xba\x01\x00\x00\x00\xcd\x80');capstatus(0)
+        jump(b'\xe9','poll');mark('capsule_q')
     emit(b'\x83\x7f\x10\x10');jump(b'\x0f\x85','poll') # Q
     if close_on_alt_f4:mark('exit')
     emit(b'\xb8\x02\x00\x00\x00\xcd\x80')

@@ -2474,7 +2474,7 @@ static enum po64_status tea133_rebound(struct po64_snapshot old,uint32_t sid,enu
 }
 /* All Capsule data jobs use the same exclusive remount/rebind as ordinary
  * package installation. Only the safe poll executes storage IO. These
- * entry points are supervisor-only; no user syscall or grant UI yet. */
+ * entry points are supervisor-only; the wire continuation below is separate. */
 struct capsule133_gate {struct po64_snapshot old;uint32_t sid;};
 static bool capsule133_gate_begin(void *ctx){
  struct capsule133_gate *g=ctx;g->sid=s132_authenticated_session();
@@ -2509,6 +2509,51 @@ enum po64_status s133_capsule_take(const struct nas133_live_call *caller,uint64_
 enum po64_status s133_capsule_cancel(const struct nas133_live_call *caller,uint64_t id){
  if(!s865_executor_idle()||!capsule133_jobs.fs)return PO64_DENIED;
  return nas133_job_cancel(&capsule133_jobs,caller,id);
+}
+#include "../../sdk/native/include/styleos/capsule_wire_v1.h"
+_Static_assert((int)STY_CAP_OK==(int)PO64_OK&&(int)STY_CAP_END==(int)PO64_END,"Capsule status ABI");
+/* Only the authenticated executor continuation calls this. All users are
+ * quiesced; preflight every span before taking a receipt. The safe pump,
+ * never this continuation, performs storage IO. */
+uint64_t s133_capsule_wire_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
+ uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value){
+ *value=0;
+ const struct usr_runtime *u=usr_global();struct usr_package_identity pkg;struct usr_principal principal;
+ if(!capsule133_jobs.fs)return STY_CAP_UNAVAILABLE;
+ if(!u||usr_resolve_package(u,pid,handle,root,&pkg,&principal)!=USR_OK)return PO64_DENIED;
+ struct nas133_live_call caller={pid,handle,root,u->selection_epoch};
+ if(op==STY_CAPSULE_CANCEL)return token&&!address&&!size?nas133_job_cancel(&capsule133_jobs,&caller,token):PO64_INVALID;
+ if(op==STY_CAPSULE_READ||op==STY_CAPSULE_WRITE){
+  struct sty_capsule_request req;
+  if(token||size!=sizeof req||!sty_capsule_span(address,size)||
+     !s865_native_copy_data(slot,pid,handle,root,address,&req,sizeof req)||!sty_capsule_request_valid(op,&req))return PO64_INVALID;
+  bool write=op==STY_CAPSULE_WRITE;size_t len=(size_t)req.path_bytes,n=write?(size_t)req.bytes:0;
+  if(!s865_native_buffer(slot,pid,handle,root,req.path,0,len,false)||
+     (n&&!s865_native_buffer(slot,pid,handle,root,req.data,0,n,false)))return PO64_INVALID;
+  uint8_t *scratch=s132_pool_capsule_allocate(0,len+n);if(!scratch)return PO64_FULL;
+  enum po64_status rc=PO64_INVALID;
+  if(s865_native_copy_data(slot,pid,handle,root,req.path,scratch,len)&&
+     (!n||s865_native_copy_data(slot,pid,handle,root,req.data,scratch+len,n)))
+   rc=nas133_job_submit(&capsule133_jobs,&caller,write?NAS133_JOB_WRITE:NAS133_JOB_READ,
+    (enum nac133_area)req.area,scratch,len,req.offset,req.id,req.revision,write?scratch+len:0,(size_t)req.bytes,value);
+  s132_pool_capsule_release(0,scratch,len+n);return rc;
+ }
+ if(op==STY_CAPSULE_TAKE){
+  if(!sty_capsule_take_valid(token,address,size)||!s865_native_buffer(slot,pid,handle,root,address,0,(size_t)size,true))return PO64_INVALID;
+  size_t cap=(size_t)size-sizeof(struct sty_capsule_receipt);
+  uint8_t *scratch=cap?s132_pool_capsule_allocate(0,cap):0;if(cap&&!scratch)return PO64_FULL;
+  struct nac133_data_version version={0};enum po64_status result=PO64_INVALID;
+  enum po64_status rc=nas133_job_take(&capsule133_jobs,&caller,token,scratch,cap,&version,&result);
+  if(rc==PO64_OK){
+   struct sty_capsule_receipt receipt={(uint64_t)result,version.id,version.revision,version.bytes,version.copied};
+   if(version.copied>cap||!s865_native_buffer(slot,pid,handle,root,address,&receipt,sizeof receipt,true)||
+      (version.copied&&!s865_native_buffer(slot,pid,handle,root,address+sizeof receipt,scratch,version.copied,true)))fail("133-capsule-receipt-copy");
+   *value=sizeof receipt+version.copied;
+   arch_puts("STYLEOS CAPSULE133 WIRE TAKE");field("pid",pid);field("gen",handle);field("root",root);field("request",token);field("status",result);field("bytes",version.copied);arch_putc('\n');
+  }
+  if(scratch)s132_pool_capsule_release(0,scratch,cap);return rc;
+ }
+ return PO64_INVALID;
 }
 void s133_tea_decide(bool accept){
  if(tea133.state!=2||!accept){if(tea133.state==2)arch_puts("STYLEOS TEA133 CANCEL\n");tea133_reset();return;}

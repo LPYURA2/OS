@@ -540,6 +540,39 @@ def catalog_open_external(d, b, protected=False):
     return bob, pid, gen, root, frame
 
 
+def guest_capsule_consent(d, pid, gen, root):
+    """Real external process, actual trap/consent and validated receipt.
+    Flat-installed app must not acquire restored data even after approval.
+    No injected or synthetic Capsule filesystem contents in this test.
+    """
+    identity = b" pid=" + pid + b" gen=" + gen + b" root=" + root
+    shown = b"STYLEOS CAPSULE133 REVIEW SHOWN id="
+    decision = b"STYLEOS CAPSULE133 DECISION id="
+    receipt = b"STYLEOS CAPSULE133 WIRE TAKE" + identity + b" request="
+    for ordinal, approve, color, status in ((1, False, 0x367aa2, 8), (2, True, 0x357a52, 2)):
+        before = len(complete_serial_lines(d.uart.read_bytes()))
+        d.click(150,145); keys(d,"c")
+        line = wait(d, shown, seconds=120, occurrence=1 if ordinal==1 else 2)
+        match = re.fullmatch(re.escape(shown)+rb"([0-9]+) page=0 last=0",line)
+        require(match, "Capsule review must begin with a nonfinal rendered path page")
+        token=match[1]
+        d.screen(f"capsule-consent-{ordinal}-first")
+        keys(d,"ret","ctrl-ret")
+        require(not any(l.startswith(decision+token+b" ") for l in complete_serial_lines(d.uart.read_bytes())[before:]),"nonfinal page or plain Enter approved")
+        if approve:
+            keys(d,"right")
+            wait(d,shown+token+b" page=32 last=1",seconds=120)
+            d.screen("capsule-consent-last")
+            keys(d,"ctrl-ret")
+        else:
+            keys(d,"esc")
+        wait(d,decision+token+f" approve={int(approve)} status=0".encode(),seconds=120)
+        request=f"0x{int(token):016x}".encode()
+        wait(d,receipt+request+f" status=0x{status:016x} bytes=0x0000000000000000".encode(),seconds=120)
+        catalog_wait_until(d,before,lambda lines: any(l.startswith(b"STYLEOS NATIVE FRAME"+identity+b" ") and l.endswith(f" first=0x{color:016x}".encode()) and b" status=0x0000000000000000 " in l for l in lines),"external process did not validate the exact Capsule receipt and unchanged output tail")
+    print("GUEST133 Capsule SDK: actual external caller, invalid spans, paged local review, plain/early Enter refusal, cancel, approved flat-scope denial, one-shot receipt and intact output tail PASS",flush=True)
+
+
 def guest_catalog_launch(d, b, protected=False):
     bob, pid, gen, root, frame = catalog_open_external(d, b, protected)
     # A third-party client is not admitted to the historical blocking-input
@@ -549,6 +582,7 @@ def guest_catalog_launch(d, b, protected=False):
     d.click(150, 145); keys(d, "a")
     catalog_wait_until(d, before, lambda lines: catalog_live_input(lines, pid, gen, 0x1e),
                        "external app did not consume initial ordinary input")
+    guest_capsule_consent(d,pid,gen,root)
     before = len(complete_serial_lines(d.uart.read_bytes()))
     keys(d, "ctrl-alt-q"); view(d, "CLOSE_APPS"); keys(d, "esc")
     wait(d, b"STYLEOS USER CLOSE_APPS132 CANCELLED session=" + f"0x{bob[2]:016x}".encode(), seconds=120)
@@ -656,7 +690,7 @@ def catalog_fixture(out, external):
     # A disposable real graphical app, not shipped in the OS. Use the existing
     # native fixture builder, add the current ABI's writable zero-fill segment.
     folder = out / "catalog-fixture"; folder.mkdir()
-    make_native_fixture(folder, 0, "External", 0x2579a1, frame_size=(640, 400), close_on_alt_f4=True, close_ack=True)
+    make_native_fixture(folder, 0, "External", 0x2579a1, frame_size=(640, 400), close_on_alt_f4=True, close_ack=True, capsule_probe=True)
     elf = folder / "External.elf"
     blob = bytearray(elf.read_bytes()); require(len(blob) <= 8192, "fixture code extent")
     blob.extend(bytes(8192-len(blob)))
