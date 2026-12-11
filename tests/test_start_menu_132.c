@@ -20,7 +20,7 @@ static void open_window(int id){opened=(unsigned)id;}
 static void shell_reboot_request(void){session_action132=3;}
 static void arch_puts(const char *s){(void)s;}
 #include <styleos/start_apps_132.h>
-static size_t installed_count;static unsigned launched;
+static size_t installed_count;static unsigned launched,removed;
 static bool catalog_ok=true,local_catalog;
 bool s132_start_apps_page(size_t offset,struct start132_app *out,size_t cap,size_t *count,bool *more){
  if(!catalog_ok)return false;
@@ -28,6 +28,11 @@ bool s132_start_apps_page(size_t offset,struct start132_app *out,size_t cap,size
  for(size_t i=0;i<*count;i++){out[i]=(struct start132_app){.slot=(unsigned)(offset+i),.session=1,.parent=3,.id=offset+i+10,.revision=2};if(local_catalog){out[i].local=true;out[i].account=5;out[i].profile=7;out[i].epoch=9;out[i].bytes=8192;out[i].digest[31]=(uint8_t)(offset+i+1);}snprintf(out[i].title,sizeof out[i].title,"App %zu",offset+i);}return true;
 }
 bool s132_start_app_launch(const struct start132_app *entry){if(!allow)return false;assert(entry->session==1&&entry->parent==3&&entry->id==entry->slot+10&&entry->revision==2);if(local_catalog)assert(entry->local&&entry->account==5&&entry->profile==7&&entry->epoch==9&&entry->bytes==8192&&entry->digest[31]==entry->slot+1);launched=entry->slot+1;return true;}
+bool s132_start_app_remove(const struct start132_app *entry){
+ assert(entry->local&&entry->account==5&&entry->profile==7&&entry->epoch==9&&entry->session==1&&entry->digest[31]==entry->slot+1);
+ if(!allow)return false;
+ removed=entry->slot+1;--installed_count;return true;
+}
 #include "../kernel/desktop_start_132.inc"
 static void scene(void){desk_wallpaper();struct desk_box p=panel_box();desk_fill(p.x,p.y,p.w,p.h,PANEL);desk_icon(69,p.y+8,32,DESK_LOGO,LIGHT);start132_draw();}
 static void reset(void){menu=true;start132_reset();session_action132=command=opened=0;session_notice132=0;allow=power=true;}
@@ -74,8 +79,17 @@ static void run(int w,int h,const char *prefix){width=w;height=h;mx=w-1;my=0;siz
  hit(start132_side_row(start132_page,3));assert(!menu&&launched==65);
  reset();installed_count=1;hit(start132_row(5));assert(start132_apps_count==5&&start132_apps[4].action==SM_APP_LAUNCH);
  assert(start132_key(0x148,0)&&start132_selection==4&&start132_key(0x1c,0)&&!menu&&launched==1);
+ reset();installed_count=1;removed=0;hit(start132_row(5));assert(!start132_removable(0)&&start132_removable(4));
+ hit(start132_remove_button(4));assert(start132_page==START132_REMOVE&&!removed&&start132_remove_target.digest[31]==1);
+ assert(start132_key(0x1c,0)&&!removed);
+ hit(start132_side_row(start132_page,3));assert(start132_page==START132_APPS&&!removed&&installed_count==1);
+ assert(start132_key(0x148,0)&&start132_selection==4&&start132_key(0x153,0)&&start132_page==START132_REMOVE);
+ assert(start132_key(1,0)&&start132_page==START132_APPS&&!removed);
+ hit(start132_remove_button(4));allow=false;hit(start132_side_row(start132_page,4));assert(!removed&&installed_count==1&&session_notice132);
+ allow=true;hit(start132_remove_button(4));hit(start132_side_row(start132_page,4));assert(removed==1&&!installed_count&&start132_page==START132_APPS&&start132_apps_count==4);
+ reset();installed_count=1;local_catalog=false;hit(start132_row(5));assert(!start132_removable(4));local_catalog=true;
  reset();installed_count=0;hit(start132_row(5));assert(start132_apps_count==4&&start132_apps_builtin_count==4);
  reset();catalog_ok=false;hit(start132_row(5));assert(start132_apps_count==5&&start132_apps[4].action==SM_UNAVAILABLE);hit(start132_side_row(start132_page,4));assert(menu);catalog_ok=true;installed_count=0;local_catalog=false;
- free(raw);printf("START132 %dx%d: all panels, pixel bounds, unified system/installed list, 65 app pagination, first-page launch, profile/power, refusal, keyboard and outside-click PASS\n",w,h);
+ free(raw);printf("START132 %dx%d: all panels, pixel bounds, unified system/installed list, 65 app pagination, first-page launch, exact removal/cancel/refusal, profile/power, refusal, keyboard and outside-click PASS\n",w,h);
 }
 int main(int argc,char **argv){run(800,600,0);run(1280,800,argc>1?argv[1]:0);run(1920,1080,0);return 0;}

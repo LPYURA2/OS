@@ -65,6 +65,10 @@ jobs:
           bash tools/test_profile_session_132.sh build/drop-133/profile
           python3 tools/test_native_window_channel.py --output build/drop-133/window
           python3 tools/test_catalog_guest_contract_133.py | tee build/drop-133/catalog-guest-contract.log
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEOS_INSTALLED_STYLEFS -DSTYLEOS_CLEAN_INSTALLED_130 -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_start_menu_132.c kernel/{desktop_draw,desktop_display}.c -o build/drop-133/$cc-start
+            build/drop-133/$cc-start | tee build/drop-133/$cc-start.log
+          done
           python3 tools/test_native_desktop_bridge.py --output build/drop-133/desktop
       - uses: actions/upload-artifact@v4
         if: always()

@@ -1,12 +1,12 @@
 /* Native Start menu. Included by desktop_shell.c and the host render/input test. */
 enum start132_page { START132_NONE, START132_PROFILE, START132_SETTINGS,
- START132_MANAGE, START132_APPS, START132_POWER, START132_PERSONAL };
+ START132_MANAGE, START132_APPS, START132_POWER, START132_PERSONAL, START132_REMOVE };
 static enum start132_page start132_page;
 static int start132_selection=-1;
 static bool start132_keyboard_focus;
 static bool start132_key(unsigned key,unsigned mods);
 enum start132_action { SM_NONE, SM_EXPLORER, SM_TASKS, SM_ABOUT, SM_EDITOR,
- SM_NOTES, SM_LOCK, SM_SWITCH, SM_LOGOUT, SM_RESTART, SM_OFF, SM_LANGUAGE, SM_PERSONAL, SM_APP_NEXT, SM_APP_PREVIOUS, SM_APP_LAUNCH, SM_UNAVAILABLE };
+ SM_NOTES, SM_LOCK, SM_SWITCH, SM_LOGOUT, SM_RESTART, SM_OFF, SM_LANGUAGE, SM_PERSONAL, SM_APP_NEXT, SM_APP_PREVIOUS, SM_APP_LAUNCH, SM_UNAVAILABLE, SM_APP_REMOVE, SM_APP_CANCEL };
 enum start132_mini { MI_USER=100,MI_FOLDER,MI_GEAR,MI_MONITOR,MI_SLIDERS,MI_GRID,MI_POWER,
  MI_USERS,MI_LOGOUT,MI_LOCK,MI_RESTART,MI_PAPER,MI_NOTE,MI_INFO,MI_ARROW,MI_KEYBOARD };
 struct start132_item { const char *label; unsigned glyph; enum start132_action action; enum start132_page page; };
@@ -41,6 +41,13 @@ static struct start132_item start132_apps[START132_APP_PAGE+2];
 static struct start132_app start132_installed[START132_APP_PAGE];
 static unsigned start132_apps_count, start132_apps_builtin_count;
 static size_t start132_apps_offset;
+static struct start132_app start132_remove_target;
+static const struct start132_item start132_remove_items[]={
+ {start132_remove_target.title,MI_GRID,SM_UNAVAILABLE,START132_NONE},
+ {"Документы сохранятся",MI_INFO,SM_UNAVAILABLE,START132_NONE},
+ {"Окна не закрываются",MI_INFO,SM_UNAVAILABLE,START132_NONE},
+ {"Отмена",MI_ARROW,SM_APP_CANCEL,START132_NONE},
+ {"Удалить приложение",MI_LOGOUT,SM_APP_REMOVE,START132_NONE}};
 static void start132_apps_clear(void){
  for(unsigned i=0;i<START132_APP_PAGE;++i)start132_installed[i]=(struct start132_app){0};
  for(unsigned i=0;i<START132_APP_PAGE+2;++i)start132_apps[i]=(struct start132_item){0};
@@ -76,6 +83,7 @@ static const struct start132_item *start132_items(enum start132_page page,unsign
  MENU132_CASE(START132_SETTINGS,start132_settings,"Параметры");
  MENU132_CASE(START132_MANAGE,start132_manage,"Управление");
  case START132_APPS:*n=start132_apps_count;*heading="Все приложения";return start132_apps;
+ MENU132_CASE(START132_REMOVE,start132_remove_items,"Удаление приложения");
  MENU132_CASE(START132_POWER,start132_power,"Питание");
  MENU132_CASE(START132_PERSONAL,start132_personal,"Настройки пользователя");
  default:*n=0;*heading="";return 0;
@@ -93,7 +101,7 @@ static int start132_header(enum start132_page page){return page==START132_PROFIL
 static struct desk_box start132_side(enum start132_page page){
  unsigned n;const char *heading; (void)start132_items(page,&n,&heading);
  if(!n)return (struct desk_box){0};
- unsigned anchor=page==START132_POWER?6:page==START132_APPS?5:page==START132_MANAGE?4:page==START132_SETTINGS?2:0;
+ unsigned anchor=page==START132_POWER?6:(page==START132_APPS||page==START132_REMOVE)?5:page==START132_MANAGE?4:page==START132_SETTINGS?2:0;
  struct desk_box m=menu_box(),a=start132_row(anchor);
  int h=start132_header(page)+(int)n*42+8;
  return (struct desk_box){m.x+m.w+4,clamp(a.y-8,8,panel_box().y-8-h),310,h};
@@ -101,8 +109,9 @@ static struct desk_box start132_side(enum start132_page page){
 static struct desk_box start132_side_row(enum start132_page page,unsigned i){
  struct desk_box b=start132_side(page);return (struct desk_box){b.x+8,b.y+start132_header(page)+(int)i*42,b.w-16,40};
 }
-static void start132_reset(void){start132_apps_clear();start132_page=START132_NONE;start132_selection=-1;start132_keyboard_focus=false;}
+static void start132_reset(void){start132_remove_target=(struct start132_app){0};start132_apps_clear();start132_page=START132_NONE;start132_selection=-1;start132_keyboard_focus=false;}
 static void start132_open(enum start132_page page){
+ start132_remove_target=(struct start132_app){0};
  if(page==START132_APPS)start132_apps_refresh(0);else start132_apps_clear();
  start132_page=page;start132_selection=-1;start132_keyboard_focus=false;
  shell_refreshed=true;
@@ -116,10 +125,27 @@ static void start132_open(enum start132_page page){
  default:break;
  }
 }
+static bool start132_removable(unsigned i){
+ return start132_page==START132_APPS&&i>=start132_apps_builtin_count&&i<start132_apps_count&&
+        start132_apps[i].action==SM_APP_LAUNCH&&start132_installed[i-start132_apps_builtin_count].local;
+}
+static struct desk_box start132_remove_button(unsigned i){
+ struct desk_box b=start132_side_row(START132_APPS,i);return (struct desk_box){b.x+b.w-34,b.y+5,30,30};
+}
+static void start132_request_remove(unsigned i){
+ if(!start132_removable(i))return;
+ start132_remove_target=start132_installed[i-start132_apps_builtin_count];
+ start132_page=START132_REMOVE;start132_selection=-1;start132_keyboard_focus=false;shell_refreshed=true;
+ arch_puts("STYLEOS START132 REMOVE REVIEW\n");
+}
 static void start132_activate(const struct start132_item *item);
 static bool start132_click(int x,int y){
  unsigned n;const char *heading;const struct start132_item *items=start132_items(start132_page,&n,&heading);
- for(unsigned i=0;i<n;++i)if(contains(start132_side_row(start132_page,i),x,y)){start132_activate(&items[i]);return true;}
+ for(unsigned i=0;i<n;++i)if(contains(start132_side_row(start132_page,i),x,y)){
+  if(start132_removable(i)&&contains(start132_remove_button(i),x,y))start132_request_remove(i);
+  else start132_activate(&items[i]);
+  return true;
+ }
  if(contains(start132_side(start132_page),x,y))return true;
  for(unsigned i=0;i<sizeof start132_main/sizeof *start132_main;++i)if(contains(start132_row(i),x,y)){start132_activate(&start132_main[i]);return true;}
  if(contains(menu_box(),x,y))return true;
@@ -130,6 +156,11 @@ static void start132_activate(const struct start132_item *item){
  if(item->page!=START132_NONE){start132_open(start132_page==item->page?START132_NONE:item->page);return;}
  if(item->action==SM_PERSONAL){start132_open(START132_PERSONAL);return;}
  if(item->action==SM_UNAVAILABLE)return;
+ if(item->action==SM_APP_CANCEL){start132_open(START132_APPS);return;}
+ if(item->action==SM_APP_REMOVE){
+  bool ok=start132_remove_target.local&&s132_start_app_remove(&start132_remove_target);
+  start132_open(START132_APPS);session_notice132=ok?"Приложение удалено":"Удаление недоступно";return;
+ }
  if(item->action==SM_APP_NEXT||item->action==SM_APP_PREVIOUS){
   if(item->action==SM_APP_NEXT&&start132_apps_offset<=SIZE_MAX-START132_APP_PAGE)start132_apps_refresh(start132_apps_offset+START132_APP_PAGE);
   else if(item->action==SM_APP_PREVIOUS&&start132_apps_offset>=START132_APP_PAGE)start132_apps_refresh(start132_apps_offset-START132_APP_PAGE);
@@ -164,6 +195,8 @@ static bool start132_key(unsigned key,unsigned mods){
  if((!mods&&(key==0x15b||key==0x3e||key==0x40))||key==DESK_KEY_LANGUAGE)return false;
  if(mods)return true;
  unsigned n;const char *heading;const struct start132_item *items=start132_items(start132_page,&n,&heading);
+ if((key==1||key==0x14b)&&start132_page==START132_REMOVE){start132_open(START132_APPS);return true;}
+ if(key==0x153&&start132_page==START132_APPS&&start132_selection>=0){start132_request_remove((unsigned)start132_selection);return true;}
  if(key==1){if(start132_page!=START132_NONE)start132_open(START132_NONE);else {menu=false;start132_reset();shell_refreshed=true;}return true;}
  if(key==0x14b&&start132_page!=START132_NONE){start132_open(START132_NONE);return true;}
  if(!items){items=start132_main;n=sizeof start132_main/sizeof *start132_main;}
@@ -252,7 +285,11 @@ static void start132_draw(void){
                 if(enabled&&(contains(b,mx,my)||(start132_keyboard_focus&&start132_selection==(int)i))){desk_round(b,STY_THEME_BUTTON);desk_fill(b.x,b.y+5,3,b.h-10,GOLD);}
                 start132_mini(b.x+12,b.y+8,item->glyph,enabled?LIGHT:MUTED);
                 const char *label=item->action==SM_LANGUAGE?(russian?"Язык ввода: RU / EN":"Язык ввода: EN / RU"):item->label;
-                desk_text_scaled(b.x+50,b.y+11,b.w-62,label,enabled?LIGHT:MUTED,18,false,false);
+                bool removable=start132_removable(i);
+                desk_text_scaled(b.x+50,b.y+11,b.w-(removable?100:62),label,enabled?LIGHT:MUTED,18,false,false);
+                if(removable){struct desk_box r=start132_remove_button(i);desk_round(r,STY_THEME_BUTTON);
+                    desk_line(r.x+10,r.y+10,r.x+20,r.y+20,MUTED);desk_line(r.x+20,r.y+10,r.x+10,r.y+20,MUTED);}
+
             }
         }
     }

@@ -485,7 +485,7 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
         if(source_fd>=0&&close(source_fd))ok=false;
     }
     if(ok&&(mode==2||mode==3))ok=check_entry(&v.objects,folder,filename,package,false,NULL);
-    if(ok&&mode==5){
+    if(ok&&(mode==5||mode==6)){
         /* Read-only verification of the exact protected package, never install. */
         uint64_t system=0,catalog=0,owner=0;char account[34];
         if(strlen(filename)!=102||filename[33]!='/')ok=false;
@@ -493,7 +493,7 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
             ok=check_entry(&v.objects,1,"System",NULL,false,&system)&&
                check_entry(&v.objects,system,"InstalledApps.v1",NULL,false,&catalog)&&
                check_entry(&v.objects,catalog,account,NULL,false,&owner)&&
-               check_entry(&v.objects,owner,filename+34,package,false,NULL);}
+               check_entry(&v.objects,owner,filename+34,package,mode==6,NULL);}
     }
     if(ok&&mode==4){uint64_t a=0,b=0;
         ok=profile&&check_entry(&v.objects,folder,filename,package,false,&a)&&
@@ -602,7 +602,8 @@ int main(int argc,char **argv){
     bool pool_recovery=argc==4&&!strcmp(argv[1],"recover-pool-signed");
     bool pool_context=argc==4&&(!strcmp(argv[1],"check-pool-context")||
         !strcmp(argv[1],"write-pool-context")||!strcmp(argv[1],"verify-pool-context-file"));
-    bool catalog_check=argc==7&&!strcmp(argv[1],"check-pool-installed-app");
+    bool catalog_absent=argc==7&&!strcmp(argv[1],"absent-pool-installed-app");
+    bool catalog_check=catalog_absent||(argc==7&&!strcmp(argv[1],"check-pool-installed-app"));
     bool profile_copy=argc==7&&!strcmp(argv[1],"check-pool-profile-copy");
     /* Offline fixture import/verification, never an installed runtime path. */
     bool profile_fixture=argc==7&&(!strcmp(argv[1],"put-pool-profile-fixture")||!strcmp(argv[1],"check-pool-profile-fixture"));
@@ -636,7 +637,7 @@ int main(int argc,char **argv){
     if(profile_copy||profile_fixture||catalog_check){
         char *end=NULL;errno=0;uint64_t profile=strtoull(argv[5],&end,10);
         if(errno||!profile||*end||*argv[5]<'0'||*argv[5]>'9')return 2;
-        unsigned mode=catalog_check?5u:profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
+        unsigned mode=catalog_absent?6u:catalog_check?5u:profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
         return pool_user_package(disk,argv[3],argv[4],mode,argv[6],profile)?0:1;
     }
     if(pool_user){

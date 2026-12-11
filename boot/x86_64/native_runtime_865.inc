@@ -1189,6 +1189,7 @@ if(index==1){
 static enum po64_status s132_start_apps_parent(uint64_t *);
 static enum po64_status s133_catalog_at(uint64_t,struct start132_app *);
 static bool s133_catalog_launch(const struct start132_app *);
+static bool s133_catalog_remove(const struct start132_app *);
 /* Page through approved packages actually installed in the selected profile.
  * Do not enumerate while drawing and do not infer trust from filenames. */
 bool s132_start_apps_page(size_t offset,struct start132_app *out,size_t cap,size_t *count,bool *more){
@@ -1227,6 +1228,9 @@ bool s132_start_app_launch(const struct start132_app *entry){
  if(s132_start_apps_parent(&parent)!=PO64_OK||parent!=entry->parent||s106_resolve_tea_file(&approved104,entry->slot,parent,&row)!=PO64_OK||
     row.entry.target!=entry->id||row.revision!=entry->revision)return false;
  return s865_launch_native_file(&row);
+}
+bool s132_start_app_remove(const struct start132_app *entry){
+ return entry&&entry->local&&native_ready&&s865_executor_idle()&&native_audit(0)&&sample69_session_ready()&&entry->session==sample69_session&&s133_catalog_remove(entry);
 }
 #endif
 bool s106_launch_installed(unsigned slot,uint64_t apps_parent){

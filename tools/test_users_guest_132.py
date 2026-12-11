@@ -521,8 +521,25 @@ def guest_catalog_launch(d, b, protected=False):
     d.click(150, 145); keys(d, "q")
     catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root),
                        "external app did not consume Q and exit normally with exact root release")
-    keys(d, "ctrl-alt-q"); welcome_ordinal(d, 3, 0)
-    print("GUEST133 external installed app cold Start launch, authenticated process frame and logout PASS", flush=True)
+    # Remove through the same list, with separate review and explicit consent.
+    d.click(60, frame.h - 28); view(d, "START", 2)
+    d.click(100, frame.h - 138)
+    wait(d, b"STYLEOS START132 APPS", seconds=120, occurrence=2)
+    keys(d, "up", "delete")
+    review = b"STYLEOS START132 REMOVE REVIEW"
+    remove = b"STYLEOS TEA133 REMOVE status="
+    wait(d, review, seconds=120)
+    d.screen("catalog-remove-review")
+    keys(d, "ret", "esc")
+    wait(d, b"STYLEOS START132 APPS", seconds=120, occurrence=3)
+    require(not any(l.startswith(remove) for l in complete_serial_lines(d.uart.read_bytes())), "cancel or unselected Enter removed package")
+    keys(d, "up", "delete"); wait(d, review, seconds=120, occurrence=2)
+    keys(d, "up", "ret")
+    wait(d, remove+b"0x0000000000000000", seconds=120)
+    wait(d, b"STYLEOS START132 APPS", seconds=120, occurrence=4)
+    d.screen("catalog-removed")
+    keys(d, "esc", "esc", "ctrl-alt-q"); welcome_ordinal(d, 3, 0)
+    print("GUEST133 external installed app cold Start launch, authenticated process frame, remove/cancel and logout PASS", flush=True)
 
 
 def catalog_fixture(out, external):
@@ -1635,6 +1652,10 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         with guest(out / "catalog-launch", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
             guest_catalog_launch(d, b, protected)
             verify_root_lifecycle(d, 1, memory_mib)
+        with disk.open("rb") as f:
+            run_image(program, "absent-pool-installed-app", f, public, str(external), str(b[1]), name)
+            run_image(program, "check-pool-profile-fixture", f, public, str(external), str(b[1]), external.name)
+        print("GUEST133 removed protected entry absent on cold disk, original download exact PASS", flush=True)
         verify(program, disk, public, pkg)
     with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)

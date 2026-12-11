@@ -2420,6 +2420,18 @@ static bool s133_catalog_launch(const struct start132_app *entry){
  }
  tea_scratch_release(scratch,n);return launched;
 }
+static bool s133_catalog_remove(const struct start132_app *entry){
+ if(!entry||!entry->local||!styleos_package_size_valid(entry->bytes))return false;
+ struct po64_snapshot old;if(!tea133_prepare(&old))return false;
+ uint32_t sid=s132_authenticated_session();
+ if(sid!=entry->session)return false;
+ struct nas133_entry e={.actor={entry->account,entry->profile,entry->epoch,entry->session},.bytes=entry->bytes};
+ for(unsigned i=0;i<32;i++)e.sha[i]=entry->digest[i];
+ enum po64_status rc=nas133_remove(&s34_work.volume.objects,usr_global(),&e,true);
+ rc=tea133_rebound(old,sid,rc);
+ arch_puts("STYLEOS TEA133 REMOVE");field("status",rc);field("session",sid);arch_putc('\n');
+ return rc==PO64_OK;
+}
 bool s132_rebind_text(const struct po64_row *row,uint64_t *mount){
  struct po64_service *fs=&s34_work.volume.objects;struct po64_snapshot snap;struct po64_row now;
  if(!row||!mount||!s132_authenticated_session()||po64_snapshot(fs,&snap)!=PO64_OK||
