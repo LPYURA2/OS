@@ -2219,7 +2219,7 @@ static bool s133_multi_transition(bool logout,bool switching,bool clean,bool *ch
  if(!logout&&!switching&&!*changed&&(!(parent&&s42_load(parent,first))&&!s42_load(v->objects.namespace_root,0)))fail("133-lock-view");
  return true;
 }
-/* Keep a pending logout only for the exact accepted owners, until their
+/* Keep a pending terminal action only for the exact accepted owners, until their
  * audited normal retirement. Dispatch remains live while clients save. */
 #include <styleos/session_close_133.h>
 static bool s133_close_requested;
@@ -2231,7 +2231,9 @@ void s133_session_close_cancel(void){
  s133_pending=(struct lc133_pending){0};
 }
 void s133_close_retired(uint32_t pid,uint64_t gen,uint64_t root,bool normal){lc133_retired(&s133_pending,pid,gen,root,normal);}
-unsigned s133_session_close_poll(void){
+unsigned s133_session_close_poll(unsigned *action){
+ if(!action)return LC133_CANCEL;
+ *action=0;
  const struct usr_runtime *u=usr_global();
  enum lc133_result rc=lc133_poll(&s133_pending,s132_authenticated_session(),u->selection_epoch,pr_global()->next_pid);
  if(rc==LC133_WAIT){
@@ -2241,17 +2243,24 @@ unsigned s133_session_close_poll(void){
    if(!p||p->scheduler_handle!=o->generation||p->page_root!=o->root){rc=LC133_CANCEL;break;}
   }
  }
- if(rc==LC133_READY||rc==LC133_CANCEL){s133_session_close_cancel();arch_puts(rc==LC133_READY?"STYLEOS USER CLOSE_APPS132 COMPLETE\n":"STYLEOS USER CLOSE_APPS132 ABORTED\n");}
+ if(rc==LC133_READY||rc==LC133_CANCEL){
+  *action=lc133_resume_action(&s133_pending,rc);s133_session_close_cancel();
+  if(rc==LC133_READY&&!*action)rc=LC133_CANCEL;
+  if(rc==LC133_READY){arch_puts("STYLEOS USER CLOSE_APPS132 COMPLETE");field("action",*action);arch_putc('\n');}
+  else arch_puts("STYLEOS USER CLOSE_APPS132 ABORTED\n");
+ }
  return rc;
 }
-static bool s133_request_ordinary_close(struct usr_runtime *u,uint32_t sid){
+static bool s133_request_ordinary_close(const struct usr_runtime *u,uint32_t sid,enum lc133_action action){
+ if(!lc133_action_valid(action)||!u||!sid||!s132_surface||s133_pending.owners)return true;
  size_t count=0;
  for(size_t i=0;i<usr_owner_capacity(u);++i){
   const struct usr_owner *o=&usr_owner_records_const(u)[i];
   if(o->pid&&o->session_id==sid&&!s865_system_explorer_owner(o->pid,sid))++count;
  }
  if(!count)return false;
- if(desk_terminal_screen_132(s132_surface,"Завершение сеанса","Запросить закрытие приложений?","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("133-close-render");
+ const char *title=action==LC133_RESTART?"Перезагрузка":action==LC133_POWEROFF?"Завершение работы":action==LC133_SWITCH?"Смена пользователя":"Завершение сеанса";
+ if(desk_terminal_screen_132(s132_surface,title,"Запросить закрытие приложений?","Enter - подтвердить, Esc - отмена")!=(size_t)s132_surface->width*s132_surface->height)fail("133-close-render");
  arch_puts("STYLEOS USER VIEW132 CLOSE_APPS\n");
  for(;;){unsigned k=s132_setup_key();if(k==1){arch_puts("STYLEOS USER CLOSE_APPS132 CANCELLED");field("session",sid);arch_putc('\n');return true;}if(k==0x1c||k==0x11c)break;}
  if(s132_authenticated_session()!=sid||!s865_executor_idle()||!native_audit(0)||count>SIZE_MAX/sizeof(struct lc133_owner))return true;
@@ -2265,7 +2274,7 @@ static bool s133_request_ordinary_close(struct usr_runtime *u,uint32_t sid){
   owners[n++]=(struct lc133_owner){o->pid,o->scheduler_handle,p->page_root,false};
  }
  if(n!=count){if(!s132_pool_close_release(owners,count*sizeof(*owners)))fail("133-close-release");return true;}
- s133_pending=(struct lc133_pending){owners,count,count,sid,pr_global()->next_pid,u->selection_epoch,false};
+ s133_pending=(struct lc133_pending){owners,count,count,sid,pr_global()->next_pid,u->selection_epoch,false,action};
  s133_close_requested=true;
  for(size_t i=0;i<count;i++){
   const struct lc133_owner *o=&owners[i];
@@ -2274,6 +2283,16 @@ static bool s133_request_ordinary_close(struct usr_runtime *u,uint32_t sid){
   arch_puts("STYLEOS TEA133 CLOSE REQUEST");field("pid",o->pid);field("session",sid);field("status",rc);arch_putc('\n');
  }
  return true;
+}
+/* Desktop power actions must use the same cooperative close gate. The
+ * existing power functions still recheck durable storage and other sessions. */
+bool s133_prepare_power_close(unsigned action){
+ s133_close_requested=false;
+ if(action!=LC133_RESTART&&action!=LC133_POWEROFF)return true;
+ if(action==LC133_POWEROFF&&!s132_power_available())return true;
+ uint32_t sid=s132_authenticated_session();
+ if(!sid)return false; /* Preserve the existing guarded recovery path. */
+ return s133_request_ordinary_close(usr_global(),sid,(enum lc133_action)action);
 }
 bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed){
  s133_close_requested=false;
@@ -2295,7 +2314,7 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
   enum po64_status storage=os132_machine_storage_ready_extra(v,u,true,&s34_work.shared_volume);
   if(storage!=PO64_OK)return s87_transition_refused(6,storage);
  }
- if(logout&&s133_request_ordinary_close(u,s132_authenticated_session()))return false;
+ if((logout||switching)&&s133_request_ordinary_close(u,s132_authenticated_session(),logout?LC133_LOGOUT:LC133_SWITCH))return false;
  if(ex133_context_active_count(&s133_contexts)>1||(!ex->scope.active&&ex133_context_any_scope(&s133_contexts)))return s133_multi_transition(logout,switching,clean,changed);
  uint32_t sid=s132_authenticated_session();uint64_t root=fs->namespace_root;
  /* Native system Explorer may remain resident at an exact input wait.

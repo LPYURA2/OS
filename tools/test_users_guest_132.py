@@ -496,7 +496,7 @@ def guest_catalog_install(d, b, protected=False):
     print("GUEST133 protected catalog UI: review, repeated Enter refusal, cancel, explicit install, logout PASS", flush=True)
 
 
-def guest_catalog_launch(d, b, protected=False):
+def catalog_open_external(d, b, protected=False):
     """Cold boot, real Start menu selection, external native process frame."""
     initial_welcome(d); keys(d, "down", "ret")
     if protected:
@@ -524,6 +524,11 @@ def guest_catalog_launch(d, b, protected=False):
     frame_receipt = wait(d, b"STYLEOS NATIVE FRAME pid=" + pid + b" gen=" + gen + b" root=" + root + b" ", seconds=120)
     require(b" status=0x0000000000000000 " in frame_receipt and frame_receipt.endswith(b" first=0x00000000002579a1"), "external package did not render its own frame")
     d.screen("catalog-launch-frame")
+    return bob, pid, gen, root, frame
+
+
+def guest_catalog_launch(d, b, protected=False):
+    bob, pid, gen, root, frame = catalog_open_external(d, b, protected)
     # A third-party client is not admitted to the historical blocking-input
     # registry. Prove real input delivery instead of waiting for a PARK that
     # cannot occur. Also prove that cancellation leaves the same app alive.
@@ -544,7 +549,7 @@ def guest_catalog_launch(d, b, protected=False):
     wait(d, b"STYLEOS TEA133 CLOSE REQUEST pid="+pid+b" session="+f"0x{bob[2]:016x}".encode()+b" status=0x0000000000000000", seconds=120)
     catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root, 0x3e),
                        "external app did not consume close and exit normally with exact root release")
-    wait(d, b"STYLEOS USER CLOSE_APPS132 COMPLETE", seconds=120)
+    wait(d, b"STYLEOS USER CLOSE_APPS132 COMPLETE action=0x0000000000000002", seconds=120)
     welcome_ordinal(d, 3, 0)
     keys(d, "down", "ret")
     if protected:
@@ -552,6 +557,9 @@ def guest_catalog_launch(d, b, protected=False):
     reopened = session(wait(d, SESSION, seconds=120, occurrence=2))
     require(reopened[:2] == b[:2] and reopened[2] != bob[2], "automatic logout did not return to same account with new session")
     wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120)
+    # Login resets the guest cursor; QMP relative motion must use that origin.
+    frame = d.screen("catalog-reopened-desktop")
+    d.x, d.y = frame.w // 2, frame.h * 3 // 4
     # Remove through the same list, with separate review and explicit consent.
     d.click(60, frame.h - 28); view(d, "START", 2)
     d.click(100, frame.h - 138)
@@ -571,6 +579,45 @@ def guest_catalog_launch(d, b, protected=False):
     d.screen("catalog-removed")
     keys(d, "esc", "esc", "ctrl-alt-q"); welcome_ordinal(d, 5, 0)
     print("GUEST133 external installed app cold Start launch, authenticated process frame, automatic logout, remove/cancel PASS", flush=True)
+
+
+
+def guest_catalog_terminal(d, a, b, action, protected=False):
+    """Live ordinary app, cooperative close, then the original terminal action."""
+    bob, pid, gen, root, frame = catalog_open_external(d, b, protected)
+    before = len(complete_serial_lines(d.uart.read_bytes()))
+    d.click(150, 145); keys(d, "a")
+    catalog_wait_until(d, before, lambda lines: catalog_live_input(lines, pid, gen, 0x1e),
+                       "external app did not consume input before terminal action")
+    before = len(complete_serial_lines(d.uart.read_bytes()))
+    if action == 4:
+        keys(d, "ctrl-alt-s")
+    else:
+        d.click(60, frame.h - 28); view(d, "START", 2)
+        keys(d, "up", "ret")
+        wait(d, b"STYLEOS START132 POWER", seconds=120)
+        if action == 5:
+            keys(d, "down")
+        keys(d, "ret")
+    view(d, "CLOSE_APPS"); d.screen("catalog-terminal-review"); keys(d, "ret")
+    wait(d, b"STYLEOS TEA133 CLOSE REQUEST pid="+pid+b" session="+f"0x{bob[2]:016x}".encode()+b" status=0x0000000000000000", seconds=120)
+    catalog_wait_until(d, before, lambda lines: catalog_exit_ready(lines, pid, gen, root, 0x3e),
+                       "terminal action did not obtain exact normal process retirement")
+    wait(d, b"STYLEOS USER CLOSE_APPS132 COMPLETE action="+f"0x{action:016x}".encode(), seconds=120)
+    if action == 4:
+        welcome_ordinal(d, 3, 0); keys(d, "ret")
+        alice = session(wait(d, SESSION, seconds=120, occurrence=2))
+        require(alice[:2] == a[:2] and alice[2] != bob[2], "switch did not select distinct authenticated profile")
+        wait(d, b"STYLEOS USER DESKTOP132 READY", seconds=120)
+        d.screen("catalog-switched-desktop")
+        keys(d, "ctrl-alt-q"); welcome_ordinal(d, 4, 0)
+    else:
+        if action == 5:
+            view(d, "POWEROFF"); d.screen("catalog-poweroff-confirm"); keys(d, "ret")
+        marker = b"STYLEOS S863 POWEROFF REQUEST Q35" if action == 5 else b"STYLEOS S863 RESET REQUEST Q35"
+        wait(d, marker, seconds=120)
+        require(d.proc.wait(timeout=120) == 0, "guest terminal action did not exit cleanly")
+    print(f"GUEST133 live external app cooperative close and original terminal action {action} PASS", flush=True)
 
 
 def catalog_fixture(out, external):
@@ -1680,6 +1727,13 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
         with disk.open("rb") as f:
             run_image(program, "check-pool-installed-app", f, public, str(external), str(b[1]), name)
         print("GUEST133 protected installed package cold exact bytes PASS", flush=True)
+        for action in (4, 3, 5):
+            with guest(out / f"catalog-terminal-{action}", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
+                guest_catalog_terminal(d, a, b, action, protected)
+                verify_root_lifecycle(d, 1, memory_mib)
+            with disk.open("rb") as f:
+                run_image(program, "check-pool-installed-app", f, public, str(external), str(b[1]), name)
+                run_image(program, "check-pool-profile-fixture", f, public, str(external), str(b[1]), external.name)
         with guest(out / "catalog-launch", disk, protected, memory_mib=memory_mib, cpus=cpus) as d:
             guest_catalog_launch(d, b, protected)
             verify_root_lifecycle(d, 1, memory_mib)

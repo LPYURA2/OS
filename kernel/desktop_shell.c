@@ -88,7 +88,8 @@ static bool start132_key(unsigned key,unsigned mods);
 extern bool s132_session_transition(bool,bool,bool,bool *);
 extern bool s133_session_close_requested(void);
 #include <styleos/session_close_133.h>
-extern unsigned s133_session_close_poll(void);
+extern unsigned s133_session_close_poll(unsigned *);
+extern bool s133_prepare_power_close(unsigned);
 extern void s133_session_close_cancel(void);
 static bool close133_waiting,close133_capture;
 extern const char *s132_profile_name(void);
@@ -1918,7 +1919,7 @@ static void draw(void)
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     start132_draw();
     if(close133_waiting){struct desk_box b=close133_box(),a=close133_cancel_box();desk_round(b,PANEL);desk_outline(b,GOLD);
-        desk_text(b.x+10,b.y+8,a.x-4,"Выход: сохраните данные",LIGHT);desk_round(a,0x34455e);desk_text(a.x+8,a.y+5,a.x+a.w-4,"Отмена",LIGHT);}
+        desk_text(b.x+10,b.y+8,a.x-4,"Сохраните данные",LIGHT);desk_round(a,0x34455e);desk_text(a.x+8,a.y+5,a.x+a.w-4,"Отмена",LIGHT);}
 #else
     if (menu && desk_clip_visible(menu_box())) {
         struct desk_box m = menu_box();
@@ -2299,7 +2300,8 @@ void desk132_end_profile(void){
 }
 static void session_transition132(void){
     if(close133_waiting)close133_cancel_ui();
-    bool reboot=session_action132==3,logout=session_action132==2,switching=session_action132==4,poweroff=session_action132==5;session_action132=0;
+    unsigned action=session_action132;session_action132=0;
+    bool reboot=action==LC133_RESTART,logout=action==LC133_LOGOUT,switching=action==LC133_SWITCH,poweroff=action==LC133_POWEROFF;
     if(update_visible){session_notice132="Закройте окно обновлений";menu=true;shell_refreshed=true;return;}
     if((logout||reboot||poweroff)&&desk_sessions_has_unsaved(desk_sessions_global())){
         native_input.focus=native_input.raised=0;menu=false;
@@ -2308,6 +2310,12 @@ static void session_transition132(void){
         (void)desk_present(&(struct desk_damage){.all=true},draw);return;
     }
     if(reboot||poweroff){
+        if(s133_prepare_power_close(action)){
+            close133_waiting=s133_session_close_requested();menu=!close133_waiting;shell_refreshed=true;
+            if(!menu)start132_reset();
+            else session_notice132="Закрытие приложений отменено или недоступно";
+            (void)desk_present(&(struct desk_damage){.all=true},draw);return;
+        }
         if(poweroff)(void)s132_request_poweroff();else (void)s132_request_restart();
         session_notice132=poweroff?"Выключение отменено или недоступно":"Перезагрузка отменена или недоступна";menu=true;shell_refreshed=true;
         (void)desk_present(&(struct desk_damage){.all=true},draw);return;
@@ -2440,9 +2448,9 @@ static void desktop_shell_step(void *opaque)
     }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     if(session_action132){session_transition132();return;}
-    if(close133_waiting){unsigned state=s133_session_close_poll();
-        if(state==LC133_READY){close133_waiting=false;session_action132=2;session_transition132();return;}
-        if(state!=LC133_WAIT){close133_waiting=false;session_notice132="Автоматический выход отменён";menu=true;shell_refreshed=true;}
+    if(close133_waiting){unsigned action=0,state=s133_session_close_poll(&action);
+        if(state==LC133_READY&&lc133_action_valid(action)){close133_waiting=false;session_action132=action;session_transition132();return;}
+        if(state!=LC133_WAIT){close133_waiting=false;session_notice132="Автоматическое завершение отменено";menu=true;shell_refreshed=true;}
     }
 #if defined(STYLEOS_OWNED_SHELL_865) && !defined(STYLEOS_NATIVE_PINNED_CATALOG)
     if(new_explorer_requested){new_explorer_requested=false;open_system_explorer(true);shell_refreshed=true;}
