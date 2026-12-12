@@ -28,7 +28,8 @@ enum po64_status sc133_publish_capsule(struct po64_service *,const struct ac132_
 /* First state-only import into an existing flat installation (schema 1).
  * Trusted caller authenticates actor, establishes provider compatibility,
  * serializes unrestricted mount, and consumes exact local review/consent.
- * Source independent of fs. Reject conflicts, no merge/overwrite. Live
+ * Source independent of fs. Exact repeat is read-only success. Reject
+ * differing or missing selected entries, no merge/overwrite. Live
  * reads resolve only the fully published tree of the current package row.
  * This is not a session ticket, UI, or built-in provider. */
 enum po64_status sc133_publish_state_flat(struct po64_service *,struct po64_snapshot,

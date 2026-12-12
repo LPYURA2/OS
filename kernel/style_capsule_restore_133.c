@@ -181,6 +181,31 @@ enum po64_status sc133_publish_capsule(struct po64_service *fs,const struct ac13
  return restore_tree(fs,s,&dest,read,ctx,total,pk,0,expected,actor,scratch,cap,true,cancel,authority,out);
 }
 
+/* Compare existing state without writing or re-entering the filesystem
+ * from a source callback. Extra live entries are preserved. */
+struct state_compare {crypto_sha512_ctx sha;uint64_t seen,total;struct restore *r;};
+static bool state_compare_chunk(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct state_compare *c=ctx;if(cancelled(c->r)||at!=c->seen||at>c->total||n>c->total-at)return false;
+ crypto_sha512_update(&c->sha,p,n);c->seen+=n;return true;
+}
+static enum po64_status state_match_record(struct restore *r,const struct sd64_key *k,unsigned flags,uint64_t bytes){
+ struct po64_row row;enum po64_status rc=lookup(r,k,&row);
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_DENIED:rc;
+ if(flags)return row.entry.kind==SD64_DIRECTORY?PO64_OK:PO64_DENIED;
+ if(row.entry.kind!=SD64_FILE||row.bytes!=bytes)return PO64_DENIED;
+ struct po64_snapshot s;rc=po64_snapshot(r->fs,&s);if(rc!=PO64_OK)return rc;
+ struct state_compare c={.total=bytes,.r=r};crypto_sha512_init(&c.sha);
+ rc=po132_read_record(r->fs,s,&row,state_compare_chunk,&c);
+ if(rc!=PO64_OK||c.seen!=bytes){wipe((uint8_t *)&c.sha,sizeof c.sha);return rc!=PO64_OK?rc:PO64_IO;}
+ uint8_t live[64],incoming[64],buf[1024];crypto_sha512_final(&c.sha,live);crypto_sha512_init(&c.sha);
+ for(uint64_t left=bytes;left;){size_t n=left>sizeof buf?sizeof buf:(size_t)left;
+  if(!take(r,buf,n)){wipe(buf,sizeof buf);wipe(live,sizeof live);wipe((uint8_t *)&c.sha,sizeof c.sha);return r->fault;}
+  crypto_sha512_update(&c.sha,buf,n);left-=n;
+ }
+ crypto_sha512_final(&c.sha,incoming);unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=live[i]^incoming[i];
+ wipe(buf,sizeof buf);wipe(live,sizeof live);wipe(incoming,sizeof incoming);
+ return diff?PO64_DENIED:PO64_OK;
+}
 /* Pull-based StyleFS provider: create exact files in a private hidden tree
  * with the same bounded streaming primitive as full Capsule restoration.
  * Hash the actual staged stream again before a single durable rename. */
@@ -200,16 +225,23 @@ enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_sn
     m.settings!=expected->settings||m.data!=expected->data||m.paths!=expected->paths)return PO64_DENIED;
  struct sd64_key dest;enum po64_status rc=nac133_state_flat_destination(fs,actor,target->identity,true,&dest);if(rc!=PO64_OK)return rc;
  rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)return rc;
- struct po64_row row;rc=po159_lookup(fs,snap,&dest,&row);if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
- if(!fs->pair.id_floor||fs->pair.id_floor==UINT64_MAX)return PO64_FULL;
- uint64_t id=fs->pair.id_floor+1;struct sd64_key stage=key(dest.parent,".style-copy-");stage.length=28;
- static const uint8_t hex[]="0123456789abcdef";
- for(unsigned i=0;i<16;i++)stage.name[12+i]=hex[(id>>(60-4*i))&15u];
+ struct po64_row row={0};rc=po159_lookup(fs,snap,&dest,&row);
+ bool repeat=rc==PO64_OK;if(!repeat&&rc!=PO64_END)return rc;
+ if(repeat&&row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
+ uint64_t id=repeat?row.entry.target:0;struct sd64_key stage={0};
+ if(!repeat){
+  if(!fs->pair.id_floor||fs->pair.id_floor==UINT64_MAX)return PO64_FULL;
+  id=fs->pair.id_floor+1;stage=key(dest.parent,".style-copy-");stage.length=28;
+  static const uint8_t hex[]="0123456789abcdef";
+  for(unsigned i=0;i<16;i++)stage.name[12+i]=hex[(id>>(60-4*i))&15u];
+ }
  struct restore r={.fs=fs,.read=read,.ctx=ctx,.cancel=cancel,.authority=authority,.at=SC133_HEADER,.total=total-SC133_PUBLIC_KEY};
  if(cancelled(&r))return PO64_CANCELLED;
- rc=po64_mkdir(fs,snap,&stage,0);if(rc!=PO64_OK)return rc;
+ if(!repeat){rc=po64_mkdir(fs,snap,&stage,0);if(rc!=PO64_OK)return rc;}
  uint64_t roots[2];for(unsigned i=0;i<2;i++){
-  struct sd64_key k=key(id,i?"data":"settings");rc=mkdir_new(&r,&k,&row);if(rc!=PO64_OK)goto fail;roots[i]=row.entry.target;
+  struct sd64_key k=key(id,i?"data":"settings");rc=repeat?lookup(&r,&k,&row):mkdir_new(&r,&k,&row);
+  if(rc!=PO64_OK)goto fail;
+  if(row.entry.kind!=SD64_DIRECTORY){rc=PO64_CORRUPT;goto fail;}roots[i]=row.entry.target;
  }
  crypto_sha512_init(&r.sha);uint8_t h[SC133_RECORD],binding[46];
  if(!take(&r,h,sizeof h)||!take(&r,binding,sizeof binding)){rc=r.fault;goto fail;}
@@ -223,7 +255,7 @@ enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_sn
   if(kind<SC133_SETTINGS||kind>SC133_DATA||kind<previous||flags>SC133_DIRECTORY||(flags&&bytes)){rc=PO64_INVALID;goto fail;}
   previous=kind;struct sd64_key k;rc=read_path(&r,n,roots[kind-SC133_SETTINGS],false,&k);if(rc!=PO64_OK)goto fail;
   if(bytes>r.total-r.at){rc=PO64_INVALID;goto fail;}
-  rc=stage_record(&r,&k,kind,flags,bytes,0,0,id,0,0);if(rc!=PO64_OK)goto fail;
+  rc=repeat?state_match_record(&r,&k,flags,bytes):stage_record(&r,&k,kind,flags,bytes,0,0,id,0,0);if(rc!=PO64_OK)goto fail;
  }
  if(r.at!=r.total){rc=PO64_INVALID;goto fail;}
  uint8_t digest[64];crypto_sha512_final(&r.sha,digest);diff=0;for(unsigned i=0;i<64;i++)diff|=digest[i]^m.manifest.digest[i];
@@ -232,10 +264,16 @@ enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_sn
  struct sd64_key again;rc=nac133_state_flat_destination(fs,actor,target->identity,false,&again);if(rc!=PO64_OK)goto fail;
  if(again.parent!=dest.parent||again.length!=dest.length){rc=PO64_STALE;goto fail;}
  for(unsigned i=0;i<dest.length;i++)if(again.name[i]!=dest.name[i]){rc=PO64_STALE;goto fail;}
+ if(repeat){
+  if(!po64_snapshot_available(fs,snap))return PO64_STALE;
+  rc=po159_lookup(fs,snap,&dest,&row);if(rc!=PO64_OK)return rc;
+  if(row.entry.kind!=SD64_DIRECTORY||row.entry.target!=id)return PO64_STALE;
+  *out=row;return PO64_OK;
+ }
  rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)goto fail;
  row=(struct po64_row){.entry={stage,id,SD64_DIRECTORY}};
  rc=po64_change_directory(fs,snap,&row,&dest);if(rc!=PO64_OK)goto fail;
  row.entry.key=dest;*out=row;return PO64_OK;
 fail:
- return abort_stage(&r,&stage,id,rc);
+ return repeat?rc:abort_stage(&r,&stage,id,rc);
 }

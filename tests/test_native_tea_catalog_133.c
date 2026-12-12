@@ -946,10 +946,17 @@ static void state_flat_test(const struct ac132_identity *a,const struct ac132_id
  puts("CAPSULE133 state-only scoped review: exact inventory, no writes before consent, resource refusal, cancel, epoch/snapshot retirement, tamper, one-shot protected remount, scoped read PASS");
  #undef PREP_STATE
  #undef COMMIT_STATE
- assert(APPLY(a,true)==PO64_DENIED);assert(STATE_READ(buser)!=PO64_OK);
+ unsigned repeat_writes=writes;struct po64_snapshot repeat_snap=snap();capsule_pass=0;
+ assert(APPLY(a,true)==PO64_OK&&writes==repeat_writes&&po64_snapshot_available(&fs,repeat_snap));
+ assert(STATE_READ(buser)!=PO64_OK);
+ capsule_pass=0;state_replay_mutate=true;assert(APPLY(a,true)==PO64_DENIED&&writes==repeat_writes);state_replay_mutate=false;
+ capsule_pass=0;capsule_last=false;state_replay_stop=true;assert(APPLY(a,true)==PO64_CANCELLED&&writes==repeat_writes);state_replay_stop=false;
  cold();assert(STATE_READ(a)==PO64_OK&&v.copied==10&&!memcmp(out,"frame=wide",10));
  assert(nac133_data_write(&fs,a,sha,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,v.id,v.revision,(const uint8_t *)"frame=thin",10)==PO64_OK);
  cold();assert(STATE_READ(a)==PO64_OK&&!memcmp(out,"frame=thin",10));
+ repeat_writes=writes;capsule_pass=0;assert(APPLY(a,true)==PO64_DENIED&&writes==repeat_writes);
+ assert(STATE_READ(a)==PO64_OK&&!memcmp(out,"frame=thin",10));
+ puts("CAPSULE133 repeated state import: exact read-only success, modified content conflict, tamper/cancel refusal, unchanged sequence/data PASS");
  static struct pr_table state_processes;static struct ws_service state_windows;static struct usr_runtime state_runtime;
  pr_init(&state_processes);ws_init(&state_windows);assert(usr_init(&state_runtime,&state_processes,&state_windows)==USR_OK);
  struct ac132_gate state_gate={0};struct ac132_login state_login={"Alice",{0,0}};uint32_t sid;
