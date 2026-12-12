@@ -173,3 +173,76 @@ enum po64_status sc133_commit_stream_install(struct po64_service *fs,const struc
  enum po64_status rc=sc133_commit_install(fs,u,&t->review,stream_stage_read,t,scratch,cap,consent,cancel,authority);
  sc133_cancel_stream_install(t);return rc;
 }
+
+static bool disk_layout_same(const struct pp64_layout *a,const struct pp64_layout *b){
+ return a->owner==b->owner&&a->receipt==b->receipt&&a->dir==b->dir&&a->inode==b->inode&&a->data==b->data&&
+  a->dir_sectors==b->dir_sectors&&a->inode_sectors==b->inode_sectors&&a->data_sectors==b->data_sectors&&a->data_start==b->data_start;
+}
+static bool disk_source_live(const struct sc133_disk_ticket *t){
+ return t&&t->service&&t->service->active&&t->block&&t->service->block==t->block&&
+  disk_layout_same(&t->layout,&t->service->layout)&&t->map_bytes&&t->map_bytes<=sizeof t->map;
+}
+static bool disk_source_read(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ const struct sc133_disk_ticket *t=ctx;struct sfs64_map m;
+ if(!disk_source_live(t)||at>t->source.bytes||n>t->source.bytes-at||(!p&&n)||
+    !sfs64_map_decode(t->map,t->map_bytes,t->layout.data_sectors,t->layout.data_start,&m)||
+    m.file.id!=t->source.entry.target||m.file.revision!=t->source.revision||m.file.bytes!=t->source.bytes)return false;
+ size_t done=0;while(done<n){struct sfs_extent64 e;uint64_t local;size_t take,got;
+  if(!sfs64_map_chunk(&m,at+done,n-done,&e,&local,&take)||
+     sfs64_read_window(t->block,t->layout.owner,t->layout.data,e,local,p+done,take,&got)!=BS_OK||got!=take)return false;
+  done+=take;
+ }
+ return true;
+}
+void sc133_cancel_disk_install(struct sc133_disk_ticket *t){
+ if(t){volatile uint8_t *p=(volatile uint8_t *)t;for(size_t i=0;i<sizeof *t;i++)p[i]=0;}
+}
+struct disk_check {uint64_t seen,total;bool (*cancel)(void *);void *authority;};
+static bool disk_check_chunk(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct disk_check *c=ctx;(void)p;
+ if(at!=c->seen||at>c->total||n>c->total-at||(c->cancel&&c->cancel(c->authority)))return false;
+ c->seen+=n;return true;
+}
+enum po64_status sc133_prepare_disk_install(struct po64_service *fs,const struct usr_runtime *u,const struct po64_row *row,
+ struct pp96_reader *cursor,const uint8_t pk[32],uint8_t *scratch,size_t cap,struct sc133_package_review *rows,size_t slots,
+ struct sc133_package_list *out,bool (*cancel)(void *),void *authority,struct sc133_disk_ticket *t){
+ if(!t||!cursor||!row||!pk||!scratch||!cap||!rows||!slots||!out||row->entry.kind!=SD64_FILE||!row->revision||
+    row->bytes<SC133_HEADER||!sd64_key_valid(&row->entry.key)||po134_stage_name(&row->entry.key))return PO64_INVALID;
+ if(t->service||t->review.pending||cursor->active||cursor->busy)return PO64_BUSY;
+ struct nas133_binding actor,now;if(!bound(fs,u,&actor))return PO64_DENIED;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ struct po64_snapshot snapshot;enum po64_status rc=po64_snapshot(fs,&snapshot);if(rc!=PO64_OK)return rc;
+ struct po64_row exact;rc=po159_lookup(fs,snapshot,&row->entry.key,&exact);
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+ if(exact.entry.kind!=SD64_FILE||exact.entry.target!=row->entry.target||exact.revision!=row->revision||exact.bytes!=row->bytes)return PO64_STALE;
+ uint64_t token=0;rc=po64_grant(fs,406,&exact.entry.key,exact.entry.target,exact.revision,&token);
+ if(rc!=PO64_OK)return rc;
+ rc=po96_begin(fs,406,token,cursor);
+ if(rc==PO64_OK){
+  struct sfs64_map map;
+  if(cursor->map_bytes>sizeof t->map||!sfs64_map_decode(cursor->manifest,cursor->map_bytes,cursor->layout.data_sectors,cursor->layout.data_start,&map)||
+     map.file.id!=exact.entry.target||map.file.revision!=exact.revision||map.file.bytes!=exact.bytes)rc=PO64_CORRUPT;
+  else{
+   t->source=exact;t->service=fs;t->block=cursor->block;t->layout=cursor->layout;t->map_bytes=cursor->map_bytes;
+   for(size_t i=0;i<t->map_bytes;i++)t->map[i]=cursor->manifest[i];
+   struct disk_check c={0,exact.bytes,cancel,authority};bool done=false;
+   while(rc==PO64_OK&&!done)rc=po96_step(fs,cursor,disk_check_chunk,&c,&done);
+   if(rc==PO64_OK&&c.seen!=exact.bytes)rc=PO64_CORRUPT;
+  }
+  if(cursor->active){enum po64_status stopped=po96_cancel(fs,cursor);if(stopped!=PO64_CANCELLED)rc=PO64_UNCERTAIN;}
+ }
+ if(fs->active){enum po64_status revoked=po64_revoke(fs,406,token);if(revoked!=PO64_OK)rc=revoked;}
+ if(rc==PO64_OK&&(!bound(fs,u,&now)||!same(actor,now)||!po64_snapshot_available(fs,snapshot)||!disk_source_live(t)))rc=PO64_STALE;
+ if(rc==PO64_OK)rc=sc133_prepare_install(fs,u,disk_source_read,t,exact.bytes,pk,scratch,cap,rows,slots,out,cancel,authority,&t->review);
+ if(rc!=PO64_OK)sc133_cancel_disk_install(t);
+ return rc;
+}
+enum po64_status sc133_commit_disk_install(struct po64_service *fs,const struct usr_runtime *u,struct sc133_disk_ticket *t,
+ uint8_t *scratch,size_t cap,bool consent,bool (*cancel)(void *),void *authority){
+ if(!t)return PO64_INVALID;
+ if(!t->review.pending||!t->service)return PO64_STALE;
+ enum po64_status rc=PO64_STALE;
+ /* The existing one-shot gate revalidates the mount/sequence and actor. */
+ if(t->service==fs&&disk_source_live(t))rc=sc133_commit_install(fs,u,&t->review,disk_source_read,t,scratch,cap,consent,cancel,authority);
+ sc133_cancel_disk_install(t);return rc;
+}

@@ -101,4 +101,26 @@ enum po64_status sc133_prepare_stream_install(struct po64_service *,const struct
 void sc133_cancel_stream_install(struct sc133_stream_ticket *);
 enum po64_status sc133_commit_stream_install(struct po64_service *,const struct usr_runtime *,struct sc133_stream_ticket *,
  uint8_t *,size_t,bool,bool (*)(void *),void *);
+/* Private read-only source from the exact scoped file map. The original
+ * remains allocated; the serialized catalog transaction modifies only the
+ * protected catalog tree. Same service, grants, snapshot and user epoch
+ * are required before commit. No source modification or user dispatch during
+ * commit. Full CRC on prepare and signed-payload verification on commit.
+ * Zero initialize; ticket, cursor and scratch spans must be trusted, private,
+ * and disjoint. No public raw reader, additional disk or archive-sized buffer. */
+struct sc133_disk_ticket {
+ struct sc133_restore_ticket review;
+ struct po64_row source;
+ struct po64_service *service;
+ struct bs_service *block;
+ struct pp64_layout layout;
+ size_t map_bytes;
+ uint8_t map[IP64_MAP_MAX];
+};
+enum po64_status sc133_prepare_disk_install(struct po64_service *,const struct usr_runtime *,const struct po64_row *,
+ struct pp96_reader *,const uint8_t[32],uint8_t *,size_t,struct sc133_package_review *,size_t,
+ struct sc133_package_list *,bool (*)(void *),void *,struct sc133_disk_ticket *);
+void sc133_cancel_disk_install(struct sc133_disk_ticket *);
+enum po64_status sc133_commit_disk_install(struct po64_service *,const struct usr_runtime *,struct sc133_disk_ticket *,
+ uint8_t *,size_t,bool,bool (*)(void *),void *);
 #endif

@@ -486,6 +486,44 @@ static void export_import_test(struct usr_runtime *u,const struct po64_row *fore
  assert(nas133_remove(&fs,u,&app,true)==PO64_OK&&nas133_remove(&fs,u,&dep,true)==PO64_OK);expect_empty(u);
  puts("CAPSULE133 real exported archive imported by second authenticated profile: exact signed/unsigned packages, nested paths, same basename distinct bytes, empty directory, empty file, unselected exclusion, dependency isolation PASS");
 }
+static bool write_capsule_file(void *ctx,uint64_t at,uint8_t *p,size_t n){(void)ctx;if(at>capsule_n||n>capsule_n-at)return false;memcpy(p,capsule+at,n);return true;}
+static void direct_disk_import_test(struct usr_runtime *u){
+ struct sc133_disk_ticket t={0};struct pp96_reader cursor={0};struct sc133_package_review rows[2];struct sc133_package_list list={0};
+ struct sd64_key path=key(fs.namespace_root,"Direct.capsule");struct po64_row source;
+ assert(po64_create_file(&fs,snap(),&path,capsule_n,write_capsule_file,0,&source)==PO64_OK);
+ size_t cap=bytes>primary_n?bytes:primary_n;assert(cap<=sizeof scratch&&source.bytes>cap);
+ #define DP(row,pk,cancel,ctx) sc133_prepare_disk_install(&fs,u,row,&cursor,pk,scratch,cap,rows,2,&list,cancel,ctx,&t)
+ #define DC(yes) sc133_commit_disk_install(&fs,u,&t,scratch,cap,yes,0,0)
+ unsigned before=writes;struct po64_row wrong=source;wrong.revision++;
+ assert(DP(&wrong,capsule_key,0,0)==PO64_STALE&&!t.service&&!cursor.active);
+ wrong=source;wrong.entry.key.parent=1;assert(DP(&wrong,capsule_key,0,0)==PO64_DENIED&&!t.service);
+ unsigned calls=0;assert(DP(&source,capsule_key,stop_midcopy,&calls)==PO64_CANCELLED&&!t.service&&!cursor.active);
+ uint8_t bad[32]={1};assert(DP(&source,bad,0,0)==PO64_DENIED&&!t.service);
+ assert(DP(&source,capsule_key,0,0)==PO64_OK&&t.map_bytes&&t.source.bytes==capsule_n&&!cursor.active&&!fs.busy&&list.count==2);
+ assert(DP(&source,capsule_key,0,0)==PO64_BUSY&&DC(false)==PO64_DENIED&&DC(true)==PO64_STALE&&!t.service);
+ assert(DP(&source,capsule_key,0,0)==PO64_OK);sc133_cancel_disk_install(&t);assert(DC(true)==PO64_STALE&&!t.service);
+ assert(DP(&source,capsule_key,0,0)==PO64_OK);uint32_t sid=u->selected_session;
+ assert(usr_lock(u)==USR_OK&&usr_select(u,sid)==USR_OK&&DC(true)==PO64_STALE&&!t.service);
+ assert(DP(&source,capsule_key,0,0)==PO64_OK&&writes==before);
+ struct sd64_key other=key(fs.namespace_root,"Direct-unrelated.txt");assert(po64_create_empty(&fs,snap(),&other,0)==PO64_OK);
+ assert(DC(true)==PO64_STALE&&!t.service);
+ /* Simulate a fault below StyleFS after review; signature recheck must deny. */
+ assert(DP(&source,capsule_key,0,0)==PO64_OK);
+ struct sfs64_map map;assert(sfs64_map_decode(t.map,t.map_bytes,t.layout.data_sectors,t.layout.data_start,&map));
+ struct sfs_extent64 e;uint64_t offset;size_t n;assert(sfs64_map_chunk(&map,capsule_n-1,1,&e,&offset,&n)&&n==1);
+ uint64_t sector=2+D+I+e.first+offset/512;assert(sector<N);unsigned ix=(unsigned)(offset%512);
+ disk[sector][ix]^=1;durable[sector][ix]^=1;
+ assert(DC(true)==PO64_DENIED&&!t.service);disk[sector][ix]^=1;durable[sector][ix]^=1;expect_empty(u);
+ assert(DP(&source,capsule_key,0,0)==PO64_OK&&list.count==2);
+ size_t map_bytes=t.map_bytes;
+ assert(DC(true)==PO64_OK&&DC(true)==PO64_STALE&&!t.service&&!fs.busy);
+ struct po64_row retained=find(&path);struct exact check={capsule,capsule_n,0};uint64_t token;
+ assert(retained.entry.target==source.entry.target&&retained.revision==source.revision&&retained.bytes==source.bytes);
+ assert(po64_grant(&fs,77,&path,retained.entry.target,retained.revision,&token)==PO64_OK&&po64_read(&fs,77,token,check_data,&check)==PO64_OK&&check.seen==capsule_n&&po64_revoke(&fs,77,token)==PO64_OK);
+ printf("CAPSULE133 direct disk source: archive %zu > package scratch %zu, exact map %zu bytes, scoped CRC, cancel/epoch/stale/tamper refusal, no staging copy, actual protected install and source retained PASS\n",capsule_n,cap,map_bytes);
+ #undef DP
+ #undef DC
+}
 static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const struct ac132_login *alice,const struct ac132_login *bob,const struct ac132_identity *a,const struct nta133_review *first,const struct nta133_review *second,const char *path){
  FILE *f=fopen(path,"rb");assert(f);primary_n=fread(primary,1,sizeof primary,f);assert(primary_n&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
  uint8_t seed[32]={29};crypto_ed25519_key_pair(capsule_secret,capsule_key,seed);capsule_fixture(false);
@@ -503,7 +541,7 @@ static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const str
  assert(prepare_capsule(u)==PO64_OK);capsule_stop=true;assert(commit_capsule(u,true)==PO64_CANCELLED);capsule_stop=false;expect_empty(u);
  assert(prepare_capsule(u)==PO64_OK);assert(usr_lock(u)==USR_OK);assert(commit_capsule(u,true)==PO64_STALE);cold();assert(ac132_enter_session(&fs,u,gate,9,0,alice,&sid)==PO64_OK);
  assert(prepare_capsule(u)==PO64_OK);fail=writes+100;enum po64_status io=commit_capsule(u,true);assert(io==PO64_IO||io==PO64_UNCERTAIN);assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,10,0,alice,&sid)==PO64_OK);expect_empty(u);
- assert(prepare_capsule(u)==PO64_OK&&commit_capsule(u,true)==PO64_OK);assert(commit_capsule(u,true)==PO64_STALE);
+ direct_disk_import_test(u);
  assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,gate,11,0,alice,&sid)==PO64_OK);
  struct start132_app page[2];size_t count=0;bool more=false;assert(nas133_page(&fs,u,0,page,2,&count,&more,page_acquire,page_release)==PO64_OK&&count==2&&!more);
  struct nas133_entry ae={0},de={0};
