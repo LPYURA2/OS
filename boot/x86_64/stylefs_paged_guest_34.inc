@@ -2613,11 +2613,11 @@ enum po64_status s133_capsule_export_selected(struct po64_snapshot reviewed,cons
 /* Supervisor-only state export. Reuse the same quiesce/rebind boundary;
  * no executable package scratch and no raw protected mount exposed to UI. */
 static enum po64_status s133_capsule_export_state_selected(struct po64_snapshot reviewed,const struct sd64_key *dest,
- const struct nas133_entry *app,const struct sc133_export_file *files,size_t count,struct po64_row *out){
+ const struct nas133_entry *app,const struct sc133_export_file *files,size_t count,bool (*cancel)(void *),void *authority,struct po64_row *out){
  struct capsule133_gate g={0};if(!capsule133_gate_begin(&g))return PO64_BUSY;
  if(g.old.mount!=reviewed.mount||g.old.sequence!=reviewed.sequence)return PO64_STALE;
  enum po64_status rc=sc133_export_state_disk(&s34_work.volume.objects,usr_global(),g.old,dest,app,files,count,
-    (struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release},s132_random,0,0,0,true,out);
+    (struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release},s132_random,0,cancel,authority,true,out);
  return capsule133_gate_finish(&g,rc);
 }
 static enum po64_status s133_capsule_state_page(const struct nas133_entry *app,enum nac133_area area,
@@ -2899,17 +2899,17 @@ enum s133_capsule_begin_result s133_export_ui_begin_target(const struct s133_cap
 bool s133_export_ui_view(struct s133_export_view *out){if(!out||!ce133.token)return false;if(!ce133_session()||(ce133.screen!=CE133_RESULT&&!ce133_live())){ce133_reset();return false;}*out=ce133.view;return true;}
 void s133_export_ui_cancel(void){ce133_reset();}
 void s133_export_ui_presented(uint64_t token,uint64_t revision){if(ce133_live()&&ce133.token==token&&ce133.revision==revision&&ce133.screen==CE133_REVIEW&&ce133.view.status==PO64_OK)ce133.shown=true;}
-static enum po64_status ce133_commit(void){struct s133_export_view *v=&ce133.view;if(!ce133.shown||!v->last||v->status!=PO64_OK||!ce133_live())return PO64_DENIED;
+static enum po64_status ce133_commit(bool (*cancel)(void *),void *authority){struct s133_export_view *v=&ce133.view;if(!ce133.shown||!v->last||v->status!=PO64_OK||!ce133_live())return PO64_DENIED;
  if(ce133.builtin_explorer){struct capsule133_gate g={0};if(!capsule133_gate_begin(&g))return PO64_BUSY;
   if(g.old.mount!=ce133.snapshot.mount||g.old.sequence!=ce133.snapshot.sequence)return PO64_STALE;
   struct po64_row published;enum po64_status rc=sc133_export_explorer_disk(ce133_fs(),usr_global(),g.old,&ce133.dest,
-   (struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release},s132_random,0,0,0,true,&published);
+   (struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release},s132_random,0,cancel,authority,true,&published);
   return capsule133_gate_finish(&g,rc);
  }
  if(v->apps>SIZE_MAX/sizeof(struct nas133_entry)||v->settings>SIZE_MAX-v->data||v->settings+v->data>SIZE_MAX/sizeof(struct sc133_export_file))return PO64_FULL;
  size_t an=(size_t)v->apps,fn=(size_t)(v->settings+v->data),ab=an*sizeof(struct nas133_entry),fb=fn*sizeof(struct sc133_export_file);struct nas133_entry *a=s132_pool_capsule_allocate(0,ab);struct sc133_export_file *f=fn?s132_pool_capsule_allocate(0,fb):0;enum po64_status rc=PO64_FULL;
  if(a&&(!fn||f)){size_t i=0;for(struct ce133_app *p=ce133.apps;p;p=p->next)a[i++]=p->entry;i=0;for(int area=NAC133_SETTINGS;area<=NAC133_DATA;area++)for(struct ce133_file *p=ce133.files;p;p=p->next)if(p->area==area)f[i++]=(struct sc133_export_file){p->area,p->row,p->path,p->n};struct po64_row out;
-  rc=ce133.state_only?s133_capsule_export_state_selected(ce133.snapshot,&ce133.dest,a,f,fn,&out):s133_capsule_export_selected(ce133.snapshot,&ce133.dest,a,an,f,fn,true,0,0,&out);}
+  rc=ce133.state_only?s133_capsule_export_state_selected(ce133.snapshot,&ce133.dest,a,f,fn,cancel,authority,&out):s133_capsule_export_selected(ce133.snapshot,&ce133.dest,a,an,f,fn,true,cancel,authority,&out);}
  if(a)s132_pool_capsule_release(0,a,ab);if(f)s132_pool_capsule_release(0,f,fb);return rc;}
 /* The filename editor accepts Unicode scalar input, not a path or a raw key.
  * The extension is fixed; the only size limit is StyleFS's actual name field. */
@@ -2935,7 +2935,7 @@ static enum po64_status ce133_destination_available(const struct sd64_key *key){
  enum po64_status rc=po159_lookup(ce133_fs(),ce133.snapshot,key,&existing);return rc==PO64_END?PO64_OK:rc==PO64_OK?PO64_DENIED:rc;}
 /* Commands address only copied, current UI rows. No caller-supplied path,
  * app identity, raw pointer, approval flag or filesystem grant. */
-void s133_export_ui_action(uint64_t token,uint64_t revision,unsigned action,unsigned index){if(!ce133.token||token!=ce133.token||revision!=ce133.revision)return;
+void s133_export_ui_action(uint64_t token,uint64_t revision,unsigned action,unsigned index,bool (*cancel)(void *),void *authority){if(!ce133.token||token!=ce133.token||revision!=ce133.revision)return;
  if(action==CE133_CANCEL){ce133_reset();return;}if(ce133.screen==CE133_RESULT)return;if(!ce133_live()){ce133_reset();return;}
  bool changed=false;enum po64_status error=PO64_OK;
  if(ce133.screen==CE133_SUMMARY){if(action==CE133_TOGGLE&&index==0&&!ce133.builtin_explorer){
@@ -2954,7 +2954,7 @@ void s133_export_ui_action(uint64_t token,uint64_t revision,unsigned action,unsi
    else if((error=ce133_destination_available(&candidate))==PO64_OK){ce133.dest=candidate;ce133.screen=CE133_SUMMARY;changed=true;}}
  }
  else if(ce133.screen==CE133_REVIEW){if(action==CE133_BACK){ce133.screen=CE133_SUMMARY;changed=true;}
-  else if(action==CE133_ADVANCE&&ce133.shown){if(ce133.view.last){enum po64_status rc=ce133_commit();ce133.screen=CE133_RESULT;ce133_bump();ce133_build_view();ce133.view.status=rc;arch_puts("STYLEOS CAPSULE133 USER EXPORT");field("status",rc);arch_putc('\n');return;}if(ce133.view.offset+ce133.view.copied<ce133.view.path_bytes)ce133.offset+=ce133.view.copied;else{ce133.review++;ce133.offset=0;}changed=true;}}
+  else if(action==CE133_ADVANCE&&ce133.shown){if(ce133.view.last){enum po64_status rc=ce133_commit(cancel,authority);ce133.screen=CE133_RESULT;ce133_bump();ce133_build_view();ce133.view.status=rc;arch_puts("STYLEOS CAPSULE133 USER EXPORT");field("status",rc);arch_putc('\n');return;}if(ce133.view.offset+ce133.view.copied<ce133.view.path_bytes)ce133.offset+=ce133.view.copied;else{ce133.review++;ce133.offset=0;}changed=true;}}
  else if(action==CE133_BACK){ce133_free_dir(&ce133.dir);ce133.screen=CE133_SUMMARY;changed=true;}
  else if(action==CE133_ADVANCE&&ce133.screen==CE133_DEST&&ce133.view.status==PO64_OK){ce133_free_dir(&ce133.destdir);ce133.destdir=ce133.dir;ce133.dest.parent=ce133_parent();ce133.dir=0;ce133.screen=CE133_SUMMARY;changed=true;}
  else if(ce133.view.status==PO64_OK){if(action==CE133_PREVIOUS&&ce133.view.previous){ce133.first=ce133.first>=5?ce133.first-5:0;changed=true;}

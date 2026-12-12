@@ -154,7 +154,8 @@ enum s133_capsule_begin_result s133_export_ui_begin_target(const struct s133_cap
 bool s133_export_ui_view(struct s133_export_view *);
 void s133_export_ui_cancel(void);
 void s133_export_ui_presented(uint64_t,uint64_t);
-void s133_export_ui_action(uint64_t,uint64_t,unsigned,unsigned);
+/* Cancel callback is supervisor-only, synchronous, must not reenter runtime/storage. */
+void s133_export_ui_action(uint64_t,uint64_t,unsigned,unsigned,bool (*cancel)(void *),void *authority);
 /* Internal safe-root bridge, not an app-facing API. Review returns borrowed
  * supervisor spans; a presentation must bind approval to the exact ID.
  * Do not pass client pointers, approval flags or client-supplied identity. */
