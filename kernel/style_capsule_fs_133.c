@@ -2,7 +2,7 @@
 #include "monocypher-ed25519.h"
 struct publish {
  sc133_read read;void *ctx;bool (*cancel)(void *);void *authority;
- uint64_t size,at;uint8_t header[SC133_HEADER],digest[64];crypto_sha512_ctx sha;
+ uint64_t size,at,payload_end;uint8_t header[SC133_HEADER],digest[64],key[32];crypto_sha512_ctx sha;
 };
 static bool read_bound(void *ctx,uint64_t at,uint8_t *p,size_t n){
  struct publish *s=ctx;
@@ -16,7 +16,10 @@ static bool copy_bound(void *ctx,uint64_t at,uint8_t *p,size_t n){
  struct publish *s=ctx;
  if(at!=s->at||!read_bound(s,at,p,n))return false;
  size_t skip=at<SC133_HEADER?(size_t)(SC133_HEADER-at):0;if(skip>n)skip=n;
- crypto_sha512_update(&s->sha,p+skip,n-skip);s->at+=n;
+ size_t end=n;if(at>=s->payload_end)end=0;else if(n>s->payload_end-at)end=(size_t)(s->payload_end-at);
+ if(end>skip)crypto_sha512_update(&s->sha,p+skip,end-skip);
+ for(size_t i=end;i<n;i++)if(at+i>=s->payload_end&&p[i]!=s->key[at+i-s->payload_end])return false;
+ s->at+=n;
  if(s->at==s->size){
   uint8_t digest[64];unsigned diff=0;crypto_sha512_final(&s->sha,digest);
   for(unsigned i=0;i<64;i++)diff|=digest[i]^s->digest[i];
@@ -35,7 +38,9 @@ static enum po64_status publish(struct po64_service *fs,struct po64_snapshot sna
  if(cancel&&cancel(authority))return PO64_CANCELLED;
  if(rc!=SC133_OK)return rc==SC133_IO?PO64_IO:rc==SC133_AUTH?PO64_DENIED:PO64_INVALID;
  if(expected){unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=expected->digest[i]^m.digest[i];
-  if(diff||expected->records!=m.records||expected->bytes!=m.bytes)return PO64_DENIED;}
+  if(diff||expected->records!=m.records||expected->bytes!=m.bytes||expected->format!=m.format)return PO64_DENIED;}
+ s.payload_end=SC133_HEADER+m.bytes;
+ for(unsigned i=0;i<32;i++)s.key[i]=key[i];
  for(unsigned i=0;i<64;i++)s.digest[i]=m.digest[i];
  crypto_sha512_init(&s.sha);
  return po64_create_file(fs,snap,dest,size,copy_bound,&s,out);

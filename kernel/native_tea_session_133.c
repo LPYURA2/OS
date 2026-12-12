@@ -1,3 +1,4 @@
+#include "monocypher-ed25519.h"
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_capsule_session_133.h>
 static void wipe(uint8_t *p,size_t n){volatile uint8_t *v=p;while(n--)*v++=0;}
@@ -34,7 +35,7 @@ struct installed_export {
  const struct nas133_entry *apps;size_t app_count;
  const struct sc133_export_file *files;size_t file_count;
  const struct sc133_export_stage *stage;const uint8_t *key;
- struct sc133_manifest result;
+ struct sc133_manifest result;bool portable;
 };
 struct export_source {
  struct po64_service *fs;const struct ac132_identity *account;const struct usr_runtime *users;
@@ -112,7 +113,7 @@ static enum po64_status export_installed(struct po64_service *fs,const struct us
  }
  const struct sc133_export_stage *t=q->stage;
  struct sc133_export_ops ops={.source=&s,.stage=t->storage,.authority=&s,.describe=export_describe,.write=t->write,.readback=t->read,.sign=export_sign,.cancelled=export_cancel};
- enum sc133_status status=sc133_export_stream(&ops,export_record,q->app_count+q->file_count,q->key,&q->result);
+ enum sc133_status status=q->portable?sc133_export_stream_portable(&ops,export_record,q->app_count+q->file_count,q->key,&q->result):sc133_export_stream(&ops,export_record,q->app_count+q->file_count,q->key,&q->result);
  if(status==SC133_OK)return PO64_OK;
  if(status==SC133_CANCELLED)return PO64_CANCELLED;
  if(s.error!=PO64_OK)return s.error;
@@ -189,9 +190,9 @@ static enum po64_status perform(struct po64_service *fs,const struct usr_runtime
  }
  return rc;
 }
-enum po64_status sc133_export_installed(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
+static enum po64_status export_selected(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
  const struct nas133_entry *apps,size_t count,const struct sc133_export_file *files,size_t file_count,const struct sc133_export_stage *stage,
- const uint8_t key[32],uint8_t *scratch,size_t cap,bool consent,struct sc133_manifest *out){
+ const uint8_t key[32],uint8_t *scratch,size_t cap,bool consent,struct sc133_manifest *out,bool portable){
  if(!fs||!u||!apps||!count||(file_count&&!files)||count>SIZE_MAX-file_count||count>SIZE_MAX/sizeof *apps||file_count>SIZE_MAX/sizeof *files||
     !stage||!stage->write||!stage->read||!stage->sign||!key||!scratch||!styleos_package_size_valid(cap)||!out)return PO64_INVALID;
  if(!consent)return PO64_DENIED;
@@ -218,10 +219,39 @@ enum po64_status sc133_export_installed(struct po64_service *fs,const struct usr
   }
   if(!parent_selected)return PO64_INVALID;
  }
- struct installed_export e={apps,count,files,file_count,stage,key,{0}};
+ struct installed_export e={.apps=apps,.app_count=count,.files=files,.file_count=file_count,.stage=stage,.key=key,.portable=portable};
  struct request q={.op=EXPORT,.export=&e,.scratch=scratch,.cap=cap};
  enum po64_status rc=perform(fs,u,actor,&q);wipe(scratch,cap);
  if(rc==PO64_OK)*out=e.result;
+ return rc;
+}
+enum po64_status sc133_export_installed(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
+ const struct nas133_entry *apps,size_t count,const struct sc133_export_file *files,size_t file_count,const struct sc133_export_stage *stage,
+ const uint8_t key[32],uint8_t *scratch,size_t cap,bool consent,struct sc133_manifest *out){
+ return export_selected(fs,u,snapshot,apps,count,files,file_count,stage,key,scratch,cap,consent,out,false);
+}
+struct portable_signer {uint8_t secret[64];const struct sc133_export_stage *stage;bool signed_once;};
+static bool portable_cancel(void *ctx){struct portable_signer *s=ctx;return s->stage->cancel&&s->stage->cancel(s->stage->authority);}
+static bool portable_sign(void *ctx,const uint8_t h[SC133_SIGNED],uint8_t sig[64]){
+ struct portable_signer *s=ctx;if(s->signed_once||portable_cancel(s))return false;
+ s->signed_once=true;crypto_ed25519_sign(sig,s->secret,h,SC133_SIGNED);wipe(s->secret,sizeof s->secret);return true;
+}
+enum po64_status sc133_export_installed_portable(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
+ const struct nas133_entry *apps,size_t count,const struct sc133_export_file *files,size_t file_count,const struct sc133_export_stage *stage,
+ bool (*entropy)(void *,uint8_t *,size_t),void *entropy_ctx,uint8_t *scratch,size_t cap,bool consent,struct sc133_manifest *out,uint8_t pk[32]){
+ if(!stage||!stage->write||!stage->read||!entropy||!pk||!out)return PO64_INVALID;
+ if(!consent)return PO64_DENIED;
+ if(!fs||!po64_snapshot_available(fs,snapshot))return PO64_STALE;
+ struct nas133_binding actor;if(!apps||!count||!bound(fs,u,&actor)||!same(actor,apps[0].actor))return PO64_DENIED;
+ struct portable_signer signer={.stage=stage};uint8_t seed[32]={0},key[32]={0};unsigned nonzero=0;
+ if(!entropy(entropy_ctx,seed,sizeof seed)){wipe(seed,sizeof seed);return PO64_BUSY;}
+ for(unsigned i=0;i<sizeof seed;i++)nonzero|=seed[i];
+ if(!nonzero){wipe(seed,sizeof seed);return PO64_BUSY;}
+ crypto_ed25519_key_pair(signer.secret,key,seed);wipe(seed,sizeof seed);
+ struct sc133_export_stage local={stage->storage,&signer,stage->write,stage->read,portable_sign,portable_cancel};
+ enum po64_status rc=export_selected(fs,u,snapshot,apps,count,files,file_count,&local,key,scratch,cap,true,out,true);
+ wipe(signer.secret,sizeof signer.secret);
+ if(rc==PO64_OK)for(unsigned i=0;i<32;i++)pk[i]=key[i];
  return rc;
 }
 enum po64_status nas133_install(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_ticket *t,bool unsigned_only,bool consent,uint8_t *scratch,size_t cap){

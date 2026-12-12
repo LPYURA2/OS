@@ -5,13 +5,17 @@
 #include <stdint.h>
 /* Canonical signed envelope. Stable snapshot reader, external trusted key.
  * Verification is read-only and grants no install or restore authority. */
-enum { SC133_SIGNED=96, SC133_HEADER=160, SC133_RECORD=24,
+enum { SC133_SIGNED=96, SC133_HEADER=160, SC133_RECORD=24, SC133_PUBLIC_KEY=32,
        SC133_APP=1, SC133_DEPENDENCY=2, SC133_SETTINGS=3, SC133_DATA=4,
        SC133_DIRECTORY=1 };
 enum sc133_status { SC133_OK, SC133_INVALID, SC133_AUTH, SC133_IO, SC133_CANCELLED };
-struct sc133_manifest { uint64_t records,bytes; uint8_t digest[64]; };
+struct sc133_manifest { uint64_t records,bytes; uint8_t digest[64]; uint64_t format; };
 typedef bool (*sc133_read)(void *,uint64_t,uint8_t *,size_t);
 enum sc133_status sc133_verify(sc133_read,void *,uint64_t,const uint8_t[32],struct sc133_manifest *);
+/* Portable v2 contains a public key footer. This returns an UNTRUSTED
+ * candidate only: it is not publisher authentication or install consent.
+ * Callers must verify the whole archive with the exact returned key. */
+enum sc133_status sc133_candidate_key(sc133_read,void *,uint64_t,uint8_t[32]);
 /* Supervisor-only export from explicitly admitted, immutable records. The
  * destination must be a fresh private staging object, never a published file.
  * Signer holds the key externally. Successful verification authorizes no
@@ -33,4 +37,7 @@ enum sc133_status sc133_export(const struct sc133_export_ops *,uint64_t,const ui
 typedef bool (*sc133_sink)(void *,uint64_t,const uint8_t *,size_t);
 typedef bool (*sc133_stream)(void *,uint64_t,sc133_sink,void *);
 enum sc133_status sc133_export_stream(const struct sc133_export_ops *,sc133_stream,uint64_t,const uint8_t[32],struct sc133_manifest *);
+/* Same record stream, self-contained public key footer. Existing v1 remains
+ * readable with an externally supplied trusted key. */
+enum sc133_status sc133_export_stream_portable(const struct sc133_export_ops *,sc133_stream,uint64_t,const uint8_t[32],struct sc133_manifest *);
 #endif

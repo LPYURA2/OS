@@ -118,8 +118,9 @@ static enum po64_status restore_tree(struct po64_service *fs,struct po64_snapsho
  if(verified!=SC133_OK)return verified==SC133_AUTH?PO64_DENIED:verified==SC133_IO?PO64_IO:PO64_INVALID;
  if(expected){
   unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=m.digest[i]^expected->digest[i];
-  if(diff||m.records!=expected->records||m.bytes!=expected->bytes)return PO64_DENIED;
+  if(diff||m.records!=expected->records||m.bytes!=expected->bytes||m.format!=expected->format)return PO64_DENIED;
  }
+ total=SC133_HEADER+m.bytes;r.total=total;
  struct po64_row row;enum po64_status rc=po159_lookup(fs,snap,dest,&row);
  if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
  if(!fs->pair.id_floor||fs->pair.id_floor==UINT64_MAX)return PO64_FULL;

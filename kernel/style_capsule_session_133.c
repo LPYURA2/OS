@@ -203,10 +203,10 @@ static bool disk_check_chunk(void *ctx,uint64_t at,const uint8_t *p,size_t n){
  if(at!=c->seen||at>c->total||n>c->total-at||(c->cancel&&c->cancel(c->authority)))return false;
  c->seen+=n;return true;
 }
-enum po64_status sc133_prepare_disk_install(struct po64_service *fs,const struct usr_runtime *u,const struct po64_row *row,
+static enum po64_status prepare_disk(struct po64_service *fs,const struct usr_runtime *u,const struct po64_row *row,
  struct pp96_reader *cursor,const uint8_t pk[32],uint8_t *scratch,size_t cap,struct sc133_package_review *rows,size_t slots,
- struct sc133_package_list *out,bool (*cancel)(void *),void *authority,struct sc133_disk_ticket *t){
- if(!t||!cursor||!row||!pk||!scratch||!cap||!rows||!slots||!out||row->entry.kind!=SD64_FILE||!row->revision||
+ struct sc133_package_list *out,bool (*cancel)(void *),void *authority,struct sc133_disk_ticket *t,bool portable){
+ if(!t||!cursor||!row||(!pk&&!portable)||!scratch||!cap||!rows||!slots||!out||row->entry.kind!=SD64_FILE||!row->revision||
     row->bytes<SC133_HEADER||!sd64_key_valid(&row->entry.key)||po134_stage_name(&row->entry.key))return PO64_INVALID;
  if(t->service||t->review.pending||cursor->active||cursor->busy)return PO64_BUSY;
  struct nas133_binding actor,now;if(!bound(fs,u,&actor))return PO64_DENIED;
@@ -233,9 +233,22 @@ enum po64_status sc133_prepare_disk_install(struct po64_service *fs,const struct
  }
  if(fs->active){enum po64_status revoked=po64_revoke(fs,406,token);if(revoked!=PO64_OK)rc=revoked;}
  if(rc==PO64_OK&&(!bound(fs,u,&now)||!same(actor,now)||!po64_snapshot_available(fs,snapshot)||!disk_source_live(t)))rc=PO64_STALE;
+ uint8_t candidate[32];
+ if(rc==PO64_OK&&portable){enum sc133_status v=sc133_candidate_key(disk_source_read,t,exact.bytes,candidate);
+  if(v!=SC133_OK)rc=v==SC133_IO?PO64_IO:v==SC133_AUTH?PO64_DENIED:PO64_INVALID;else pk=candidate;}
  if(rc==PO64_OK)rc=sc133_prepare_install(fs,u,disk_source_read,t,exact.bytes,pk,scratch,cap,rows,slots,out,cancel,authority,&t->review);
  if(rc!=PO64_OK)sc133_cancel_disk_install(t);
  return rc;
+}
+enum po64_status sc133_prepare_disk_install(struct po64_service *fs,const struct usr_runtime *u,const struct po64_row *row,
+ struct pp96_reader *cursor,const uint8_t pk[32],uint8_t *scratch,size_t cap,struct sc133_package_review *rows,size_t slots,
+ struct sc133_package_list *out,bool (*cancel)(void *),void *authority,struct sc133_disk_ticket *t){
+ return prepare_disk(fs,u,row,cursor,pk,scratch,cap,rows,slots,out,cancel,authority,t,false);
+}
+enum po64_status sc133_prepare_portable_disk_install(struct po64_service *fs,const struct usr_runtime *u,const struct po64_row *row,
+ struct pp96_reader *cursor,uint8_t *scratch,size_t cap,struct sc133_package_review *rows,size_t slots,
+ struct sc133_package_list *out,bool (*cancel)(void *),void *authority,struct sc133_disk_ticket *t){
+ return prepare_disk(fs,u,row,cursor,0,scratch,cap,rows,slots,out,cancel,authority,t,true);
 }
 enum po64_status sc133_commit_disk_install(struct po64_service *fs,const struct usr_runtime *u,struct sc133_disk_ticket *t,
  uint8_t *scratch,size_t cap,bool consent,bool (*cancel)(void *),void *authority){

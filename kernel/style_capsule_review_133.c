@@ -32,6 +32,7 @@ enum sc133_review_status sc133_review_packages(sc133_read read,void *ctx,uint64_
  struct sc133_manifest m;
  enum sc133_status v=sc133_verify(read_checked,&s,total,pk,&m);
  if(v!=SC133_OK)return s.stopped?SCR133_CANCELLED:v==SC133_AUTH?SCR133_AUTH:v==SC133_IO?SCR133_IO:SCR133_INVALID;
+ total=SC133_HEADER+m.bytes;s.total=total;
  crypto_sha512_init(&s.sha);
  enum sc133_review_status rc=SCR133_INVALID;size_t count=0,used=0;unsigned prev=0;
  uint8_t buf[1024];

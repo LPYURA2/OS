@@ -293,6 +293,47 @@ static bool export_stage_read(void *ctx,uint64_t off,uint8_t *p,size_t n){(void)
 }
 static bool export_stage_sign(void *ctx,const uint8_t h[SC133_SIGNED],uint8_t sig[64]){(void)ctx;signatures++;crypto_ed25519_sign(sig,capsule_secret,h,SC133_SIGNED);return true;}
 static bool export_stage_cancel(void *ctx){(void)ctx;return export_stop;}
+static uint8_t portable_archive[NTP105_MAX_PACKAGE+4096],portable_public[32];
+static size_t portable_n;static struct sd64_key portable_key;static struct sc133_manifest portable_manifest;
+static bool portable_stage_write(void *ctx,uint64_t at,const uint8_t *p,size_t n){(void)ctx;
+ if(export_fail||at>sizeof portable_archive||n>sizeof portable_archive-at)return false;
+ memcpy(portable_archive+at,p,n);if(at+n>portable_n)portable_n=(size_t)(at+n);return true;
+}
+static bool portable_stage_read(void *ctx,uint64_t at,uint8_t *p,size_t n){(void)ctx;
+ if(at>portable_n||n>portable_n-at)return false;
+ memcpy(p,portable_archive+at,n);return true;
+}
+struct entropy_fixture {unsigned calls;bool fail,zero;};
+static bool test_entropy(void *ctx,uint8_t *out,size_t n){struct entropy_fixture *e=ctx;assert(n==32);e->calls++;
+ memset(out,e->zero?0:e->calls,n);return !e->fail;
+}
+static void portable_export_test(struct usr_runtime *u,const struct nas133_entry *app,const struct sc133_export_file *pref){
+ struct sc133_export_stage stage={0,0,portable_stage_write,portable_stage_read,0,export_stage_cancel};
+ struct entropy_fixture entropy={0};struct sc133_manifest m={0};uint8_t pk[32]={0},old[32];unsigned before=writes;
+ #define PORT(yes) sc133_export_installed_portable(&fs,u,snap(),app,1,pref,1,&stage,test_entropy,&entropy,scratch,sizeof scratch,yes,&m,pk)
+ assert(PORT(false)==PO64_DENIED&&!entropy.calls&&!portable_n&&!m.records);
+ entropy.fail=true;assert(PORT(true)==PO64_BUSY&&entropy.calls==1&&!portable_n&&!m.records);entropy.fail=false;
+ entropy.zero=true;assert(PORT(true)==PO64_BUSY&&!portable_n&&!m.records);entropy.zero=false;
+ export_stop=true;assert(PORT(true)==PO64_CANCELLED&&!portable_n&&!m.records);export_stop=false;
+ assert(PORT(true)==PO64_OK&&m.format==2&&m.records==2&&portable_n==SC133_HEADER+m.bytes+SC133_PUBLIC_KEY);
+ memcpy(old,pk,32);portable_n=0;assert(PORT(true)==PO64_OK&&memcmp(old,pk,32));
+ assert(writes==before);memcpy(portable_public,pk,32);portable_manifest=m;
+ assert(sc133_candidate_key(portable_stage_read,0,portable_n,old)==SC133_OK&&!memcmp(old,pk,32));
+ assert(sc133_verify(portable_stage_read,0,portable_n,pk,&m)==SC133_OK);
+ uint8_t wrong[32]={1};assert(sc133_verify(portable_stage_read,0,portable_n,wrong,&m)==SC133_AUTH);
+ portable_archive[portable_n-1]^=1;assert(sc133_verify(portable_stage_read,0,portable_n,pk,&m)==SC133_AUTH);portable_archive[portable_n-1]^=1;
+ portable_archive[SC133_HEADER+SC133_RECORD]^=1;assert(sc133_verify(portable_stage_read,0,portable_n,pk,&m)==SC133_AUTH);portable_archive[SC133_HEADER+SC133_RECORD]^=1;
+ assert(sc133_candidate_key(portable_stage_read,0,portable_n-1,old)==SC133_INVALID);
+ /* The untrusted embedded key is never admitted if it is low-order. */
+ memcpy(portable_archive+portable_n-32,wrong,32);
+ assert(sc133_candidate_key(portable_stage_read,0,portable_n,old)==SC133_AUTH);
+ assert(sc133_verify(portable_stage_read,0,portable_n,wrong,&m)==SC133_AUTH);
+ memcpy(portable_archive+portable_n-32,pk,32);
+ portable_key=key(app->actor.profile,"OneFile.capsule");struct po64_row published={0};
+ assert(sc133_publish_exact(&fs,snap(),&portable_key,portable_stage_read,0,portable_n,pk,&portable_manifest,0,0,&published)==PO64_OK&&published.bytes==portable_n);
+ #undef PORT
+ puts("CAPSULE133 portable v2 export: no external signer, entropy refusal, fresh one-use keys, embedded public key, wrong pin and tamper refusal, exact atomic publication PASS");
+}
 static bool read_selected(void *ctx,uint64_t off,uint8_t *p,size_t n){const uint8_t *v=ctx;memcpy(p,v+off,n);return true;}
 static void export_test(struct usr_runtime *u,const struct nas133_entry *flat,const struct nas133_entry *dep,const struct po64_row *download){
  struct nas133_entry apps[2]={*flat,*dep};struct sc133_export_file files[8]={0};
@@ -356,6 +397,7 @@ static void export_test(struct usr_runtime *u,const struct nas133_entry *flat,co
   assert(original_row.bytes==lengths[i]&&po64_grant(&fs,77,&originals[i],original_row.entry.target,original_row.revision,&token)==PO64_OK);
   assert(po64_read(&fs,77,token,check_data,&check)==PO64_OK&&check.seen==lengths[i]&&po64_revoke(&fs,77,token)==PO64_OK);
  }
+ portable_export_test(u,flat,&files[0]);
  #undef EXPORT
  puts("CAPSULE133 nested export: explicit directories, missing parent/duplicate/alias/stale refusal before staging, same-name files and original bytes preserved PASS");
  puts("CAPSULE133 installed export: exact ordinary package without download, signed dependency, explicitly selected real StyleFS files, empty/9001-byte stream, duplicate/foreign/stale/refusal/cancel/IO, exact atomic publication and no overwrite PASS");
@@ -365,11 +407,20 @@ static bool reload_export(void *ctx,uint64_t at,const uint8_t *p,size_t n){(void
  if(at!=exported_n||at>sizeof exported||n>sizeof exported-at)return false;
  memcpy(exported+at,p,n);exported_n+=n;return true;
 }
+static bool reload_portable(void *ctx,uint64_t at,const uint8_t *p,size_t n){(void)ctx;
+ if(at!=portable_n||at>sizeof portable_archive||n>sizeof portable_archive-at)return false;
+ memcpy(portable_archive+at,p,n);portable_n+=n;return true;
+}
 static void cold_export_read(void){
  struct po64_row archive=find(&exported_key);memset(exported,0,sizeof exported);exported_n=0;
  assert(po132_read_record(&fs,snap(),&archive,reload_export,0)==PO64_OK&&exported_n==archive.bytes);
  struct sc133_manifest m;
  assert(sc133_verify(export_stage_read,0,exported_n,capsule_key,&m)==SC133_OK&&m.records==exported_manifest.records&&m.bytes==exported_manifest.bytes&&!memcmp(m.digest,exported_manifest.digest,64));
+ memset(portable_archive,0,sizeof portable_archive);memset(portable_public,0,sizeof portable_public);portable_n=0;
+ struct po64_row portable_row=find(&portable_key);
+ assert(po132_read_record(&fs,snap(),&portable_row,reload_portable,0)==PO64_OK&&portable_n==portable_row.bytes);
+ assert(sc133_candidate_key(portable_stage_read,0,portable_n,portable_public)==SC133_OK);
+ assert(sc133_verify(portable_stage_read,0,portable_n,portable_public,&m)==SC133_OK&&m.format==2&&!memcmp(m.digest,portable_manifest.digest,64));
  puts("CAPSULE133 exported archive read from cold StyleFS, exact authenticated manifest PASS");
 }
 static bool stop_midcopy(void *ctx){unsigned *n=ctx;return ++*n>=3;}
@@ -428,7 +479,29 @@ static void stream_import_test(struct usr_runtime *u,const struct po64_row *sour
  #undef SP
  #undef SC
 }
+static void portable_import_test(struct usr_runtime *u){
+ struct sd64_key path=key(fs.namespace_root,"Received.capsule");struct po64_row source;
+ assert(po64_create_file(&fs,snap(),&path,portable_n,portable_stage_read,0,&source)==PO64_OK);
+ struct sc133_disk_ticket t={0};struct pp96_reader cursor={0};struct sc133_package_review rows[1];struct sc133_package_list list={0};
+ #define REVIEW() sc133_prepare_portable_disk_install(&fs,u,&source,&cursor,scratch,sizeof scratch,rows,1,&list,0,0,&t)
+ #define COMMIT_PORT(yes) sc133_commit_disk_install(&fs,u,&t,scratch,sizeof scratch,yes,0,0)
+ unsigned before=writes;
+ assert(REVIEW()==PO64_OK&&list.manifest.format==2&&list.count==1&&!memcmp(t.review.key,portable_public,32)&&!memcmp(rows[0].tea.package_sha,exported_primary_sha,32)&&!rows[0].tea.signed_package);
+ assert(COMMIT_PORT(false)==PO64_DENIED&&COMMIT_PORT(true)==PO64_STALE&&writes==before);expect_empty(u);
+ assert(REVIEW()==PO64_OK);uint32_t sid=u->selected_session;assert(usr_lock(u)==USR_OK&&usr_select(u,sid)==USR_OK&&COMMIT_PORT(true)==PO64_STALE);expect_empty(u);
+ assert(REVIEW()==PO64_OK&&COMMIT_PORT(true)==PO64_OK&&COMMIT_PORT(true)==PO64_STALE);
+ struct nas133_entry app;assert(nas133_entry_at(&fs,u,0,&app)==PO64_OK&&!memcmp(app.sha,exported_primary_sha,32));
+ struct nac133_data_version v={0};uint8_t out[16];assert(DR(&app,NAC133_SETTINGS,"Export-settings.ini",0,out,sizeof out,true,&v)==PO64_OK&&v.copied==8&&!memcmp(out,"graphite",8));
+ assert(nas133_remove(&fs,u,&app,true)==PO64_OK);expect_empty(u);
+ struct exact e={portable_archive,portable_n,0};uint64_t token=0;struct po64_row retained=find(&path);
+ assert(retained.entry.target==source.entry.target&&retained.revision==source.revision&&retained.bytes==source.bytes);
+ assert(po64_grant(&fs,77,&path,source.entry.target,source.revision,&token)==PO64_OK&&po64_read(&fs,77,token,check_data,&e)==PO64_OK&&e.seen==portable_n&&po64_revoke(&fs,77,token)==PO64_OK);
+ #undef REVIEW
+ #undef COMMIT_PORT
+ puts("CAPSULE133 portable v2 cold transfer: public key discovered from ordinary file, unsigned app review, decline/replay/stale epoch, real direct disk install in second profile, restored settings, retained source PASS");
+}
 static void export_import_test(struct usr_runtime *u,const struct po64_row *foreign){
+ portable_import_test(u);
  job_pool_test_start();struct job_test_memory mem={0};
  struct nas133_job_memory memory={&mem,job_alloc,job_release};
  struct sc133_file_ticket t={0};struct sc133_package_review rows[2];struct sc133_package_list list={0};

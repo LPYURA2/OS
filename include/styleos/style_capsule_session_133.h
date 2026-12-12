@@ -53,6 +53,15 @@ struct sc133_export_stage {void *storage,*authority;
 enum po64_status sc133_export_installed(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
  const struct nas133_entry *,size_t,const struct sc133_export_file *,size_t,const struct sc133_export_stage *,
  const uint8_t[32],uint8_t *,size_t,bool,struct sc133_manifest *);
+/* Portable export generates a fresh, one-use Ed25519 key from trusted entropy,
+ * wipes its secret on every exit and embeds only the public key. The key is
+ * integrity evidence, not a publisher identity; no secret is persisted or
+ * copied to the receiving machine. Storage must still be independent and
+ * unpublished. The caller must display origin as unknown unless separately
+ * authenticated. No signing callback from the caller is used. */
+enum po64_status sc133_export_installed_portable(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
+ const struct nas133_entry *,size_t,const struct sc133_export_file *,size_t,const struct sc133_export_stage *,
+ bool (*)(void *,uint8_t *,size_t),void *,uint8_t *,size_t,bool,struct sc133_manifest *,uint8_t[32]);
 /* Private selected-file import. Read through the current scoped grant, then
  * keep a stable copy independent of the protected catalog remount. Allocation
  * is resource-sized; a whole archive must fit the supplied private allocator.
@@ -120,6 +129,12 @@ struct sc133_disk_ticket {
 enum po64_status sc133_prepare_disk_install(struct po64_service *,const struct usr_runtime *,const struct po64_row *,
  struct pp96_reader *,const uint8_t[32],uint8_t *,size_t,struct sc133_package_review *,size_t,
  struct sc133_package_list *,bool (*)(void *),void *,struct sc133_disk_ticket *);
+/* Explicit unknown-origin review only. The embedded key is copied into the
+ * exact pending review; do not mark it trusted or approve automatically.
+ * Pinned callers keep using sc133_prepare_disk_install with an expected key. */
+enum po64_status sc133_prepare_portable_disk_install(struct po64_service *,const struct usr_runtime *,const struct po64_row *,
+ struct pp96_reader *,uint8_t *,size_t,struct sc133_package_review *,size_t,struct sc133_package_list *,
+ bool (*)(void *),void *,struct sc133_disk_ticket *);
 void sc133_cancel_disk_install(struct sc133_disk_ticket *);
 enum po64_status sc133_commit_disk_install(struct po64_service *,const struct usr_runtime *,struct sc133_disk_ticket *,
  uint8_t *,size_t,bool,bool (*)(void *),void *);

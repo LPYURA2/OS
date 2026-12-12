@@ -9,6 +9,31 @@ static uint64_t le64(const uint8_t *p){return le32(p)|((uint64_t)le32(p+4)<<32);
 static bool same(const uint8_t *a,const uint8_t *b,size_t n){
     unsigned diff=0;for(size_t i=0;i<n;i++)diff|=a[i]^b[i];return diff==0;
 }
+/* Use the same admission rule as signed native .tea packages: reject
+ * noncanonical public-key encodings and low-order Ed25519 points. */
+static bool signer_key(const uint8_t key[32]){
+    static const uint8_t dummy[64]={1},one[32]={1};
+    unsigned top=key[31]&127u;
+    if(top==127){unsigned i=30;while(i&&key[i]==255)--i;if(!i&&key[0]>=237)return false;}
+    return crypto_eddsa_check_equation(dummy,key,one)!=0;
+}
+static unsigned header_format(const uint8_t h[SC133_HEADER],uint64_t total){
+    unsigned v=le32(h+8);uint64_t footer=v==2?SC133_PUBLIC_KEY:0;
+    if((v!=1&&v!=2)||!same(h,(const uint8_t *)(v==1?"STYCAP01":"STYCAP02"),8)||le32(h+12)!=0x8664||
+       total<SC133_HEADER+footer||le64(h+24)!=total-SC133_HEADER-footer)return 0;
+    return v;
+}
+enum sc133_status sc133_candidate_key(sc133_read read,void *ctx,uint64_t total,uint8_t out[32]){
+    uint8_t h[SC133_HEADER],key[32],zero[32]={0};
+    if(!read||!out||total<SC133_HEADER+SC133_PUBLIC_KEY)return SC133_INVALID;
+    if(!read(ctx,0,h,sizeof h))return SC133_IO;
+    if(header_format(h,total)!=2)return SC133_INVALID;
+    if(!read(ctx,total-SC133_PUBLIC_KEY,key,sizeof key))return SC133_IO;
+    if(same(key,zero,32))return SC133_INVALID;
+    if(!signer_key(key))return SC133_AUTH;
+    for(unsigned i=0;i<32;i++)out[i]=key[i];
+    return SC133_OK;
+}
 struct cursor {
     sc133_read read;void *ctx;uint64_t at,total;crypto_sha512_ctx sha;
 };
@@ -43,10 +68,13 @@ enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,
     uint8_t h[SC133_HEADER],buf[1024],digest[64],zero[32]={0};
     if(!read||!key||!out||total<SC133_HEADER||same(key,zero,32))return SC133_INVALID;
     if(!read(ctx,0,h,sizeof h))return SC133_IO;
-    if(!same(h,(const uint8_t *)"STYCAP01",8)||le32(h+8)!=1||le32(h+12)!=0x8664)return SC133_INVALID;
+    unsigned format=header_format(h,total);if(!format)return SC133_INVALID;
+    if(format==2){uint8_t embedded[32];if(!read(ctx,total-SC133_PUBLIC_KEY,embedded,sizeof embedded))return SC133_IO;
+        if(!same(embedded,key,32))return SC133_AUTH;
+        total-=SC133_PUBLIC_KEY;}
     uint64_t count=le64(h+16),bytes=le64(h+24);
-    if(!count||bytes!=total-SC133_HEADER||count>bytes/SC133_RECORD)return SC133_INVALID;
-    if(crypto_ed25519_check(h+SC133_SIGNED,key,h,SC133_SIGNED))return SC133_AUTH;
+    if(!count||count>bytes/SC133_RECORD)return SC133_INVALID;
+    if(!signer_key(key)||crypto_ed25519_check(h+SC133_SIGNED,key,h,SC133_SIGNED))return SC133_AUTH;
     struct cursor s={.read=read,.ctx=ctx,.at=SC133_HEADER,.total=total};
     crypto_sha512_init(&s.sha);
     unsigned previous=0;
@@ -68,7 +96,7 @@ enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,
     if(s.at!=total)return SC133_INVALID;
     crypto_sha512_final(&s.sha,digest);
     if(!same(digest,h+32,64))return SC133_AUTH;
-    struct sc133_manifest m={.records=count,.bytes=bytes};
+    struct sc133_manifest m={.records=count,.bytes=bytes,.format=format};
     for(unsigned i=0;i<64;i++)m.digest[i]=digest[i];
     *out=m;return SC133_OK;
 }
@@ -113,7 +141,7 @@ static bool stream_emit(void *ctx,uint64_t at,const uint8_t *p,size_t n){
  s->seen+=n;return true;
 }
 static enum sc133_status export_impl(const struct sc133_export_ops *o,sc133_stream stream,uint64_t count,
-                               const uint8_t key[32],struct sc133_manifest *out){
+                               const uint8_t key[32],struct sc133_manifest *out,bool portable){
     uint8_t h[SC133_HEADER]={0},buf[1024],zero[32]={0};
     if(!o||!o->describe||(!o->data&&!stream)||!o->write||!o->readback||!o->sign||!count||!key||!out||same(key,zero,32))return SC133_INVALID;
     crypto_sha512_ctx sha;crypto_sha512_init(&sha);
@@ -149,21 +177,27 @@ static enum sc133_status export_impl(const struct sc133_export_ops *o,sc133_stre
         }
     }
     if(stopped(o))return SC133_CANCELLED;
-    for(unsigned i=0;i<8;i++)h[i]=(uint8_t)"STYCAP01"[i];
-    put_le(h+8,1,4);put_le(h+12,0x8664,4);put_le(h+16,count,8);put_le(h+24,at-SC133_HEADER,8);
+    for(unsigned i=0;i<8;i++)h[i]=(uint8_t)(portable?"STYCAP02":"STYCAP01")[i];
+    put_le(h+8,portable?2:1,4);put_le(h+12,0x8664,4);put_le(h+16,count,8);put_le(h+24,at-SC133_HEADER,8);
     crypto_sha512_final(&sha,h+32);
     if(!o->sign(o->authority,h,h+SC133_SIGNED))return SC133_AUTH;
     if(stopped(o))return SC133_CANCELLED;
+    if(portable){if(at>UINT64_MAX-SC133_PUBLIC_KEY)return SC133_INVALID;
+        if(!o->write(o->stage,at,key,SC133_PUBLIC_KEY))return SC133_IO;}
     if(!o->write(o->stage,0,h,sizeof h))return SC133_IO;
     struct sc133_manifest m={0};
-    enum sc133_status rc=sc133_verify(o->readback,o->stage,at,key,&m);
+    enum sc133_status rc=sc133_verify(o->readback,o->stage,at+(portable?SC133_PUBLIC_KEY:0),key,&m);
     if(rc!=SC133_OK)return rc;
     if(stopped(o))return SC133_CANCELLED;
-    if(m.records!=count||m.bytes!=at-SC133_HEADER||!same(m.digest,h+32,64))return SC133_AUTH;
+    if(m.records!=count||m.bytes!=at-SC133_HEADER||m.format!=(portable?2u:1u)||!same(m.digest,h+32,64))return SC133_AUTH;
     *out=m;return SC133_OK;
 }
-enum sc133_status sc133_export(const struct sc133_export_ops *o,uint64_t count,const uint8_t key[32],struct sc133_manifest *out){return export_impl(o,0,count,key,out);}
+enum sc133_status sc133_export(const struct sc133_export_ops *o,uint64_t count,const uint8_t key[32],struct sc133_manifest *out){return export_impl(o,0,count,key,out,false);}
 enum sc133_status sc133_export_stream(const struct sc133_export_ops *o,sc133_stream stream,uint64_t count,const uint8_t key[32],struct sc133_manifest *out){
  if(!stream)return SC133_INVALID;
- return export_impl(o,stream,count,key,out);
+ return export_impl(o,stream,count,key,out,false);
+}
+enum sc133_status sc133_export_stream_portable(const struct sc133_export_ops *o,sc133_stream stream,uint64_t count,const uint8_t key[32],struct sc133_manifest *out){
+ if(!stream)return SC133_INVALID;
+ return export_impl(o,stream,count,key,out,true);
 }
