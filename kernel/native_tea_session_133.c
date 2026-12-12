@@ -31,7 +31,7 @@ enum po64_status nas133_review(struct po64_service *fs,const struct usr_runtime 
 }
 struct actor_find {struct nas133_binding binding;struct ac132_identity identity;bool found;};
 static bool actor_visit(void *ctx,const struct ac132_summary *a){struct actor_find *f=ctx;if(a->ready&&a->identity.account_id==f->binding.account&&a->identity.profile_id==f->binding.profile){f->identity=a->identity;f->found=true;}return true;}
-enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE,CAPSULE,DATA_READ,DATA_WRITE,EXPORT};
+enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE,CAPSULE,DATA_READ,DATA_WRITE,EXPORT,STATE_CAPSULE};
 struct installed_export {
  const struct nas133_entry *apps;size_t app_count;
  const struct sc133_export_file *files;size_t file_count;
@@ -155,8 +155,13 @@ struct capsule_guard {const struct usr_runtime *u;const struct capsule_request *
 static bool capsule_cancelled(void *ctx){struct capsule_guard *g=ctx;
  return !selected(g->u,g->q->ticket->actor)||(g->q->cancel&&g->q->cancel(g->q->authority));
 }
+struct state_capsule_request {const struct sc133_state_ticket *ticket;sc133_read read;void *ctx;bool (*cancel)(void *);void *authority;};
+struct state_capsule_guard {const struct usr_runtime *u;const struct state_capsule_request *q;};
+static bool state_capsule_cancelled(void *ctx){struct state_capsule_guard *g=ctx;
+ return !selected(g->u,g->q->ticket->actor)||(g->q->cancel&&g->q->cancel(g->q->authority));
+}
 struct data_request {enum nac133_area area;const uint8_t *path;size_t length;uint64_t offset,id,rev;const uint8_t *input;struct nac133_data_version result;};
-struct request {enum operation op;struct installed_export *export;struct data_request *data;const struct capsule_request *capsule;const struct nas133_ticket *ticket;const struct nas133_entry *entry;uint64_t ordinal;uint8_t *scratch;size_t cap;bool unsigned_only,consent;struct nas133_entry result;struct nta133_review review;size_t bytes;
+struct request {enum operation op;struct installed_export *export;struct data_request *data;const struct capsule_request *capsule;const struct state_capsule_request *state_capsule;const struct nas133_ticket *ticket;const struct nas133_entry *entry;uint64_t ordinal;uint8_t *scratch;size_t cap;bool unsigned_only,consent;struct nas133_entry result;struct nta133_review review;size_t bytes;
  struct start132_app *page;size_t page_cap,used;bool more;uint8_t *(*acquire)(size_t);void (*release)(uint8_t *,size_t);};
 static enum po64_status page_read(struct po64_service *fs,const struct ac132_identity *a,struct nas133_binding actor,struct request *q){
  uint64_t ordinal=q->ordinal;
@@ -205,6 +210,9 @@ static enum po64_status perform(struct po64_service *fs,const struct usr_runtime
   case PAGE:rc=page_read(fs,&f.identity,actor,q);break;
   case DATA_READ:{struct data_request *d=q->data;rc=nac133_data_read(fs,&f.identity,q->entry->sha,d->area,d->path,d->length,d->offset,q->scratch,q->cap,&d->result);break;}
   case DATA_WRITE:{struct data_request *d=q->data;rc=nac133_data_write(fs,&f.identity,q->entry->sha,d->area,d->path,d->length,d->id,d->rev,d->input,q->cap);break;}
+  case STATE_CAPSULE:{const struct state_capsule_request *c=q->state_capsule;const struct sc133_state_ticket *t=c->ticket;
+   struct state_capsule_guard g={u,c};struct po64_row published;
+   rc=sc133_publish_state_flat(fs,s,&f.identity,&t->manifest.target,c->read,c->ctx,t->total,t->key,&t->manifest,true,state_capsule_cancelled,&g,&published);break;}
   case CAPSULE:{const struct capsule_request *c=q->capsule;const struct sc133_restore_ticket *t=c->ticket;
    struct capsule_guard g={u,c};struct po64_row published;
    rc=sc133_publish_capsule(fs,&f.identity,c->read,c->ctx,t->total,t->key,&t->manifest,q->scratch,q->cap,capsule_cancelled,&g,&published);break;}
@@ -439,6 +447,26 @@ enum po64_status sc133_commit_install(struct po64_service *fs,const struct usr_r
  struct capsule_request c={&ticket,read,ctx,cancel,authority};
  struct request q={.op=CAPSULE,.capsule=&c,.scratch=scratch,.cap=cap};
  return perform(fs,u,ticket.actor,&q);
+}
+
+enum po64_status sc133_commit_state_flat(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_ticket *t,
+ sc133_read read,void *ctx,bool consent,bool (*cancel)(void *),void *authority){
+ if(!t)return PO64_INVALID;
+ if(!t->pending)return PO64_STALE;
+ enum po64_status rc=PO64_DENIED;
+ if(consent){
+  if(!read)rc=PO64_INVALID;
+  else if(!sc133_state_flat_live(fs,u,t))rc=PO64_STALE;
+  else{
+   /* The exact reviewed digest/target is private; the provider verifies it
+    * again before durable publication. Invalidate before invoking storage. */
+   t->pending=false;
+   struct state_capsule_request c={t,read,ctx,cancel,authority};
+   struct request q={.op=STATE_CAPSULE,.state_capsule=&c};
+   rc=perform(fs,u,t->actor,&q);
+  }
+ }
+ sc133_cancel_state_flat(t);return rc;
 }
 
 enum po64_status nas133_data_read(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_entry *e,

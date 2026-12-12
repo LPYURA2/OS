@@ -169,4 +169,35 @@ void sc133_cancel_managed_install(struct sc133_managed_install *);
 /* No IO: verify the pending ticket still belongs to the active scoped mount. */
 bool sc133_managed_live(struct po64_service *,const struct usr_runtime *,const struct sc133_managed_install *);
 enum po64_status sc133_commit_managed_install(struct po64_service *,const struct usr_runtime *,struct sc133_managed_install *,bool,bool (*)(void *),void *);
+/* State-only review for an already admitted flat package (schema 1).
+ * Reader is a private source independent of the protected remount. The target
+ * must be resolved by a trusted provider, not selected by filename or title.
+ * Owns exact review metadata only, sized by an authenticated stream. Cancel
+ * on session/snapshot retirement. Commit consumes the ticket on every path;
+ * callers quiesce/rebind exactly as for ordinary installation. No user ABI. */
+struct sc133_state_ticket {
+ struct nas133_binding actor;struct po64_snapshot snapshot;
+ struct po64_service *service;struct sc133_state_manifest manifest;
+ struct nas133_job_memory memory;uint64_t total;uint8_t key[32];
+ struct sc133_record_review *records;uint8_t *names;size_t record_bytes,name_bytes;
+ bool pending;
+};
+enum po64_status sc133_prepare_state_flat(struct po64_service *,const struct usr_runtime *,
+ const struct sc133_state_target *,sc133_read,void *,uint64_t,struct nas133_job_memory,
+ bool (*)(void *),void *,struct sc133_state_ticket *);
+void sc133_cancel_state_flat(struct sc133_state_ticket *);
+bool sc133_state_flat_live(struct po64_service *,const struct usr_runtime *,const struct sc133_state_ticket *);
+enum po64_status sc133_commit_state_flat(struct po64_service *,const struct usr_runtime *,struct sc133_state_ticket *,
+ sc133_read,void *,bool,bool (*)(void *),void *);
+/* Scoped ordinary-file variant. The verified extent map remains private and
+ * the source allocated through the serialized protected remount. A snapshot
+ * change invalidates consent. No archive-sized stage, no raw client reader. */
+struct sc133_state_disk_ticket {struct sc133_disk_ticket disk;struct sc133_state_ticket state;};
+enum po64_status sc133_prepare_state_disk(struct po64_service *,const struct usr_runtime *,const struct po64_row *,
+ struct pp96_reader *,const struct sc133_state_target *,struct nas133_job_memory,
+ bool (*)(void *),void *,struct sc133_state_disk_ticket *);
+void sc133_cancel_state_disk(struct sc133_state_disk_ticket *);
+bool sc133_state_disk_live(struct po64_service *,const struct usr_runtime *,const struct sc133_state_disk_ticket *);
+enum po64_status sc133_commit_state_disk(struct po64_service *,const struct usr_runtime *,struct sc133_state_disk_ticket *,
+ bool,bool (*)(void *),void *);
 #endif

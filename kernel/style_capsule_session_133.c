@@ -345,3 +345,79 @@ enum po64_status sc133_commit_managed_install(struct po64_service *fs,const stru
  }
  sc133_cancel_managed_install(t);return rc;
 }
+
+/* Exact state-only review, no disk writes or data-sized allocation. */
+struct state_reader {sc133_read read;void *source;struct guard guard;bool stopped;};
+static bool read_state(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ struct state_reader *r=ctx;
+ if(cancelled(&r->guard)){r->stopped=true;return false;}
+ return r->read(r->source,at,p,n);
+}
+void sc133_cancel_state_flat(struct sc133_state_ticket *t){
+ if(!t)return;
+ managed_release(t->memory,t->records,t->record_bytes);
+ managed_release(t->memory,t->names,t->name_bytes);
+ *t=(struct sc133_state_ticket){0};
+}
+bool sc133_state_flat_live(struct po64_service *fs,const struct usr_runtime *u,const struct sc133_state_ticket *t){
+ struct nas133_binding now;
+ return t&&t->pending&&t->service==fs&&t->records&&t->names&&bound(fs,u,&now)&&
+  same(now,t->actor)&&po64_snapshot_available(fs,t->snapshot);
+}
+static enum po64_status state_status(enum sc133_status rc,bool stopped){
+ if(stopped||rc==SC133_CANCELLED)return PO64_CANCELLED;
+ return rc==SC133_OK?PO64_OK:rc==SC133_AUTH?PO64_DENIED:rc==SC133_IO?PO64_IO:PO64_INVALID;
+}
+enum po64_status sc133_prepare_state_flat(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sc133_state_target *target,sc133_read read,void *source,uint64_t total,struct nas133_job_memory memory,
+ bool (*cancel)(void *),void *authority,struct sc133_state_ticket *t){
+ if(!t||!target||target->kind!=SC133_STATE_CATALOG||target->schema!=1||!read||!memory.allocate||!memory.release)return PO64_INVALID;
+ if(t->pending||t->service||t->records||t->names)return PO64_BUSY;
+ struct sc133_state_ticket next={.service=fs,.total=total,.memory=memory};
+ if(!bound(fs,u,&next.actor))return PO64_DENIED;
+ enum po64_status rc=po64_snapshot(fs,&next.snapshot);if(rc!=PO64_OK)return rc;
+ struct state_reader r={read,source,{fs,u,next.actor,cancel,authority},false};
+ enum sc133_status v=sc133_state_candidate_key(read_state,&r,total,next.key);
+ if(v==SC133_OK)v=sc133_state_verify_for(read_state,&r,total,next.key,target,&next.manifest);
+ if(v!=SC133_OK)return state_status(v,r.stopped);
+ uint64_t count=next.manifest.manifest.records-1,paths=next.manifest.paths;
+ if(!count||!paths||count>SIZE_MAX/sizeof *next.records||paths>SIZE_MAX)return PO64_FULL;
+ next.record_bytes=(size_t)count*sizeof *next.records;next.name_bytes=(size_t)paths;
+ next.records=memory.allocate(memory.ctx,next.record_bytes);if(!next.records){rc=PO64_FULL;goto fail;}
+ next.names=memory.allocate(memory.ctx,next.name_bytes);if(!next.names){rc=PO64_FULL;goto fail;}
+ v=sc133_state_inventory(read_state,&r,total,next.key,&next.manifest,next.records,(size_t)count,next.names,next.name_bytes);
+ if(v!=SC133_OK){rc=state_status(v,r.stopped);goto fail;}
+ next.pending=true;
+ if(!sc133_state_flat_live(fs,u,&next)){rc=PO64_STALE;goto fail;}
+ if(cancel&&cancel(authority)){rc=PO64_CANCELLED;goto fail;}
+ *t=next;return PO64_OK;
+fail:
+ sc133_cancel_state_flat(&next);return rc;
+}
+
+void sc133_cancel_state_disk(struct sc133_state_disk_ticket *t){
+ if(t){sc133_cancel_state_flat(&t->state);sc133_cancel_disk_install(&t->disk);}
+}
+bool sc133_state_disk_live(struct po64_service *fs,const struct usr_runtime *u,const struct sc133_state_disk_ticket *t){
+ return t&&t->disk.service==fs&&disk_source_live(&t->disk)&&sc133_state_flat_live(fs,u,&t->state);
+}
+enum po64_status sc133_prepare_state_disk(struct po64_service *fs,const struct usr_runtime *u,const struct po64_row *row,
+ struct pp96_reader *cursor,const struct sc133_state_target *target,struct nas133_job_memory memory,
+ bool (*cancel)(void *),void *authority,struct sc133_state_disk_ticket *t){
+ if(!t||!target||!memory.allocate||!memory.release)return PO64_INVALID;
+ if(t->disk.service||t->state.service||t->state.pending)return PO64_BUSY;
+ enum po64_status rc=capture_disk(fs,u,row,cursor,cancel,authority,&t->disk);
+ if(rc!=PO64_OK)return rc;
+ rc=sc133_prepare_state_flat(fs,u,target,disk_source_read,&t->disk,t->disk.source.bytes,memory,cancel,authority,&t->state);
+ if(rc==PO64_OK&&!sc133_state_disk_live(fs,u,t))rc=PO64_STALE;
+ if(rc!=PO64_OK)sc133_cancel_state_disk(t);
+ return rc;
+}
+enum po64_status sc133_commit_state_disk(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_disk_ticket *t,
+ bool consent,bool (*cancel)(void *),void *authority){
+ if(!t)return PO64_INVALID;
+ if(!t->state.pending)return PO64_STALE;
+ enum po64_status rc=PO64_STALE;
+ if(sc133_state_disk_live(fs,u,t))rc=sc133_commit_state_flat(fs,u,&t->state,disk_source_read,&t->disk,consent,cancel,authority);
+ sc133_cancel_state_disk(t);return rc;
+}

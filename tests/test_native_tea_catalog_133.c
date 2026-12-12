@@ -832,7 +832,59 @@ static void state_flat_test(const struct ac132_identity *a,const struct ac132_id
  struct sd64_key state_dest;assert(nac133_state_flat_destination(&fs,a,sha,false,&state_dest)==PO64_OK);
  struct po64_row hidden;assert(po134_visible_child(&fs,snap(),state_dest.parent,0,&hidden)==PO64_END);
  fail=writes+1;capsule_pass=0;assert(APPLY(a,true)!=PO64_OK&&!published.entry.target);cold();assert(STATE_READ(a)==PO64_DENIED);
- capsule_pass=0;assert(APPLY(a,true)==PO64_OK&&published.entry.target);assert(STATE_READ(a)==PO64_OK&&v.copied==10&&!memcmp(out,"frame=wide",10));
+ /* Exercise the real scoped session and one-shot review before publication. */
+ static struct pr_table review_processes;static struct ws_service review_windows;static struct usr_runtime review_runtime;
+ pr_init(&review_processes);ws_init(&review_windows);assert(usr_init(&review_runtime,&review_processes,&review_windows)==USR_OK);
+ struct ac132_gate review_gate={0};struct ac132_login review_login={"Alice",{0,0}};uint32_t review_sid;
+ assert(ac132_enter_session(&fs,&review_runtime,&review_gate,1,0,&review_login,&review_sid)==PO64_OK);
+ struct nas133_entry review_app;assert(nas133_entry_at(&fs,&review_runtime,0,&review_app)==PO64_OK&&!memcmp(review_app.sha,sha,32));
+ job_pool_test_start();struct job_test_memory review_mem={0};struct nas133_job_memory review_memory={&review_mem,job_alloc,job_release};
+ struct sc133_state_ticket review_ticket={0};
+ #define PREP_STATE() sc133_prepare_state_flat(&fs,&review_runtime,&target,read_capsule,0,capsule_n,review_memory,0,0,&review_ticket)
+ #define COMMIT_STATE(allow) sc133_commit_state_flat(&fs,&review_runtime,&review_ticket,read_capsule,0,allow,0,0)
+ review_mem.refuse=true;assert(PREP_STATE()==PO64_FULL&&!review_ticket.pending&&!review_mem.active);review_mem.refuse=false;
+ unsigned before_review=writes;assert(PREP_STATE()==PO64_OK&&writes==before_review&&review_mem.active==2&&sc133_state_flat_live(&fs,&review_runtime,&review_ticket));
+ assert(review_ticket.manifest.manifest.records==4&&review_ticket.records[0].flags==SC133_DIRECTORY&&review_ticket.records[1].data_bytes==10&&review_ticket.records[2].data_bytes==0);
+ assert(review_ticket.records[1].name_bytes==15&&!memcmp(review_ticket.names+review_ticket.records[1].name_offset,"prefs/frame.ini",15));
+ assert(PREP_STATE()==PO64_BUSY&&COMMIT_STATE(false)==PO64_DENIED&&!review_mem.active&&COMMIT_STATE(true)==PO64_STALE&&writes==before_review);
+ assert(PREP_STATE()==PO64_OK);sc133_cancel_state_flat(&review_ticket);assert(!review_mem.active&&COMMIT_STATE(true)==PO64_STALE);
+ assert(PREP_STATE()==PO64_OK);assert(usr_lock(&review_runtime)==USR_OK&&usr_select(&review_runtime,review_sid)==USR_OK);assert(COMMIT_STATE(true)==PO64_STALE&&!review_mem.active);
+ assert(PREP_STATE()==PO64_OK);assert(nas133_entry_at(&fs,&review_runtime,0,&review_app)==PO64_OK);assert(COMMIT_STATE(true)==PO64_STALE&&!review_mem.active);
+ assert(PREP_STATE()==PO64_OK);capsule[state_replay_offset]^=1;assert(COMMIT_STATE(true)==PO64_DENIED&&!review_mem.active);capsule[state_replay_offset]^=1;
+ /* Actual ordinary capsule file: no archive copy, exact map and original
+  * source preserved even though the catalog is privately remounted. */
+ struct sd64_key review_path=key(fs.namespace_root,"Settings.capsule");struct po64_row review_source;
+ assert(po64_create_file(&fs,snap(),&review_path,capsule_n,write_capsule_file,0,&review_source)==PO64_OK);
+ struct sc133_state_disk_ticket review_disk={0};struct pp96_reader review_cursor={0};
+ #define PREP_DISK_STATE(row) sc133_prepare_state_disk(&fs,&review_runtime,row,&review_cursor,&target,review_memory,0,0,&review_disk)
+ #define COMMIT_DISK_STATE(allow) sc133_commit_state_disk(&fs,&review_runtime,&review_disk,allow,0,0)
+ before_review=writes;struct po64_row bad_source=review_source;bad_source.revision++;
+ assert(PREP_DISK_STATE(&bad_source)==PO64_STALE&&!review_disk.disk.service&&!review_mem.active);
+ bad_source=review_source;bad_source.entry.key.parent=1;
+ assert(PREP_DISK_STATE(&bad_source)==PO64_DENIED&&!review_disk.disk.service&&!review_mem.active);
+ assert(PREP_DISK_STATE(&review_source)==PO64_OK&&sc133_state_disk_live(&fs,&review_runtime,&review_disk)&&review_mem.active==2&&writes==before_review);
+ assert(COMMIT_DISK_STATE(false)==PO64_DENIED&&!review_disk.disk.service&&!review_mem.active&&COMMIT_DISK_STATE(true)==PO64_STALE);
+ assert(PREP_DISK_STATE(&review_source)==PO64_OK);struct sfs64_map review_map;
+ assert(sfs64_map_decode(review_disk.disk.map,review_disk.disk.map_bytes,review_disk.disk.layout.data_sectors,review_disk.disk.layout.data_start,&review_map));
+ struct sfs_extent64 review_extent;uint64_t review_offset;size_t review_n;
+ assert(sfs64_map_chunk(&review_map,capsule_n-1,1,&review_extent,&review_offset,&review_n)&&review_n==1);
+ uint64_t review_sector=2+D+I+review_extent.first+review_offset/512;assert(review_sector<N);unsigned review_ix=(unsigned)(review_offset%512);
+ disk[review_sector][review_ix]^=1;durable[review_sector][review_ix]^=1;
+ assert(COMMIT_DISK_STATE(true)==PO64_DENIED&&!review_disk.disk.service&&!review_mem.active);
+ disk[review_sector][review_ix]^=1;durable[review_sector][review_ix]^=1;
+ assert(PREP_DISK_STATE(&review_source)==PO64_OK&&COMMIT_DISK_STATE(true)==PO64_OK&&!review_mem.active&&COMMIT_DISK_STATE(true)==PO64_STALE);
+ struct po64_row retained_state=find(&review_path);struct exact state_check={capsule,capsule_n,0};uint64_t state_token;
+ assert(retained_state.entry.target==review_source.entry.target&&retained_state.revision==review_source.revision&&retained_state.bytes==review_source.bytes);
+ assert(po64_grant(&fs,77,&review_path,retained_state.entry.target,retained_state.revision,&state_token)==PO64_OK&&po64_read(&fs,77,state_token,check_data,&state_check)==PO64_OK&&state_check.seen==capsule_n&&po64_revoke(&fs,77,state_token)==PO64_OK);
+ puts("CAPSULE133 state-only ordinary file: scoped exact source, stale/foreign refusal, raw tamper refusal, no review writes, protected publication and source retained PASS");
+ #undef PREP_DISK_STATE
+ #undef COMMIT_DISK_STATE
+ assert(review_mem.allocations==review_mem.releases&&fs.namespace_root==a->profile_id);
+ assert(nas133_data_read(&fs,&review_runtime,&review_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,true,&v)==PO64_OK&&v.copied==10&&!memcmp(out,"frame=wide",10));
+ assert(usr_lock(&review_runtime)==USR_OK);cold();assert(STATE_READ(a)==PO64_OK&&v.copied==10&&!memcmp(out,"frame=wide",10));
+ puts("CAPSULE133 state-only scoped review: exact inventory, no writes before consent, resource refusal, cancel, epoch/snapshot retirement, tamper, one-shot protected remount, scoped read PASS");
+ #undef PREP_STATE
+ #undef COMMIT_STATE
  assert(APPLY(a,true)==PO64_DENIED);assert(STATE_READ(buser)!=PO64_OK);
  cold();assert(STATE_READ(a)==PO64_OK&&v.copied==10&&!memcmp(out,"frame=wide",10));
  assert(nac133_data_write(&fs,a,sha,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,v.id,v.revision,(const uint8_t *)"frame=thin",10)==PO64_OK);
