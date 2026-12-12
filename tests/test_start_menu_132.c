@@ -105,7 +105,12 @@ static void run(int w,int h,const char *prefix){width=w;height=h;mx=w-1;my=0;siz
  assert(start132_secondary(app.x+10,app.y+10)&&start132_context_index==4&&!capsule_calls);
  assert(start132_context_box.x+start132_context_box.w<=width&&start132_context_box.y+start132_context_box.h<=panel_box().y);
  scene();assert(start132_key(1,0)&&start132_context_index<0&&menu&&!capsule_calls);
- assert(start132_secondary(app.x+10,app.y+10));hit(start132_context_row(1));assert(capsule_calls==1&&!menu);
+ /* The installed roundtrip guest uses this real right-click/left-click
+  * path. Check its exact coordinates at every supported test resolution. */
+ assert(contains(app,325,h-92));
+ assert(start132_secondary(325,h-92)&&start132_context_index==4);
+ assert(contains(start132_context_row(1),345,h-113));
+ assert(start132_click(345,h-113)&&capsule_calls==1&&!menu);
  reset();hit(start132_row(5));builtin_capsule_calls=0;
  const enum s133_capsule_builtin ids[]={S133_CAPSULE_EXPLORER,S133_CAPSULE_EDITOR,S133_CAPSULE_NOTES,S133_CAPSULE_TASKS};
  for(unsigned i=0;i<4;i++){app=start132_side_row(START132_APPS,i);assert(!start132_removable(i));

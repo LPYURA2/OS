@@ -11,6 +11,7 @@ import re
 import struct
 import subprocess
 import tempfile
+import time
 
 from install_stylefs import helper, install_signed_pool, run_image
 from sign_installed_generation import sign
@@ -28,10 +29,32 @@ COMMIT = b'STYLEOS CAPSULE133 USER EXPORT status='
 
 def export_review(d, name, attempt):
     frame = d.screen(f'export-{attempt}-desktop')
-    # Start menu keyboard context: last entry is the sole installed external app.
+    # Four built-ins and one installed app. The production Start geometry
+    # is checked at these same coordinates by test_start_menu_132.c.
+    # QEMU's HMP sendkey menu was not delivered to the guest in CI 133.96.
+    # Exercise the real secondary pointer gesture, not a test-only shortcut.
     d.click(60, frame.h-28); view(d, 'START', attempt)
     d.click(100, frame.h-138); wait(d, b'STYLEOS START132 APPS', seconds=120, occurrence=attempt)
-    keys(d, 'up', 'menu', 'down', 'down', 'ret', 'f2', 'ctrl-a', *name, 'ret', 'ctrl-ret')
+    wait(d, b'STYLEOS TEA133 CATALOG ENTRY ordinal=0x0000000000000000 ', seconds=120, occurrence=attempt)
+    x,y=325,frame.h-92
+    d.move(x,y)
+    before=len(complete_serial_lines(d.uart.read_bytes()))
+    for down in (True,False):
+        d.call('input-send-event',events=[{'type':'btn','data':{'button':'right','down':down}}])
+        time.sleep(.1)
+    pos=f' x=0x{x:016x} y=0x{y:016x} '.encode()
+    def gesture(lines):
+        events=[line for line in lines if line.startswith(b'STYLEOS S863 EVENT ') and pos in line]
+        pressed=False
+        for line in events:
+            if b' buttons=0x0000000000000002 ' in line: pressed=True
+            if pressed and b' buttons=0x0000000000000000 ' in line: return True
+        return False
+    catalog_wait_until(d,before,gesture,'right-button press/release not delivered at catalog app row')
+    d.screen(f'export-{attempt}-context')
+    d.click(345,frame.h-113)
+    d.screen(f'export-{attempt}-summary')
+    keys(d, 'f2', 'ctrl-a', *name, 'ret', 'ctrl-ret')
     first = wait(d, PAGE, seconds=120, occurrence=1 if attempt == 1 else 6)
     m = re.fullmatch(re.escape(PAGE)+rb'(0x[0-9a-f]{16}) record=0x0000000000000000 offset=0x0000000000000000', first)
     require(m, 'missing first presented export page')
