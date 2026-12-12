@@ -210,6 +210,39 @@ enum po64_status nac133_state_flat_destination(struct po64_service *fs,const str
  for(unsigned i=0;i<16;i++){k.name[i]=hex[(pkg.entry.target>>(60-4*i))&15u];k.name[17+i]=hex[(pkg.revision>>(60-4*i))&15u];}
  *out=k;return PO64_OK;
 }
+/* Resolve a live bundle primary, never a dependency or stale marker. */
+static enum po64_status live_bundle_primary(struct po64_service *fs,struct po64_snapshot s,
+ const struct po64_row *pkg,const uint8_t sha[32],uint64_t *out){
+ uint64_t bundle;struct po64_row marker;uint8_t digest[32];
+ enum po64_status rc=po132_directory_parent(fs,s,pkg->entry.key.parent,&bundle);if(rc!=PO64_OK)return rc;
+ struct sd64_key k=key(bundle,"primary");rc=po159_lookup(fs,s,&k,&marker);
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_CORRUPT:rc;
+ if(marker.entry.kind!=SD64_FILE||marker.bytes!=32)return PO64_CORRUPT;
+ struct bytes b={digest,32,0};rc=po132_read_record(fs,s,&marker,sink,&b);
+ if(rc!=PO64_OK)return rc;
+ if(b.seen!=32)return PO64_CORRUPT;
+ if(!equal(digest,sha,32))return PO64_DENIED;
+ *out=bundle;return PO64_OK;
+}
+/* The same protected provider resolves flat and bundle-primary targets.
+ * Bundle state already exists: only exact read-only repeat is permitted. */
+enum po64_status nac133_state_destination(struct po64_service *fs,const struct ac132_identity *a,
+ const uint8_t sha[32],bool create,struct sd64_key *out){
+ if(!sha||!out)return PO64_INVALID;
+ enum po64_status rc=actor_check(fs,a);if(rc!=PO64_OK)return rc;
+ struct sd64_key direct;rc=location(fs,a,sha,false,&direct);if(rc!=PO64_OK)return rc;
+ struct po64_snapshot s;struct po64_row pkg;rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)return rc;
+ rc=find_package(fs,s,&direct,&pkg);if(rc!=PO64_OK)return rc;
+ uint8_t digest[32];if(!package_row(&pkg,digest)||!equal(digest,sha,32))return PO64_CORRUPT;
+ if(pkg.entry.key.parent==direct.parent)return nac133_state_flat_destination(fs,a,sha,create,out);
+ uint64_t bundle,root;rc=live_bundle_primary(fs,s,&pkg,sha,&bundle);if(rc!=PO64_OK)return rc;
+ rc=bundle_root(fs,s,direct.parent,&root);if(rc!=PO64_OK)return rc;
+ for(uint64_t i=0;;i++){
+  struct po64_row row;rc=po134_visible_child(fs,s,root,i,&row);if(rc!=PO64_OK)return rc;
+  if(row.entry.target==bundle){if(!capsule_dir(&row))return PO64_CORRUPT;*out=row.entry.key;return PO64_OK;}
+  if(i==UINT64_MAX)return PO64_FULL;
+ }
+}
 /* Resolve the exact *currently installed* primary of a published bundle.
  * The old primary marker of an uninstalled bundle grants nothing; dependencies
  * and a normal reinstall of the same digest cannot inherit the old data. */
@@ -219,7 +252,7 @@ static enum po64_status capsule_area(struct po64_service *fs,const struct ac132_
  enum po64_status rc=actor_check(fs,a);if(rc!=PO64_OK)return rc;
  struct sd64_key direct;rc=location(fs,a,sha,false,&direct);if(rc!=PO64_OK)return rc;
  rc=po64_snapshot(fs,s);if(rc!=PO64_OK)return rc;
- struct po64_row pkg,marker,dir;
+ struct po64_row pkg,dir;
  rc=find_package(fs,*s,&direct,&pkg);if(rc!=PO64_OK)return rc;
  uint8_t digest[32];if(!package_row(&pkg,digest)||!equal(digest,sha,32))return PO64_CORRUPT;
  if(pkg.entry.key.parent==direct.parent){
@@ -234,16 +267,8 @@ static enum po64_status capsule_area(struct po64_service *fs,const struct ac132_
   if(rc==PO64_OK)*parent=dir.entry.target;
   return rc;
  }
- uint64_t bundle;
- rc=po132_directory_parent(fs,*s,pkg.entry.key.parent,&bundle);if(rc!=PO64_OK)return rc;
- struct sd64_key k=key(bundle,"primary");rc=po159_lookup(fs,*s,&k,&marker);
- if(rc!=PO64_OK)return rc==PO64_END?PO64_CORRUPT:rc;
- if(marker.entry.kind!=SD64_FILE||marker.bytes!=32)return PO64_CORRUPT;
- struct bytes b={digest,32,0};rc=po132_read_record(fs,*s,&marker,sink,&b);
- if(rc!=PO64_OK)return rc;
- if(b.seen!=32)return PO64_CORRUPT;
- if(!equal(digest,sha,32))return PO64_DENIED;
- k=key(bundle,area==NAC133_SETTINGS?"settings":"data");rc=po159_lookup(fs,*s,&k,&dir);
+ uint64_t bundle;rc=live_bundle_primary(fs,*s,&pkg,sha,&bundle);if(rc!=PO64_OK)return rc;
+ struct sd64_key k=key(bundle,area==NAC133_SETTINGS?"settings":"data");rc=po159_lookup(fs,*s,&k,&dir);
  if(rc==PO64_END||(rc==PO64_OK&&dir.entry.kind!=SD64_DIRECTORY))return PO64_CORRUPT;
  if(rc==PO64_OK)*parent=dir.entry.target;
  return rc;

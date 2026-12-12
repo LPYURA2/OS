@@ -858,7 +858,7 @@ static bool read_state_flat(void *ctx,uint64_t at,uint8_t *p,size_t n){
  return true;
 }
 static bool state_cancel(void *ctx){(void)ctx;return state_replay_stop&&capsule_last;}
-static void state_flat_test(const struct ac132_identity *a,const struct ac132_identity *buser,const uint8_t sha[32],const struct sd64_key *src){
+static void state_flat_test(const struct ac132_identity *a,const struct ac132_identity *buser,const uint8_t sha[32],const struct sd64_key *src,const char *dependency_path){
  struct sc133_state_target target={SC133_STATE_CATALOG,1,{0}};memcpy(target.identity,sha,32);
  uint8_t seed[32]={29};crypto_ed25519_key_pair(capsule_secret,capsule_key,seed);
  capsule_n=SC133_HEADER;uint8_t binding[40]={0};put(binding,target.kind,4);put(binding+4,target.schema,4);memcpy(binding+8,sha,32);
@@ -993,20 +993,56 @@ static void state_flat_test(const struct ac132_identity *a,const struct ac132_id
  assert(nas133_remove(&fs,&state_runtime,&bob_app,true)==PO64_OK&&usr_lock(&state_runtime)==USR_OK);cold();
  puts("CAPSULE133 newly exported state-only archive: another account, independently installed exact .tea, ordinary file review/commit, selected bytes only PASS");
  /* Also export from the real bundle primary, not just flat installations. */
+ FILE *dependency_file=fopen(dependency_path,"rb");assert(dependency_file);
+ primary_n=fread(primary,1,sizeof primary,dependency_file);assert(primary_n&&!ferror(dependency_file)&&fgetc(dependency_file)==EOF&&!fclose(dependency_file));
+ struct nta133_review dependency_review;assert(nta133_review_local(primary,primary_n,&dependency_review)==NTA133_OK&&memcmp(dependency_review.package_sha,sha,32));
  capsule_n=SC133_HEADER;append(SC133_APP,"app.tea",pkg,bytes);
+ append(SC133_DEPENDENCY,"dependency.tea",primary,primary_n);
  at=capsule_n;append(SC133_SETTINGS,"prefs",(const uint8_t *)"",0);put(capsule+at+4,SC133_DIRECTORY,4);
  append(SC133_SETTINGS,"prefs/frame.ini",(const uint8_t *)"frame=bold",10);
  append(SC133_DATA,"not-selected",(const uint8_t *)"private",7);
- memcpy(capsule,"STYCAP02",8);put(capsule+8,2,4);put(capsule+12,0x8664,4);put(capsule+16,4,8);put(capsule+24,capsule_n-SC133_HEADER,8);resign_capsule();
+ memcpy(capsule,"STYCAP02",8);put(capsule+8,2,4);put(capsule+12,0x8664,4);put(capsule+16,5,8);put(capsule+24,capsule_n-SC133_HEADER,8);resign_capsule();
  memcpy(capsule+capsule_n,capsule_key,32);capsule_n+=32;
  struct sc133_manifest full;capsule_pass=0;assert(sc133_verify(read_capsule,0,capsule_n,capsule_key,&full)==SC133_OK);
  assert(sc133_publish_capsule(&fs,buser,read_capsule,0,capsule_n,capsule_key,&full,scratch,sizeof scratch,0,0,&published)==PO64_OK);
  assert(ac132_enter_session(&fs,&state_runtime,&state_gate,3,0,&bob,&bob_sid)==PO64_OK);
- assert(nas133_entry_at(&fs,&state_runtime,0,&bob_app)==PO64_OK&&!memcmp(bob_app.sha,sha,32));
+ assert(nas133_entry_at(&fs,&state_runtime,0,&bob_app)==PO64_OK);
+ if(memcmp(bob_app.sha,sha,32))assert(nas133_entry_at(&fs,&state_runtime,1,&bob_app)==PO64_OK&&!memcmp(bob_app.sha,sha,32));
  state_disk_export_test(&state_runtime,&bob_app,"BundleSettings.capsule","frame=bold");
+ /* Re-import the exported state into its live bundle primary. */
+ struct sd64_key bundle_state=key(buser->profile_id,"BundleSettings.capsule");
+ struct po64_row bundle_row=find(&bundle_state);struct sc133_state_disk_ticket bundle_ticket={0};
+ struct pp96_reader bundle_cursor={0};job_pool_test_start();struct job_test_memory bundle_mem={0};
+ struct nas133_job_memory bundle_memory={&bundle_mem,job_alloc,job_release};
+ #define BUNDLE_PREP() sc133_prepare_state_disk(&fs,&state_runtime,&bundle_row,&bundle_cursor,0,bundle_memory,0,0,&bundle_ticket)
+ #define BUNDLE_COMMIT(yes) sc133_commit_state_disk(&fs,&state_runtime,&bundle_ticket,yes,0,0)
+ unsigned bundle_writes=writes;struct po64_snapshot bundle_snap=snap();
+ assert(BUNDLE_PREP()==PO64_OK&&writes==bundle_writes);
+ assert(BUNDLE_COMMIT(false)==PO64_DENIED&&!bundle_mem.active&&writes==bundle_writes);
+ assert(BUNDLE_PREP()==PO64_OK&&BUNDLE_COMMIT(true)==PO64_OK&&!bundle_mem.active&&writes==bundle_writes);
+ assert(snap().sequence==bundle_snap.sequence);
+ assert(BUNDLE_COMMIT(true)==PO64_STALE);
+ assert(nas133_data_read(&fs,&state_runtime,&bob_app,NAC133_DATA,(const uint8_t *)"not-selected",12,0,out,sizeof out,true,&v)==PO64_OK&&v.copied==7&&!memcmp(out,"private",7));
+ assert(nas133_data_read(&fs,&state_runtime,&bob_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,true,&v)==PO64_OK&&!memcmp(out,"frame=bold",10));
+ assert(nas133_data_write(&fs,&state_runtime,&bob_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,v.id,v.revision,(const uint8_t *)"frame=thin",10,true)==PO64_OK);
+ bundle_row=find(&bundle_state);bundle_writes=writes;
+ assert(BUNDLE_PREP()==PO64_OK&&BUNDLE_COMMIT(true)==PO64_DENIED&&!bundle_mem.active&&writes==bundle_writes);
+ assert(nas133_data_read(&fs,&state_runtime,&bob_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,true,&v)==PO64_OK&&!memcmp(out,"frame=thin",10));
+ assert(nas133_data_write(&fs,&state_runtime,&bob_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,v.id,v.revision,(const uint8_t *)"frame=bold",10,true)==PO64_OK);
+ assert(bundle_mem.allocations==bundle_mem.releases&&cap133_pool_audit(&job_bank));
+ #undef BUNDLE_PREP
+ #undef BUNDLE_COMMIT
+ puts("CAPSULE133 bundle primary state import: exact ordinary file review, refusal without consent, no disk writes, one-shot repeat, changed-state conflict, unselected data preserved PASS");
  assert(usr_lock(&state_runtime)==USR_OK);cold();
  assert(nac133_data_read(&fs,buser,sha,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,&v)==PO64_OK&&!memcmp(out,"frame=bold",10));
  puts("CAPSULE133 bundle primary state export: same protected provider, unselected data omitted, original unchanged PASS");
+ struct sd64_key live_state_root;unsigned guard_writes=writes;
+ assert(nac133_state_destination(&fs,buser,sha,true,&live_state_root)==PO64_OK&&writes==guard_writes);
+ assert(nac133_state_destination(&fs,buser,dependency_review.package_sha,true,&live_state_root)==PO64_DENIED&&writes==guard_writes);
+ assert(nac133_remove(&fs,buser,sha,true)==PO64_OK);cold();guard_writes=writes;
+ assert(nac133_state_destination(&fs,buser,sha,true,&live_state_root)==PO64_END&&writes==guard_writes);
+ assert(nac133_state_destination(&fs,buser,dependency_review.package_sha,true,&live_state_root)==PO64_DENIED&&writes==guard_writes);
+ puts("CAPSULE133 bundle state provider: live primary only, dependency and removed primary refused without writes PASS");
  /* Clean flat install can create its own first portable state with the
   * existing approved write path, not only after an imported Capsule. */
  assert(STATE_READ(a)==PO64_DENIED);
@@ -1038,7 +1074,7 @@ int main(int argc,char **argv){
  assert(ac132_authenticate(&fs,&gate,2,0,&alice,&authenticated)==PO64_OK&&authenticated.account_id==a.account_id);
  struct sd64_key src=key(a.profile_id,"External.tea");struct po64_row row;
  assert(po64_create_file(&fs,snap(),&src,bytes,read_pkg,0,&row)==PO64_OK);row=find(&src);
- if(argc==4){assert(!strcmp(argv[3],"--state-only"));assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)==PO64_OK);state_flat_test(&a,&buser,review.package_sha,&src);return 0;}
+ if(argc==4){assert(!strcmp(argv[3],"--state-only"));assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)==PO64_OK);state_flat_test(&a,&buser,review.package_sha,&src,argv[2]);return 0;}
  struct nta133_review loaded={0};size_t n=999;
  assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_END&&n==999);zeroed();
  assert(nac133_install(&fs,&a,&row,review.package_sha,true,false,scratch,bytes)==PO64_DENIED);

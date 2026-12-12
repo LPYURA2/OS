@@ -29,6 +29,10 @@ enum po64_status nac133_package_absent(struct po64_service *,const struct ac132_
  * Creating roots is not permission to publish state. Never user-callable. */
 enum po64_status nac133_state_flat_destination(struct po64_service *,const struct ac132_identity *,
  const uint8_t[32],bool,struct sd64_key *);
+/* Resolve the live protected state root for a flat package or bundle primary.
+ * Creation applies to flat provider roots only; bundle roots already exist. */
+enum po64_status nac133_state_destination(struct po64_service *,const struct ac132_identity *,
+ const uint8_t[32],bool,struct sd64_key *);
 /* Supervisor-only Capsule data operations. Never expose a raw catalog mount,
  * inode ID, or caller-selected package identity to an application. SHA must
  * identify the installed primary package in the authenticated account;

@@ -223,7 +223,7 @@ enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_sn
  if(diff||m.manifest.records!=expected->manifest.records||m.manifest.bytes!=expected->manifest.bytes||
     m.manifest.format!=expected->manifest.format||m.target.kind!=expected->target.kind||m.target.schema!=expected->target.schema||
     m.settings!=expected->settings||m.data!=expected->data||m.paths!=expected->paths)return PO64_DENIED;
- struct sd64_key dest;enum po64_status rc=nac133_state_flat_destination(fs,actor,target->identity,true,&dest);if(rc!=PO64_OK)return rc;
+ struct sd64_key dest;enum po64_status rc=nac133_state_destination(fs,actor,target->identity,true,&dest);if(rc!=PO64_OK)return rc;
  rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)return rc;
  struct po64_row row={0};rc=po159_lookup(fs,snap,&dest,&row);
  bool repeat=rc==PO64_OK;if(!repeat&&rc!=PO64_END)return rc;
@@ -261,7 +261,7 @@ enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_sn
  uint8_t digest[64];crypto_sha512_final(&r.sha,digest);diff=0;for(unsigned i=0;i<64;i++)diff|=digest[i]^m.manifest.digest[i];
  if(diff){rc=PO64_DENIED;goto fail;}
  if(cancelled(&r)){rc=PO64_CANCELLED;goto fail;}
- struct sd64_key again;rc=nac133_state_flat_destination(fs,actor,target->identity,false,&again);if(rc!=PO64_OK)goto fail;
+ struct sd64_key again;rc=nac133_state_destination(fs,actor,target->identity,false,&again);if(rc!=PO64_OK)goto fail;
  if(again.parent!=dest.parent||again.length!=dest.length){rc=PO64_STALE;goto fail;}
  for(unsigned i=0;i<dest.length;i++)if(again.name[i]!=dest.name[i]){rc=PO64_STALE;goto fail;}
  if(repeat){

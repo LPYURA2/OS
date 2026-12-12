@@ -25,7 +25,8 @@ enum po64_status sc133_restore_reviewed_tree(struct po64_service *,struct po64_s
 enum po64_status sc133_publish_capsule(struct po64_service *,const struct ac132_identity *,
  sc133_read,void *,uint64_t,const uint8_t[32],const struct sc133_manifest *,
  uint8_t *,size_t,bool (*)(void *),void *,struct po64_row *);
-/* First state-only import into an existing flat installation (schema 1).
+/* First state-only import into an existing flat installation (schema 1),
+ * or exact read-only repeat into a flat installation or live bundle primary.
  * Trusted caller authenticates actor, establishes provider compatibility,
  * serializes unrestricted mount, and consumes exact local review/consent.
  * Source independent of fs. Exact repeat is read-only success. Reject
