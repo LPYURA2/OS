@@ -1091,7 +1091,12 @@ static struct desk_box ce133_nav_box(unsigned i){struct desk_box b=ce133_box();i
 static void ce133_sync(void){if(ce133_ui.token&&(drop_picker_id||tea133_modal||update_visible||close133_waiting||session_action132)){s133_export_ui_cancel();ce133_ui.token=0;shell_refreshed=true;return;}if(!s133_export_ui_view(&ce133_ui_next)){if(ce133_ui.token){ce133_ui.token=0;shell_refreshed=true;}return;}
  if(ce133_ui.token!=ce133_ui_next.token||ce133_ui.revision!=ce133_ui_next.revision){ce133_ui=ce133_ui_next;ce133_focus=0;shell_refreshed=true;if(ce133_ui.token){menu=false;native_drag_cancel();native_input.capture=0;}}}
 static void ce133_cmd(unsigned action,unsigned i){if(!ce133_ui.token)return;if(!ce133_fits()&&action!=CE133_CANCEL)return;s133_export_ui_action(ce133_ui.token,ce133_ui.revision,action,i);ce133_sync();}
-static bool ce133_open(const struct start132_app *app){if(!ce133_fits()||drop_picker_id||tea133_modal||update_visible||close133_waiting||session_action132||!s133_export_ui_begin(app))return false;ce133_sync();return ce133_ui.token!=0;}
+static enum s133_capsule_begin_result ce133_open(const struct s133_capsule_target *target){
+ if(!ce133_fits()||drop_picker_id||tea133_modal||update_visible||close133_waiting||session_action132)return S133_CAPSULE_REJECTED;
+ enum s133_capsule_begin_result rc=s133_export_ui_begin_target(target);
+ if(rc!=S133_CAPSULE_OPENED)return rc;
+ ce133_sync();return ce133_ui.token?S133_CAPSULE_OPENED:S133_CAPSULE_REJECTED;
+}
 static void ce133_close(void){s133_export_ui_cancel();ce133_ui.token=0;ce133_capture=false;shell_refreshed=true;}
 static void ce133_button_draw(struct desk_box b,const char *label,bool primary){desk_round(b,primary?CE133_ACCENT:CE133_ROW);desk_text_scaled(b.x+12,b.y+11,b.w-24,label,primary?CE133_ON_ACCENT:CE133_TEXT,15,false,false);}
 static void ce133_draw(void){if(!ce133_ui.token)return;struct desk_box b=ce133_box();desk_round(b,CE133_SURFACE);desk_outline(b,CE133_ACCENT);

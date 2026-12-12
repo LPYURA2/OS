@@ -144,7 +144,23 @@ static struct desk_box start132_remove_button(unsigned i){
 /* One context entry for every actual application, not navigation rows.
  * Built-ins without an export adapter explicitly report unavailable. */
 static bool start132_app_row(unsigned i){return start132_page==START132_APPS&&i<start132_apps_count&&(i<start132_apps_builtin_count||start132_apps[i].action==SM_APP_LAUNCH);}
-static void start132_request_capsule(unsigned i){if(!start132_removable(i)){session_notice132="Перенос этого приложения пока недоступен";shell_refreshed=true;return;}if(ce133_open(&start132_installed[i-start132_apps_builtin_count])){menu=false;start132_reset();shell_refreshed=true;}else{session_notice132="Создание капсулы недоступно";shell_refreshed=true;}}
+static void start132_request_capsule(unsigned i){
+ if(!start132_app_row(i))return;
+ struct s133_capsule_target target={0};
+ if(i<start132_apps_builtin_count){target.kind=S133_CAPSULE_BUILTIN;
+  switch(start132_apps[i].action){
+   case SM_EXPLORER:target.builtin=S133_CAPSULE_EXPLORER;break;
+   case SM_EDITOR:target.builtin=S133_CAPSULE_EDITOR;break;
+   case SM_NOTES:target.builtin=S133_CAPSULE_NOTES;break;
+   case SM_TASKS:target.builtin=S133_CAPSULE_TASKS;break;
+   default:return;
+  }
+ }else{target.kind=S133_CAPSULE_CATALOG;target.catalog=start132_installed[i-start132_apps_builtin_count];}
+ enum s133_capsule_begin_result rc=ce133_open(&target);
+ if(rc==S133_CAPSULE_OPENED){menu=false;start132_reset();}
+ else session_notice132=rc==S133_CAPSULE_UNSUPPORTED?"Перенос этого приложения пока недоступен":"Создание капсулы недоступно";
+ shell_refreshed=true;
+}
 static struct desk_box start132_context_row(unsigned i){struct desk_box b=start132_context_box;return (struct desk_box){b.x+4,b.y+4+(int)i*34,b.w-8,34};}
 static bool start132_context_open(unsigned i,int x,int y){
  if(!start132_app_row(i))return false;

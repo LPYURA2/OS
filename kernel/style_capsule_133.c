@@ -18,21 +18,30 @@ static bool signer_key(const uint8_t key[32]){
     return crypto_eddsa_check_equation(dummy,key,one)!=0;
 }
 static unsigned header_format(const uint8_t h[SC133_HEADER],uint64_t total){
-    unsigned v=le32(h+8);uint64_t footer=v==2?SC133_PUBLIC_KEY:0;
-    if((v!=1&&v!=2)||!same(h,(const uint8_t *)(v==1?"STYCAP01":"STYCAP02"),8)||le32(h+12)!=0x8664||
+    unsigned v=le32(h+8);uint64_t footer=v==1?0:SC133_PUBLIC_KEY;
+    if((v!=1&&v!=2&&v!=3)||!same(h,(const uint8_t *)(v==1?"STYCAP01":v==2?"STYCAP02":"STYCAP03"),8)||le32(h+12)!=0x8664||
        total<SC133_HEADER+footer||le64(h+24)!=total-SC133_HEADER-footer)return 0;
     return v;
 }
-enum sc133_status sc133_candidate_key(sc133_read read,void *ctx,uint64_t total,uint8_t out[32]){
+static enum sc133_status candidate_key(sc133_read read,void *ctx,uint64_t total,uint8_t out[32],unsigned format){
     uint8_t h[SC133_HEADER],key[32],zero[32]={0};
     if(!read||!out||total<SC133_HEADER+SC133_PUBLIC_KEY)return SC133_INVALID;
     if(!read(ctx,0,h,sizeof h))return SC133_IO;
-    if(header_format(h,total)!=2)return SC133_INVALID;
+    if(header_format(h,total)!=format)return SC133_INVALID;
     if(!read(ctx,total-SC133_PUBLIC_KEY,key,sizeof key))return SC133_IO;
     if(same(key,zero,32))return SC133_INVALID;
     if(!signer_key(key))return SC133_AUTH;
     for(unsigned i=0;i<32;i++)out[i]=key[i];
     return SC133_OK;
+}
+enum sc133_status sc133_candidate_key(sc133_read read,void *ctx,uint64_t total,uint8_t out[32]){return candidate_key(read,ctx,total,out,2);}
+enum sc133_status sc133_state_candidate_key(sc133_read read,void *ctx,uint64_t total,uint8_t out[32]){return candidate_key(read,ctx,total,out,3);}
+static bool state_target_valid(const struct sc133_state_target *t){
+    const uint8_t zero[32]={0};
+    return t&&(t->kind==SC133_STATE_CATALOG||t->kind==SC133_STATE_BUILTIN)&&t->schema&&!same(t->identity,zero,32);
+}
+static bool state_target_same(const struct sc133_state_target *a,const struct sc133_state_target *b){
+    return a->kind==b->kind&&a->schema==b->schema&&same(a->identity,b->identity,32);
 }
 struct cursor {
     sc133_read read;void *ctx;uint64_t at,total;crypto_sha512_ctx sha;
@@ -66,26 +75,36 @@ static enum sc133_status path(struct cursor *s,uint64_t n,bool single,uint8_t *c
 }
 struct inventory {struct sc133_record_review *rows;size_t count;uint8_t *names;size_t bytes;};
 static enum sc133_status verify(sc133_read read,void *ctx,uint64_t total,
-                               const uint8_t key[32],struct sc133_manifest *out,struct sc133_shape *shape,struct inventory *inventory){
+                               const uint8_t key[32],struct sc133_manifest *out,struct sc133_shape *shape,struct inventory *inventory,struct sc133_state_manifest *state){
     uint8_t h[SC133_HEADER],buf[1024],digest[64],zero[32]={0};
     if(!read||!key||!out||total<SC133_HEADER||same(key,zero,32))return SC133_INVALID;
     if(!read(ctx,0,h,sizeof h))return SC133_IO;
-    unsigned format=header_format(h,total);if(!format)return SC133_INVALID;
-    if(format==2){uint8_t embedded[32];if(!read(ctx,total-SC133_PUBLIC_KEY,embedded,sizeof embedded))return SC133_IO;
+    unsigned format=header_format(h,total);if(!format||(state?format!=3:format==3))return SC133_INVALID;
+    if(format!=1){uint8_t embedded[32];if(!read(ctx,total-SC133_PUBLIC_KEY,embedded,sizeof embedded))return SC133_IO;
         if(!same(embedded,key,32))return SC133_AUTH;
         total-=SC133_PUBLIC_KEY;}
     uint64_t count=le64(h+16),bytes=le64(h+24);
-    if(!count||count>bytes/SC133_RECORD||(inventory&&count!=inventory->count))return SC133_INVALID;
+    if(!count||(state&&count<2)||count>bytes/SC133_RECORD||(inventory&&(count-(state?1:0))!=inventory->count))return SC133_INVALID;
     if(!signer_key(key)||crypto_ed25519_check(h+SC133_SIGNED,key,h,SC133_SIGNED))return SC133_AUTH;
     struct cursor s={.read=read,.ctx=ctx,.at=SC133_HEADER,.total=total};
     crypto_sha512_init(&s.sha);
-    unsigned previous=0;struct sc133_shape info={0};
+    unsigned previous=0;struct sc133_shape info={0};struct sc133_state_target target={0};
     for(uint64_t i=0;i<count;i++){
         enum sc133_status rc=take(&s,buf,SC133_RECORD);if(rc!=SC133_OK)return rc;
         unsigned kind=le32(buf),flags=le32(buf+4);
         uint64_t names=le64(buf+8),data=le64(buf+16);
+        if(state&&i==0){
+            if(kind!=SC133_STATE_TARGET||flags||names!=6||data!=SC133_STATE_TARGET_BYTES)return SC133_INVALID;
+            rc=take(&s,buf,6);if(rc!=SC133_OK)return rc;
+            if(!same(buf,(const uint8_t *)"target",6))return SC133_INVALID;
+            rc=take(&s,buf,SC133_STATE_TARGET_BYTES);if(rc!=SC133_OK)return rc;
+            target.kind=le32(buf);target.schema=le32(buf+4);
+            for(unsigned j=0;j<32;j++)target.identity[j]=buf[8+j];
+            if(!state_target_valid(&target))return SC133_INVALID;
+            continue;
+        }
         if(kind<SC133_APP||kind>SC133_DATA||kind<previous||
-           (i==0?kind!=SC133_APP:kind==SC133_APP)||
+           (state?kind<SC133_SETTINGS:(i==0?kind!=SC133_APP:kind==SC133_APP))||
            (kind<=SC133_DEPENDENCY?flags||!data:flags>SC133_DIRECTORY||(flags&&data)))return SC133_INVALID;
         previous=kind;
         if(kind<=SC133_DEPENDENCY){info.packages++;if(data>info.package_max)info.package_max=data;}
@@ -94,7 +113,7 @@ static enum sc133_status verify(sc133_read read,void *ctx,uint64_t total,
         uint8_t *name_copy=0;
         if(inventory){
             if(info.paths>inventory->bytes||names>inventory->bytes-info.paths)return SC133_INVALID;
-            inventory->rows[i]=(struct sc133_record_review){info.paths,names,data,kind,flags};
+            inventory->rows[i-(state?1:0)]=(struct sc133_record_review){info.paths,names,data,kind,flags};
             name_copy=inventory->names+(size_t)info.paths;
         }
         info.paths+=names;
@@ -110,24 +129,52 @@ static enum sc133_status verify(sc133_read read,void *ctx,uint64_t total,
     if(!same(digest,h+32,64))return SC133_AUTH;
     struct sc133_manifest m={.records=count,.bytes=bytes,.format=format};
     for(unsigned i=0;i<64;i++)m.digest[i]=digest[i];
-    *out=m;if(shape){info.manifest=m;*shape=info;}return SC133_OK;
+    *out=m;if(shape){info.manifest=m;*shape=info;}
+    if(state)*state=(struct sc133_state_manifest){m,target,info.settings,info.data,info.paths};
+    return SC133_OK;
 }
 enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],struct sc133_manifest *out){
- return verify(read,ctx,total,key,out,0,0);
+ return verify(read,ctx,total,key,out,0,0,0);
 }
 enum sc133_status sc133_inspect(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],struct sc133_shape *out){
  if(!out)return SC133_INVALID;
- struct sc133_manifest m;return verify(read,ctx,total,key,&m,out,0);
+ struct sc133_manifest m;return verify(read,ctx,total,key,&m,out,0,0);
 }
 
 enum sc133_status sc133_inventory(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],const struct sc133_shape *shape,
  struct sc133_record_review *rows,size_t count,uint8_t *names,size_t bytes){
  if(!shape||!rows||!names||!count||!bytes||count>SIZE_MAX/sizeof *rows||count!=shape->manifest.records||bytes!=shape->paths)return SC133_INVALID;
  struct inventory inventory={rows,count,names,bytes};struct sc133_manifest m;
- enum sc133_status rc=verify(read,ctx,total,key,&m,0,&inventory);
+ enum sc133_status rc=verify(read,ctx,total,key,&m,0,&inventory,0);
  if(rc==SC133_OK&&(m.records!=shape->manifest.records||m.bytes!=shape->manifest.bytes||m.format!=shape->manifest.format||!same(m.digest,shape->manifest.digest,64)))rc=SC133_AUTH;
  if(rc!=SC133_OK){volatile uint8_t *p=(volatile uint8_t *)rows;for(size_t i=0;i<count*sizeof *rows;i++)p[i]=0;p=names;for(size_t i=0;i<bytes;i++)p[i]=0;}
  return rc;
+}
+
+enum sc133_status sc133_state_verify(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],struct sc133_state_manifest *out){
+    if(!out)return SC133_INVALID;
+    struct sc133_manifest m;return verify(read,ctx,total,key,&m,0,0,out);
+}
+enum sc133_status sc133_state_verify_for(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],const struct sc133_state_target *target,struct sc133_state_manifest *out){
+    if(!out||!state_target_valid(target))return SC133_INVALID;
+    struct sc133_state_manifest m;enum sc133_status rc=sc133_state_verify(read,ctx,total,key,&m);
+    if(rc!=SC133_OK)return rc;
+    if(!state_target_same(&m.target,target))return SC133_AUTH;
+    *out=m;return SC133_OK;
+}
+
+enum sc133_status sc133_state_inventory(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],
+ const struct sc133_state_manifest *expected,struct sc133_record_review *rows,size_t count,uint8_t *names,size_t bytes){
+    if(!expected||!rows||!names||!count||!bytes||count>SIZE_MAX/sizeof *rows||
+       expected->manifest.format!=3||expected->manifest.records<2||count!=expected->manifest.records-1||
+       bytes!=expected->paths||!state_target_valid(&expected->target))return SC133_INVALID;
+    struct inventory inventory={rows,count,names,bytes};struct sc133_manifest m;struct sc133_state_manifest got;
+    enum sc133_status rc=verify(read,ctx,total,key,&m,0,&inventory,&got);
+    if(rc==SC133_OK&&(m.records!=expected->manifest.records||m.bytes!=expected->manifest.bytes||
+       m.format!=expected->manifest.format||!same(m.digest,expected->manifest.digest,64)||
+       !state_target_same(&got.target,&expected->target)||got.settings!=expected->settings||got.data!=expected->data||got.paths!=expected->paths))rc=SC133_AUTH;
+    if(rc!=SC133_OK){volatile uint8_t *p=(volatile uint8_t *)rows;for(size_t i=0;i<count*sizeof *rows;i++)p[i]=0;p=names;for(size_t i=0;i<bytes;i++)p[i]=0;}
+    return rc;
 }
 
 /* Export only to an unpublished staging object. The first header write is
@@ -170,17 +217,28 @@ static bool stream_emit(void *ctx,uint64_t at,const uint8_t *p,size_t n){
  s->seen+=n;return true;
 }
 static enum sc133_status export_impl(const struct sc133_export_ops *o,sc133_stream stream,uint64_t count,
-                               const uint8_t key[32],struct sc133_manifest *out,bool portable){
+                               const uint8_t key[32],struct sc133_manifest *out,bool portable,
+                               const struct sc133_state_target *target,struct sc133_state_manifest *state){
     uint8_t h[SC133_HEADER]={0},buf[1024],zero[32]={0};
     if(!o||!o->describe||(!o->data&&!stream)||!o->write||!o->readback||!o->sign||!count||!key||!out||same(key,zero,32))return SC133_INVALID;
     crypto_sha512_ctx sha;crypto_sha512_init(&sha);
     uint64_t at=SC133_HEADER;unsigned previous=0;
+    unsigned format=target?3:portable?2:1;
+    if(target){
+        if(!portable||!state||!state_target_valid(target)||count==UINT64_MAX)return SC133_INVALID;
+        put_le(buf,SC133_STATE_TARGET,4);put_le(buf+4,0,4);put_le(buf+8,6,8);put_le(buf+16,SC133_STATE_TARGET_BYTES,8);
+        enum sc133_status rc=emit(o,&sha,&at,buf,SC133_RECORD);if(rc!=SC133_OK)return rc;
+        rc=emit(o,&sha,&at,(const uint8_t *)"target",6);if(rc!=SC133_OK)return rc;
+        put_le(buf,target->kind,4);put_le(buf+4,target->schema,4);
+        for(unsigned j=0;j<32;j++)buf[8+j]=target->identity[j];
+        rc=emit(o,&sha,&at,buf,SC133_STATE_TARGET_BYTES);if(rc!=SC133_OK)return rc;
+    }
     for(uint64_t i=0;i<count;i++){
         if(stopped(o))return SC133_CANCELLED;
         struct sc133_entry e={0};
         if(!o->describe(o->source,i,&e))return SC133_IO;
         if(e.kind<SC133_APP||e.kind>SC133_DATA||e.kind<previous||
-           (i==0?e.kind!=SC133_APP:e.kind==SC133_APP)||
+           (target?e.kind<SC133_SETTINGS:(i==0?e.kind!=SC133_APP:e.kind==SC133_APP))||
            (e.kind<=SC133_DEPENDENCY?e.flags||!e.data_bytes:e.flags>SC133_DIRECTORY||(e.flags&&e.data_bytes))||
            !export_name(&e)||UINT64_MAX-at<SC133_RECORD||
            e.name_bytes>UINT64_MAX-at-SC133_RECORD||
@@ -206,8 +264,9 @@ static enum sc133_status export_impl(const struct sc133_export_ops *o,sc133_stre
         }
     }
     if(stopped(o))return SC133_CANCELLED;
-    for(unsigned i=0;i<8;i++)h[i]=(uint8_t)(portable?"STYCAP02":"STYCAP01")[i];
-    put_le(h+8,portable?2:1,4);put_le(h+12,0x8664,4);put_le(h+16,count,8);put_le(h+24,at-SC133_HEADER,8);
+    for(unsigned i=0;i<8;i++)h[i]=(uint8_t)(format==3?"STYCAP03":portable?"STYCAP02":"STYCAP01")[i];
+    uint64_t records=count+(target?1:0);
+    put_le(h+8,format,4);put_le(h+12,0x8664,4);put_le(h+16,records,8);put_le(h+24,at-SC133_HEADER,8);
     crypto_sha512_final(&sha,h+32);
     if(!o->sign(o->authority,h,h+SC133_SIGNED))return SC133_AUTH;
     if(stopped(o))return SC133_CANCELLED;
@@ -215,18 +274,24 @@ static enum sc133_status export_impl(const struct sc133_export_ops *o,sc133_stre
         if(!o->write(o->stage,at,key,SC133_PUBLIC_KEY))return SC133_IO;}
     if(!o->write(o->stage,0,h,sizeof h))return SC133_IO;
     struct sc133_manifest m={0};
-    enum sc133_status rc=sc133_verify(o->readback,o->stage,at+(portable?SC133_PUBLIC_KEY:0),key,&m);
+    struct sc133_state_manifest sm={0};enum sc133_status rc;
+    if(target){rc=sc133_state_verify_for(o->readback,o->stage,at+SC133_PUBLIC_KEY,key,target,&sm);if(rc==SC133_OK)m=sm.manifest;}
+    else rc=sc133_verify(o->readback,o->stage,at+(portable?SC133_PUBLIC_KEY:0),key,&m);
     if(rc!=SC133_OK)return rc;
     if(stopped(o))return SC133_CANCELLED;
-    if(m.records!=count||m.bytes!=at-SC133_HEADER||m.format!=(portable?2u:1u)||!same(m.digest,h+32,64))return SC133_AUTH;
-    *out=m;return SC133_OK;
+    if(m.records!=records||m.bytes!=at-SC133_HEADER||m.format!=format||!same(m.digest,h+32,64))return SC133_AUTH;
+    *out=m;if(target)*state=sm;return SC133_OK;
 }
-enum sc133_status sc133_export(const struct sc133_export_ops *o,uint64_t count,const uint8_t key[32],struct sc133_manifest *out){return export_impl(o,0,count,key,out,false);}
+enum sc133_status sc133_export(const struct sc133_export_ops *o,uint64_t count,const uint8_t key[32],struct sc133_manifest *out){return export_impl(o,0,count,key,out,false,0,0);}
 enum sc133_status sc133_export_stream(const struct sc133_export_ops *o,sc133_stream stream,uint64_t count,const uint8_t key[32],struct sc133_manifest *out){
  if(!stream)return SC133_INVALID;
- return export_impl(o,stream,count,key,out,false);
+ return export_impl(o,stream,count,key,out,false,0,0);
 }
 enum sc133_status sc133_export_stream_portable(const struct sc133_export_ops *o,sc133_stream stream,uint64_t count,const uint8_t key[32],struct sc133_manifest *out){
  if(!stream)return SC133_INVALID;
- return export_impl(o,stream,count,key,out,true);
+ return export_impl(o,stream,count,key,out,true,0,0);
+}
+enum sc133_status sc133_state_export_stream(const struct sc133_export_ops *o,sc133_stream stream,uint64_t count,const struct sc133_state_target *target,const uint8_t key[32],struct sc133_state_manifest *out){
+    if(!stream||!out||!state_target_valid(target))return SC133_INVALID;
+    struct sc133_manifest m;return export_impl(o,stream,count,key,&m,true,target,out);
 }

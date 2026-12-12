@@ -34,8 +34,15 @@ bool s132_start_app_remove(const struct start132_app *entry){
  removed=entry->slot+1;--installed_count;return true;
 }
 #if defined(STYLEOS_OWNED_SHELL_865)
-static unsigned capsule_calls;
-static bool ce133_open(const struct start132_app *app){assert(app->local&&app->account==5&&app->profile==7&&app->epoch==9);capsule_calls++;return allow;}
+static unsigned capsule_calls,builtin_capsule_calls,legacy_capsule_calls;
+static enum s133_capsule_builtin last_builtin;
+static enum s133_capsule_begin_result ce133_open(const struct s133_capsule_target *target){
+ if(target->kind==S133_CAPSULE_BUILTIN){assert(!target->catalog.local&&!target->catalog.id);builtin_capsule_calls++;last_builtin=target->builtin;return S133_CAPSULE_UNSUPPORTED;}
+ assert(target->kind==S133_CAPSULE_CATALOG&&!target->builtin);
+ const struct start132_app *app=&target->catalog;
+ if(!app->local){legacy_capsule_calls++;return S133_CAPSULE_REJECTED;}
+ assert(app->account==5&&app->profile==7&&app->epoch==9);capsule_calls++;return allow?S133_CAPSULE_OPENED:S133_CAPSULE_REJECTED;
+}
 #endif
 #include "../kernel/desktop_start_132.inc"
 static void scene(void){desk_wallpaper();struct desk_box p=panel_box();desk_fill(p.x,p.y,p.w,p.h,PANEL);desk_icon(69,p.y+8,32,DESK_LOGO,LIGHT);start132_draw();}
@@ -99,8 +106,13 @@ static void run(int w,int h,const char *prefix){width=w;height=h;mx=w-1;my=0;siz
  assert(start132_context_box.x+start132_context_box.w<=width&&start132_context_box.y+start132_context_box.h<=panel_box().y);
  scene();assert(start132_key(1,0)&&start132_context_index<0&&menu&&!capsule_calls);
  assert(start132_secondary(app.x+10,app.y+10));hit(start132_context_row(1));assert(capsule_calls==1&&!menu);
- reset();hit(start132_row(5));app=start132_side_row(START132_APPS,0);
- assert(start132_secondary(app.x+10,app.y+10)&&start132_context_index==0);hit(start132_context_row(1));assert(capsule_calls==1&&menu&&session_notice132);
+ reset();hit(start132_row(5));builtin_capsule_calls=0;
+ const enum s133_capsule_builtin ids[]={S133_CAPSULE_EXPLORER,S133_CAPSULE_EDITOR,S133_CAPSULE_NOTES,S133_CAPSULE_TASKS};
+ for(unsigned i=0;i<4;i++){app=start132_side_row(START132_APPS,i);assert(!start132_removable(i));
+  assert(start132_secondary(app.x+10,app.y+10)&&start132_context_index==(int)i);hit(start132_context_row(1));
+  assert(capsule_calls==1&&builtin_capsule_calls==i+1&&last_builtin==ids[i]&&menu&&session_notice132);}
+ reset();local_catalog=false;legacy_capsule_calls=0;hit(start132_row(5));app=start132_side_row(START132_APPS,4);
+ assert(!start132_removable(4)&&start132_secondary(app.x+10,app.y+10));hit(start132_context_row(1));assert(legacy_capsule_calls==1&&capsule_calls==1&&menu&&session_notice132);local_catalog=true;
  reset();installed_count=65;hit(start132_row(5));app=start132_side_row(START132_APPS,5);
  assert(start132_secondary(app.x+10,app.y+10)&&start132_context_index<0);
  reset();installed_count=1;hit(start132_row(5));app=start132_side_row(START132_APPS,4);

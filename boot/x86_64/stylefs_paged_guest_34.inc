@@ -2770,6 +2770,25 @@ static void ce133_default_dest(void){const char prefix[]="Capsule-",suffix[]=".c
 bool s133_export_ui_begin(const struct start132_app *app){if(!app||!app->local||ce133.token||ce133_serial==UINT64_MAX||!s865_executor_idle())return false;
  ce133.actor=(struct nas133_binding){app->account,app->profile,app->epoch,app->session};if(!ce133_actor()||po64_snapshot(ce133_fs(),&ce133.snapshot)!=PO64_OK||!ce133_add_app(app)){ce133_reset();return false;}
  ce133.token=++ce133_serial;ce133.revision=1;ce133.screen=CE133_SUMMARY;ce133_default_dest();ce133_build_view();return true;}
+/* One entry point for all trusted application selections. The catalog
+ * stores admitted package identity, not the source of installation. A
+ * built-in without a portable-state provider must refuse, never synthesize
+ * an empty package or grant access to arbitrary system files. */
+enum s133_capsule_begin_result s133_export_ui_begin_target(const struct s133_capsule_target *target){
+ if(!target)return S133_CAPSULE_REJECTED;
+ if(target->kind==S133_CAPSULE_CATALOG){
+  if(target->builtin||!target->catalog.local)return S133_CAPSULE_REJECTED;
+  return s133_export_ui_begin(&target->catalog)?S133_CAPSULE_OPENED:S133_CAPSULE_REJECTED;
+ }
+ if(target->kind==S133_CAPSULE_BUILTIN){
+  if(target->catalog.local||target->catalog.id||target->catalog.bytes)return S133_CAPSULE_REJECTED;
+  switch(target->builtin){
+   case S133_CAPSULE_EXPLORER:case S133_CAPSULE_EDITOR:case S133_CAPSULE_NOTES:case S133_CAPSULE_TASKS:return S133_CAPSULE_UNSUPPORTED;
+   default:return S133_CAPSULE_REJECTED;
+  }
+ }
+ return S133_CAPSULE_REJECTED;
+}
 bool s133_export_ui_view(struct s133_export_view *out){if(!out||!ce133.token)return false;if(!ce133_session()||(ce133.screen!=CE133_RESULT&&!ce133_live())){ce133_reset();return false;}*out=ce133.view;return true;}
 void s133_export_ui_cancel(void){ce133_reset();}
 void s133_export_ui_presented(uint64_t token,uint64_t revision){if(ce133_live()&&ce133.token==token&&ce133.revision==revision&&ce133.screen==CE133_REVIEW&&ce133.view.status==PO64_OK)ce133.shown=true;}

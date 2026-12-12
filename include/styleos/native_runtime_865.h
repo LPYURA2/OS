@@ -4,6 +4,7 @@
 #include <styleos/process_api.h>
 #include <styleos/window_service.h>
 #include <styleos/native_tea_staging.h>
+#include <styleos/start_apps_132.h>
 /* Trusted kernel-side application source, not a syscall. Caller must
  * authorize the immutable reader/digest and own request/output storage.
  * No auto-run of arbitrary disk data, no session/window grant.
@@ -146,6 +147,7 @@ struct s133_export_view {uint64_t token,revision,apps,settings,data,review_index
  unsigned screen,count,kind,copied;enum po64_status status;bool up,previous,more,last,directory;
  char title[64],record_title[64],filename[64],location[256],destination[256];uint8_t path[32];struct s133_export_choice rows[5];};
 bool s133_export_ui_begin(const struct start132_app *);
+enum s133_capsule_begin_result s133_export_ui_begin_target(const struct s133_capsule_target *);
 bool s133_export_ui_view(struct s133_export_view *);
 void s133_export_ui_cancel(void);
 void s133_export_ui_presented(uint64_t,uint64_t);

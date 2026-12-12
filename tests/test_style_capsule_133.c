@@ -69,6 +69,88 @@ static void export_test(const uint8_t sk[64],const uint8_t pk[32]){
     f.corrupt=true;assert(sc133_export(&o,6,pk,&m)==SC133_AUTH);assert(!memcmp(&saved,&m,sizeof m));
     free(f.stage.p);puts("CAPSULE133 streaming export, independent exact envelope, source/write/sign failures, cancel and readback corruption PASS");
 }
+/* Same bounded transport for built-in or catalog portable state; no binary
+ * record, no installation origin, no target match by display title. */
+static bool state_describe(void *ctx,uint64_t i,struct sc133_entry *e){return i<4&&describe(ctx,i+2,e);}
+static bool source_stream(void *ctx,uint64_t i,sc133_sink sink,void *out){
+    struct sc133_entry e;uint8_t buf[1024];if(!describe(ctx,i,&e))return false;
+    for(uint64_t at=0;at<e.data_bytes;){size_t n=e.data_bytes-at>sizeof buf?sizeof buf:(size_t)(e.data_bytes-at);
+        if(!source_data(ctx,i,at,buf,n)||!sink(out,at,buf,n))return false;
+        at+=n;
+    }return true;
+}
+static bool state_stream(void *ctx,uint64_t i,sc133_sink sink,void *out){return i<4&&source_stream(ctx,i+2,sink,out);}
+static void sign_state(uint8_t *p,size_t n,uint64_t count,const uint8_t sk[64],const uint8_t pk[32]){
+    assert(n>=SC133_HEADER+SC133_PUBLIC_KEY);size_t payload=n-SC133_HEADER-SC133_PUBLIC_KEY;
+    memcpy(p,"STYCAP03",8);put(p+8,3,4);put(p+12,0x8664,4);put(p+16,count,8);put(p+24,payload,8);
+    crypto_sha512(p+32,p+SC133_HEADER,payload);crypto_ed25519_sign(p+SC133_SIGNED,sk,p,SC133_SIGNED);memcpy(p+n-SC133_PUBLIC_KEY,pk,32);
+}
+static void state_test(const uint8_t sk[64],const uint8_t pk[32]){
+    struct export_fixture f={.stage={calloc(1,140000),140000,UINT64_MAX}};assert(f.stage.p);memcpy(f.sk,sk,64);
+    struct sc133_export_ops o={&f,&f,&f,state_describe,0,stage_write,stage_read,authority_sign,cancelled};
+    struct sc133_state_target t={.kind=SC133_STATE_BUILTIN,.schema=7,.identity={0x42,0x89}};
+    struct sc133_state_manifest m={0},checked={0};
+    assert(sc133_state_export_stream(&o,state_stream,4,&t,pk,&m)==SC133_OK);
+    assert(m.manifest.format==3&&m.manifest.records==5&&m.settings==2&&m.data==2);
+    size_t n=(size_t)m.manifest.bytes+SC133_HEADER+SC133_PUBLIC_KEY;
+    uint8_t *expected=calloc(1,140000);assert(expected);size_t at=SC133_HEADER;
+    at+=add(expected+at,SC133_STATE_TARGET,0,"target",SC133_STATE_TARGET_BYTES);
+    size_t identity=SC133_HEADER+SC133_RECORD+6;put(expected+identity,t.kind,4);put(expected+identity+4,t.schema,4);memcpy(expected+identity+8,t.identity,32);
+    size_t first_state=at;
+    at+=add(expected+at,SC133_SETTINGS,SC133_DIRECTORY,"prefs",0);at+=add(expected+at,SC133_SETTINGS,0,"prefs/config",5);
+    at+=add(expected+at,SC133_DATA,0,"files/media.bin",131073);at+=add(expected+at,SC133_DATA,0,"empty",0);
+    at+=SC133_PUBLIC_KEY;sign_state(expected,at,5,sk,pk);assert(at==n&&!memcmp(expected,f.stage.p,n));
+    uint8_t key[32]={0};assert(sc133_state_candidate_key(stage_read,&f,n,key)==SC133_OK&&!memcmp(key,pk,32));
+    struct sc133_manifest full={0};struct sc133_shape shape={0};
+    assert(sc133_candidate_key(stage_read,&f,n,key)==SC133_INVALID);
+    assert(sc133_verify(stage_read,&f,n,pk,&full)==SC133_INVALID);
+    assert(sc133_inspect(stage_read,&f,n,pk,&shape)==SC133_INVALID);
+    assert(sc133_state_verify_for(stage_read,&f,n,pk,&t,&checked)==SC133_OK&&!memcmp(&checked.target,&t,sizeof t));
+    struct sc133_record_review state_rows[4];uint8_t state_names[sizeof("prefsprefs/configfiles/media.binempty")-1];
+    assert(checked.paths==sizeof state_names);
+    assert(sc133_state_inventory(stage_read,&f,n,pk,&checked,state_rows,4,state_names,sizeof state_names)==SC133_OK);
+    assert(!memcmp(state_names,"prefsprefs/configfiles/media.binempty",sizeof state_names));
+    assert(state_rows[0].kind==SC133_SETTINGS&&state_rows[0].flags==SC133_DIRECTORY&&state_rows[2].kind==SC133_DATA&&state_rows[2].data_bytes==131073);
+    struct sc133_state_manifest wrong_review=checked;wrong_review.target.identity[1]^=1;
+    assert(sc133_state_inventory(stage_read,&f,n,pk,&wrong_review,state_rows,4,state_names,sizeof state_names)==SC133_AUTH);
+    for(size_t j=0;j<sizeof state_rows;j++)assert(!((uint8_t*)state_rows)[j]);
+    for(size_t j=0;j<sizeof state_names;j++)assert(!state_names[j]);
+    f.stage.p[n-SC133_PUBLIC_KEY-1]^=1;assert(sc133_state_inventory(stage_read,&f,n,pk,&checked,state_rows,4,state_names,sizeof state_names)==SC133_AUTH);f.stage.p[n-SC133_PUBLIC_KEY-1]^=1;
+    for(size_t j=0;j<sizeof state_rows;j++)assert(!((uint8_t*)state_rows)[j]);
+    for(size_t j=0;j<sizeof state_names;j++)assert(!state_names[j]);
+    struct sc133_state_manifest saved=checked;
+    struct sc133_state_target wrong=t;wrong.schema++;
+    assert(sc133_state_verify_for(stage_read,&f,n,pk,&wrong,&checked)==SC133_AUTH&&!memcmp(&saved,&checked,sizeof checked));
+    wrong=t;wrong.identity[31]^=1;assert(sc133_state_verify_for(stage_read,&f,n,pk,&wrong,&checked)==SC133_AUTH&&!memcmp(&saved,&checked,sizeof checked));
+    wrong=t;wrong.kind=SC133_STATE_CATALOG;assert(sc133_state_verify_for(stage_read,&f,n,pk,&wrong,&checked)==SC133_AUTH);
+    f.stage.p[n-SC133_PUBLIC_KEY-1]^=1;assert(sc133_state_verify(stage_read,&f,n,pk,&checked)==SC133_AUTH&&!memcmp(&saved,&checked,sizeof checked));f.stage.p[n-SC133_PUBLIC_KEY-1]^=1;
+    f.stage.fail=4096;assert(sc133_state_verify(stage_read,&f,n,pk,&checked)==SC133_IO&&!memcmp(&saved,&checked,sizeof checked));f.stage.fail=UINT64_MAX;
+    /* Even a valid fresh signature cannot make an invalid identity or an
+     * executable record part of a state-only capsule. */
+    put(f.stage.p+identity+4,0,4);sign_state(f.stage.p,n,5,sk,pk);assert(sc133_state_verify(stage_read,&f,n,pk,&checked)==SC133_INVALID);
+    memcpy(f.stage.p,expected,n);memset(f.stage.p+identity+8,0,32);sign_state(f.stage.p,n,5,sk,pk);assert(sc133_state_verify(stage_read,&f,n,pk,&checked)==SC133_INVALID);
+    memcpy(f.stage.p,expected,n);put(f.stage.p+first_state,SC133_APP,4);sign_state(f.stage.p,n,5,sk,pk);assert(sc133_state_verify(stage_read,&f,n,pk,&checked)==SC133_INVALID);
+    memcpy(f.stage.p,expected,n);f.stage.p[SC133_HEADER+SC133_RECORD]='x';sign_state(f.stage.p,n,5,sk,pk);assert(sc133_state_verify(stage_read,&f,n,pk,&checked)==SC133_INVALID);
+    assert(!memcmp(&saved,&checked,sizeof checked));
+    /* Native catalog target is not a separate transport or a whitelist. */
+    t.kind=SC133_STATE_CATALOG;t.identity[31]=0xee;t.schema=1;
+    memset(f.stage.p,0,f.stage.n);assert(sc133_state_export_stream(&o,state_stream,4,&t,pk,&m)==SC133_OK);
+    n=(size_t)m.manifest.bytes+SC133_HEADER+SC133_PUBLIC_KEY;
+    assert(sc133_state_verify_for(stage_read,&f,n,pk,&t,&checked)==SC133_OK);
+    saved=m;wrong=t;wrong.schema=0;
+    assert(sc133_state_export_stream(&o,state_stream,4,&wrong,pk,&m)==SC133_INVALID&&!memcmp(&saved,&m,sizeof m));
+    assert(sc133_state_export_stream(&o,state_stream,0,&t,pk,&m)==SC133_INVALID);
+    assert(sc133_state_export_stream(&o,state_stream,UINT64_MAX,&t,pk,&m)==SC133_INVALID);
+    memset(f.stage.p,0,f.stage.n);f.bad_name=true;assert(sc133_state_export_stream(&o,state_stream,4,&t,pk,&m)==SC133_INVALID&&!f.stage.p[0]);f.bad_name=false;
+    f.writes=0;f.cancel=true;assert(sc133_state_export_stream(&o,state_stream,4,&t,pk,&m)==SC133_CANCELLED&&!f.stage.p[0]);f.cancel=false;
+    o.describe=describe;assert(sc133_state_export_stream(&o,source_stream,6,&t,pk,&m)==SC133_INVALID&&!f.stage.p[0]);
+    /* Existing v2 package path still works and state path rejects it. */
+    assert(sc133_export_stream_portable(&o,source_stream,6,pk,&full)==SC133_OK);
+    n=(size_t)full.bytes+SC133_HEADER+SC133_PUBLIC_KEY;assert(sc133_candidate_key(stage_read,&f,n,key)==SC133_OK);
+    assert(sc133_verify(stage_read,&f,n,pk,&full)==SC133_OK&&full.format==2);
+    assert(sc133_state_candidate_key(stage_read,&f,n,key)==SC133_INVALID&&sc133_state_verify(stage_read,&f,n,pk,&checked)==SC133_INVALID);
+    free(expected);free(f.stage.p);puts("CAPSULE133 state-only v3: independent exact envelope, built-in/catalog identity and schema, bounded payload, tamper/IO/cancel, executable refusal, v1/v2 separation PASS");
+}
 int main(void){
     uint8_t seed[32]={1},sk[64],pk[32],other[32]={2};crypto_ed25519_key_pair(sk,pk,seed);
     struct fixture f={calloc(1,140000),0,UINT64_MAX};assert(f.p);
@@ -120,5 +202,6 @@ int main(void){
     assert(!memcmp(&saved,&m,sizeof m));
     sign(f.p,f.n,5,sk);assert(sc133_verify(read_at,&f,f.n,pk,&m)==SC133_OK);
     export_test(sk,pk);
+    state_test(sk,pk);
     free(f.p);puts("CAPSULE133 signed streaming envelope, 131073 bytes, empty data, signature, corruption, traversal, record shape, IO and unchanged output PASS");
 }

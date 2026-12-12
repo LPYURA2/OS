@@ -51,4 +51,32 @@ enum sc133_status sc133_export_stream(const struct sc133_export_ops *,sc133_stre
 /* Same record stream, self-contained public key footer. Existing v1 remains
  * readable with an externally supplied trusted key. */
 enum sc133_status sc133_export_stream_portable(const struct sc133_export_ops *,sc133_stream,uint64_t,const uint8_t[32],struct sc133_manifest *);
+/* State-only portable envelope (STYCAP03). It carries no executable or
+ * dependency records and is deliberately rejected by the v1/v2 installer.
+ * Identity is opaque and must be obtained from a trusted app provider, not
+ * the displayed name. Native v1 providers may use an exact package digest;
+ * built-in providers use a stable system-issued identity. A schema number
+ * is nonzero and exact until a provider explicitly supports migration.
+ * These functions authenticate a stream; they grant no permission to apply
+ * it, install anything, or treat its self-contained key as publisher trust. */
+enum { SC133_STATE_TARGET=5, SC133_STATE_CATALOG=1, SC133_STATE_BUILTIN=2,
+ SC133_STATE_TARGET_BYTES=40 };
+struct sc133_state_target {uint32_t kind,schema;uint8_t identity[32];};
+struct sc133_state_manifest {struct sc133_manifest manifest;struct sc133_state_target target;uint64_t settings,data,paths;};
+enum sc133_status sc133_state_candidate_key(sc133_read,void *,uint64_t,uint8_t[32]);
+enum sc133_status sc133_state_verify(sc133_read,void *,uint64_t,const uint8_t[32],struct sc133_state_manifest *);
+/* Match the complete target identity and schema before a provider can even
+ * consider applying selected records. On any failure leave output unchanged. */
+enum sc133_status sc133_state_verify_for(sc133_read,void *,uint64_t,const uint8_t[32],
+ const struct sc133_state_target *,struct sc133_state_manifest *);
+/* Exact authenticated state records only; the fixed target record is
+ * returned in manifest, not in rows. Sizes derive from prior state verify.
+ * Clear all provisional rows/names on any source or identity change. */
+enum sc133_status sc133_state_inventory(sc133_read,void *,uint64_t,const uint8_t[32],
+ const struct sc133_state_manifest *,struct sc133_record_review *,size_t,uint8_t *,size_t);
+/* count is the number of selected SETTINGS/DATA records (at least one).
+ * Codec writes the target record itself. Callback ordinals start at zero
+ * and never include the target. Staging and key custody follow v2. */
+enum sc133_status sc133_state_export_stream(const struct sc133_export_ops *,sc133_stream,uint64_t,
+ const struct sc133_state_target *,const uint8_t[32],struct sc133_state_manifest *);
 #endif
