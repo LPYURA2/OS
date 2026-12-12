@@ -142,15 +142,18 @@ enum po64_status sc133_commit_disk_install(struct po64_service *,const struct us
  * stable private row array remains available until commit/cancel; scratch is
  * released after review, reacquired for commit. All callbacks trusted and
  * nonreentrant. This is not a user-facing permission. Cancel at epoch change.
- * The shape counts SETTINGS/DATA records (including directory metadata),
- * not user-facing filenames; an actual UI must review the exact data scope. */
+ * The inventory stores exact authenticated names, including all directory
+ * records. A user interface must review every entry before approval. */
 struct sc133_managed_install {
  struct sc133_disk_ticket disk;struct nas133_job_memory memory;
  struct sc133_shape shape;struct sc133_package_list list;
  struct sc133_package_review *rows;size_t row_bytes,scratch_bytes;
+ struct sc133_record_review *records;uint8_t *names;size_t record_bytes,name_bytes;
 };
 enum po64_status sc133_prepare_managed_install(struct po64_service *,const struct usr_runtime *,const struct po64_row *,
  struct pp96_reader *,struct nas133_job_memory,bool (*)(void *),void *,struct sc133_managed_install *);
 void sc133_cancel_managed_install(struct sc133_managed_install *);
+/* No IO: verify the pending ticket still belongs to the active scoped mount. */
+bool sc133_managed_live(struct po64_service *,const struct usr_runtime *,const struct sc133_managed_install *);
 enum po64_status sc133_commit_managed_install(struct po64_service *,const struct usr_runtime *,struct sc133_managed_install *,bool,bool (*)(void *),void *);
 #endif

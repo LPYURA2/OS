@@ -277,6 +277,8 @@ static void managed_release(struct nas133_job_memory m,void *p,size_t n){
 void sc133_cancel_managed_install(struct sc133_managed_install *t){
  if(!t)return;
  managed_release(t->memory,t->rows,t->row_bytes);
+ managed_release(t->memory,t->records,t->record_bytes);
+ managed_release(t->memory,t->names,t->name_bytes);
  sc133_cancel_disk_install(&t->disk);*t=(struct sc133_managed_install){0};
 }
 static bool equal_manifest(const struct sc133_manifest *a,const struct sc133_manifest *b){
@@ -312,9 +314,21 @@ enum po64_status sc133_prepare_managed_install(struct po64_service *fs,const str
  if(rc!=PO64_OK)goto failed;
  if(!equal_manifest(&t->shape.manifest,&t->list.manifest)||t->list.count!=t->shape.packages||
     !same(actor,t->disk.review.actor)||!po64_snapshot_available(fs,snapshot)){rc=PO64_STALE;goto failed;}
+ if(t->shape.manifest.records>SIZE_MAX/sizeof *t->records||t->shape.paths>SIZE_MAX||!t->shape.paths){rc=PO64_FULL;goto failed;}
+ t->record_bytes=(size_t)t->shape.manifest.records*sizeof *t->records;t->name_bytes=(size_t)t->shape.paths;
+ t->records=memory.allocate(memory.ctx,t->record_bytes);if(!t->records){rc=PO64_FULL;goto failed;}
+ t->names=memory.allocate(memory.ctx,t->name_bytes);if(!t->names){rc=PO64_FULL;goto failed;}
+ v=sc133_inventory(managed_read_check,&reader,t->disk.source.bytes,key,&t->shape,t->records,(size_t)t->shape.manifest.records,t->names,t->name_bytes);
+ if(v!=SC133_OK){rc=reader.stopped?PO64_CANCELLED:v==SC133_IO?PO64_IO:v==SC133_AUTH?PO64_DENIED:PO64_INVALID;goto failed;}
+ if(!sc133_managed_live(fs,u,t)){rc=PO64_STALE;goto failed;}
  return PO64_OK;
 failed:
  sc133_cancel_managed_install(t);return rc;
+}
+bool sc133_managed_live(struct po64_service *fs,const struct usr_runtime *u,const struct sc133_managed_install *t){
+ struct nas133_binding now;
+ return t&&t->rows&&t->records&&t->names&&t->disk.review.pending&&t->disk.service==fs&&disk_source_live(&t->disk)&&
+  bound(fs,u,&now)&&same(now,t->disk.review.actor)&&po64_snapshot_available(fs,t->disk.review.snapshot);
 }
 enum po64_status sc133_commit_managed_install(struct po64_service *fs,const struct usr_runtime *u,struct sc133_managed_install *t,
  bool consent,bool (*cancel)(void *),void *authority){
@@ -322,8 +336,7 @@ enum po64_status sc133_commit_managed_install(struct po64_service *fs,const stru
  if(!t->rows||!t->disk.review.pending)return PO64_STALE;
  enum po64_status rc=PO64_DENIED;
  if(consent){
-  struct nas133_binding now;
-  if(!bound(fs,u,&now)||!same(now,t->disk.review.actor)||!po64_snapshot_available(fs,t->disk.review.snapshot))rc=PO64_STALE;
+  if(!sc133_managed_live(fs,u,t))rc=PO64_STALE;
   else{
    uint8_t *scratch=t->memory.allocate(t->memory.ctx,t->scratch_bytes);
    rc=PO64_FULL;

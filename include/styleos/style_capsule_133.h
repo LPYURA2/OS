@@ -17,6 +17,12 @@ enum sc133_status sc133_verify(sc133_read,void *,uint64_t,const uint8_t[32],stru
  * No caller quota, no archive-sized allocation. */
 struct sc133_shape {struct sc133_manifest manifest;uint64_t packages,package_max,settings,data,paths;};
 enum sc133_status sc133_inspect(sc133_read,void *,uint64_t,const uint8_t[32],struct sc133_shape *);
+/* Exact authenticated record inventory. The caller allocates from a prior
+ * verified shape; all spans are private/disjoint. On refusal neither rows
+ * nor names may be used. No payload data is retained. */
+struct sc133_record_review {uint64_t name_offset,name_bytes,data_bytes;uint32_t kind,flags;};
+enum sc133_status sc133_inventory(sc133_read,void *,uint64_t,const uint8_t[32],const struct sc133_shape *,
+ struct sc133_record_review *,size_t,uint8_t *,size_t);
 /* Portable v2 contains a public key footer. This returns an UNTRUSTED
  * candidate only: it is not publisher authentication or install consent.
  * Callers must verify the whole archive with the exact returned key. */

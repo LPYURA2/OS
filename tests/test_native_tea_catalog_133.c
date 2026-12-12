@@ -490,8 +490,10 @@ static void portable_import_test(struct usr_runtime *u){
  unsigned before=writes;
  mem.refuse=true;assert(REVIEW()==PO64_FULL&&!t.rows&&!mem.active&&writes==before);mem.refuse=false;
  assert(REVIEW()==PO64_OK&&t.list.manifest.format==2&&t.list.count==1&&!memcmp(t.disk.review.key,portable_public,32)&&!memcmp(t.rows[0].tea.package_sha,exported_primary_sha,32)&&!t.rows[0].tea.signed_package);
- assert(t.shape.packages==1&&t.shape.settings==1&&!t.shape.data&&t.scratch_bytes==t.rows[0].bytes&&t.row_bytes==sizeof *t.rows&&mem.active==1);
- assert(REVIEW()==PO64_BUSY&&mem.active==1);sc133_cancel_managed_install(&t);assert(!t.rows&&!mem.active);
+ assert(t.shape.packages==1&&t.shape.settings==1&&!t.shape.data&&t.scratch_bytes==t.rows[0].bytes&&t.row_bytes==sizeof *t.rows&&mem.active==3);
+ assert(t.records[0].kind==SC133_APP&&t.records[0].data_bytes==t.rows[0].bytes&&t.records[1].kind==SC133_SETTINGS&&t.records[1].name_bytes==sizeof("Export-settings.ini")-1&&t.records[1].data_bytes==8);
+ assert(!memcmp(t.names+t.records[1].name_offset,"Export-settings.ini",t.records[1].name_bytes)&&sc133_managed_live(&fs,u,&t));
+ assert(REVIEW()==PO64_BUSY&&mem.active==3);sc133_cancel_managed_install(&t);assert(!t.rows&&!mem.active);
  assert(REVIEW()==PO64_OK);mem.refuse=true;assert(COMMIT_PORT(true)==PO64_FULL&&!mem.active&&COMMIT_PORT(true)==PO64_STALE&&writes==before);mem.refuse=false;
  assert(REVIEW()==PO64_OK);
  assert(COMMIT_PORT(false)==PO64_DENIED&&COMMIT_PORT(true)==PO64_STALE&&writes==before);expect_empty(u);

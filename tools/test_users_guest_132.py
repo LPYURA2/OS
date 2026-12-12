@@ -540,7 +540,7 @@ def catalog_open_external(d, b, protected=False):
     return bob, pid, gen, root, frame
 
 
-def guest_capsule_consent(d, pid, gen, root):
+def guest_capsule_consent(d, pid, gen, root, restored=False):
     """Real external process, actual trap/consent and validated receipt.
     Flat-installed app must not acquire restored data even after approval.
     No injected or synthetic Capsule filesystem contents in this test.
@@ -549,7 +549,7 @@ def guest_capsule_consent(d, pid, gen, root):
     shown = b"STYLEOS CAPSULE133 REVIEW SHOWN id="
     decision = b"STYLEOS CAPSULE133 DECISION id="
     receipt = b"STYLEOS CAPSULE133 WIRE TAKE" + identity + b" request="
-    for ordinal, approve, color, status in ((1, False, 0x367aa2, 8), (2, True, 0x357a52, 2)):
+    for ordinal, approve, color, status in ((1, False, 0x367aa2, 8), (2, True, 0x57b675 if restored else 0x357a52, 0 if restored else 2)):
         before = len(complete_serial_lines(d.uart.read_bytes()))
         d.click(150,145); keys(d,"c")
         line = wait(d, shown, seconds=120, occurrence=1 if ordinal==1 else 2)
@@ -568,12 +568,12 @@ def guest_capsule_consent(d, pid, gen, root):
             keys(d,"esc")
         wait(d,decision+token+f" approve={int(approve)} status=0".encode(),seconds=120)
         request=f"0x{int(token):016x}".encode()
-        wait(d,receipt+request+f" status=0x{status:016x} bytes=0x0000000000000000".encode(),seconds=120)
+        wait(d,receipt+request+f" status=0x{status:016x} bytes=0x{12 if status==0 else 0:016x}".encode(),seconds=120)
         catalog_wait_until(d,before,lambda lines: any(l.startswith(b"STYLEOS NATIVE FRAME"+identity+b" ") and l.endswith(f" first=0x{color:016x}".encode()) and b" status=0x0000000000000000 " in l for l in lines),"external process did not validate the exact Capsule receipt and unchanged output tail")
-    print("GUEST133 Capsule SDK: actual external caller, invalid spans, paged local review, plain/early Enter refusal, cancel, approved flat-scope denial, one-shot receipt and intact output tail PASS",flush=True)
+    print("GUEST133 Capsule SDK: actual external caller, invalid spans, paged local review, plain/early Enter refusal, cancel, " + ("restored exact read" if restored else "approved flat-scope denial") + ", one-shot receipt and intact output tail PASS",flush=True)
 
 
-def guest_catalog_launch(d, b, protected=False):
+def guest_catalog_launch(d, b, protected=False, restored=False):
     bob, pid, gen, root, frame = catalog_open_external(d, b, protected)
     # A third-party client is not admitted to the historical blocking-input
     # registry. Prove real input delivery instead of waiting for a PARK that
@@ -582,7 +582,7 @@ def guest_catalog_launch(d, b, protected=False):
     d.click(150, 145); keys(d, "a")
     catalog_wait_until(d, before, lambda lines: catalog_live_input(lines, pid, gen, 0x1e),
                        "external app did not consume initial ordinary input")
-    guest_capsule_consent(d,pid,gen,root)
+    guest_capsule_consent(d,pid,gen,root,restored=restored)
     before = len(complete_serial_lines(d.uart.read_bytes()))
     keys(d, "ctrl-alt-q"); view(d, "CLOSE_APPS"); keys(d, "esc")
     wait(d, b"STYLEOS USER CLOSE_APPS132 CANCELLED session=" + f"0x{bob[2]:016x}".encode(), seconds=120)
@@ -684,6 +684,61 @@ def guest_catalog_terminal(d, a, b, action, protected=False):
         wait(d, marker, seconds=120)
         require(d.proc.wait(timeout=120) == 0, "guest terminal action did not exit cleanly")
     print(f"GUEST133 live external app cooperative close and original terminal action {action} PASS", flush=True)
+
+
+def portable_capsule_fixture(external, output):
+    # Host-produced portable archive only; the installed OS must independently
+    # verify, review and install it. No protected catalog is preseeded.
+    def record(kind, flags, name, data=b""):
+        name=name.encode("utf-8")
+        return struct.pack("<IIQQ",kind,flags,len(name),len(data))+name+data
+    payload=b"".join((record(1,0,"External.tea",external.read_bytes()),
+        record(4,1,"projects"),record(4,1,"projects/independent"),
+        record(4,0,"projects/independent/external-document.txt",b"capsule-data")))
+    header=b"STYCAP02"+struct.pack("<IIQQ",2,0x8664,4,len(payload))+hashlib.sha512(payload).digest()
+    require(len(header)==96,"wrong portable fixture header")
+    with tempfile.TemporaryDirectory(prefix="capsule-guest-sign-") as temp:
+        path=Path(temp);key=path/"key.pem";message=path/"message";sig=path/"sig"
+        subprocess.run(["openssl","genpkey","-algorithm","ED25519","-out",str(key)],check=True)
+        message.write_bytes(header)
+        subprocess.run(["openssl","pkeyutl","-sign","-rawin","-inkey",str(key),"-in",str(message),"-out",str(sig)],check=True)
+        output.write_bytes(header+sig.read_bytes()+payload+raw_public(key))
+
+
+def guest_capsule_import(d,b,protected=False):
+    initial_welcome(d);keys(d,"down","ret")
+    if protected:
+        view(d,"SECRET");keys(d,"t","e","a","7","ret")
+    bob=session(wait(d,SESSION,seconds=120));require(bob[:2]==b[:2],"wrong Capsule actor")
+    wait(d,b"STYLEOS DESKTOP READY",seconds=120);pid=open_idle_explorer(d,b[1])
+    park=b"STYLEOS TEA70 PARK pid="+pid+b" ";prefix=b"STYLEOS SYSTEM EXPLORER RECEIPT pid="+pid
+    for op,key in ((0xc,"ctrl-j"),(2,"6")):
+        marker=prefix+f" op=0x{op:016x} status=0x0000000000000000".encode()
+        lines=complete_serial_lines(d.uart.read_bytes());keys(d,key)
+        receipt=wait(d,marker,seconds=120,occurrence=1+sum(l.startswith(marker) for l in lines))
+        lines=complete_serial_lines(d.uart.read_bytes());count=sum(l.startswith(park) for l in lines[:lines.index(receipt)+1])
+        wait(d,park,seconds=120,occurrence=count+1)
+    review=b"STYLEOS CAPSULE133 IMPORT REVIEW status=0x0000000000000000"
+    shown=b"STYLEOS CAPSULE133 IMPORT PAGE token=";commit=b"STYLEOS CAPSULE133 IMPORT COMMIT status="
+    for attempt in (1,2):
+        keys(d,"ret");wait(d,review,seconds=120,occurrence=attempt)
+        first=wait(d,shown,seconds=120,occurrence=attempt)
+        token=re.fullmatch(re.escape(shown)+rb"(0x[0-9a-f]{16}) record=0x0000000000000000 offset=0x0000000000000000",first)
+        require(token,"wrong first import page");token=token[1]
+        d.screen(f"capsule-import-{attempt}-first");keys(d,"ret","ctrl-ret")
+        require(not any(l.startswith(commit) for l in complete_serial_lines(d.uart.read_bytes())),"early consent imported capsule")
+        if attempt==1:
+            keys(d,"esc");wait(d,b"STYLEOS CAPSULE133 IMPORT CANCEL",seconds=120);continue
+        for record,offset in ((1,0),(2,0),(3,0),(3,32)):
+            keys(d,"right");wait(d,shown+token+f" record=0x{record:016x} offset=0x{offset:016x}".encode(),seconds=120)
+            if (record,offset)!=(3,32):
+                keys(d,"ctrl-ret");require(not any(l.startswith(commit) for l in complete_serial_lines(d.uart.read_bytes())),"incomplete review imported capsule")
+        d.screen("capsule-import-final");keys(d,"ctrl-ret");wait(d,commit+b"0x0000000000000000",seconds=120)
+        keys(d,"esc")
+    before=len(complete_serial_lines(d.uart.read_bytes()));keys(d,"f5")
+    catalog_wait_until(d,before,lambda lines:catalog_refresh_ready(lines,pid),"Explorer did not rebind after Capsule import")
+    keys(d,"ctrl-alt-q");view(d,"APPS_LOGOUT");keys(d,"ret");explorer_transition(d,"LOGOUT",pid,bob[2]);welcome_ordinal(d,3,0)
+    print("GUEST133 Capsule actual selected-file import: cancel, exact five rendered pages, early approval refusal, commit and Explorer rebind PASS",flush=True)
 
 
 def catalog_fixture(out, external):
@@ -1819,6 +1874,16 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
                 run_image(program, "check-pool-profile-fixture", f, public, str(out / "format-fixtures" / "a3-document.docx"), str(b[1]), "a3-document.docx")
             print(f"GUEST133 {kind} removed protected entry absent on cold disk, original download and unrelated DOCX exact PASS", flush=True)
             verify(program, disk, public, pkg)
+        capsule=out/"000-0.capsule";portable_capsule_fixture(unsigned,capsule)
+        with disk.open("r+b") as f:
+            run_image(program,"put-pool-profile-fixture",f,public,str(capsule),str(b[1]),capsule.name)
+        with guest(out/"capsule-import",disk,protected,memory_mib=memory_mib,cpus=cpus) as d:
+            guest_capsule_import(d,b,protected);verify_root_lifecycle(d,1,memory_mib)
+        with guest(out/"capsule-restored-launch",disk,protected,memory_mib=memory_mib,cpus=cpus) as d:
+            guest_catalog_launch(d,b,protected,restored=True);verify_root_lifecycle(d,1,memory_mib)
+        with disk.open("rb") as f:
+            run_image(program,"check-pool-profile-fixture",f,public,str(capsule),str(b[1]),capsule.name)
+        verify(program,disk,public,pkg)
     with guest(out / "poweroff", disk, protected, memory_mib=memory_mib, peer=peer, cpus=cpus) as d:
         poweroff(d, a)
         verify_root_lifecycle(d, 1, memory_mib)

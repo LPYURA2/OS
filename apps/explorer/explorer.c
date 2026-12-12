@@ -807,10 +807,14 @@ static bool open_selected(void){
   change_directory(false);return true;
  }
  if(r->kind!=1||v.first>UINT64_MAX-v.selected)return false;
+ bool capsule=false;
+ if(r->name_bytes>8){const uint8_t *p=r->name+r->name_bytes-8;const char *ext=".capsule";capsule=true;
+  for(unsigned i=0;i<8;i++){unsigned c=p[i];if(c>='A'&&c<='Z')c+='a'-'A';if(c!=(unsigned)ext[i])capsule=false;}}
  if(r->name_bytes>4){
   const uint8_t *p=r->name+r->name_bytes-4;
-  if(p[0]=='.'&&(p[1]=='t'||p[1]=='T')&&(p[2]=='e'||p[2]=='E')&&(p[3]=='a'||p[3]=='A')){
+  if(capsule||(p[0]=='.'&&(p[1]=='t'||p[1]=='T')&&(p[2]=='e'||p[2]=='E')&&(p[3]=='a'||p[3]=='A'))){
    if(!sty_ex_preview_encode(preview_request,sizeof preview_request,v.location,v.first+v.selected,r->id,r->revision))return false;
+   if(capsule)preview_request[0]=2; /* same scoped selection, distinct import action */
    struct sty_reply reply=sty_call(0x14eu,10,(uintptr_t)preview_request,sizeof preview_request);
    if(reply.status!=STY_F_INVALID){edit.result=reply.status;edit.notice=reply.status!=STY_F_OK;return true;}
   }

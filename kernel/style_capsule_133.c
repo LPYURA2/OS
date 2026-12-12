@@ -44,7 +44,7 @@ static enum sc133_status take(struct cursor *s,uint8_t *p,size_t n){
 }
 /* Path components use the existing StyleFS name extent. No drive names,
  * absolute paths, empty components, dot traversal or control bytes. */
-static enum sc133_status path(struct cursor *s,uint64_t n,bool single){
+static enum sc133_status path(struct cursor *s,uint64_t n,bool single,uint8_t *copy){
     uint8_t buf[256];unsigned part=0;bool dots=true;
     if(!n||n>s->total-s->at)return SC133_INVALID;
     while(n){
@@ -59,12 +59,14 @@ static enum sc133_status path(struct cursor *s,uint64_t n,bool single){
             if(c<32||c==127||c=='\\'||c==':'||part==SD64_NAME)return SC133_INVALID;
             part++;if(c!='.')dots=false;
         }
+        if(copy){for(size_t i=0;i<k;i++)copy[i]=buf[i];copy+=k;}
         n-=k;
     }
     return !part||(dots&&part<=2)?SC133_INVALID:SC133_OK;
 }
+struct inventory {struct sc133_record_review *rows;size_t count;uint8_t *names;size_t bytes;};
 static enum sc133_status verify(sc133_read read,void *ctx,uint64_t total,
-                               const uint8_t key[32],struct sc133_manifest *out,struct sc133_shape *shape){
+                               const uint8_t key[32],struct sc133_manifest *out,struct sc133_shape *shape,struct inventory *inventory){
     uint8_t h[SC133_HEADER],buf[1024],digest[64],zero[32]={0};
     if(!read||!key||!out||total<SC133_HEADER||same(key,zero,32))return SC133_INVALID;
     if(!read(ctx,0,h,sizeof h))return SC133_IO;
@@ -73,7 +75,7 @@ static enum sc133_status verify(sc133_read read,void *ctx,uint64_t total,
         if(!same(embedded,key,32))return SC133_AUTH;
         total-=SC133_PUBLIC_KEY;}
     uint64_t count=le64(h+16),bytes=le64(h+24);
-    if(!count||count>bytes/SC133_RECORD)return SC133_INVALID;
+    if(!count||count>bytes/SC133_RECORD||(inventory&&count!=inventory->count))return SC133_INVALID;
     if(!signer_key(key)||crypto_ed25519_check(h+SC133_SIGNED,key,h,SC133_SIGNED))return SC133_AUTH;
     struct cursor s={.read=read,.ctx=ctx,.at=SC133_HEADER,.total=total};
     crypto_sha512_init(&s.sha);
@@ -89,15 +91,21 @@ static enum sc133_status verify(sc133_read read,void *ctx,uint64_t total,
         if(kind<=SC133_DEPENDENCY){info.packages++;if(data>info.package_max)info.package_max=data;}
         else if(kind==SC133_SETTINGS)info.settings++;else info.data++;
         if(names>UINT64_MAX-info.paths)return SC133_INVALID;
+        uint8_t *name_copy=0;
+        if(inventory){
+            if(info.paths>inventory->bytes||names>inventory->bytes-info.paths)return SC133_INVALID;
+            inventory->rows[i]=(struct sc133_record_review){info.paths,names,data,kind,flags};
+            name_copy=inventory->names+(size_t)info.paths;
+        }
         info.paths+=names;
-        rc=path(&s,names,kind<=SC133_DEPENDENCY);if(rc!=SC133_OK)return rc;
+        rc=path(&s,names,kind<=SC133_DEPENDENCY,name_copy);if(rc!=SC133_OK)return rc;
         if(data>s.total-s.at)return SC133_INVALID;
         while(data){
             size_t k=data>sizeof buf?sizeof buf:(size_t)data;
             rc=take(&s,buf,k);if(rc!=SC133_OK)return rc;data-=k;
         }
     }
-    if(s.at!=total)return SC133_INVALID;
+    if(s.at!=total||(inventory&&info.paths!=inventory->bytes))return SC133_INVALID;
     crypto_sha512_final(&s.sha,digest);
     if(!same(digest,h+32,64))return SC133_AUTH;
     struct sc133_manifest m={.records=count,.bytes=bytes,.format=format};
@@ -105,11 +113,21 @@ static enum sc133_status verify(sc133_read read,void *ctx,uint64_t total,
     *out=m;if(shape){info.manifest=m;*shape=info;}return SC133_OK;
 }
 enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],struct sc133_manifest *out){
- return verify(read,ctx,total,key,out,0);
+ return verify(read,ctx,total,key,out,0,0);
 }
 enum sc133_status sc133_inspect(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],struct sc133_shape *out){
  if(!out)return SC133_INVALID;
- struct sc133_manifest m;return verify(read,ctx,total,key,&m,out);
+ struct sc133_manifest m;return verify(read,ctx,total,key,&m,out,0);
+}
+
+enum sc133_status sc133_inventory(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],const struct sc133_shape *shape,
+ struct sc133_record_review *rows,size_t count,uint8_t *names,size_t bytes){
+ if(!shape||!rows||!names||!count||!bytes||count>SIZE_MAX/sizeof *rows||count!=shape->manifest.records||bytes!=shape->paths)return SC133_INVALID;
+ struct inventory inventory={rows,count,names,bytes};struct sc133_manifest m;
+ enum sc133_status rc=verify(read,ctx,total,key,&m,0,&inventory);
+ if(rc==SC133_OK&&(m.records!=shape->manifest.records||m.bytes!=shape->manifest.bytes||m.format!=shape->manifest.format||!same(m.digest,shape->manifest.digest,64)))rc=SC133_AUTH;
+ if(rc!=SC133_OK){volatile uint8_t *p=(volatile uint8_t *)rows;for(size_t i=0;i<count*sizeof *rows;i++)p[i]=0;p=names;for(size_t i=0;i<bytes;i++)p[i]=0;}
+ return rc;
 }
 
 /* Export only to an unpublished staging object. The first header write is

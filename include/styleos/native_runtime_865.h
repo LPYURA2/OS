@@ -120,6 +120,12 @@ void s88_native_file_reconcile(void);
 void s90_native_file_pump(void);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include <styleos/native_tea_session_133.h>
+#include <styleos/style_capsule_133.h>
+/* Copied, bounded UI page of an exact authenticated selected-file import. */
+struct s133_import_page {uint64_t token,index,offset,path_bytes,bytes,count;unsigned kind,flags,copied;bool signed_package,last;uint8_t path[32],sha[32];};
+bool s133_capsule_import_page(struct s133_import_page *);
+void s133_capsule_import_presented(uint64_t,uint64_t,uint64_t);
+void s133_capsule_import_next(void);
 /* Internal safe-root bridge, not an app-facing API. Review returns borrowed
  * supervisor spans; a presentation must bind approval to the exact ID.
  * Do not pass client pointers, approval flags or client-supplied identity. */

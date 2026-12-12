@@ -11,6 +11,7 @@
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include <styleos/initial_setup_132.h>
 #include <styleos/native_tea_session_133.h>
+#include <styleos/style_capsule_session_133.h>
 #endif
 enum { S34_OBJECTS=PG130_NODES,S34_RUNS=PG130_RUNS };
 #else
@@ -554,10 +555,12 @@ rollback:
 static struct kr132_allocator s132_file_allocator(unsigned);
 static struct nas133_jobs capsule133_jobs;
 static void capsule133_pump(void);
+static void capsule133_import_reconcile(void);
 #endif
 void s88_native_file_reconcile(void){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  (void)nas133_jobs_reconcile(&capsule133_jobs);
+ capsule133_import_reconcile();
 #endif
  ex133_context_reconcile(&s133_contexts,usr_global());
 #ifdef STYLEOS_CLEAN_INSTALLED_130
@@ -777,13 +780,17 @@ bool s131_explorer_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
 static uint64_t s87_volume_number(const uint8_t *p,unsigned n){
  uint64_t value=0;for(unsigned i=0;i<n;++i)value|=(uint64_t)p[i]<<(8*i);return value;
 }
-static struct {unsigned state;struct nf85_owner owner;uint8_t wire[56];struct nas133_ticket ticket;} tea133;
+static struct {unsigned state;struct nf85_owner owner;uint8_t wire[56];struct nas133_ticket ticket;uint64_t epoch,token,index,offset;bool portable,shown;} tea133;
+static uint64_t tea133_serial;
+static struct sc133_managed_install capsule133_import;
 static enum po64_status tea133_request(struct ex112_queue *q,const uint8_t *p){
  struct nf85_owner o=q->scope.owner;
- if(!p||s87_volume_number(p,4)!=1||s87_volume_number(p+4,4))return PO64_INVALID;
+ if(!p||(s87_volume_number(p,4)!=1&&s87_volume_number(p,4)!=2)||s87_volume_number(p+4,4))return PO64_INVALID;
  if(!s865_system_explorer_owner(o.pid,o.session)||q->volume_selected||!q->scope.fs->namespace_account)return PO64_DENIED;
  if(tea133.state||q->state||q->search_poll)return PO64_BUSY;
- tea133.owner=o;for(unsigned i=0;i<56;i++)tea133.wire[i]=p[i];tea133.state=1;return PO64_OK;
+ const struct usr_runtime *u=usr_global();if(!u||!u->selection_epoch||tea133_serial==UINT64_MAX)return PO64_DENIED;
+ tea133.owner=o;tea133.epoch=u->selection_epoch;tea133.token=++tea133_serial;tea133.portable=s87_volume_number(p,4)==2;
+ for(unsigned i=0;i<56;i++)tea133.wire[i]=p[i];tea133.state=1;return PO64_OK;
 }
 static void s87_volume_receipt(uint32_t pid,uint64_t ordinal,const uint8_t *p){
  unsigned version=(unsigned)s87_volume_number(p,4);
@@ -2424,13 +2431,40 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  }
  return true;
 }
-static void tea133_reset(void){for(size_t i=0;i<sizeof tea133;i++)((uint8_t*)&tea133)[i]=0;}
+static void tea133_reset(void){sc133_cancel_managed_install(&capsule133_import);for(size_t i=0;i<sizeof tea133;i++)((uint8_t*)&tea133)[i]=0;}
+static bool tea133_prepare(struct po64_snapshot *old);
 static struct ex112_queue *tea133_owner(void){
  struct nf85_owner o=tea133.owner;
- return s132_authenticated_session()==o.session&&s865_system_explorer_owner(o.pid,o.session)?ex133_context_find(&s133_contexts,o.pid,o.handle,o.root):0;
+ const struct usr_runtime *u=usr_global();
+ return u&&u->selection_epoch==tea133.epoch&&s132_authenticated_session()==o.session&&s865_system_explorer_owner(o.pid,o.session)?ex133_context_find(&s133_contexts,o.pid,o.handle,o.root):0;
+}
+static bool capsule133_import_live(void){
+ return tea133.state==5&&tea133_owner()&&sc133_managed_live(&s34_work.volume.objects,usr_global(),&capsule133_import);
+}
+static void capsule133_import_reconcile(void){if(tea133.state&&(!tea133_owner()||(tea133.state==5&&!capsule133_import_live())))tea133_reset();}
+bool s133_capsule_import_page(struct s133_import_page *out){
+ if(!out||!capsule133_import_live()||tea133.index>=capsule133_import.shape.manifest.records)return false;
+ const struct sc133_record_review *r=&capsule133_import.records[tea133.index];
+ if(tea133.offset>=r->name_bytes||r->name_offset>capsule133_import.name_bytes||r->name_bytes>capsule133_import.name_bytes-r->name_offset)return false;
+ uint64_t left=r->name_bytes-tea133.offset;
+ struct s133_import_page p={.token=tea133.token,.index=tea133.index,.offset=tea133.offset,.path_bytes=r->name_bytes,.bytes=r->data_bytes,.count=capsule133_import.shape.manifest.records,
+  .kind=r->kind,.flags=r->flags,.copied=left>32?32:(unsigned)left,.last=tea133.index+1==capsule133_import.shape.manifest.records&&left<=32};
+ for(unsigned i=0;i<p.copied;i++)p.path[i]=capsule133_import.names[r->name_offset+tea133.offset+i];
+ if(r->kind<=SC133_DEPENDENCY){if(tea133.index>=capsule133_import.list.count)return false;
+  const struct sc133_package_review *app=&capsule133_import.rows[tea133.index];p.signed_package=app->tea.signed_package;
+  for(unsigned i=0;i<32;i++)p.sha[i]=app->tea.package_sha[i];}
+ *out=p;return true;
+}
+void s133_capsule_import_presented(uint64_t token,uint64_t index,uint64_t offset){
+ if(capsule133_import_live()&&token==tea133.token&&index==tea133.index&&offset==tea133.offset&&!tea133.shown){
+  tea133.shown=true;arch_puts("STYLEOS CAPSULE133 IMPORT PAGE");field("token",token);field("record",index);field("offset",offset);arch_putc('\n');}
+}
+void s133_capsule_import_next(void){
+ struct s133_import_page p;if(!tea133.shown||!s133_capsule_import_page(&p)||p.last)return;
+ if(p.path_bytes-p.offset>p.copied)tea133.offset+=p.copied;else{tea133.index++;tea133.offset=0;}tea133.shown=false;
 }
 unsigned s133_tea_view(char *title,size_t capacity){
- if(!tea133.state)return 0;
+ capsule133_import_reconcile();if(!tea133.state)return 0;
  struct ex112_queue *q=tea133_owner();if(!q){tea133_reset();return 0;}
  if(tea133.state==1){
   struct po64_row row;const uint8_t *p=tea133.wire;struct ex111_scope *s=&q->scope;struct nf85_owner o=tea133.owner;
@@ -2438,13 +2472,17 @@ unsigned s133_tea_view(char *title,size_t capacity){
   if(s865_executor_idle()&&!q->volume_selected&&s->snapshot.mount==s87_volume_number(p+8,8)&&s->snapshot.sequence==s87_volume_number(p+16,8)&&s->current==s87_volume_number(p+24,8)){
    rc=ex111_row(s,o.pid,o.handle,o.root,s87_volume_number(p+32,8),&row);
    if(rc==PO64_OK){
-    if(row.entry.target!=s87_volume_number(p+40,8)||row.revision!=s87_volume_number(p+48,8)||row.entry.kind!=SD64_FILE||!styleos_package_size_valid(row.bytes))rc=PO64_INVALID;
+    if(row.entry.target!=s87_volume_number(p+40,8)||row.revision!=s87_volume_number(p+48,8)||row.entry.kind!=SD64_FILE)rc=PO64_INVALID;
+    else if(tea133.portable){struct po64_snapshot old;rc=PO64_BUSY;
+     if(tea133_prepare(&old))rc=sc133_prepare_managed_install(s->fs,usr_global(),&row,&q->preview_reader,
+       (struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release},0,0,&capsule133_import);
+    }else if(!styleos_package_size_valid(row.bytes))rc=PO64_INVALID;
     else{size_t n=(size_t)row.bytes;uint8_t *scratch=tea_scratch_acquire(n);rc=PO64_FULL;
      if(scratch){rc=nas133_review(s->fs,usr_global(),&row,scratch,n,&tea133.ticket);tea_scratch_release(scratch,n);}}
    }
   }
-  tea133.state=rc==PO64_OK?2:4;arch_puts("STYLEOS TEA133 REVIEW");field("status",rc);arch_putc('\n');
-  if(rc==PO64_OK&&tea133.ticket.review.signed_package)arch_puts("STYLEOS TEA133 SIGNATURE VALID (publisher unverified)\n");
+  tea133.state=rc==PO64_OK?(tea133.portable?5:2):4;arch_puts(tea133.portable?"STYLEOS CAPSULE133 IMPORT REVIEW":"STYLEOS TEA133 REVIEW");field("status",rc);arch_putc('\n');
+  if(rc==PO64_OK&&!tea133.portable&&tea133.ticket.review.signed_package)arch_puts("STYLEOS TEA133 SIGNATURE VALID (publisher unverified)\n");
  }
  if(title&&capacity){size_t i=0;while(i+1<capacity&&i<sizeof tea133.ticket.review.title&&tea133.ticket.review.title[i]){title[i]=tea133.ticket.review.title[i];i++;}title[i]=0;}
  return tea133.state;
@@ -2556,6 +2594,17 @@ uint64_t s133_capsule_wire_call(unsigned slot,uint32_t pid,uint64_t handle,uint6
  return PO64_INVALID;
 }
 void s133_tea_decide(bool accept){
+ if(tea133.state==5){
+  if(!accept){tea133_reset();arch_puts("STYLEOS CAPSULE133 IMPORT CANCEL\n");return;}
+  struct s133_import_page p;if(!tea133.shown||!s133_capsule_import_page(&p)||!p.last)return;
+  struct po64_snapshot old;enum po64_status rc=PO64_BUSY;
+  if(tea133_prepare(&old)){
+   rc=sc133_commit_managed_install(&s34_work.volume.objects,usr_global(),&capsule133_import,true,0,0);
+   rc=tea133_rebound(old,tea133.owner.session,rc);
+  }
+  sc133_cancel_managed_install(&capsule133_import);tea133.state=rc==PO64_OK?3:4;
+  arch_puts("STYLEOS CAPSULE133 IMPORT COMMIT");field("status",rc);arch_putc('\n');return;
+ }
  if(tea133.state!=2||!accept){if(tea133.state==2)arch_puts("STYLEOS TEA133 CANCEL\n");tea133_reset();return;}
  enum po64_status rc=PO64_BUSY;struct po64_snapshot old;
  if(tea133_owner()&&tea133_prepare(&old)){

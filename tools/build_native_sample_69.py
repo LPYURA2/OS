@@ -281,9 +281,12 @@ def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_pr
         words(0x400,b'\xa5'*56)
         mark('capsule_take');capcall(0x178,0x12000400,56)
         emit(b'\x83\xf8\x04');jump(b'\x0f\x84','capsule_take');capstatus(0)
+        # A restored instance can receive a real result. The ordinary flat
+        # instance must still follow the denial branch; its guest assertion
+        # expects the denial color. Both validate the consumed receipt.
+        emit(b'\x48\x83\xbe'+struct.pack('<I',0x400)+b'\x00');jump(b'\x0f\x84','capsule_restored')
         emit(b'\x48\x83\xfa\x28');jump(b'\x0f\x85','fail')
-        # The receipt is either locally cancelled (8) or denied (2) by
-        # the ordinary protected broker; the flat install has no data scope.
+        # Cancelled or denied operations must never expose bytes.
         emit(b'\x48\x83\xbe'+struct.pack('<I',0x400)+b'\x08');jump(b'\x0f\x84','capsule_cancelled')
         emit(b'\x48\x83\xbe'+struct.pack('<I',0x400)+b'\x02');jump(b'\x0f\x85','fail')
         emit(b'\xc7\x46\x10'+struct.pack('<I',0x357a52));jump(b'\xe9','capsule_check')
@@ -293,7 +296,19 @@ def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_pr
             emit(b'\x48\x83\xbe'+struct.pack('<I',off)+b'\x00');jump(b'\x0f\x85','fail')
         for off in range(0x428,0x438,4):
             emit(b'\x81\xbe'+struct.pack('<I',off)+b'\xa5'*4);jump(b'\x0f\x85','fail')
-        capcall(0x178,0x12000400,56);capstatus(2)
+        jump(b'\xe9','capsule_consumed')
+        mark('capsule_restored')
+        # Exact restored data (12 bytes), nonzero identity and untouched tail.
+        emit(b'\x48\x83\xfa\x34');jump(b'\x0f\x85','fail')
+        for off in (0x408,0x410):
+            emit(b'\x48\x83\xbe'+struct.pack('<I',off)+b'\x00');jump(b'\x0f\x84','fail')
+        for off in (0x418,0x420):
+            emit(b'\x48\x83\xbe'+struct.pack('<I',off)+b'\x0c');jump(b'\x0f\x85','fail')
+        for i in range(0,12,4):
+            emit(b'\x81\xbe'+struct.pack('<I',0x428+i)+b'capsule-data'[i:i+4]);jump(b'\x0f\x85','fail')
+        emit(b'\x81\xbe'+struct.pack('<I',0x434)+b'\xa5'*4);jump(b'\x0f\x85','fail')
+        emit(b'\xc7\x46\x10'+struct.pack('<I',0x57b675))
+        mark('capsule_consumed');capcall(0x178,0x12000400,56);capstatus(2)
         emit(b'\xb8\x03\x01\x00\x00\x31\xdb\x89\xf1\xba\x01\x00\x00\x00\xcd\x80');capstatus(0)
         jump(b'\xe9','poll');mark('capsule_q')
     emit(b'\x83\x7f\x10\x10');jump(b'\x0f\x85','poll') # Q

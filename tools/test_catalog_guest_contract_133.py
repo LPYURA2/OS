@@ -4,7 +4,7 @@ import struct
 import tempfile
 from zipfile import ZipFile
 from build_native_sample_69 import make
-from test_users_guest_132 import catalog_fixture, catalog_refresh_ready, catalog_exit_ready, catalog_live_input
+from test_users_guest_132 import catalog_fixture, catalog_refresh_ready, catalog_exit_ready, catalog_live_input, portable_capsule_fixture
 
 
 def rect(elf):
@@ -28,6 +28,11 @@ def main():
         catalog_fixture(folder, external)
         with ZipFile(external) as z:
             assert rect(z.read('bin/x86_64/app.elf')) == (0,0,640,400,0x2579a1)
+        capsule=folder/'guest.capsule';portable_capsule_fixture(external,capsule)
+        blob=capsule.read_bytes();assert blob[:8]==b'STYCAP02' and struct.unpack_from('<Q',blob,16)[0]==4
+        import hashlib
+        assert hashlib.sha512(blob[160:-32]).digest()==blob[32:96]
+        assert blob[160:-32].endswith(b'projects/independent/external-document.txtcapsule-data')
     pid, gen, root = (f'0x{x:016x}'.encode() for x in (2,17,0xa43c000))
     identity = b' pid='+pid+b' gen='+gen
     input_prefix = b'STYLEOS TEA70 INPUT-COUNTS'+identity
