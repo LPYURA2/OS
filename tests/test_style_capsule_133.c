@@ -85,6 +85,60 @@ static void sign_state(uint8_t *p,size_t n,uint64_t count,const uint8_t sk[64],c
     memcpy(p,"STYCAP03",8);put(p+8,3,4);put(p+12,0x8664,4);put(p+16,count,8);put(p+24,payload,8);
     crypto_sha512(p+32,p+SC133_HEADER,payload);crypto_ed25519_sign(p+SC133_SIGNED,sk,p,SC133_SIGNED);memcpy(p+n-SC133_PUBLIC_KEY,pk,32);
 }
+struct apply_fixture {
+    unsigned begins,records,writes,publishes,discards;uint64_t next,seen;
+    bool active,conflict,cancel,fail_begin,bad_bytes;enum sc133_status publish_result;
+};
+static bool apply_begin(void *ctx,const struct sc133_state_target *t){
+    struct apply_fixture *f=ctx;assert(!f->active&&t->schema);f->begins++;f->active=true;return !f->fail_begin;
+}
+static bool apply_record(void *ctx,uint64_t i,const struct sc133_entry *e){
+    struct apply_fixture *f=ctx;assert(f->active&&i==f->records);f->records++;f->next=0;
+    const char *names[]={"prefs","prefs/config","files/media.bin","empty"};
+    assert(i<4&&e->name_bytes==strlen(names[i])&&!memcmp(e->name,names[i],e->name_bytes));
+    return !f->conflict;
+}
+static bool apply_write(void *ctx,uint64_t i,uint64_t at,const uint8_t *p,size_t n){
+    struct apply_fixture *f=ctx;assert(f->active&&i+1==f->records&&at==f->next&&n<=1024);
+    /* Real provider would stage these exact bytes, never live state. */
+    for(size_t j=0;j<n;j++)if(p[j]!=(uint8_t)((at+j)*37u+((at+j)>>8)))f->bad_bytes=true;
+    f->next+=n;f->seen+=n;f->writes++;return true;
+}
+static enum sc133_status apply_publish(void *ctx){
+    struct apply_fixture *f=ctx;assert(f->active&&f->records==4&&f->seen==131078&&!f->bad_bytes);f->publishes++;return f->publish_result;
+}
+static void apply_discard(void *ctx){struct apply_fixture *f=ctx;assert(f->active);f->active=false;f->discards++;}
+static bool apply_cancel(void *ctx){struct apply_fixture *f=ctx;return f->cancel&&f->writes>8;}
+struct apply_source {struct export_fixture *f;bool mid_fail;};
+static bool apply_read(void *ctx,uint64_t at,uint8_t *p,size_t n){
+    struct apply_source *s=ctx;if(s->mid_fail&&at>=4096&&at<8192)return false;return stage_read(s->f,at,p,n);
+}
+static void apply_test(struct export_fixture *f,size_t n,const uint8_t pk[32],const struct sc133_state_target *t,const struct sc133_state_manifest *m){
+    struct sc133_record_review rows[4];uint8_t names[sizeof("prefsprefs/configfiles/media.binempty")-1];
+    assert(sc133_state_inventory(stage_read,f,n,pk,m,rows,4,names,sizeof names)==SC133_OK);
+    struct apply_source source={f,false};struct apply_fixture a={0};struct sc133_state_apply_ops ops={&a,apply_begin,apply_record,apply_write,apply_publish,apply_discard,apply_cancel};
+#define APPLY(approval,target) sc133_state_apply_reviewed(apply_read,&source,n,pk,target,m,rows,4,names,sizeof names,approval,&ops)
+    assert(APPLY(false,t)==SC133_CANCELLED&&!a.begins);
+    struct sc133_state_target wrong=*t;wrong.schema++;
+    assert(APPLY(true,&wrong)==SC133_AUTH&&!a.begins);
+    assert(APPLY(true,t)==SC133_OK&&a.begins==1&&a.publishes==1&&a.discards==1&&!a.active);
+    a=(struct apply_fixture){.conflict=true};assert(APPLY(true,t)==SC133_IO&&!a.publishes&&a.discards==1);
+    a=(struct apply_fixture){.fail_begin=true};assert(APPLY(true,t)==SC133_IO&&!a.publishes&&a.discards==1);
+    a=(struct apply_fixture){.cancel=true};assert(APPLY(true,t)==SC133_CANCELLED&&a.writes>8&&!a.publishes&&a.discards==1);
+    a=(struct apply_fixture){.publish_result=SC133_IO};assert(APPLY(true,t)==SC133_IO&&a.publishes==1&&a.discards==1);
+    a=(struct apply_fixture){0};f->stage.fail=4096;
+    /* The footer read precedes begin; use a reader failure before stage. */
+    assert(APPLY(true,t)==SC133_IO&&!a.begins);f->stage.fail=UINT64_MAX;
+    source.mid_fail=true;assert(APPLY(true,t)==SC133_IO&&a.writes&&!a.publishes&&a.discards==1);source.mid_fail=false;
+    a=(struct apply_fixture){0};size_t last_data=n-SC133_PUBLIC_KEY-SC133_RECORD-5-1;
+    f->stage.p[last_data]^=1;assert(APPLY(true,t)==SC133_AUTH&&a.writes>8&&!a.publishes&&a.discards==1);
+    a=(struct apply_fixture){0};sign_state(f->stage.p,n,5,f->sk,pk);assert(APPLY(true,t)==SC133_AUTH&&!a.begins);
+    f->stage.p[last_data]^=1;sign_state(f->stage.p,n,5,f->sk,pk);
+    a=(struct apply_fixture){0};names[0]^=1;assert(APPLY(true,t)==SC133_AUTH&&!a.records&&!a.publishes&&a.discards==1);names[0]^=1;
+    a=(struct apply_fixture){0};rows[3].data_bytes=1;assert(APPLY(true,t)==SC133_AUTH&&!a.publishes&&a.discards==1);
+#undef APPLY
+    puts("CAPSULE133 reviewed state apply: exact target/records, bounded writes, conflict/cancel/tamper, single atomic publication gate, stage disposal PASS");
+}
 static void state_test(const uint8_t sk[64],const uint8_t pk[32]){
     struct export_fixture f={.stage={calloc(1,140000),140000,UINT64_MAX}};assert(f.stage.p);memcpy(f.sk,sk,64);
     struct sc133_export_ops o={&f,&f,&f,state_describe,0,stage_write,stage_read,authority_sign,cancelled};
@@ -111,6 +165,7 @@ static void state_test(const uint8_t sk[64],const uint8_t pk[32]){
     assert(sc133_state_inventory(stage_read,&f,n,pk,&checked,state_rows,4,state_names,sizeof state_names)==SC133_OK);
     assert(!memcmp(state_names,"prefsprefs/configfiles/media.binempty",sizeof state_names));
     assert(state_rows[0].kind==SC133_SETTINGS&&state_rows[0].flags==SC133_DIRECTORY&&state_rows[2].kind==SC133_DATA&&state_rows[2].data_bytes==131073);
+    apply_test(&f,n,pk,&t,&checked);
     struct sc133_state_manifest wrong_review=checked;wrong_review.target.identity[1]^=1;
     assert(sc133_state_inventory(stage_read,&f,n,pk,&wrong_review,state_rows,4,state_names,sizeof state_names)==SC133_AUTH);
     for(size_t j=0;j<sizeof state_rows;j++)assert(!((uint8_t*)state_rows)[j]);
@@ -137,6 +192,7 @@ static void state_test(const uint8_t sk[64],const uint8_t pk[32]){
     memset(f.stage.p,0,f.stage.n);assert(sc133_state_export_stream(&o,state_stream,4,&t,pk,&m)==SC133_OK);
     n=(size_t)m.manifest.bytes+SC133_HEADER+SC133_PUBLIC_KEY;
     assert(sc133_state_verify_for(stage_read,&f,n,pk,&t,&checked)==SC133_OK);
+    apply_test(&f,n,pk,&t,&checked);
     saved=m;wrong=t;wrong.schema=0;
     assert(sc133_state_export_stream(&o,state_stream,4,&wrong,pk,&m)==SC133_INVALID&&!memcmp(&saved,&m,sizeof m));
     assert(sc133_state_export_stream(&o,state_stream,0,&t,pk,&m)==SC133_INVALID);

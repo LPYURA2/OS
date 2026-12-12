@@ -79,4 +79,26 @@ enum sc133_status sc133_state_inventory(sc133_read,void *,uint64_t,const uint8_t
  * and never include the target. Staging and key custody follow v2. */
 enum sc133_status sc133_state_export_stream(const struct sc133_export_ops *,sc133_stream,uint64_t,
  const struct sc133_state_target *,const uint8_t[32],struct sc133_state_manifest *);
+/* Supervisor-only replay of a reviewed v3 envelope into a provider's private
+ * transaction. All arguments originate in trusted review/provider state, not
+ * in an application syscall. No callback may expose staged bytes or mutate
+ * live settings before publish. Treat bytes as unauthenticated raw staging
+ * data until publish; callbacks must not parse, execute, or reenter the source.
+ * publish must atomically recheck provider
+ * identity, schema, session, conflicts and revision, or refuse. discard must
+ * release the private stage on every path (even failed begin or successful
+ * publish), never roll back a committed transaction. No automatic retry of
+ * an uncertain publish. The codec does not implement a provider or storage. */
+struct sc133_state_apply_ops {
+ void *ctx;
+ bool (*begin)(void *,const struct sc133_state_target *);
+ bool (*record)(void *,uint64_t,const struct sc133_entry *);
+ bool (*write)(void *,uint64_t,uint64_t,const uint8_t *,size_t);
+ enum sc133_status (*publish)(void *);
+ void (*discard)(void *);
+ bool (*cancelled)(void *);
+};
+enum sc133_status sc133_state_apply_reviewed(sc133_read,void *,uint64_t,const uint8_t[32],
+ const struct sc133_state_target *,const struct sc133_state_manifest *,
+ const struct sc133_record_review *,size_t,const uint8_t *,size_t,bool,const struct sc133_state_apply_ops *);
 #endif

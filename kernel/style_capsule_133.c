@@ -177,6 +177,72 @@ enum sc133_status sc133_state_inventory(sc133_read read,void *ctx,uint64_t total
     return rc;
 }
 
+static bool export_name(const struct sc133_entry *e);
+/* Re-read exact approved metadata and hash the same bytes supplied to the
+ * private provider stage. A valid signature over a different payload is
+ * not consent. The provider owns conflict policy and the atomic publication. */
+enum sc133_status sc133_state_apply_reviewed(sc133_read read,void *source,uint64_t total,const uint8_t key[32],
+ const struct sc133_state_target *target,const struct sc133_state_manifest *expected,
+ const struct sc133_record_review *rows,size_t count,const uint8_t *names,size_t bytes,bool approved,const struct sc133_state_apply_ops *o){
+    if(!approved)return SC133_CANCELLED;
+    if(!read||!key||!state_target_valid(target)||!expected||!rows||!count||!names||!bytes||
+       count>SIZE_MAX/sizeof *rows||expected->manifest.format!=3||expected->manifest.records<2||
+       expected->manifest.records-1!=count||expected->paths!=bytes||!o||!o->begin||!o->record||!o->write||!o->publish||!o->discard)return SC133_INVALID;
+    if(!state_target_same(target,&expected->target))return SC133_AUTH;
+    if(o->cancelled&&o->cancelled(o->ctx))return SC133_CANCELLED;
+    uint8_t h[SC133_HEADER],buf[1024],digest[64];
+    if(total<SC133_HEADER+SC133_PUBLIC_KEY)return SC133_INVALID;
+    if(!read(source,0,h,sizeof h)||!read(source,total-SC133_PUBLIC_KEY,buf,SC133_PUBLIC_KEY))return SC133_IO;
+    if(header_format(h,total)!=3||le64(h+16)!=expected->manifest.records||le64(h+24)!=expected->manifest.bytes||
+       !same(h+32,expected->manifest.digest,64)||!same(buf,key,32)||!signer_key(key)||
+       crypto_ed25519_check(h+SC133_SIGNED,key,h,SC133_SIGNED))return SC133_AUTH;
+    struct cursor cur={.read=read,.ctx=source,.at=SC133_HEADER,.total=total-SC133_PUBLIC_KEY};
+    crypto_sha512_init(&cur.sha);
+    enum sc133_status rc=take(&cur,buf,SC133_RECORD);
+    if(rc!=SC133_OK)return rc;
+    if(le32(buf)!=SC133_STATE_TARGET||le32(buf+4)||le64(buf+8)!=6||le64(buf+16)!=SC133_STATE_TARGET_BYTES)return SC133_INVALID;
+    rc=take(&cur,buf,6);if(rc!=SC133_OK)return rc;
+    if(!same(buf,(const uint8_t *)"target",6))return SC133_INVALID;
+    rc=take(&cur,buf,SC133_STATE_TARGET_BYTES);if(rc!=SC133_OK)return rc;
+    if(le32(buf)!=target->kind||le32(buf+4)!=target->schema||!same(buf+8,target->identity,32))return SC133_AUTH;
+    if(o->cancelled&&o->cancelled(o->ctx))return SC133_CANCELLED;
+    if(!o->begin(o->ctx,target)){o->discard(o->ctx);return SC133_IO;}
+    size_t names_at=0;uint64_t settings=0,data=0;unsigned previous=0;
+    for(size_t i=0;i<count;i++){
+        if(o->cancelled&&o->cancelled(o->ctx)){rc=SC133_CANCELLED;goto done;}
+        const struct sc133_record_review *r=&rows[i];
+        rc=take(&cur,buf,SC133_RECORD);if(rc!=SC133_OK)goto done;
+        if(r->name_offset!=names_at||!r->name_bytes||r->name_bytes>bytes-names_at||
+           r->kind<SC133_SETTINGS||r->kind>SC133_DATA||r->kind<previous||r->flags>SC133_DIRECTORY||(r->flags&&r->data_bytes)||
+           le32(buf)!=r->kind||le32(buf+4)!=r->flags||le64(buf+8)!=r->name_bytes||le64(buf+16)!=r->data_bytes){rc=SC133_AUTH;goto done;}
+        previous=r->kind;if(r->kind==SC133_SETTINGS)settings++;else data++;
+        const uint8_t *name=names+names_at;
+        for(size_t at=0;at<(size_t)r->name_bytes;){
+            size_t k=(size_t)r->name_bytes-at;if(k>sizeof buf)k=sizeof buf;
+            if(o->cancelled&&o->cancelled(o->ctx)){rc=SC133_CANCELLED;goto done;}
+            rc=take(&cur,buf,k);if(rc!=SC133_OK)goto done;
+            if(!same(buf,name+at,k)){rc=SC133_AUTH;goto done;}at+=k;
+        }
+        names_at+=(size_t)r->name_bytes;
+        struct sc133_entry e={r->kind,r->flags,name,(size_t)r->name_bytes,r->data_bytes};
+        if(!export_name(&e)||r->data_bytes>cur.total-cur.at){rc=SC133_INVALID;goto done;}
+        if(!o->record(o->ctx,i,&e)){rc=SC133_IO;goto done;}
+        for(uint64_t at=0;at<r->data_bytes;){
+            size_t k=r->data_bytes-at>sizeof buf?sizeof buf:(size_t)(r->data_bytes-at);
+            if(o->cancelled&&o->cancelled(o->ctx)){rc=SC133_CANCELLED;goto done;}
+            rc=take(&cur,buf,k);if(rc!=SC133_OK)goto done;
+            if(!o->write(o->ctx,i,at,buf,k)){rc=SC133_IO;goto done;}at+=k;
+        }
+    }
+    if(cur.at!=cur.total||names_at!=bytes||settings!=expected->settings||data!=expected->data){rc=SC133_AUTH;goto done;}
+    crypto_sha512_final(&cur.sha,digest);
+    if(!same(digest,expected->manifest.digest,64)){rc=SC133_AUTH;goto done;}
+    if(o->cancelled&&o->cancelled(o->ctx)){rc=SC133_CANCELLED;goto done;}
+    rc=o->publish(o->ctx);
+done:
+    o->discard(o->ctx);return rc;
+}
+
 /* Export only to an unpublished staging object. The first header write is
  * last: neither an interrupted stream nor a failed signature is a package. */
 static void put_le(uint8_t *p,uint64_t x,unsigned n){
