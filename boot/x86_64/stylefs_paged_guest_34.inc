@@ -2521,6 +2521,33 @@ static bool capsule133_gate_begin(void *ctx){
 static enum po64_status capsule133_gate_finish(void *ctx,enum po64_status rc){
  struct capsule133_gate *g=ctx;return tea133_rebound(g->old,g->sid,rc);
 }
+/* The trusted selection/review UI will call this bridge, not the private
+ * filesystem codec directly. Reuse the installed storage boundary, actual
+ * hardware entropy and the existing resource-sized package allocator. */
+enum po64_status s133_capsule_export_selected(struct po64_snapshot reviewed,const struct sd64_key *dest,
+ const struct nas133_entry *apps,size_t count,const struct sc133_export_file *files,size_t file_count,
+ bool approved,bool (*cancel)(void *),void *authority,struct po64_row *out){
+ if(!approved)return PO64_DENIED;
+ if(!dest||!sd64_key_valid(dest)||!out||!apps||!count||(file_count&&!files))return PO64_INVALID;
+ struct sc133_export_measurement m;
+ enum po64_status rc=sc133_export_measure(apps,count,files,file_count,true,&m);
+ if(rc!=PO64_OK)return rc;
+ if(m.package_scratch>SIZE_MAX||!styleos_package_size_valid(m.package_scratch))return PO64_INVALID;
+ struct capsule133_gate g={0};
+ if(!capsule133_gate_begin(&g))return PO64_BUSY;
+ if(g.old.mount!=reviewed.mount||g.old.sequence!=reviewed.sequence)return PO64_STALE;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ size_t n=(size_t)m.package_scratch;uint8_t *scratch=tea_scratch_acquire(n);
+ if(!scratch)return PO64_FULL;
+ struct po64_row published;
+ rc=sc133_export_disk_portable(&s34_work.volume.objects,usr_global(),g.old,dest,apps,count,files,file_count,
+    (struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release},s132_random,0,
+    cancel,authority,scratch,n,true,&published);
+ tea_scratch_release(scratch,n);
+ rc=capsule133_gate_finish(&g,rc);
+ if(rc==PO64_OK)*out=published;
+ return rc;
+}
 static void capsule133_pump(void){
  if(!s865_executor_idle()||!capsule133_jobs.fs)return;
  struct capsule133_gate g={0};(void)nas133_jobs_pump(&capsule133_jobs,capsule133_gate_begin,capsule133_gate_finish,&g);

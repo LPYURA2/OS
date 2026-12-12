@@ -126,6 +126,17 @@ struct s133_import_page {uint64_t token,index,offset,path_bytes,bytes,count;unsi
 bool s133_capsule_import_page(struct s133_import_page *);
 void s133_capsule_import_presented(uint64_t,uint64_t,uint64_t);
 void s133_capsule_import_next(void);
+/* Supervisor-only export of an exact immutable selection approved in the
+ * local UI. The UI owns all spans and must keep them private and unchanged
+ * through the synchronous call; the snapshot is from the displayed review.
+ * No syscall, user pointer, external signer or unrestricted mount. The
+ * cancellation callback may only inspect private state, never dispatch or
+ * enter storage. A failed context rebind is uncertain: do not retry blindly.
+ */
+struct sc133_export_file;
+enum po64_status s133_capsule_export_selected(struct po64_snapshot,const struct sd64_key *,
+ const struct nas133_entry *,size_t,const struct sc133_export_file *,size_t,
+ bool,bool (*)(void *),void *,struct po64_row *);
 /* Internal safe-root bridge, not an app-facing API. Review returns borrowed
  * supervisor spans; a presentation must bind approval to the exact ID.
  * Do not pass client pointers, approval flags or client-supplied identity. */
