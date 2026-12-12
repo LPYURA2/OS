@@ -870,6 +870,37 @@ enum po64_status po64_change_directory(struct po64_service *s,struct po64_snapsh
  return edit_finish(s,pr,&next);
 }
 
+enum po64_status po133_swap_state(struct po64_service *s,struct po64_snapshot snap,
+ const struct po64_row *live_row,const struct po64_row *stage_row){
+ enum po64_status rc=edit_ready(s,snap);if(rc!=PO64_OK)return rc;
+ if(s->namespace_root)return PO64_DENIED;
+ if(!span(s,live_row,sizeof *live_row)||!span(s,stage_row,sizeof *stage_row)||
+    !sep(live_row,sizeof *live_row,stage_row,sizeof *stage_row))return PO64_INVALID;
+ if(live_row->entry.kind!=SD64_DIRECTORY||stage_row->entry.kind!=SD64_DIRECTORY||
+    live_row->bytes||live_row->revision||stage_row->bytes||stage_row->revision||
+    live_row->entry.target<=1||stage_row->entry.target<=1||
+    !sd64_key_valid(&live_row->entry.key)||!sd64_key_valid(&stage_row->entry.key)||
+    stage_prefix(&live_row->entry.key)||!stage_record(&stage_row->entry)||
+    stage_row->entry.key.parent!=live_row->entry.target)return PO64_INVALID;
+ const struct po64_row *roots[]={live_row,stage_row};struct sd64_record rows[4];
+ for(unsigned i=0;i<2;i++){
+  uint64_t id=0;uint8_t kind=0;rc=edit_lookup(s,&roots[i]->entry.key,&id,&kind);
+  if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+  if(id!=roots[i]->entry.target||kind!=SD64_DIRECTORY)return PO64_STALE;
+  for(unsigned j=0;j<2;j++){
+   struct sd64_key k={.parent=id};const char *name=j?"data":"settings";
+   while(name[k.length]){k.name[k.length]=(uint8_t)name[k.length];k.length++;}
+   uint64_t child=0;uint8_t type=0;rc=edit_lookup(s,&k,&child,&type);
+   if(rc!=PO64_OK)return rc==PO64_END?PO64_DENIED:rc;
+   if(type!=SD64_DIRECTORY)return PO64_DENIED;
+   rows[i*2+j]=(struct sd64_record){k,child,type};
+  }
+ }
+ struct pp64_pair next;s->busy=true;
+ enum pp64_status pr=pp133_swap_state(s->block,&s->layout,s->work,s->nodes,s->node_cap,s->runs,s->run_cap,snap.sequence,rows,&next);
+ return edit_finish(s,pr,&next);
+}
+
 enum po64_status po162_remove_tree(struct po64_service *s,struct po64_snapshot snap,const struct po64_row *old){
  enum po64_status rc=edit_ready(s,snap);
  if(rc!=PO64_OK)return rc;

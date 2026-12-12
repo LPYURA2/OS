@@ -218,4 +218,36 @@ void sc133_cancel_state_disk(struct sc133_state_disk_ticket *);
 bool sc133_state_disk_live(struct po64_service *,const struct usr_runtime *,const struct sc133_state_disk_ticket *);
 enum po64_status sc133_commit_state_disk(struct po64_service *,const struct usr_runtime *,struct sc133_state_disk_ticket *,
  bool,bool (*)(void *),void *);
+/* Explicit conflict mode is part of the one-shot local confirmation. Old
+ * callers retain EXACT behavior. No public SDK or implicit overwrite. */
+enum po64_status sc133_commit_state_flat_policy(struct po64_service *,const struct usr_runtime *,struct sc133_state_ticket *,
+ sc133_read,void *,enum sc133_state_policy,bool,bool (*)(void *),void *);
+enum po64_status sc133_commit_state_disk_policy(struct po64_service *,const struct usr_runtime *,struct sc133_state_disk_ticket *,
+ enum sc133_state_policy,bool,bool (*)(void *),void *);
+/* Actual built-in Explorer preference provider, schema 1. Stable identity
+ * independent of .tea digest or local disk. Explicit target only at review;
+ * the generic catalog UI/commit must not grant this provider authority.
+ * Export to private stage via existing signed envelope; caller owns durable
+ * publication, key custody and cleanup. Import requires trusted supervisor
+ * evidence that all target Explorer instances are closed (not user input),
+ * exact one-shot review and the same authenticated scoped profile. */
+extern const struct sc133_state_target sc133_explorer_target;
+bool sc133_is_explorer_target(const struct sc133_state_target *);
+enum po64_status sc133_export_explorer_preferences(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
+ struct nas133_job_memory,const struct sc133_export_ops *,const uint8_t[32],struct sc133_state_manifest *);
+/* Publish only the saved Explorer appearance to an ordinary, new profile file. */
+enum po64_status sc133_export_explorer_disk(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
+ const struct sd64_key *,struct nas133_job_memory,bool (*)(void *,uint8_t *,size_t),void *,bool (*)(void *),void *,bool,struct po64_row *);
+/* Deferred Explorer review contains identity and source metadata only, never consent,
+ * an extent map or a grant. Reprepare from current disk after all instances exit. */
+struct sc133_explorer_deferred {struct nas133_binding actor;struct po64_row source;uint8_t digest[64],key[32];bool pending;};
+bool sc133_explorer_deferred_live(struct po64_service *,const struct usr_runtime *,const struct sc133_explorer_deferred *);
+enum po64_status sc133_defer_explorer_state(struct po64_service *,const struct usr_runtime *,struct sc133_state_disk_ticket *,struct sc133_explorer_deferred *);
+enum po64_status sc133_resume_explorer_state(struct po64_service *,const struct usr_runtime *,struct sc133_explorer_deferred *,struct pp96_reader *,struct nas133_job_memory,bool,struct sc133_state_disk_ticket *);
+/* Read-only comparison of the authenticated incoming appearance and current
+ * saved preferences. Output is valid only for this live ticket/snapshot. */
+struct sc133_explorer_preview {uint32_t current,incoming;bool present;};
+enum po64_status sc133_preview_explorer_state_disk(struct po64_service *,const struct usr_runtime *,struct sc133_state_disk_ticket *,struct sc133_explorer_preview *);
+enum po64_status sc133_commit_explorer_state_disk(struct po64_service *,const struct usr_runtime *,struct sc133_state_disk_ticket *,
+ enum sc133_state_policy,bool,bool,bool (*)(void *),void *);
 #endif

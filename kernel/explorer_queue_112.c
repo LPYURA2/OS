@@ -181,10 +181,77 @@ static enum po64_status places_pump(struct ex112_queue *q){
  }
  return PO64_OK;
 }
-static bool state_header(const struct ex112_queue *q,const uint8_t *p){
- return get(p,4)==UINT32_C(0x31535845)&&(get(p+4,4)==1||get(p+4,4)==2||get(p+4,4)==3)&&get(p+8,8)==q->state_root&&
+static bool state_header_root(uint64_t root,const uint8_t *p){
+ return get(p,4)==UINT32_C(0x31535845)&&(get(p+4,4)==1||get(p+4,4)==2||get(p+4,4)==3)&&get(p+8,8)==root&&
   get(p+16,4)<=3&&!get(p+20,4)&&!get(p+24,8);
 }
+static bool state_header(const struct ex112_queue *q,const uint8_t *p){return state_header_root(q->state_root,p);}
+/* The actual Explorer state file also stores machine-specific pins, history,
+ * and graph proofs. Export only bits 0 (warm palette) and 1 (tile view).
+ * Import updates exactly those bytes in a fresh, fenced file revision. */
+struct ex153_pref_buffer {uint8_t *p;size_t seen;};
+static bool pref_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct ex153_pref_buffer *b=ctx;
+ if(at!=b->seen||at>EX153_STATE_BYTES||n>EX153_STATE_BYTES-at)return false;
+ for(size_t i=0;i<n;i++)b->p[at+i]=p[i];
+ b->seen+=n;return true;
+}
+static bool pref_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ const uint8_t *b=ctx;
+ if(at>EX153_STATE_BYTES||n>EX153_STATE_BYTES-at)return false;
+ for(size_t i=0;i<n;i++)p[i]=b[at+i];
+ return true;
+}
+static void pref_wipe(uint8_t *p){volatile uint8_t *v=p;for(size_t i=0;i<EX153_STATE_BYTES;i++)v[i]=0;}
+#define EX153_PREF_PRINCIPAL UINT64_C(0x5300000000000133)
+static enum po64_status pref_load(struct po64_service *fs,struct po64_snapshot at,uint8_t *p,struct po64_row *row,bool *exists){
+ if(!fs||!p||!row||!exists)return PO64_INVALID;
+ if(!fs->namespace_root||!fs->namespace_account||!fs->namespace_session||!fs->namespace_parent)return PO64_DENIED;
+ if(!po64_snapshot_available(fs,at))return PO64_STALE;
+ struct sd64_key k=state_key(fs->namespace_root);
+ enum po64_status rc=po159_lookup(fs,at,&k,row);
+ if(rc==PO64_END){
+  pref_wipe(p);put(p,UINT32_C(0x31535845),4);put(p+4,2,4);put(p+8,fs->namespace_root,8);*exists=false;return PO64_OK;
+ }
+ if(rc!=PO64_OK)return rc;
+ if(row->entry.kind!=SD64_FILE||row->bytes!=EX153_STATE_BYTES)return PO64_CORRUPT;
+ uint64_t token;rc=po64_grant(fs,EX153_PREF_PRINCIPAL,&k,row->entry.target,row->revision,&token);
+ if(rc!=PO64_OK)return rc;
+ struct ex153_pref_buffer b={p,0};rc=po64_read(fs,EX153_PREF_PRINCIPAL,token,pref_sink,&b);
+ enum po64_status retired=po64_revoke(fs,EX153_PREF_PRINCIPAL,token);
+ if(rc!=PO64_OK)return rc;
+ if(retired!=PO64_OK||b.seen!=EX153_STATE_BYTES||!state_header_root(fs->namespace_root,p))return PO64_CORRUPT;
+ *exists=true;return PO64_OK;
+}
+enum po64_status ex153_portable_preferences(struct po64_service *fs,struct po64_snapshot at,uint8_t *p,uint32_t *flags,bool *exists){
+ if(!p||!flags||!exists)return PO64_INVALID;
+ struct po64_row row;bool present=false;
+ enum po64_status rc=pref_load(fs,at,p,&row,&present);
+ if(rc==PO64_OK){*flags=(uint32_t)get(p+16,4);*exists=present;}
+ pref_wipe(p);return rc;
+}
+enum po64_status ex153_apply_preferences(struct po64_service *fs,struct po64_snapshot at,uint8_t *p,uint32_t flags,bool replace,bool consent){
+ if(!p)return PO64_INVALID;
+ enum po64_status rc=PO64_DENIED;
+ if(!consent)goto done;
+ if(flags>3){rc=PO64_INVALID;goto done;}
+ struct po64_row row;bool exists=false;
+ rc=pref_load(fs,at,p,&row,&exists);if(rc!=PO64_OK)goto done;
+ if(exists&&get(p+16,4)==flags)goto done;
+ if(exists&&!replace){rc=PO64_DENIED;goto done;}
+ if(!po64_snapshot_available(fs,at)){rc=PO64_STALE;goto done;}
+ put(p+16,flags,4);
+ struct sd64_key k=state_key(fs->namespace_root);
+ if(!exists)rc=po64_create_file(fs,at,&k,EX153_STATE_BYTES,pref_source,p,&row);
+ else{
+  uint64_t token;rc=po64_grant_access(fs,EX153_PREF_PRINCIPAL,&k,row.entry.target,row.revision,PO64_WRITE,&token);
+  if(rc==PO64_OK){rc=po64_write(fs,EX153_PREF_PRINCIPAL,token,EX153_STATE_BYTES,pref_source,p);
+   if(rc!=PO64_OK)(void)po64_revoke(fs,EX153_PREF_PRINCIPAL,token);}
+ }
+done:
+ pref_wipe(p);return rc;
+}
+#undef EX153_PREF_PRINCIPAL
 enum po64_status ex153_submit_state(struct ex112_queue *q,uint32_t p,uint64_t h,uint64_t r,
  bool save,const uint8_t *packet,size_t n,uint64_t *id){
  if(!q||!id||(save?(!packet||n!=EX153_STATE_BYTES):(packet||n)))return PO64_INVALID;

@@ -1016,21 +1016,24 @@ static void drop_picker_draw(void){
 extern unsigned s133_tea_view(char *,size_t);
 extern void s133_tea_decide(bool);
 extern bool s133_tea_signed(void);
-static unsigned tea133_modal;static bool tea133_capture;static char tea133_title[128];
+static unsigned tea133_modal;static bool tea133_capture,tea133_waiting;static char tea133_title[128];
 static struct s133_import_page tea133_import_info;
-static struct desk_box tea133_box(void){int w=min(width-24,tea133_modal==5?620:480),h=tea133_modal==5?376:176;return (struct desk_box){(width-w)/2,(work_area().h-h)/2,w,h};}
+static struct desk_box tea133_box(void){int w=min(width-24,tea133_modal==5?620:480),h=tea133_modal==5?(tea133_import_info.state_only?430:376):176;return (struct desk_box){(width-w)/2,(work_area().h-h)/2,w,h};}
 static struct desk_box tea133_button(bool yes){struct desk_box b=tea133_box();return (struct desk_box){b.x+(yes?b.w-146:12),b.y+b.h-40,134,30};}
+static struct desk_box tea133_mode_button(unsigned mode){struct desk_box b=tea133_box();int w=(b.w-36)/3;return (struct desk_box){b.x+12+(int)mode*(w+6),b.y+314,w,30};}
 static void tea133_sync(void){
  unsigned state=(drop_picker_id||update_visible||close133_waiting||session_action132)?0:s133_tea_view(tea133_title,sizeof tea133_title);
+ bool waiting=state==6;if(waiting)state=0;if(waiting!=tea133_waiting){tea133_waiting=waiting;shell_refreshed=true;}
  if(state==5){struct s133_import_page p;
   if(!s133_capsule_import_page(&p))state=0;
-  else{if(p.token!=tea133_import_info.token||p.index!=tea133_import_info.index||p.offset!=tea133_import_info.offset)shell_refreshed=true;tea133_import_info=p;}
+  else{if(p.token!=tea133_import_info.token||p.index!=tea133_import_info.index||p.offset!=tea133_import_info.offset||p.choice_revision!=tea133_import_info.choice_revision)shell_refreshed=true;tea133_import_info=p;}
  }
  if(state!=5)tea133_import_info=(struct s133_import_page){0};
  if(state!=tea133_modal){tea133_modal=state;shell_refreshed=true;if(state){menu=false;native_drag_cancel();native_input.capture=0;}}
 }
 static void tea133_finish(bool yes){s133_tea_decide(yes);tea133_sync();}
 static void tea133_next(void){s133_capsule_import_next();tea133_sync();}
+static void tea133_choose(enum sc133_state_policy policy){s133_capsule_import_choose(tea133_import_info.token,tea133_import_info.choice_revision,policy);tea133_sync();}
 static void tea133_import_draw(struct desk_box b){
  const struct s133_import_page *p=&tea133_import_info;const char hex[]="0123456789abcdef";
  int x=b.x+14,r=b.x+b.w-14;char num[24],line[33];
@@ -1040,21 +1043,44 @@ static void tea133_import_draw(struct desk_box b){
  desk_text_scaled(x,b.y+58,r-x,kind,LIGHT,16,false,false);
  process_decimal(num,p->index+1);int end=desk_text(x,b.y+82,r,"Запись: ",MUTED);end=desk_text(end,b.y+82,r,num,LIGHT);end=desk_text(end,b.y+82,r," / ",MUTED);process_decimal(num,p->count);desk_text(end,b.y+82,r,num,LIGHT);
  process_decimal(num,p->bytes);end=desk_text(x,b.y+104,r,"Байт: ",MUTED);desk_text(end,b.y+104,r,num,LIGHT);
- if(p->state_only||p->kind<=SC133_DEPENDENCY){desk_text_scaled(x,b.y+128,r-x,p->state_only?"Цель SHA-256, схема 1; без замены данных":p->signed_package?"Подпись пакета верна; издатель неизвестен":"Пакет без подписи; издатель неизвестен",MUTED,14,false,false);
+ if(!p->explorer_preview&&(p->state_only||p->kind<=SC133_DEPENDENCY)){desk_text_scaled(x,b.y+128,r-x,p->builtin_explorer?"Штатный Проводник · схема 1":p->state_only?"Цель SHA-256, схема 1":p->signed_package?"Подпись пакета верна; издатель неизвестен":"Пакет без подписи; издатель неизвестен",MUTED,14,false,false);
   for(unsigned k=0;k<2;k++){for(unsigned i=0;i<16;i++){line[2*i]=hex[p->sha[k*16+i]>>4];line[2*i+1]=hex[p->sha[k*16+i]&15];}line[32]=0;desk_text_scaled(x,b.y+148+17*k,r-x,line,MUTED,14,false,false);}
  }
  process_decimal(num,p->offset+1);end=desk_text(x,b.y+190,r,"Путь, байт: ",MUTED);desk_text(end,b.y+190,r,num,LIGHT);
  unsigned at=0;for(unsigned row=0;row<4;row++){unsigned j=0;for(unsigned i=0;i<8&&at<p->copied;i++,at++){unsigned c=p->path[at];if(c>=33&&c<=126&&c!='\\')line[j++]=(char)c;else{line[j++]='\\';line[j++]='x';line[j++]=hex[c>>4];line[j++]=hex[c&15];}}line[j]=0;desk_text_scaled(x,b.y+212+row*17,r-x,line,LIGHT,14,false,false);}
- desk_text_scaled(x,b.y+288,r-x,p->last?(p->state_only?"Ctrl+Enter — применить; Esc — отменить":"Ctrl+Enter — установить; Esc — отменить"):"Стрелка вправо — следующая страница",MUTED,14,false,false);
+ if(p->explorer_preview){
+  static const char *const appearance[]={"Холодное · список","Тёплое · список","Холодное · плитки","Тёплое · плитки"};
+  if(p->explorer_current<4&&p->explorer_incoming<4){
+   end=desk_text(x,b.y+128,r,p->explorer_present?"Сейчас: ":"По умолчанию: ",MUTED);desk_text(end,b.y+128,r,appearance[p->explorer_current],LIGHT);
+   end=desk_text(x,b.y+148,r,"В капсуле: ",MUTED);desk_text(end,b.y+148,r,appearance[p->explorer_incoming],LIGHT);
+   desk_text_scaled(x,b.y+165,r-x,"Проводник · схема 1",MUTED,14,false,false);
+  }
+ }
+ desk_text_scaled(x,b.y+288,r-x,p->last?(p->needs_close?"Ctrl+Enter — подготовить; Esc — отменить":p->state_only?"Ctrl+Enter — применить; Esc — отменить":"Ctrl+Enter — установить; Esc — отменить"):"Стрелка вправо — следующая страница",MUTED,14,false,false);
+ if(p->needs_close&&p->last){
+  desk_text_scaled(x,b.y+319,r-x,"Закройте все окна Проводника обычным способом.",LIGHT,14,false,false);
+  desk_text_scaled(x,b.y+349,r-x,"После закрытия появится новое подтверждение.",GOLD,14,false,false);
+ }else if(p->state_only&&p->last){
+  const char *labels[]={"Без замены","Объединить","Заменить"};
+  for(unsigned i=0;i<3;i++){struct desk_box m=tea133_mode_button(i);desk_round(m,i==(unsigned)p->policy?0x76572f:0x34455e);desk_text_scaled(m.x+6,m.y+6,m.w-12,labels[i],LIGHT,14,false,false);}
+  const char *warning=p->explorer_preview&&p->explorer_present&&p->explorer_current!=p->explorer_incoming&&p->policy!=SC133_STATE_REPLACE_SELECTED?"Есть различия: выбранный режим отклонит импорт.":p->policy==SC133_STATE_REPLACE_SELECTED?(p->explorer_preview?"Оформление изменится; закрепления и история сохранятся.":"Выбранные файлы будут заменены; остальные сохранятся."):p->policy==SC133_STATE_MERGE?"Добавить недостающее; при различиях — отказ.":"Без перезаписи; при различиях — отказ.";
+  desk_text_scaled(x,b.y+349,r-x,warning,GOLD,14,false,false);
+  desk_text_scaled(x,b.y+367,r-x,"Закройте целевое приложение перед применением.",MUTED,14,false,false);
+ }
  struct desk_box a=tea133_button(false),z=tea133_button(true);desk_round(a,0x34455e);desk_round(z,p->last?0x76572f:0x34455e);
- desk_text(a.x+8,a.y+6,a.x+a.w-4,"Отмена",LIGHT);desk_text(z.x+8,z.y+6,z.x+z.w-4,p->last?(p->state_only?"Применить":"Установить"):"Далее",LIGHT);
+ desk_text(a.x+8,a.y+6,a.x+a.w-4,"Отмена",LIGHT);desk_text(z.x+8,z.y+6,z.x+z.w-4,p->last?(p->needs_close?"Продолжить":p->state_only?"Применить":"Установить"):"Далее",LIGHT);
 }
 static void tea133_presented(size_t writes,bool full){
  if(tea133_modal!=5||!tea133_import_info.token||!full||writes!=(size_t)width*(size_t)height)return;
  struct desk_box b=tea133_box();if(b.x<0||b.y<0||b.w<520||b.y+b.h>work_area().h)return;
- s133_capsule_import_presented(tea133_import_info.token,tea133_import_info.index,tea133_import_info.offset);
+ s133_capsule_import_presented(tea133_import_info.token,tea133_import_info.index,tea133_import_info.offset,tea133_import_info.choice_revision);
 }
+static struct desk_box tea133_wait_box(void){int w=min(width-24,440);return (struct desk_box){12,12,w,68};}
+static struct desk_box tea133_wait_cancel(void){struct desk_box b=tea133_wait_box();return (struct desk_box){b.x+b.w-112,b.y+35,104,26};}
 static void tea133_draw(void){
+ if(tea133_waiting){struct desk_box b=tea133_wait_box(),c=tea133_wait_cancel();desk_round(b,WINDOW);desk_outline(b,GOLD);
+  desk_text_scaled(b.x+8,b.y+6,b.w-16,"Capsule: закройте все окна Проводника",LIGHT,14,false,false);
+  desk_round(c,0x34455e);desk_text(c.x+6,c.y+3,c.x+c.w-4,"Отмена",LIGHT);return;}
  if(!tea133_modal)return;struct desk_box b=tea133_box();desk_round(b,WINDOW);desk_outline(b,GOLD);
  if(tea133_modal==5){tea133_import_draw(b);return;}
  desk_text(b.x+14,b.y+12,b.x+b.w-14,s133_tea_state_only()?"Импорт настроек":"Установка приложения",LIGHT);
@@ -1068,7 +1094,7 @@ static bool tea133_key(unsigned key,unsigned mods){
  if(!tea133_modal)return false;
  if(tea133_modal==5){
   if(mods==(DESK_CTRL|DESK_ALT)&&(key==0x26||key==0x10||key==0x1f)){tea133_finish(false);return false;}
-  if(!mods&&key==1)tea133_finish(false);else if(!mods&&key==0x14d)tea133_next();else if(mods==DESK_CTRL&&key==0x1c)tea133_finish(true);
+  if(!mods&&key==1)tea133_finish(false);else if(!mods&&key==0x14d)tea133_next();else if(!mods&&key>=2&&key<=4&&tea133_import_info.state_only&&tea133_import_info.last)tea133_choose((enum sc133_state_policy)(key-2));else if(mods==DESK_CTRL&&key==0x1c)tea133_finish(true);
   return true;
  }
  /* Opening by Enter and keyboard auto-repeat must not approve installation. */
@@ -1092,7 +1118,7 @@ static void ce133_sync(void){if(ce133_ui.token&&(drop_picker_id||tea133_modal||u
  if(ce133_ui.token!=ce133_ui_next.token||ce133_ui.revision!=ce133_ui_next.revision){ce133_ui=ce133_ui_next;ce133_focus=0;shell_refreshed=true;if(ce133_ui.token){menu=false;native_drag_cancel();native_input.capture=0;}}}
 static void ce133_cmd(unsigned action,unsigned i){if(!ce133_ui.token)return;if(!ce133_fits()&&action!=CE133_CANCEL)return;s133_export_ui_action(ce133_ui.token,ce133_ui.revision,action,i);ce133_sync();}
 static enum s133_capsule_begin_result ce133_open(const struct s133_capsule_target *target){
- if(!ce133_fits()||drop_picker_id||tea133_modal||update_visible||close133_waiting||session_action132)return S133_CAPSULE_REJECTED;
+ if(!ce133_fits()||drop_picker_id||tea133_modal||tea133_waiting||update_visible||close133_waiting||session_action132)return S133_CAPSULE_REJECTED;
  enum s133_capsule_begin_result rc=s133_export_ui_begin_target(target);
  if(rc!=S133_CAPSULE_OPENED)return rc;
  ce133_sync();return ce133_ui.token?S133_CAPSULE_OPENED:S133_CAPSULE_REJECTED;
@@ -1103,13 +1129,20 @@ static void ce133_draw(void){if(!ce133_ui.token)return;struct desk_box b=ce133_b
  int x=b.x+28,r=b.x+b.w-28;const struct s133_export_view *v=&ce133_ui;char num[24],line[33];
  desk_text_scaled(x,b.y+18,r-x,"Style Capsule",CE133_ACCENT,14,false,false);
  if(!ce133_fits()){desk_text_scaled(x,b.y+44,r-x,"Недостаточно места для проверки. Esc — закрыть.",CE133_TEXT,16,false,false);return;}
- const char *heading=v->screen==CE133_SETTINGS?"Переносимые настройки":v->screen==CE133_DATA?"Файлы проекта":v->screen==CE133_DEPS?"Зависимости":v->screen==CE133_DEST?"Место сохранения":v->screen==CE133_REVIEW?"Проверка состава":v->screen==CE133_RESULT?"Результат экспорта":v->state_only?"Экспорт настроек":"Экспорт приложения";
+ const char *heading=v->screen==CE133_NAME?"Имя капсулы":v->screen==CE133_SETTINGS?"Переносимые настройки":v->screen==CE133_DATA?"Файлы проекта":v->screen==CE133_DEPS?"Зависимости":v->screen==CE133_DEST?"Место сохранения":v->screen==CE133_REVIEW?"Проверка состава":v->screen==CE133_RESULT?"Результат экспорта":v->state_only?"Экспорт настроек":"Экспорт приложения";
  desk_text_scaled(x,b.y+40,r-x,heading,CE133_TEXT,24,true,false);
- desk_text_scaled(x,b.y+76,r-x,v->screen==CE133_SUMMARY?"Переключение режима сбрасывает выбор содержимого.":v->screen==CE133_DEPS?"Выберите разрешённые компоненты каталога.":v->screen==CE133_DEST?"Выберите папку; существующие файлы не заменяются.":v->screen==CE133_REVIEW?(v->record_title[0]?(v->kind==SC133_STATE_TARGET?"Цель / SHA-256, схема 1":v->kind==SC133_APP?"Приложение / SHA-256":"Зависимость / SHA-256"):"Проверьте каждую запись и точное место назначения."):v->screen==CE133_RESULT?v->title:v->location[0]?v->location:"Личная папка",CE133_MUTED,14,false,false);
+ desk_text_scaled(x,b.y+76,r-x,v->screen==CE133_NAME?"Расширение .capsule добавляется автоматически.":v->screen==CE133_SUMMARY?(v->builtin_explorer?"F2 — имя файла; только сохранённое оформление.":"F2 — имя файла; смена режима сбрасывает выбор."):v->screen==CE133_DEPS?"Выберите разрешённые компоненты каталога.":v->screen==CE133_DEST?"Выберите папку; существующие файлы не заменяются.":v->screen==CE133_REVIEW?(v->record_title[0]?(v->kind==SC133_STATE_TARGET?(v->builtin_explorer?"Штатное приложение, схема 1":"Цель / SHA-256, схема 1"):v->kind==SC133_APP?"Приложение / SHA-256":"Зависимость / SHA-256"):"Проверьте каждую запись и точное место назначения."):v->screen==CE133_RESULT?v->title:v->location[0]?v->location:"Личная папка",CE133_MUTED,14,false,false);
  desk_fill(x,b.y+100,r-x,1,CE133_LINE);
- if(v->screen==CE133_SUMMARY){const char *labels[]={v->title,"Настройки приложения","Файлы проекта","Зависимости","Место сохранения"};const char *descriptions[]={v->state_only?"Только настройки и данные · сменить режим":"Полный перенос · сменить режим",v->state_only?"Защищённые переносимые настройки":"Только явно выбранные переносимые файлы",v->state_only?"Защищённые переносимые данные":"Выбранные документы и каталоги",v->state_only?"Не включаются в капсулу состояния":"Совместимость и право переноса требуют проверки",v->destination[0]?v->destination:"Личная папка"};
+ if(v->screen==CE133_SUMMARY){const char *labels[]={v->title,"Настройки приложения","Файлы проекта","Зависимости","Место сохранения"};const char *descriptions[]={v->builtin_explorer?"Штатное приложение · только настройки":v->state_only?"Только настройки и данные · сменить режим":"Полный перенос · сменить режим",v->builtin_explorer?"Цвет и список/плитки (сохранённые)":v->state_only?"Защищённые переносимые настройки":"Только явно выбранные переносимые файлы",v->builtin_explorer?"Не включаются":v->state_only?"Защищённые переносимые данные":"Выбранные документы и каталоги",v->state_only?"Не включаются в капсулу состояния":"Совместимость и право переноса требуют проверки",v->destination[0]?v->destination:"Личная папка"};
   for(unsigned i=0;i<5;i++){struct desk_box row=ce133_row_box(i);desk_round(row,CE133_ROW);if(i==ce133_focus)desk_outline(row,CE133_ACCENT);bool selected=i==0||(i==1&&v->settings)||(i==2&&v->data)||(i==3&&v->apps>1)||i==4;desk_text_scaled(row.x+12,row.y+7,24,selected?"+":"·",CE133_ACCENT,18,true,false);desk_text_scaled(row.x+44,row.y+5,row.w-78,labels[i],CE133_TEXT,16,false,false);desk_text_scaled(row.x+44,row.y+26,row.w-108,descriptions[i],CE133_MUTED,13,false,false);if(i>=1&&i<=3){process_decimal(num,i==1?v->settings:i==2?v->data:v->apps-1);desk_text_scaled(row.x+row.w-60,row.y+7,48,num,CE133_ACCENT,14,false,true);}}
-  desk_text_scaled(x,b.y+b.h-112,r-x,"Пароли, токены и разрешения не включаются автоматически.",CE133_MUTED,13,false,false);desk_text_scaled(x,b.y+b.h-88,r-x,v->filename,CE133_TEXT,14,false,false);
+  desk_text_scaled(x,b.y+b.h-112,r-x,"Пароли, токены и разрешения не включаются автоматически.",CE133_MUTED,13,false,false);desk_text_scaled(x,b.y+b.h-88,r-x,v->filename,CE133_ACCENT,14,false,false);
+ }else if(v->screen==CE133_NAME){
+  /* Wrap by code point, never cut UTF-8 at a byte boundary. Exact bytes are
+   * also reviewed by the existing paged consent before publication. */
+  const unsigned char *p=(const unsigned char*)v->name_edit;int yy=b.y+116;
+  do{char part[97];unsigned at=0,chars=0;while(*p&&chars<24){part[at++]=(char)*p++;while((*p&0xc0)==0x80)part[at++]=(char)*p++;chars++;}part[at]=0;
+   desk_text_scaled(x,yy,r-x,part,CE133_TEXT,16,false,false);yy+=18;}while(*p);
+  desk_text_scaled(x,b.y+b.h-112,r-x,"Ctrl+A — очистить; Backspace — удалить знак.",CE133_MUTED,13,false,false);
  }else if(v->screen==CE133_REVIEW){const char *kind=v->kind==0?(v->review_index?"Папка назначения":"Имя файла"):v->kind==SC133_APP?"Приложение / SHA-256":v->kind==SC133_DEPENDENCY?"Зависимость / SHA-256":v->kind==SC133_SETTINGS?(v->directory?"Настройки: каталог":"Настройки: файл"):(v->directory?"Данные: каталог":"Данные: файл");
   desk_text_scaled(x,b.y+116,r-x,v->record_title[0]?v->record_title:kind,CE133_TEXT,18,true,false);process_decimal(num,v->review_index+1);int end=desk_text(x,b.y+145,r,"Запись: ",CE133_MUTED);end=desk_text(end,b.y+145,r,num,CE133_TEXT);end=desk_text(end,b.y+145,r," / ",CE133_MUTED);process_decimal(num,v->review_count);desk_text(end,b.y+145,r,num,CE133_TEXT);
   process_decimal(num,v->bytes);end=desk_text(x,b.y+171,r,"Байт: ",CE133_MUTED);desk_text(end,b.y+171,r,num,CE133_TEXT);process_decimal(num,v->offset+1);end=desk_text(x,b.y+197,r,"Путь, байт: ",CE133_MUTED);desk_text(end,b.y+197,r,num,CE133_TEXT);
@@ -1118,15 +1151,17 @@ static void ce133_draw(void){if(!ce133_ui.token)return;struct desk_box b=ce133_b
  }else if(v->screen==CE133_RESULT){desk_text_scaled(x,b.y+128,r-x,v->status==PO64_OK?"Капсула сохранена":"Экспорт не завершён",CE133_TEXT,20,true,false);desk_text_scaled(x,b.y+162,r-x,v->filename,CE133_MUTED,16,false,false);desk_text_scaled(x,b.y+198,r-x,v->status==PO64_UNCERTAIN?"Состояние записи неопределённо. Не повторяйте вслепую.":v->status==PO64_OK?"Файл можно скопировать через Проводник.":"Проверьте свободное место, выбор и доступность диска.",CE133_MUTED,14,false,false);
  }else{for(unsigned i=0;i<v->count;i++){struct desk_box row=ce133_row_box(i);desk_round(row,CE133_ROW);if(i==ce133_focus)desk_outline(row,CE133_ACCENT);desk_text_scaled(row.x+12,row.y+7,30,v->rows[i].primary?"+":v->rows[i].selected?"+":v->rows[i].folder?"[+]":"·",CE133_ACCENT,15,true,false);desk_text_scaled(row.x+48,row.y+8,row.w-74,v->rows[i].name,CE133_TEXT,16,false,false);if(v->rows[i].folder)desk_text_scaled(row.x+48,row.y+27,row.w-74,"Папка",CE133_MUTED,13,false,false);}
   if(v->screen==CE133_SETTINGS||v->screen==CE133_DATA)desk_text_scaled(x,b.y+b.h-124,r-x,"Отметка — выбрать; имя папки — открыть; вложения отдельно.",CE133_MUTED,13,false,false);const char *nav[]={"Вверх","Назад","Далее"};bool active[]={v->up,v->previous,v->more};for(unsigned i=0;i<3;i++){struct desk_box n=ce133_nav_box(i);desk_round(n,CE133_ROW);desk_text_scaled(n.x+10,n.y+7,n.w-20,nav[i],active[i]?CE133_TEXT:CE133_MUTED,14,false,false);}}
- if(v->status!=PO64_OK&&v->screen!=CE133_RESULT)desk_text_scaled(x,b.y+b.h-132,r-x,"Выбор недоступен. Вернитесь назад или отмените.",CE133_ACCENT,13,false,false);
+ if(v->status!=PO64_OK&&v->screen!=CE133_RESULT)desk_text_scaled(x,b.y+b.h-132,r-x,v->status==PO64_DENIED&&(v->screen==CE133_NAME||v->screen==CE133_SUMMARY)?"Имя занято или недоступно. Выберите другое.":v->screen==CE133_NAME?"Недопустимое имя файла.":"Выбор недоступен. Вернитесь назад или отмените.",CE133_ACCENT,13,false,false);
  desk_fill(x,b.y+b.h-68,r-x,1,CE133_LINE);
  if(v->screen!=CE133_RESULT)ce133_button_draw(ce133_button(false),v->screen==CE133_SUMMARY?"Отмена":"Назад",false);
- ce133_button_draw(ce133_button(true),v->screen==CE133_SUMMARY?"Проверить":v->screen==CE133_REVIEW?(v->last?"Экспортировать":"Далее"):v->screen==CE133_DEST?"Выбрать папку":v->screen==CE133_RESULT?"Закрыть":"Готово",true);
+ ce133_button_draw(ce133_button(true),v->screen==CE133_SUMMARY?"Проверить":v->screen==CE133_REVIEW?(v->last?"Экспортировать":"Далее"):v->screen==CE133_DEST?"Выбрать папку":v->screen==CE133_NAME?"Применить имя":v->screen==CE133_RESULT?"Закрыть":"Готово",true);
 }
 static void ce133_presented(size_t writes,bool full){if(ce133_ui.token&&ce133_ui.screen==CE133_REVIEW&&ce133_fits()&&full&&writes==(size_t)width*(size_t)height)s133_export_ui_presented(ce133_ui.token,ce133_ui.revision);}
-static void ce133_primary(void){unsigned s=ce133_ui.screen;ce133_cmd(s==CE133_RESULT?CE133_CANCEL:s==CE133_SUMMARY||s==CE133_REVIEW||s==CE133_DEST?CE133_ADVANCE:CE133_BACK,0);}
-static void ce133_choose_row(unsigned i,bool toggle){unsigned s=ce133_ui.screen;if(s==CE133_SUMMARY){if(!i)ce133_cmd(CE133_TOGGLE,0);else if(i<5&&(!ce133_ui.state_only||i!=3))ce133_cmd(CE133_OPEN,CE133_SETTINGS+i-1);return;}if(s<CE133_SETTINGS||s>CE133_DEST||i>=ce133_ui.count)return;if(s==CE133_DEPS)ce133_cmd(CE133_TOGGLE,i);else if(ce133_ui.rows[i].folder&&!toggle)ce133_cmd(CE133_OPEN,i);else if(s!=CE133_DEST)ce133_cmd(CE133_TOGGLE,i);}
-static bool ce133_key(unsigned key,unsigned mods){if(!ce133_ui.token)return false;if(mods==(DESK_CTRL|DESK_ALT)&&(key==0x26||key==0x10||key==0x1f)){ce133_close();return false;}if(!mods&&key==1){ce133_cmd(CE133_CANCEL,0);return true;}if(!ce133_fits())return true;unsigned s=ce133_ui.screen,n=s==CE133_SUMMARY?5:ce133_ui.count;
+static void ce133_primary(void){unsigned s=ce133_ui.screen;ce133_cmd(s==CE133_RESULT?CE133_CANCEL:s==CE133_SUMMARY||s==CE133_REVIEW||s==CE133_DEST||s==CE133_NAME?CE133_ADVANCE:CE133_BACK,0);}
+static void ce133_choose_row(unsigned i,bool toggle){unsigned s=ce133_ui.screen;if(s==CE133_SUMMARY){if(!i&&!ce133_ui.builtin_explorer)ce133_cmd(CE133_TOGGLE,0);else if(i&&i<5&&(!ce133_ui.state_only||i!=3)&&(!ce133_ui.builtin_explorer||i==4))ce133_cmd(CE133_OPEN,CE133_SETTINGS+i-1);return;}if(s<CE133_SETTINGS||s>CE133_DEST||i>=ce133_ui.count)return;if(s==CE133_DEPS)ce133_cmd(CE133_TOGGLE,i);else if(ce133_ui.rows[i].folder&&!toggle)ce133_cmd(CE133_OPEN,i);else if(s!=CE133_DEST)ce133_cmd(CE133_TOGGLE,i);}
+static bool ce133_key(unsigned key,unsigned mods){if(!ce133_ui.token)return false;if(mods==(DESK_CTRL|DESK_ALT)&&(key==0x26||key==0x10||key==0x1f)){ce133_close();return false;}if(!mods&&key==1){ce133_cmd(ce133_ui.screen==CE133_NAME?CE133_BACK:CE133_CANCEL,0);return true;}if(!ce133_fits())return true;unsigned s=ce133_ui.screen,n=s==CE133_SUMMARY?5:ce133_ui.count;
+ if(s==CE133_NAME){if(!mods&&(key==0x1c||key==0x11c))ce133_primary();else if(!mods&&key==0x0e)ce133_cmd(CE133_NAME_ERASE,0);else if(mods==DESK_CTRL&&key==0x1e)ce133_cmd(CE133_NAME_CLEAR,0);else if(!mods||mods==DESK_SHIFT){uint32_t cp=character(key,(mods&DESK_SHIFT)!=0);if(cp)ce133_cmd(CE133_NAME_INPUT,cp);}return true;}
+ if(s==CE133_SUMMARY&&!mods&&key==0x3c){ce133_cmd(CE133_OPEN,CE133_NAME);return true;}
  if(!mods&&(key==0x148||key==0x150)&&n){ce133_focus=(ce133_focus+n+(key==0x148?n-1:1))%n;shell_refreshed=true;}
  else if(!mods&&key==0x39)ce133_choose_row(ce133_focus,true);
  else if(!mods&&key==0x1c&&s!=CE133_REVIEW)ce133_choose_row(ce133_focus,false);
@@ -1137,6 +1172,7 @@ static bool ce133_key(unsigned key,unsigned mods){if(!ce133_ui.token)return fals
  else if(mods==DESK_CTRL&&key==0x1c){if(s!=CE133_REVIEW||ce133_ui.last)ce133_primary();}
  return true;}
 static void ce133_mouse(int x,int y){if(!ce133_fits())return;unsigned s=ce133_ui.screen;if(contains(ce133_button(true),x,y)){ce133_primary();return;}if(s!=CE133_RESULT&&contains(ce133_button(false),x,y)){ce133_cmd(s==CE133_SUMMARY?CE133_CANCEL:CE133_BACK,0);return;}
+ if(s==CE133_SUMMARY){struct desk_box b=ce133_box(),name={b.x+28,b.y+b.h-98,b.w-56,28};if(contains(name,x,y)){ce133_cmd(CE133_OPEN,CE133_NAME);return;}}
  if(s>=CE133_SETTINGS&&s<=CE133_DEST){const unsigned a[]={CE133_UP,CE133_PREVIOUS,CE133_NEXT};for(unsigned i=0;i<3;i++)if(contains(ce133_nav_box(i),x,y)){ce133_cmd(a[i],0);return;}}
  unsigned n=s==CE133_SUMMARY?5:s>=CE133_SETTINGS&&s<=CE133_DEST?ce133_ui.count:0;for(unsigned i=0;i<n;i++){struct desk_box row=ce133_row_box(i);if(contains(row,x,y)){ce133_choose_row(i,x<row.x+42);return;}}}
 
@@ -2187,10 +2223,14 @@ static bool mouse(const struct desk_event *event)
             else if(contains(capsule133_button(true),mx,my)){if(capsule133_drawn_last)capsule133_finish(true);else capsule133_next();}}
         if(!down)capsule133_capture=false;mouse_down=down;return false;
     }
+    if(tea133_waiting&&pressed&&contains(tea133_wait_box(),mx,my)){
+        tea133_capture=true;if(contains(tea133_wait_cancel(),mx,my))tea133_finish(false);mouse_down=down;return false;
+    }
     if(tea133_modal||tea133_capture){
         if(pressed&&tea133_modal){tea133_capture=true;
             if(contains(tea133_button(true),mx,my)){if(tea133_modal==5&&!tea133_import_info.last)tea133_next();else tea133_finish(true);}
-            else if((tea133_modal==2||tea133_modal==5)&&contains(tea133_button(false),mx,my))tea133_finish(false);}
+            else if((tea133_modal==2||tea133_modal==5)&&contains(tea133_button(false),mx,my))tea133_finish(false);
+            else if(tea133_modal==5&&tea133_import_info.state_only&&tea133_import_info.last)for(unsigned i=0;i<3;i++)if(contains(tea133_mode_button(i),mx,my)){tea133_choose((enum sc133_state_policy)i);break;}}
         if(!down)tea133_capture=false;mouse_down=down;return false;
     }
     if(drop_picker_id||drop_picker_capture){

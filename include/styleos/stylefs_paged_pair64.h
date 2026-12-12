@@ -207,6 +207,12 @@ enum pp64_status pp131_copy_cancel(struct pp131_copy *);
 enum pp64_status pp64_edit(struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
  struct dc64_node *,size_t node_cap,struct sfs64_run *,size_t run_cap,
  uint64_t expected,const struct dc64_edit *,uint64_t revision,struct pp64_pair *);
+/* Capsule state transaction: exchange two matched pairs of directory targets
+ * without changing their keys, file maps or IDs. Rows are ordered live
+ * settings, live data, staged settings, staged data. Staging parent is a
+ * direct child of the live parent; caller proves its private ownership. */
+enum pp64_status pp133_swap_state(struct bs_service *,const struct pp64_layout *,struct pp64_stream_workspace *,
+ struct dc64_node *,size_t,struct sfs64_run *,size_t,uint64_t,const struct sd64_record [4],struct pp64_pair *);
 /* Explicit recursive removal: directory records and file maps are filtered
  * from the same validated snapshot and published by one paired receipt.
  * No per-child unlink commits; old or complete new tree after recovery. */

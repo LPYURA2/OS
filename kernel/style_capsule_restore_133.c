@@ -206,13 +206,74 @@ static enum po64_status state_match_record(struct restore *r,const struct sd64_k
  wipe(buf,sizeof buf);wipe(live,sizeof live);wipe(incoming,sizeof incoming);
  return diff?PO64_DENIED:PO64_OK;
 }
+/* Compare two already stored files under the same exclusive mount. */
+static enum po64_status stored_equal(struct restore *r,struct po64_snapshot s,const struct po64_row *a,const struct po64_row *b){
+ if(a->bytes!=b->bytes)return PO64_DENIED;
+ uint8_t hashes[2][64];const struct po64_row *rows[2]={a,b};
+ for(unsigned i=0;i<2;i++){
+  struct state_compare c={.total=rows[i]->bytes,.r=r};crypto_sha512_init(&c.sha);
+  enum po64_status rc=po132_read_record(r->fs,s,rows[i],state_compare_chunk,&c);
+  if(rc!=PO64_OK||c.seen!=c.total){wipe((uint8_t *)&c.sha,sizeof c.sha);wipe((uint8_t *)hashes,sizeof hashes);return cancelled(r)?PO64_CANCELLED:rc==PO64_OK?PO64_IO:rc;}
+  crypto_sha512_final(&c.sha,hashes[i]);
+ }
+ unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=hashes[0][i]^hashes[1][i];wipe((uint8_t *)hashes,sizeof hashes);
+ return diff?PO64_DENIED:PO64_OK;
+}
+/* Incoming records already form a private, authenticated tree. Fill in
+ * unselected old entries; compare collisions for MERGE. Iterative walk
+ * ascends through the validated directory graph, not recursive stacks.
+ * Only stage is ever edited. Reject diagnostic hidden subtrees. */
+static enum po64_status fill_state(struct restore *r,uint64_t old_root,uint64_t new_root,enum sc133_state_policy policy){
+ uint64_t from=old_root,to=new_root,ordinal=0;
+ for(;;){
+  if(cancelled(r))return PO64_CANCELLED;
+  struct po64_snapshot s;enum po64_status rc=po64_snapshot(r->fs,&s);if(rc!=PO64_OK)return rc;
+  struct po64_row old,new;rc=po64_child_at(r->fs,s,from,ordinal,&old);
+  if(rc==PO64_END){
+   if(from==old_root)return to==new_root?PO64_OK:PO64_CORRUPT;
+   uint64_t parent,other;rc=po132_directory_parent(r->fs,s,from,&parent);if(rc!=PO64_OK)return rc;
+   rc=po132_directory_parent(r->fs,s,to,&other);if(rc!=PO64_OK)return rc;
+   for(ordinal=0;;ordinal++){
+    rc=po64_child_at(r->fs,s,parent,ordinal,&old);if(rc!=PO64_OK)return rc==PO64_END?PO64_CORRUPT:rc;
+    if(old.entry.target==from){
+     struct sd64_key k=old.entry.key;k.parent=other;rc=po159_lookup(r->fs,s,&k,&new);
+     if(rc!=PO64_OK)return rc;
+     if(old.entry.kind!=SD64_DIRECTORY||new.entry.kind!=SD64_DIRECTORY||new.entry.target!=to)return PO64_CORRUPT;
+     break;
+    }
+    if(ordinal==UINT64_MAX)return PO64_FULL;
+   }
+   from=parent;to=other;
+  }else{
+   if(rc!=PO64_OK)return rc;
+   if(po134_stage_name(&old.entry.key))return PO64_DENIED;
+   struct sd64_key dest=old.entry.key;dest.parent=to;
+   rc=po159_lookup(r->fs,s,&dest,&new);
+   if(rc==PO64_END){
+    if(old.entry.kind==SD64_DIRECTORY)rc=mkdir_new(r,&dest,&new);
+    else if(old.entry.kind==SD64_FILE)rc=po64_copy_file(r->fs,s,&old,&dest,0);
+    else return PO64_CORRUPT;
+    if(rc!=PO64_OK)return rc;
+   }else{
+    if(rc!=PO64_OK)return rc;
+    if(old.entry.kind!=new.entry.kind)return PO64_DENIED;
+    if(old.entry.kind==SD64_FILE&&policy==SC133_STATE_MERGE){rc=stored_equal(r,s,&old,&new);if(rc!=PO64_OK)return rc;}
+   }
+   if(old.entry.kind==SD64_DIRECTORY){from=old.entry.target;to=new.entry.target;ordinal=0;continue;}
+   if(old.entry.kind!=SD64_FILE)return PO64_CORRUPT;
+  }
+  if(ordinal==UINT64_MAX)return PO64_FULL;
+  ++ordinal;
+ }
+}
 /* Pull-based StyleFS provider: create exact files in a private hidden tree
  * with the same bounded streaming primitive as full Capsule restoration.
  * Hash the actual staged stream again before a single durable rename. */
-enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_snapshot snap,
+enum po64_status sc133_publish_state_policy(struct po64_service *fs,struct po64_snapshot snap,
  const struct ac132_identity *actor,const struct sc133_state_target *target,sc133_read read,void *ctx,uint64_t total,
- const uint8_t pk[32],const struct sc133_state_manifest *expected,bool consent,bool (*cancel)(void *),void *authority,struct po64_row *out){
+ const uint8_t pk[32],const struct sc133_state_manifest *expected,enum sc133_state_policy policy,bool consent,bool (*cancel)(void *),void *authority,struct po64_row *out){
  if(!consent)return PO64_DENIED;
+ if(policy!=SC133_STATE_EXACT&&policy!=SC133_STATE_MERGE&&policy!=SC133_STATE_REPLACE_SELECTED)return PO64_INVALID;
  if(!fs||!actor||!target||!read||!pk||!expected||!out||target->kind!=SC133_STATE_CATALOG||target->schema!=1)return PO64_INVALID;
  if(!po64_snapshot_available(fs,snap))return PO64_STALE;
  if(cancel&&cancel(authority))return PO64_CANCELLED;
@@ -226,12 +287,15 @@ enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_sn
  struct sd64_key dest;enum po64_status rc=nac133_state_destination(fs,actor,target->identity,true,&dest);if(rc!=PO64_OK)return rc;
  rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)return rc;
  struct po64_row row={0};rc=po159_lookup(fs,snap,&dest,&row);
- bool repeat=rc==PO64_OK;if(!repeat&&rc!=PO64_END)return rc;
- if(repeat&&row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
+ bool exists=rc==PO64_OK;if(!exists&&rc!=PO64_END)return rc;
+ if(exists&&row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
+ const struct po64_row live=row;
+ bool repeat=exists&&policy==SC133_STATE_EXACT;
+ bool update=exists&&!repeat;
  uint64_t id=repeat?row.entry.target:0;struct sd64_key stage={0};
  if(!repeat){
   if(!fs->pair.id_floor||fs->pair.id_floor==UINT64_MAX)return PO64_FULL;
-  id=fs->pair.id_floor+1;stage=key(dest.parent,".style-copy-");stage.length=28;
+  id=fs->pair.id_floor+1;stage=key(update?live.entry.target:dest.parent,".style-copy-");stage.length=28;
   static const uint8_t hex[]="0123456789abcdef";
   for(unsigned i=0;i<16;i++)stage.name[12+i]=hex[(id>>(60-4*i))&15u];
  }
@@ -261,6 +325,15 @@ enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_sn
  uint8_t digest[64];crypto_sha512_final(&r.sha,digest);diff=0;for(unsigned i=0;i<64;i++)diff|=digest[i]^m.manifest.digest[i];
  if(diff){rc=PO64_DENIED;goto fail;}
  if(cancelled(&r)){rc=PO64_CANCELLED;goto fail;}
+ if(update){
+  for(unsigned i=0;i<2;i++){
+   struct sd64_key k=key(live.entry.target,i?"data":"settings");
+   rc=lookup(&r,&k,&row);if(rc!=PO64_OK)goto fail;
+   if(row.entry.kind!=SD64_DIRECTORY){rc=PO64_CORRUPT;goto fail;}
+   rc=fill_state(&r,row.entry.target,roots[i],policy);if(rc!=PO64_OK)goto fail;
+  }
+  if(cancelled(&r)){rc=PO64_CANCELLED;goto fail;}
+ }
  struct sd64_key again;rc=nac133_state_destination(fs,actor,target->identity,false,&again);if(rc!=PO64_OK)goto fail;
  if(again.parent!=dest.parent||again.length!=dest.length){rc=PO64_STALE;goto fail;}
  for(unsigned i=0;i<dest.length;i++)if(again.name[i]!=dest.name[i]){rc=PO64_STALE;goto fail;}
@@ -272,8 +345,20 @@ enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_sn
  }
  rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)goto fail;
  row=(struct po64_row){.entry={stage,id,SD64_DIRECTORY}};
+ if(update){
+  rc=po133_swap_state(fs,snap,&live,&row);if(rc!=PO64_OK)goto fail;
+  /* Publication succeeded. The private stage now owns OLD trees. Cleanup
+   * failure is uncertain to the caller; never retry the import blindly. */
+  rc=abort_stage(&r,&stage,id,PO64_OK);if(rc!=PO64_OK)return rc;
+  *out=live;return PO64_OK;
+ }
  rc=po64_change_directory(fs,snap,&row,&dest);if(rc!=PO64_OK)goto fail;
  row.entry.key=dest;*out=row;return PO64_OK;
 fail:
  return repeat?rc:abort_stage(&r,&stage,id,rc);
+}
+enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_snapshot snap,
+ const struct ac132_identity *actor,const struct sc133_state_target *target,sc133_read read,void *ctx,uint64_t total,
+ const uint8_t pk[32],const struct sc133_state_manifest *expected,bool consent,bool (*cancel)(void *),void *authority,struct po64_row *out){
+ return sc133_publish_state_policy(fs,snap,actor,target,read,ctx,total,pk,expected,SC133_STATE_EXACT,consent,cancel,authority,out);
 }

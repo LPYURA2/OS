@@ -36,4 +36,13 @@ enum po64_status sc133_publish_capsule(struct po64_service *,const struct ac132_
 enum po64_status sc133_publish_state_flat(struct po64_service *,struct po64_snapshot,
  const struct ac132_identity *,const struct sc133_state_target *,sc133_read,void *,uint64_t,
  const uint8_t[32],const struct sc133_state_manifest *,bool,bool (*)(void *),void *,struct po64_row *);
+/* Explicit supervisor-approved conflict policy. MERGE adds missing entries
+ * but refuses differing files; REPLACE_SELECTED applies incoming regular
+ * files, retaining all unselected paths. Neither replaces a file with a
+ * directory (or vice versa). Caller must quiesce the target and present
+ * the exact reviewed manifest and policy before granting consent. */
+enum sc133_state_policy {SC133_STATE_EXACT=0,SC133_STATE_MERGE=1,SC133_STATE_REPLACE_SELECTED=2};
+enum po64_status sc133_publish_state_policy(struct po64_service *,struct po64_snapshot,
+ const struct ac132_identity *,const struct sc133_state_target *,sc133_read,void *,uint64_t,
+ const uint8_t[32],const struct sc133_state_manifest *,enum sc133_state_policy,bool,bool (*)(void *),void *,struct po64_row *);
 #endif

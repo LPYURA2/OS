@@ -122,11 +122,13 @@ void s90_native_file_pump(void);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_capsule_133.h>
+#include <styleos/style_capsule_restore_133.h>
 /* Copied, bounded UI page of an exact authenticated selected-file import. */
-struct s133_import_page {uint64_t token,index,offset,path_bytes,bytes,count;unsigned kind,flags,copied;bool signed_package,last,state_only;uint8_t path[32],sha[32];};
+struct s133_import_page {uint64_t token,index,offset,path_bytes,bytes,count,choice_revision;unsigned kind,flags,copied;enum sc133_state_policy policy;bool signed_package,last,state_only,builtin_explorer,needs_close,explorer_preview,explorer_present;uint32_t explorer_current,explorer_incoming;uint8_t path[32],sha[32];};
 bool s133_capsule_import_page(struct s133_import_page *);
 bool s133_tea_state_only(void);
-void s133_capsule_import_presented(uint64_t,uint64_t,uint64_t);
+void s133_capsule_import_presented(uint64_t,uint64_t,uint64_t,uint64_t);
+void s133_capsule_import_choose(uint64_t,uint64_t,enum sc133_state_policy);
 void s133_capsule_import_next(void);
 /* Supervisor-only export of an exact immutable selection approved in the
  * local UI. The UI owns all spans and must keep them private and unchanged
@@ -141,12 +143,12 @@ enum po64_status s133_capsule_export_selected(struct po64_snapshot,const struct 
  bool,bool (*)(void *),void *,struct po64_row *);
 /* Native, supervisor-owned Capsule selection wizard. Rows are a viewport,
  * never a selection quota; commands bind the token and current revision. */
-enum s133_export_screen {CE133_SUMMARY=1,CE133_SETTINGS,CE133_DATA,CE133_DEPS,CE133_DEST,CE133_REVIEW,CE133_RESULT};
-enum s133_export_action {CE133_CANCEL=1,CE133_OPEN,CE133_BACK,CE133_TOGGLE,CE133_UP,CE133_PREVIOUS,CE133_NEXT,CE133_ADVANCE};
+enum s133_export_screen {CE133_SUMMARY=1,CE133_SETTINGS,CE133_DATA,CE133_DEPS,CE133_DEST,CE133_REVIEW,CE133_RESULT,CE133_NAME};
+enum s133_export_action {CE133_CANCEL=1,CE133_OPEN,CE133_BACK,CE133_TOGGLE,CE133_UP,CE133_PREVIOUS,CE133_NEXT,CE133_ADVANCE,CE133_NAME_INPUT,CE133_NAME_CLEAR,CE133_NAME_ERASE};
 struct s133_export_choice {char name[256];uint64_t bytes;bool folder,selected,primary;};
 struct s133_export_view {uint64_t token,revision,apps,settings,data,review_index,review_count,offset,path_bytes,bytes;
- unsigned screen,count,kind,copied;enum po64_status status;bool up,previous,more,last,directory,state_only;
- char title[64],record_title[64],filename[64],location[256],destination[256];uint8_t path[32];struct s133_export_choice rows[5];};
+ unsigned screen,count,kind,copied;enum po64_status status;bool up,previous,more,last,directory,state_only,builtin_explorer;
+ char title[64],record_title[64],filename[SD64_NAME+1],name_edit[SD64_NAME+1],location[256],destination[256];uint8_t path[32];struct s133_export_choice rows[5];};
 bool s133_export_ui_begin(const struct start132_app *);
 enum s133_capsule_begin_result s133_export_ui_begin_target(const struct s133_capsule_target *);
 bool s133_export_ui_view(struct s133_export_view *);

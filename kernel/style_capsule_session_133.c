@@ -1,4 +1,5 @@
 #include <styleos/style_capsule_session_133.h>
+#include <styleos/explorer_queue_112.h>
 
 static bool bound(const struct po64_service *fs,const struct usr_runtime *u,struct nas133_binding *out){
  if(!fs||!u||!u->ready||!fs->active||!fs->writable||!fs->namespace_root||!fs->namespace_parent||!fs->namespace_account||!fs->namespace_session)return false;
@@ -371,7 +372,7 @@ static enum po64_status state_status(enum sc133_status rc,bool stopped){
 enum po64_status sc133_prepare_state_flat(struct po64_service *fs,const struct usr_runtime *u,
  const struct sc133_state_target *target,sc133_read read,void *source,uint64_t total,struct nas133_job_memory memory,
  bool (*cancel)(void *),void *authority,struct sc133_state_ticket *t){
- if(!t||(target&&(target->kind!=SC133_STATE_CATALOG||target->schema!=1))||!read||!memory.allocate||!memory.release)return PO64_INVALID;
+ if(!t||(target&&(target->kind!=SC133_STATE_CATALOG||target->schema!=1)&&!sc133_is_explorer_target(target))||!read||!memory.allocate||!memory.release)return PO64_INVALID;
  if(t->pending||t->service||t->records||t->names)return PO64_BUSY;
  struct sc133_state_ticket next={.service=fs,.total=total,.memory=memory};
  if(!bound(fs,u,&next.actor))return PO64_DENIED;
@@ -383,7 +384,8 @@ enum po64_status sc133_prepare_state_flat(struct po64_service *fs,const struct u
  /* The authenticated declaration is review information, not authority to
   * apply. The protected catalog provider independently checks installation
   * identity, schema, actor and conflicts at commit. Unknown providers fail. */
- if(next.manifest.target.kind!=SC133_STATE_CATALOG||next.manifest.target.schema!=1)return PO64_DENIED;
+ if((next.manifest.target.kind!=SC133_STATE_CATALOG||next.manifest.target.schema!=1)&&
+    !(target&&sc133_is_explorer_target(target)&&sc133_is_explorer_target(&next.manifest.target)))return PO64_DENIED;
  uint64_t count=next.manifest.manifest.records-1,paths=next.manifest.paths;
  if(!count||!paths||count>SIZE_MAX/sizeof *next.records||paths>SIZE_MAX)return PO64_FULL;
  next.record_bytes=(size_t)count*sizeof *next.records;next.name_bytes=(size_t)paths;
@@ -417,11 +419,134 @@ enum po64_status sc133_prepare_state_disk(struct po64_service *fs,const struct u
  if(rc!=PO64_OK)sc133_cancel_state_disk(t);
  return rc;
 }
-enum po64_status sc133_commit_state_disk(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_disk_ticket *t,
- bool consent,bool (*cancel)(void *),void *authority){
+enum po64_status sc133_commit_state_disk_policy(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_disk_ticket *t,
+ enum sc133_state_policy policy,bool consent,bool (*cancel)(void *),void *authority){
  if(!t)return PO64_INVALID;
  if(!t->state.pending)return PO64_STALE;
  enum po64_status rc=PO64_STALE;
- if(sc133_state_disk_live(fs,u,t))rc=sc133_commit_state_flat(fs,u,&t->state,disk_source_read,&t->disk,consent,cancel,authority);
+ if(sc133_state_disk_live(fs,u,t))rc=sc133_commit_state_flat_policy(fs,u,&t->state,disk_source_read,&t->disk,policy,consent,cancel,authority);
+ sc133_cancel_state_disk(t);return rc;
+}
+enum po64_status sc133_commit_state_disk(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_disk_ticket *t,
+ bool consent,bool (*cancel)(void *),void *authority){
+ return sc133_commit_state_disk_policy(fs,u,t,SC133_STATE_EXACT,consent,cancel,authority);
+}
+
+/* Built-in identity is a stable system-issued namespace label, not a local
+ * package hash, user ID, filename or publisher trust assertion. */
+const struct sc133_state_target sc133_explorer_target={SC133_STATE_BUILTIN,1,"org.styleos.explorer"};
+bool sc133_is_explorer_target(const struct sc133_state_target *t){
+ if(!t||t->kind!=SC133_STATE_BUILTIN||t->schema!=1)return false;
+ unsigned diff=0;for(unsigned i=0;i<32;i++)diff|=t->identity[i]^sc133_explorer_target.identity[i];return !diff;
+}
+static const uint8_t explorer_prefs_name[]="appearance.flags";
+static bool explorer_describe(void *ctx,uint64_t i,struct sc133_entry *e){
+ (void)ctx;if(i)return false;
+ *e=(struct sc133_entry){SC133_SETTINGS,0,explorer_prefs_name,sizeof explorer_prefs_name-1,4};return true;
+}
+static bool explorer_stream(void *ctx,uint64_t i,sc133_sink sink,void *out){return !i&&sink(out,0,ctx,4);}
+enum po64_status sc133_export_explorer_preferences(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot at,
+ struct nas133_job_memory memory,const struct sc133_export_ops *stage,const uint8_t key[32],struct sc133_state_manifest *out){
+ if(!memory.allocate||!memory.release||!stage||!key||!out)return PO64_INVALID;
+ struct nas133_binding actor,now;if(!bound(fs,u,&actor))return PO64_DENIED;
+ if(!po64_snapshot_available(fs,at))return PO64_STALE;
+ if(stage->cancelled&&stage->cancelled(stage->authority))return PO64_CANCELLED;
+ uint8_t *scratch=memory.allocate(memory.ctx,EX153_STATE_BYTES);if(!scratch)return PO64_FULL;
+ uint32_t flags;bool present;enum po64_status rc=ex153_portable_preferences(fs,at,scratch,&flags,&present);
+ managed_release(memory,scratch,EX153_STATE_BYTES);if(rc!=PO64_OK)return rc;
+ uint8_t data[4]={(uint8_t)flags,0,0,0};struct sc133_export_ops ops=*stage;
+ ops.source=data;ops.describe=explorer_describe;ops.data=0;
+ struct sc133_state_manifest result;
+ enum sc133_status v=sc133_state_export_stream(&ops,explorer_stream,1,&sc133_explorer_target,key,&result);
+ if(v!=SC133_OK)return state_status(v,false);
+ if(!bound(fs,u,&now)||!same(actor,now)||!po64_snapshot_available(fs,at))return PO64_STALE;
+ *out=result;return PO64_OK;
+}
+struct explorer_apply {struct guard guard;struct po64_snapshot snapshot;enum sc133_state_policy policy;
+ uint8_t *scratch,bytes[4];size_t seen;enum po64_status result;struct sc133_explorer_preview *preview;};
+static bool explorer_apply_begin(void *ctx,const struct sc133_state_target *target){(void)ctx;return sc133_is_explorer_target(target);}
+static bool explorer_apply_record(void *ctx,uint64_t i,const struct sc133_entry *e){
+ (void)ctx;if(i||e->kind!=SC133_SETTINGS||e->flags||e->data_bytes!=4||e->name_bytes!=sizeof explorer_prefs_name-1)return false;
+ for(size_t j=0;j<e->name_bytes;j++)if(e->name[j]!=explorer_prefs_name[j])return false;
+ return true;
+}
+static bool explorer_apply_write(void *ctx,uint64_t i,uint64_t at,const uint8_t *p,size_t n){
+ struct explorer_apply *a=ctx;if(i||at!=a->seen||at>4||n>4-at)return false;
+ for(size_t j=0;j<n;j++)a->bytes[at+j]=p[j];
+ a->seen+=n;return true;
+}
+static bool explorer_apply_cancel(void *ctx){struct explorer_apply *a=ctx;return cancelled(&a->guard);}
+static enum sc133_status explorer_apply_publish(void *ctx){
+ struct explorer_apply *a=ctx;
+ if(a->seen!=4||a->bytes[0]>3||a->bytes[1]||a->bytes[2]||a->bytes[3]){a->result=PO64_INVALID;return SC133_INVALID;}
+ if(explorer_apply_cancel(a)){a->result=PO64_CANCELLED;return SC133_CANCELLED;}
+ if(a->preview){
+  struct sc133_explorer_preview next={.incoming=a->bytes[0]};
+  a->result=ex153_portable_preferences(a->guard.fs,a->snapshot,a->scratch,&next.current,&next.present);
+  if(a->result==PO64_OK)*a->preview=next;
+ }else a->result=ex153_apply_preferences(a->guard.fs,a->snapshot,a->scratch,a->bytes[0],a->policy==SC133_STATE_REPLACE_SELECTED,true);
+ return a->result==PO64_OK?SC133_OK:SC133_IO;
+}
+static void explorer_apply_discard(void *ctx){struct explorer_apply *a=ctx;for(unsigned i=0;i<4;i++)a->bytes[i]=0;a->seen=0;}
+bool sc133_explorer_deferred_live(struct po64_service *fs,const struct usr_runtime *u,const struct sc133_explorer_deferred *d){
+ struct nas133_binding now;return d&&d->pending&&bound(fs,u,&now)&&same(now,d->actor);
+}
+enum po64_status sc133_defer_explorer_state(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_disk_ticket *t,struct sc133_explorer_deferred *d){
+ if(!d||!t)return PO64_INVALID;
+ if(d->pending)return PO64_BUSY;
+ if(!sc133_state_disk_live(fs,u,t)||!sc133_is_explorer_target(&t->state.manifest.target))return PO64_STALE;
+ *d=(struct sc133_explorer_deferred){.actor=t->state.actor,.source=t->disk.source,.pending=true};
+ for(unsigned i=0;i<64;i++)d->digest[i]=t->state.manifest.manifest.digest[i];
+ for(unsigned i=0;i<32;i++)d->key[i]=t->state.key[i];
+ sc133_cancel_state_disk(t);return PO64_OK;
+}
+enum po64_status sc133_resume_explorer_state(struct po64_service *fs,const struct usr_runtime *u,struct sc133_explorer_deferred *d,struct pp96_reader *cursor,struct nas133_job_memory memory,bool closed,struct sc133_state_disk_ticket *t){
+ if(!d||!t||!cursor)return PO64_INVALID;
+ if(!sc133_explorer_deferred_live(fs,u,d)){*d=(struct sc133_explorer_deferred){0};return PO64_STALE;}
+ if(!closed)return PO64_BUSY;
+ enum po64_status rc=sc133_prepare_state_disk(fs,u,&d->source,cursor,&sc133_explorer_target,memory,0,0,t);
+ if(rc==PO64_OK){unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=d->digest[i]^t->state.manifest.manifest.digest[i];
+  for(unsigned i=0;i<32;i++)diff|=d->key[i]^t->state.key[i];
+  if(diff){sc133_cancel_state_disk(t);rc=PO64_STALE;}}
+ *d=(struct sc133_explorer_deferred){0};return rc;
+}
+enum po64_status sc133_preview_explorer_state_disk(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_disk_ticket *t,struct sc133_explorer_preview *out){
+ if(!t||!out)return PO64_INVALID;
+ if(!sc133_state_disk_live(fs,u,t))return PO64_STALE;
+ if(!sc133_is_explorer_target(&t->state.manifest.target)||t->state.record_bytes!=sizeof *t->state.records||
+    t->state.name_bytes!=sizeof explorer_prefs_name-1||t->state.manifest.settings!=1||t->state.manifest.data)return PO64_INVALID;
+ uint8_t *scratch=t->state.memory.allocate(t->state.memory.ctx,EX153_STATE_BYTES);if(!scratch)return PO64_FULL;
+ struct sc133_explorer_preview next={0};
+ struct explorer_apply a={.guard={fs,u,t->state.actor,0,0},.snapshot=t->state.snapshot,.scratch=scratch,.result=PO64_OK,.preview=&next};
+ const struct sc133_state_apply_ops ops={&a,explorer_apply_begin,explorer_apply_record,explorer_apply_write,explorer_apply_publish,explorer_apply_discard,explorer_apply_cancel};
+ enum sc133_status v=sc133_state_apply_reviewed(disk_source_read,&t->disk,t->state.total,t->state.key,
+  &sc133_explorer_target,&t->state.manifest,t->state.records,1,t->state.names,t->state.name_bytes,true,&ops);
+ enum po64_status rc=a.result!=PO64_OK?a.result:state_status(v,false);
+ managed_release(t->state.memory,scratch,EX153_STATE_BYTES);
+ if(rc==PO64_OK&&!sc133_state_disk_live(fs,u,t))rc=PO64_STALE;
+ if(rc==PO64_OK)*out=next;
+ return rc;
+}
+enum po64_status sc133_commit_explorer_state_disk(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_disk_ticket *t,
+ enum sc133_state_policy policy,bool consent,bool explorer_closed,bool (*cancel)(void *),void *authority){
+ if(!t)return PO64_INVALID;
+ if(!t->state.pending)return PO64_STALE;
+ enum po64_status rc=PO64_DENIED;
+ if(!consent)goto done;
+ if(!sc133_is_explorer_target(&t->state.manifest.target)||
+    (policy!=SC133_STATE_EXACT&&policy!=SC133_STATE_MERGE&&policy!=SC133_STATE_REPLACE_SELECTED)){rc=PO64_INVALID;goto done;}
+ if(!explorer_closed){rc=PO64_BUSY;goto done;}
+ if(!sc133_state_disk_live(fs,u,t)){rc=PO64_STALE;goto done;}
+ if(t->state.record_bytes!=sizeof *t->state.records||t->state.name_bytes!=sizeof explorer_prefs_name-1||
+    t->state.manifest.settings!=1||t->state.manifest.data){rc=PO64_INVALID;goto done;}
+ uint8_t *scratch=t->state.memory.allocate(t->state.memory.ctx,EX153_STATE_BYTES);if(!scratch){rc=PO64_FULL;goto done;}
+ struct explorer_apply a={.guard={fs,u,t->state.actor,cancel,authority},.snapshot=t->state.snapshot,.policy=policy,.scratch=scratch,.result=PO64_OK};
+ const struct sc133_state_apply_ops ops={&a,explorer_apply_begin,explorer_apply_record,explorer_apply_write,explorer_apply_publish,explorer_apply_discard,explorer_apply_cancel};
+ t->state.pending=false;
+ enum sc133_status v=sc133_state_apply_reviewed(disk_source_read,&t->disk,t->state.total,t->state.key,
+  &sc133_explorer_target,&t->state.manifest,t->state.records,1,t->state.names,t->state.name_bytes,true,&ops);
+ rc=a.result!=PO64_OK?a.result:state_status(v,false);
+ managed_release(t->state.memory,scratch,EX153_STATE_BYTES);
+done:
  sc133_cancel_state_disk(t);return rc;
 }

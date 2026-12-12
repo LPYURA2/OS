@@ -516,6 +516,65 @@ enum pp64_status pp64_edit(struct bs_service *b,const struct pp64_layout *l,stru
  return pp64_commit(b,l,&w->pair,a,cap,runs,rcap,expected,w->pair.dir.epoch,ie,out);
 }
 
+/* Keys stay in sorted order: only the four directory targets change.
+ * Both complete trees remain referenced until a separate cleanup commit. */
+struct state_swap133 {
+ struct dc64_state old;struct dc64_edit_workspace *w;
+ const struct sd64_record *rows;unsigned seen;enum dc64_status error;
+};
+static bool state_swap_next133(void *ctx,uint64_t ordinal,struct sd64_record *out){
+ struct state_swap133 *s=ctx;struct sd64_record r;
+ s->error=dc64_entry_at(&s->old,ordinal,s->w,&r);
+ if(s->error!=DC64_OK)return false;
+ for(unsigned i=0;i<4;i++)if(!sd64_compare(&r.key,&s->rows[i].key)){
+  if(r.kind!=SD64_DIRECTORY||r.target!=s->rows[i].target||(s->seen&(1u<<i))){s->error=DC64_CORRUPT;return false;}
+  r.target=s->rows[i^2u].target;s->seen|=1u<<i;break;
+ }
+ *out=r;return true;
+}
+static bool state_key133(const struct sd64_key *k,unsigned i){
+ const char *name=(i&1u)?"data":"settings";unsigned n=(i&1u)?4u:8u;
+ if(!sd64_key_valid(k)||k->length!=n)return false;
+ for(unsigned j=0;j<n;j++)if(k->name[j]!=(uint8_t)name[j])return false;
+ return true;
+}
+enum pp64_status pp133_swap_state(struct bs_service *b,const struct pp64_layout *l,struct pp64_stream_workspace *w,
+ struct dc64_node *a,size_t cap,struct sfs64_run *runs,size_t rcap,uint64_t expected,
+ const struct sd64_record rows[4],struct pp64_pair *out){
+ if(!cap||!rcap||cap>SIZE_MAX/sizeof *a||rcap>SIZE_MAX/sizeof *runs||!expected)return PP64_INVALID;
+ const void *p[]={b,l,w,a,runs,rows,out};
+ size_t n[]={sizeof *b,sizeof *l,sizeof *w,cap*sizeof *a,rcap*sizeof *runs,4*sizeof *rows,sizeof *out};
+ for(unsigned i=0;i<7;i++)for(unsigned j=0;j<i;j++)if(!sep(p[i],n[i],p[j],n[j]))return PP64_INVALID;
+ for(unsigned i=1;i<7;i++)if(!bs_external(b,p[i],n[i]))return PP64_INVALID;
+ uint64_t live=rows[0].key.parent,stage=rows[2].key.parent;
+ if(live<=1||stage<=1||live==stage||rows[1].key.parent!=live||rows[3].key.parent!=stage)return PP64_INVALID;
+ for(unsigned i=0;i<4;i++){
+  if(rows[i].kind!=SD64_DIRECTORY||rows[i].target<=1||rows[i].target==live||rows[i].target==stage||!state_key133(&rows[i].key,i))return PP64_INVALID;
+  for(unsigned j=0;j<i;j++)if(rows[i].target==rows[j].target)return PP64_INVALID;
+ }
+ struct pp64_pair cur;enum pp64_status rc=pp64_mount(b,l,&w->pair,a,cap,runs,rcap,&cur);
+ if(rc!=PP64_OK)return rc;
+ if(cur.sequence!=expected)return PP64_INVALID;
+ bool child=false;
+ for(size_t i=0;i<(size_t)w->pair.dir.count;i++)if(a[i].id==stage&&a[i].kind==SD64_DIRECTORY&&a[i].parent==live)child=true;
+ if(!child)return PP64_INVALID;
+ for(unsigned i=0;i<4;i++){
+  uint64_t id=0;uint8_t kind=0;
+  enum sd64_status sr=sd64_lookup(b,l->owner,l->dir,&w->pair.dir.root,&rows[i].key,w->pair.dw.page,&id,&kind);
+  if(sr!=SD64_OK)return sr==SD64_IO?PP64_IO:sr==SD64_MISSING?PP64_INVALID:PP64_CORRUPT;
+  if(id!=rows[i].target||kind!=SD64_DIRECTORY)return PP64_INVALID;
+ }
+ if(expected==UINT64_MAX||cur.dir_epoch==UINT64_MAX)return PP64_FULL;
+ rc=pp64_prepare(b,l,&w->pair,a,cap,runs,rcap,&cur);
+ if(rc!=PP64_OK)return rc;
+ if(cur.sequence!=expected)return PP64_INVALID;
+ struct state_swap133 s={.old=w->pair.dir,.w=&w->pair.dw,.rows=rows,.error=DC64_OK};
+ enum dc64_status dr=dc64_publish(&w->pair.dir,&w->pair.dw.publish,s.old.count,state_swap_next133,&s);
+ if(dr!=DC64_OK)return dr==DC64_CANCELLED&&s.error!=DC64_OK?dc(s.error):dc(dr);
+ if(s.seen!=15u)return PP64_CORRUPT;
+ return pp64_commit(b,l,&w->pair,a,cap,runs,rcap,expected,w->pair.dir.epoch,cur.inode_epoch,out);
+}
+
 /* The paired mount supplies a sorted, checked graph. Mark removed nodes
  * only in owned scratch; IDs and parent links remain available while
  * classifying descendants. No on-disk record ever uses kind zero. */

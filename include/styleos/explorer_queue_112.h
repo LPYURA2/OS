@@ -99,6 +99,15 @@ enum po64_status ex140_submit_preview(struct ex112_queue *,uint32_t,uint64_t,uin
 /* Supervisor chooses a profile directory on the trusted primary volume.
  * State is untrusted metadata, never a path or capability supplied by the app. */
 enum po64_status ex153_bind_state(struct ex112_queue *,uint64_t);
+/* Supervisor-only portable preferences for the authenticated scoped profile.
+ * Scratch is private EX153_STATE_BYTES storage. The caller serializes the
+ * filesystem, authenticates the session and prevents concurrent Explorer
+ * writers. Only the two actual appearance bits are exposed; local IDs and
+ * history remain inside the target's existing record. No user ABI. */
+enum po64_status ex153_portable_preferences(struct po64_service *,struct po64_snapshot,
+ uint8_t *,uint32_t *,bool *);
+enum po64_status ex153_apply_preferences(struct po64_service *,struct po64_snapshot,
+ uint8_t *,uint32_t,bool,bool);
 /* Legacy: bind the parent of the profile. Authenticated scope: bind the
  * exact admitted profile root; V2 places omit its inaccessible ancestors. */
 enum po64_status ex154_bind_places(struct ex112_queue *,uint64_t);

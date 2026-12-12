@@ -167,7 +167,7 @@ struct capsule_guard {const struct usr_runtime *u;const struct capsule_request *
 static bool capsule_cancelled(void *ctx){struct capsule_guard *g=ctx;
  return !selected(g->u,g->q->ticket->actor)||(g->q->cancel&&g->q->cancel(g->q->authority));
 }
-struct state_capsule_request {const struct sc133_state_ticket *ticket;sc133_read read;void *ctx;bool (*cancel)(void *);void *authority;};
+struct state_capsule_request {const struct sc133_state_ticket *ticket;sc133_read read;void *ctx;bool (*cancel)(void *);void *authority;enum sc133_state_policy policy;};
 struct state_capsule_guard {const struct usr_runtime *u;const struct state_capsule_request *q;};
 static bool state_capsule_cancelled(void *ctx){struct state_capsule_guard *g=ctx;
  return !selected(g->u,g->q->ticket->actor)||(g->q->cancel&&g->q->cancel(g->q->authority));
@@ -226,7 +226,7 @@ static enum po64_status perform(struct po64_service *fs,const struct usr_runtime
   case DATA_WRITE:{struct data_request *d=q->data;rc=nac133_data_write(fs,&f.identity,q->entry->sha,d->area,d->path,d->length,d->id,d->rev,d->input,q->cap);break;}
   case STATE_CAPSULE:{const struct state_capsule_request *c=q->state_capsule;const struct sc133_state_ticket *t=c->ticket;
    struct state_capsule_guard g={u,c};struct po64_row published;
-   rc=sc133_publish_state_flat(fs,s,&f.identity,&t->manifest.target,c->read,c->ctx,t->total,t->key,&t->manifest,true,state_capsule_cancelled,&g,&published);break;}
+   rc=sc133_publish_state_policy(fs,s,&f.identity,&t->manifest.target,c->read,c->ctx,t->total,t->key,&t->manifest,c->policy,true,state_capsule_cancelled,&g,&published);break;}
   case CAPSULE:{const struct capsule_request *c=q->capsule;const struct sc133_restore_ticket *t=c->ticket;
    struct capsule_guard g={u,c};struct po64_row published;
    rc=sc133_publish_capsule(fs,&f.identity,c->read,c->ctx,t->total,t->key,&t->manifest,q->scratch,q->cap,capsule_cancelled,&g,&published);break;}
@@ -474,6 +474,42 @@ enum po64_status sc133_export_state_disk(struct po64_service *fs,const struct us
  done_state:
  wipe(seed,sizeof seed);wipe(signer.secret,sizeof signer.secret);wipe((uint8_t *)s,sizeof *s);memory.release(memory.ctx,s,sizeof *s);return rc;
 }
+/* Built-in state shares the same ordinary-file publication fence and one-use
+ * signer as installed packages. No remount is needed for this scoped provider. */
+enum po64_status sc133_export_explorer_disk(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
+ const struct sd64_key *dest,struct nas133_job_memory memory,bool (*entropy)(void *,uint8_t *,size_t),void *entropy_ctx,
+ bool (*cancel)(void *),void *authority,bool consent,struct po64_row *out){
+ if(!dest||!sd64_key_valid(dest)||po134_stage_name(dest)||!memory.allocate||!memory.release||!entropy||!out)return PO64_INVALID;
+ if(!consent)return PO64_DENIED;
+ if(!fs||!po64_snapshot_available(fs,snapshot))return PO64_STALE;
+ struct nas133_binding actor;if(!bound(fs,u,&actor))return PO64_DENIED;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ struct po132_route route;enum po64_status rc=po132_directory_route(fs,snapshot,actor.profile,dest->parent,0,&route);if(rc!=PO64_OK)return rc;
+ struct po64_row exists;rc=po159_lookup(fs,snapshot,dest,&exists);if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ const uint64_t payload=SC133_RECORD+6+SC133_STATE_TARGET_BYTES+SC133_RECORD+sizeof("appearance.flags")-1+4;
+ struct disk_export_stage *s=memory.allocate(memory.ctx,sizeof *s);if(!s)return PO64_FULL;
+ wipe((uint8_t *)s,sizeof *s);s->next=SC133_HEADER;s->users=u;s->cancel=cancel;s->authority=authority;s->actor=actor;
+ uint8_t seed[32]={0},key[32]={0};struct portable_signer signer={0};unsigned nonzero=0;
+ rc=po133_plan_transient(fs,snapshot,payload+SC133_HEADER+SC133_PUBLIC_KEY,&s->plan);if(rc!=PO64_OK)goto done;
+ if(!entropy(entropy_ctx,seed,sizeof seed)){rc=PO64_BUSY;goto done;}
+ for(unsigned i=0;i<sizeof seed;i++)nonzero|=seed[i];
+ if(!nonzero){rc=PO64_BUSY;goto done;}
+ crypto_ed25519_key_pair(signer.secret,key,seed);wipe(seed,sizeof seed);
+ struct sc133_export_stage stage={s,s,disk_stage_write,disk_stage_read,0,disk_export_cancel};signer.stage=&stage;
+ struct sc133_export_ops ops={.stage=s,.authority=&signer,.write=disk_stage_write,.readback=disk_stage_read,.sign=portable_sign,.cancelled=portable_cancel};
+ struct sc133_state_manifest m;
+ rc=sc133_export_explorer_preferences(fs,u,snapshot,memory,&ops,key,&m);
+ if(rc==PO64_OK&&!s->failed){struct nas133_binding now;struct po64_snapshot current;
+  if(m.manifest.records!=2||m.manifest.bytes!=payload||m.manifest.format!=3||m.settings!=1||m.data||!sc133_is_explorer_target(&m.target))rc=PO64_INVALID;
+  else if(!s->sealed||!bound(fs,u,&now)||!same(actor,now)||po64_snapshot(fs,&current)!=PO64_OK||current.mount!=snapshot.mount||current.sequence!=snapshot.sequence)rc=PO64_STALE;
+  else if(disk_export_cancel(s))rc=PO64_CANCELLED;
+  else rc=sc133_publish_state_staged_exact(fs,current,dest,&s->plan,disk_stage_read,s,key,&m,disk_export_cancel,s,out);
+ }
+ if(s->failed){if(fs->active)(void)po64_unmount(fs);rc=PO64_UNCERTAIN;}
+ else if(rc==PO64_IO&&disk_export_cancel(s))rc=PO64_CANCELLED;
+ done:
+ wipe(seed,sizeof seed);wipe(signer.secret,sizeof signer.secret);wipe((uint8_t *)s,sizeof *s);memory.release(memory.ctx,s,sizeof *s);return rc;
+}
 enum po64_status nas133_install(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_ticket *t,bool unsigned_only,bool consent,uint8_t *scratch,size_t cap){
  if(!t||!scratch||!styleos_package_size_valid(cap)||t->source.bytes>cap)return PO64_INVALID;
  if(!consent||unsigned_only==t->review.signed_package)return PO64_DENIED;
@@ -522,19 +558,36 @@ enum po64_status sc133_commit_install(struct po64_service *fs,const struct usr_r
  return perform(fs,u,ticket.actor,&q);
 }
 
-enum po64_status sc133_commit_state_flat(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_ticket *t,
- sc133_read read,void *ctx,bool consent,bool (*cancel)(void *),void *authority){
+/* The selected-state swap changes file identities. Do not leave a running
+ * target holding old references. Refuse conservatively on a recorded package
+ * owner in this account (including another locked session); normal owner
+ * reconciliation retires stopped processes. No forced process termination. */
+static bool state_target_closed(const struct usr_runtime *u,const struct sc133_state_ticket *t){
+ if(!u||!u->ready||!t)return false;
+ const struct usr_owner *owners=usr_owner_records_const(u);
+ for(unsigned i=0;i<usr_owner_capacity(u);i++){
+  const struct usr_owner *o=&owners[i];if(!o->pid||!o->package.bytes)continue;
+  unsigned diff=0;for(unsigned k=0;k<32;k++)diff|=o->package.sha[k]^t->manifest.target.identity[k];
+  if(diff)continue;
+  const struct usr_session *s=usr_find(u,o->session_id);
+  if(!s||s->account_id==t->actor.account)return false;
+ }
+ return true;
+}
+enum po64_status sc133_commit_state_flat_policy(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_ticket *t,
+ sc133_read read,void *ctx,enum sc133_state_policy policy,bool consent,bool (*cancel)(void *),void *authority){
  if(!t)return PO64_INVALID;
  if(!t->pending)return PO64_STALE;
  enum po64_status rc=PO64_DENIED;
  if(consent){
-  if(!read)rc=PO64_INVALID;
+  if(!read||t->manifest.target.kind!=SC133_STATE_CATALOG||(policy!=SC133_STATE_EXACT&&policy!=SC133_STATE_MERGE&&policy!=SC133_STATE_REPLACE_SELECTED))rc=PO64_INVALID;
   else if(!sc133_state_flat_live(fs,u,t))rc=PO64_STALE;
+  else if(policy!=SC133_STATE_EXACT&&!state_target_closed(u,t))rc=PO64_BUSY;
   else{
    /* The exact reviewed digest/target is private; the provider verifies it
     * again before durable publication. Invalidate before invoking storage. */
    t->pending=false;
-   struct state_capsule_request c={t,read,ctx,cancel,authority};
+   struct state_capsule_request c={t,read,ctx,cancel,authority,policy};
    struct request q={.op=STATE_CAPSULE,.state_capsule=&c};
    rc=perform(fs,u,t->actor,&q);
   }
@@ -542,6 +595,10 @@ enum po64_status sc133_commit_state_flat(struct po64_service *fs,const struct us
  sc133_cancel_state_flat(t);return rc;
 }
 
+enum po64_status sc133_commit_state_flat(struct po64_service *fs,const struct usr_runtime *u,struct sc133_state_ticket *t,
+ sc133_read read,void *ctx,bool consent,bool (*cancel)(void *),void *authority){
+ return sc133_commit_state_flat_policy(fs,u,t,read,ctx,SC133_STATE_EXACT,consent,cancel,authority);
+}
 enum po64_status nas133_data_read(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_entry *e,
  enum nac133_area area,const uint8_t *path,size_t length,uint64_t offset,uint8_t *buf,size_t cap,bool approved,struct nac133_data_version *out){
  if(!e||!out||!path||!length||(!buf&&cap))return PO64_INVALID;

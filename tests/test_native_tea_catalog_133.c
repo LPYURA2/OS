@@ -846,6 +846,176 @@ static void independent_installation_test(void){
  puts("CAPSULE133 transient disk write failure: no publication and cold original data recovery PASS");
  puts("CAPSULE133 independent installation: different blank StyleFS, new user/runtime, transport file only, signed/unsigned exact packages, settings/nested data/empty files, no unselected data, cold write/read PASS");
 }
+static uint8_t explorer_packet[EX153_STATE_BYTES],explorer_scratch[EX153_STATE_BYTES];
+static bool explorer_packet_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ (void)ctx;if(at>sizeof explorer_packet||n>sizeof explorer_packet-at)return false;
+ memcpy(p,explorer_packet+at,n);return true;
+}
+static void explorer_packet_make(uint64_t profile,uint64_t pin,uint32_t flags,const char *name){
+ memset(explorer_packet,0,sizeof explorer_packet);put(explorer_packet,UINT32_C(0x31535845),4);put(explorer_packet+4,2,4);
+ put(explorer_packet+8,profile,8);put(explorer_packet+16,flags,4);
+ uint8_t *p=explorer_packet+32;size_t len=strlen(name);
+ put(p,1,4);put(p+4,len,4);put(p+8,pin,8);put(p+32,pin,8);memcpy(p+32+27*8,name,len);
+}
+static void explorer_provider_test(const struct ac132_identity *a,const struct ac132_identity *buser){
+ uint64_t apin=mkdir(a->profile_id,"AlicePinned"),bpin=mkdir(buser->profile_id,"BobPinned");
+ struct sd64_key akey=key(a->profile_id,".style-explorer-state"),bkey=key(buser->profile_id,".style-explorer-state");
+ struct po64_row row;explorer_packet_make(a->profile_id,apin,3,"AlicePinned");
+ assert(po64_create_file(&fs,snap(),&akey,sizeof explorer_packet,explorer_packet_source,0,&row)==PO64_OK);
+ explorer_packet_make(buser->profile_id,bpin,0,"BobPinned");
+ assert(po64_create_file(&fs,snap(),&bkey,sizeof explorer_packet,explorer_packet_source,0,&row)==PO64_OK);
+ uint32_t flags=99;bool present=false;
+ assert(ex153_portable_preferences(&fs,snap(),explorer_scratch,&flags,&present)==PO64_DENIED&&flags==99&&!present);
+ static struct pr_table processes;static struct ws_service windows;static struct usr_runtime u;
+ pr_init(&processes);ws_init(&windows);assert(usr_init(&u,&processes,&windows)==USR_OK);
+ struct ac132_gate gate={0};struct ac132_login alice={"Alice",{0,0}},bob={"Bob",{0,0}};uint32_t sid;
+ assert(ac132_enter_session(&fs,&u,&gate,10,0,&alice,&sid)==PO64_OK);
+ job_pool_test_start();struct job_test_memory mem={0};struct nas133_job_memory memory={&mem,job_alloc,job_release};
+ uint8_t seed[32]={39};crypto_ed25519_key_pair(capsule_secret,capsule_key,seed);
+ struct sc133_export_ops ops={.write=export_stage_write,.readback=export_stage_read,.sign=export_stage_sign,.cancelled=export_stage_cancel};
+ struct sc133_state_manifest m;exported_n=0;unsigned before=writes;
+ assert(sc133_export_explorer_preferences(&fs,&u,snap(),memory,&ops,capsule_key,&m)==PO64_OK&&writes==before&&!mem.active);
+ assert(m.target.kind==SC133_STATE_BUILTIN&&m.settings==1&&m.data==0&&m.manifest.records==2&&m.paths==16);
+ assert(exported_n==SC133_HEADER+70+24+16+4+SC133_PUBLIC_KEY);
+ assert(!memcmp(exported+SC133_HEADER+70+24,"appearance.flags",16)&&!memcmp(exported+SC133_HEADER+70+24+16,"\3\0\0\0",4));
+ struct sc133_state_manifest verified;assert(sc133_state_verify_for(export_stage_read,0,exported_n,capsule_key,&sc133_explorer_target,&verified)==SC133_OK);
+ /* Actual production publication, not the in-memory callback above. */
+ struct sd64_key dest=key(a->profile_id,"ExplorerExport.capsule"),foreign=key(buser->profile_id,"Forbidden.capsule");
+ struct entropy_fixture entropy={0};struct po64_row published={0},absent;
+ #define EXEXPORT(yes) sc133_export_explorer_disk(&fs,&u,snap(),&dest,memory,test_entropy,&entropy,transfer_cancel,0,yes,&published)
+ before=writes;assert(EXEXPORT(false)==PO64_DENIED&&!entropy.calls&&writes==before);
+ mem.refuse=true;assert(EXEXPORT(true)==PO64_FULL&&!mem.active&&writes==before);mem.refuse=false;
+ entropy.fail=true;assert(EXEXPORT(true)==PO64_BUSY&&!mem.active&&writes==before);entropy.fail=false;
+ entropy.zero=true;assert(EXEXPORT(true)==PO64_BUSY&&!mem.active&&writes==before);entropy.zero=false;
+ export_stop=true;assert(EXEXPORT(true)==PO64_CANCELLED&&!mem.active&&writes==before);export_stop=false;
+ assert(sc133_export_explorer_disk(&fs,&u,snap(),&foreign,memory,test_entropy,&entropy,0,0,true,&published)!=PO64_OK&&writes==before);
+ transfer_stop_after=writes+1;assert(EXEXPORT(true)==PO64_CANCELLED&&!published.entry.target&&!mem.active);transfer_stop_after=0;
+ assert(po159_lookup(&fs,snap(),&dest,&absent)==PO64_END);
+ fail=writes+1;assert(EXEXPORT(true)==PO64_UNCERTAIN&&!published.entry.target&&!mem.active);
+ assert(usr_lock(&u)==USR_OK);cold();assert(ac132_enter_session(&fs,&u,&gate,10,0,&alice,&sid)==PO64_OK);
+ assert(po159_lookup(&fs,snap(),&dest,&absent)==PO64_END);
+ assert(ex153_portable_preferences(&fs,snap(),explorer_scratch,&flags,&present)==PO64_OK&&present&&flags==3);
+ assert(EXEXPORT(true)==PO64_OK&&published.bytes==exported_n&&!mem.active);
+ before=writes;assert(EXEXPORT(true)==PO64_DENIED&&writes==before);
+ #undef EXEXPORT
+ state_archive_n=0;uint64_t token;
+ assert(po64_grant(&fs,77,&dest,published.entry.target,published.revision,&token)==PO64_OK);
+ assert(po64_read(&fs,77,token,state_archive_sink,0)==PO64_OK&&state_archive_n==published.bytes&&po64_revoke(&fs,77,token)==PO64_OK);
+ uint8_t pk[32];assert(sc133_state_candidate_key(state_archive_read,0,state_archive_n,pk)==SC133_OK);
+ assert(sc133_state_verify_for(state_archive_read,0,state_archive_n,pk,&sc133_explorer_target,&verified)==SC133_OK);
+ assert(!memcmp(state_archive+state_archive_n-SC133_PUBLIC_KEY-4,"\3\0\0\0",4));
+ capsule_n=state_archive_n;memcpy(capsule,state_archive,capsule_n);
+ puts("CAPSULE133 Explorer ordinary disk export: scoped destination, entropy, allocator, consent, cancellation, failed write cold recovery, no overwrite, verified actual file PASS");
+ assert(usr_lock(&u)==USR_OK);cold();assert(ac132_enter_session(&fs,&u,&gate,11,0,&bob,&sid)==PO64_OK);
+ assert(ex153_portable_preferences(&fs,snap(),explorer_scratch,&flags,&present)==PO64_OK&&present&&flags==0);
+ struct sd64_key source=key(buser->profile_id,"ExplorerAppearance.capsule");
+ assert(po64_create_file(&fs,snap(),&source,capsule_n,write_capsule_file,0,&row)==PO64_OK);
+ struct sc133_state_disk_ticket ticket={0};struct pp96_reader cursor={0};
+ #define EXPREP() sc133_prepare_state_disk(&fs,&u,&row,&cursor,&sc133_explorer_target,memory,0,0,&ticket)
+ #define EXCOMMIT(policy,yes,closed) sc133_commit_explorer_state_disk(&fs,&u,&ticket,policy,yes,closed,0,0)
+ before=writes;
+ assert(sc133_prepare_state_disk(&fs,&u,&row,&cursor,0,memory,0,0,&ticket)==PO64_DENIED&&!mem.active&&writes==before);
+ assert(EXPREP()==PO64_OK&&EXCOMMIT(SC133_STATE_REPLACE_SELECTED,false,true)==PO64_DENIED&&!mem.active&&writes==before);
+ assert(EXPREP()==PO64_OK&&EXCOMMIT(SC133_STATE_REPLACE_SELECTED,true,false)==PO64_BUSY&&!mem.active&&writes==before);
+ assert(EXPREP()==PO64_OK&&sc133_commit_state_disk_policy(&fs,&u,&ticket,SC133_STATE_REPLACE_SELECTED,true,0,0)==PO64_INVALID&&!mem.active&&writes==before);
+ assert(EXPREP()==PO64_OK&&EXCOMMIT(SC133_STATE_MERGE,true,true)==PO64_DENIED&&!mem.active&&writes==before);
+ assert(EXPREP()==PO64_OK&&EXCOMMIT(SC133_STATE_EXACT,true,true)==PO64_DENIED&&!mem.active&&writes==before);
+ assert(EXPREP()==PO64_OK);assert(usr_lock(&u)==USR_OK&&usr_select(&u,sid)==USR_OK);
+ assert(EXCOMMIT(SC133_STATE_REPLACE_SELECTED,true,true)==PO64_STALE&&!mem.active&&writes==before);
+ /* Closing an Explorer may save preferences and advance the filesystem
+  * snapshot. Retire the entire old ticket and require fresh review. */
+ struct sc133_explorer_deferred deferred={0};
+ #define DEFER() sc133_defer_explorer_state(&fs,&u,&ticket,&deferred)
+ #define RESUME(closed) sc133_resume_explorer_state(&fs,&u,&deferred,&cursor,memory,closed,&ticket)
+ before=writes;assert(EXPREP()==PO64_OK&&DEFER()==PO64_OK&&deferred.pending&&!mem.active&&writes==before);
+ assert(EXCOMMIT(SC133_STATE_REPLACE_SELECTED,true,true)==PO64_STALE);
+ assert(RESUME(false)==PO64_BUSY&&deferred.pending&&!mem.active&&writes==before);
+ assert(usr_lock(&u)==USR_OK&&usr_select(&u,sid)==USR_OK);
+ assert(RESUME(true)==PO64_STALE&&!deferred.pending&&!mem.active&&writes==before);
+ /* The same source path with a different revision cannot be resumed. */
+ assert(EXPREP()==PO64_OK&&DEFER()==PO64_OK);
+ assert(po64_grant_access(&fs,77,&source,row.entry.target,row.revision,PO64_WRITE,&token)==PO64_OK);
+ assert(po64_write(&fs,77,token,capsule_n,write_capsule_file,0)==PO64_OK);
+ before=writes;assert(RESUME(true)==PO64_STALE&&!deferred.pending&&!mem.active&&writes==before);
+ assert(po159_lookup(&fs,snap(),&source,&row)==PO64_OK);
+ assert(EXPREP()==PO64_OK&&DEFER()==PO64_OK);
+ struct po64_snapshot prior=snap();
+ assert(ex153_apply_preferences(&fs,prior,explorer_scratch,1,true,true)==PO64_OK&&snap().sequence>prior.sequence);
+ before=writes;assert(RESUME(true)==PO64_OK&&!deferred.pending&&writes==before);
+ struct sc133_explorer_preview preview={0};
+ assert(sc133_preview_explorer_state_disk(&fs,&u,&ticket,&preview)==PO64_OK&&preview.present&&preview.current==1&&preview.incoming==3&&writes==before);
+ assert(sc133_state_disk_live(&fs,&u,&ticket));
+ assert(sc133_preview_explorer_state_disk(&fs,&u,&ticket,&preview)==PO64_OK&&writes==before);
+ assert(RESUME(true)==PO64_STALE); /* Cannot replay deferred metadata. */
+ assert(EXCOMMIT(SC133_STATE_REPLACE_SELECTED,false,true)==PO64_DENIED&&!mem.active&&writes==before);
+ assert(ex153_portable_preferences(&fs,snap(),explorer_scratch,&flags,&present)==PO64_OK&&flags==1);
+ assert(EXPREP()==PO64_OK&&DEFER()==PO64_OK&&RESUME(true)==PO64_OK);
+ assert(EXCOMMIT(SC133_STATE_REPLACE_SELECTED,true,true)==PO64_OK&&!mem.active);
+ assert(EXCOMMIT(SC133_STATE_REPLACE_SELECTED,true,true)==PO64_STALE);
+ puts("CAPSULE133 Explorer deferred import: old consent retired, live refusal, epoch/revision invalidation, new snapshot review, fresh consent, one shot PASS");
+ #undef DEFER
+ #undef RESUME
+ before=writes;assert(EXPREP()==PO64_OK);
+ assert(sc133_preview_explorer_state_disk(&fs,&u,&ticket,&preview)==PO64_OK&&preview.present&&preview.current==3&&preview.incoming==3&&writes==before);
+ assert(EXCOMMIT(SC133_STATE_EXACT,true,true)==PO64_OK&&writes==before&&!mem.active);
+ assert(sc133_preview_explorer_state_disk(&fs,&u,&ticket,&preview)==PO64_STALE&&writes==before&&preview.current==3);
+ puts("CAPSULE133 Explorer preview: actual saved and authenticated incoming flags, differing/equal, no writes, ticket preserved, retired ticket refused PASS");
+ assert(ex153_portable_preferences(&fs,snap(),explorer_scratch,&flags,&present)==PO64_OK&&present&&flags==3);
+ assert(usr_lock(&u)==USR_OK);cold();
+ explorer_packet_make(buser->profile_id,bpin,3,"BobPinned");exact_file(buser->profile_id,".style-explorer-state",explorer_packet,sizeof explorer_packet);
+ explorer_packet_make(a->profile_id,apin,3,"AlicePinned");exact_file(a->profile_id,".style-explorer-state",explorer_packet,sizeof explorer_packet);
+ exact_file(buser->profile_id,"ExplorerAppearance.capsule",capsule,capsule_n);
+ exact_file(a->profile_id,"ExplorerExport.capsule",capsule,capsule_n);
+ assert(mem.allocations==mem.releases&&!mem.active&&cap133_pool_audit(&job_bank));
+ puts("CAPSULE133 Explorer builtin: actual saved theme/view, signed 4-byte state-only envelope, independent profile import, conflict/no-consent/live guard, one-shot, cold exact local pins retained PASS");
+ #undef EXPREP
+ #undef EXCOMMIT
+}
+
+/* A second independently formatted installation, not merely another account
+ * on the first volume. Only the ordinary exported file crosses the boundary. */
+static void explorer_independent_installation_test(const struct ac132_identity *source_identity){
+ struct sd64_key source=key(source_identity->profile_id,"ExplorerExport.capsule");
+ struct po64_row original=find(&source);uint64_t token=0;
+ assert(!transfer_file);transfer_file=tmpfile();assert(transfer_file);
+ transfer_bytes=original.bytes;transfer_seen=0;
+ assert(po64_grant(&fs,77,&source,original.entry.target,original.revision,&token)==PO64_OK);
+ assert(po64_read(&fs,77,token,transfer_sink,0)==PO64_OK&&transfer_seen==transfer_bytes&&po64_revoke(&fs,77,token)==PO64_OK&&!fflush(transfer_file));
+ assert(po64_unmount(&fs)==PO64_OK);
+ memset(&volume,0,sizeof volume);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
+ memset(&w,0,sizeof w);memset(state_archive,0,sizeof state_archive);state_archive_n=0;
+ memset(capsule,0,sizeof capsule);capsule_n=0;memset(explorer_packet,0,sizeof explorer_packet);memset(explorer_scratch,0,sizeof explorer_scratch);
+ writes=fail=0;attach();
+ assert(dc64_provision(&b,7,l.dir,D)==DC64_OK&&ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
+ assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);mount();
+ (void)mkdir(1,"UnrelatedA");(void)mkdir(1,"UnrelatedB");(void)mkdir(1,"System");uint64_t data=mkdir(1,"Data");(void)mkdir(data,"Users");
+ struct ac132_gate gate={0};struct ac132_login receiver={"Receiver",{0,0}};struct ac132_identity identity={0};
+ assert(ac132_create(&fs,&gate,0,0,0,&receiver,AC132_ADMIN,&identity)==PO64_OK&&identity.profile_id!=source_identity->profile_id);
+ uint64_t pin=mkdir(identity.profile_id,"ReceiverPinned");struct sd64_key preferences=key(identity.profile_id,".style-explorer-state");
+ explorer_packet_make(identity.profile_id,pin,0,"ReceiverPinned");struct po64_row row;
+ assert(po64_create_file(&fs,snap(),&preferences,sizeof explorer_packet,explorer_packet_source,0,&row)==PO64_OK);
+ struct sd64_key incoming=key(identity.profile_id,"FromUSB.capsule");
+ assert(po64_create_file(&fs,snap(),&incoming,transfer_bytes,transfer_source,0,&row)==PO64_OK);
+ assert(!fclose(transfer_file));transfer_file=0;
+ static struct pr_table processes;static struct ws_service windows;static struct usr_runtime u;
+ pr_init(&processes);ws_init(&windows);assert(usr_init(&u,&processes,&windows)==USR_OK);
+ uint32_t sid;assert(ac132_enter_session(&fs,&u,&gate,1,0,&receiver,&sid)==PO64_OK);
+ job_pool_test_start();struct job_test_memory mem={0};struct nas133_job_memory memory={&mem,job_alloc,job_release};
+ struct sc133_state_disk_ticket ticket={0};struct pp96_reader cursor={0};struct sc133_explorer_preview preview={0};
+ unsigned before=writes;
+ assert(sc133_prepare_state_disk(&fs,&u,&row,&cursor,&sc133_explorer_target,memory,0,0,&ticket)==PO64_OK);
+ assert(sc133_preview_explorer_state_disk(&fs,&u,&ticket,&preview)==PO64_OK&&preview.present&&preview.current==0&&preview.incoming==3&&writes==before);
+ assert(sc133_commit_explorer_state_disk(&fs,&u,&ticket,SC133_STATE_REPLACE_SELECTED,false,true,0,0)==PO64_DENIED&&writes==before&&!mem.active);
+ assert(sc133_prepare_state_disk(&fs,&u,&row,&cursor,&sc133_explorer_target,memory,0,0,&ticket)==PO64_OK);
+ assert(sc133_commit_explorer_state_disk(&fs,&u,&ticket,SC133_STATE_REPLACE_SELECTED,true,true,0,0)==PO64_OK&&!mem.active&&mem.allocations==mem.releases);
+ assert(usr_lock(&u)==USR_OK);cold();
+ explorer_packet_make(identity.profile_id,pin,3,"ReceiverPinned");exact_file(identity.profile_id,".style-explorer-state",explorer_packet,sizeof explorer_packet);
+ assert(ac132_enter_session(&fs,&u,&gate,2,0,&receiver,&sid)==PO64_OK);
+ uint32_t flags=0;bool present=false;assert(ex153_portable_preferences(&fs,snap(),explorer_scratch,&flags,&present)==PO64_OK&&present&&flags==3);
+ assert(usr_lock(&u)==USR_OK&&cap133_pool_audit(&job_bank));
+ puts("CAPSULE133 Explorer independent installation: fresh StyleFS, different IDs, ordinary carrier only, reviewed replacement, cold preferences and destination-local pins PASS");
+}
+
 static bool state_replay_mutate,state_replay_fail,state_replay_stop;
 static uint64_t state_replay_offset;
 static bool read_state_flat(void *ctx,uint64_t at,uint8_t *p,size_t n){
@@ -957,6 +1127,41 @@ static void state_flat_test(const struct ac132_identity *a,const struct ac132_id
  repeat_writes=writes;capsule_pass=0;assert(APPLY(a,true)==PO64_DENIED&&writes==repeat_writes);
  assert(STATE_READ(a)==PO64_OK&&!memcmp(out,"frame=thin",10));
  puts("CAPSULE133 repeated state import: exact read-only success, modified content conflict, tamper/cancel refusal, unchanged sequence/data PASS");
+ assert(nac133_data_write(&fs,a,sha,NAC133_SETTINGS,(const uint8_t *)"prefs/keep.ini",14,0,0,(const uint8_t *)"keep",4)==PO64_OK);
+ #define POLICY(mode,yes) sc133_publish_state_policy(&fs,snap(),a,&target,read_state_flat,0,capsule_n,capsule_key,&m,mode,yes,state_cancel,0,&published)
+ repeat_writes=writes;capsule_pass=0;assert(POLICY(SC133_STATE_REPLACE_SELECTED,false)==PO64_DENIED&&writes==repeat_writes);
+ capsule_pass=0;assert(POLICY(SC133_STATE_MERGE,true)==PO64_DENIED);
+ assert(STATE_READ(a)==PO64_OK&&!memcmp(out,"frame=thin",10));
+ capsule_pass=0;state_replay_mutate=true;assert(POLICY(SC133_STATE_REPLACE_SELECTED,true)==PO64_DENIED);state_replay_mutate=false;
+ assert(STATE_READ(a)==PO64_OK&&!memcmp(out,"frame=thin",10));
+ capsule_pass=0;assert(POLICY(SC133_STATE_REPLACE_SELECTED,true)==PO64_OK);
+ cold();assert(STATE_READ(a)==PO64_OK&&!memcmp(out,"frame=wide",10));
+ assert(nac133_data_read(&fs,a,sha,NAC133_SETTINGS,(const uint8_t *)"prefs/keep.ini",14,0,out,sizeof out,&v)==PO64_OK&&v.copied==4&&!memcmp(out,"keep",4));
+ struct po64_row lr=find(&state_dest);struct sd64_key dk=key(lr.entry.target,"data");struct po64_row dr=find(&dk);
+ struct sd64_key ek=key(dr.entry.target,"empty");struct po64_row er=find(&ek);
+ assert(po64_change_file(&fs,snap(),&er,0)==PO64_OK);
+ capsule_pass=0;assert(POLICY(SC133_STATE_MERGE,true)==PO64_OK);
+ cold();assert(nac133_data_read(&fs,a,sha,NAC133_DATA,(const uint8_t *)"empty",5,0,out,sizeof out,&v)==PO64_OK&&v.copied==0);
+ assert(nac133_data_read(&fs,a,sha,NAC133_SETTINGS,(const uint8_t *)"prefs/keep.ini",14,0,out,sizeof out,&v)==PO64_OK&&v.copied==4&&!memcmp(out,"keep",4));
+ /* Reject file/directory conflicts in either mode, even with consent. */
+ lr=find(&state_dest);dk=key(lr.entry.target,"data");dr=find(&dk);ek=key(dr.entry.target,"empty");er=find(&ek);
+ assert(po64_change_file(&fs,snap(),&er,0)==PO64_OK);
+ assert(po64_mkdir(&fs,snap(),&ek,0)==PO64_OK);
+ capsule_pass=0;assert(POLICY(SC133_STATE_REPLACE_SELECTED,true)==PO64_DENIED);
+ capsule_pass=0;assert(POLICY(SC133_STATE_MERGE,true)==PO64_DENIED);
+ er=find(&ek);assert(er.entry.kind==SD64_DIRECTORY);
+ assert(po64_change_directory(&fs,snap(),&er,0)==PO64_OK);
+ capsule_pass=0;assert(POLICY(SC133_STATE_MERGE,true)==PO64_OK);
+ /* Fail the initial private-stage write; no live settings change. */
+ assert(STATE_READ(a)==PO64_OK&&!memcmp(out,"frame=wide",10));
+ assert(nac133_data_write(&fs,a,sha,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,v.id,v.revision,(const uint8_t *)"frame=thin",10)==PO64_OK);
+ fail=writes+1;capsule_pass=0;assert(POLICY(SC133_STATE_REPLACE_SELECTED,true)!=PO64_OK);
+ cold();assert(STATE_READ(a)==PO64_OK&&!memcmp(out,"frame=thin",10));
+ assert(nac133_data_read(&fs,a,sha,NAC133_SETTINGS,(const uint8_t *)"prefs/keep.ini",14,0,out,sizeof out,&v)==PO64_OK&&v.copied==4&&!memcmp(out,"keep",4));
+ puts("CAPSULE133 conflict policy: file-directory refusal in both modes, initial-stage failed write, cold old-state preservation PASS");
+ #undef POLICY
+ puts("CAPSULE133 flat merge/replace: explicit consent, conflicting merge refusal, replay tamper refusal, selected replacement, missing-file merge, unselected sibling and cold read PASS");
+
  static struct pr_table state_processes;static struct ws_service state_windows;static struct usr_runtime state_runtime;
  pr_init(&state_processes);ws_init(&state_windows);assert(usr_init(&state_runtime,&state_processes,&state_windows)==USR_OK);
  struct ac132_gate state_gate={0};struct ac132_login state_login={"Alice",{0,0}};uint32_t sid;
@@ -1028,7 +1233,35 @@ static void state_flat_test(const struct ac132_identity *a,const struct ac132_id
  bundle_row=find(&bundle_state);bundle_writes=writes;
  assert(BUNDLE_PREP()==PO64_OK&&BUNDLE_COMMIT(true)==PO64_DENIED&&!bundle_mem.active&&writes==bundle_writes);
  assert(nas133_data_read(&fs,&state_runtime,&bob_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,true,&v)==PO64_OK&&!memcmp(out,"frame=thin",10));
- assert(nas133_data_write(&fs,&state_runtime,&bob_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,v.id,v.revision,(const uint8_t *)"frame=bold",10,true)==PO64_OK);
+ bundle_row=find(&bundle_state);bundle_writes=writes;
+ assert(BUNDLE_PREP()==PO64_OK&&sc133_commit_state_disk_policy(&fs,&state_runtime,&bundle_ticket,SC133_STATE_REPLACE_SELECTED,false,0,0)==PO64_DENIED&&writes==bundle_writes);
+ assert(sc133_commit_state_disk_policy(&fs,&state_runtime,&bundle_ticket,SC133_STATE_REPLACE_SELECTED,true,0,0)==PO64_STALE);
+ assert(BUNDLE_PREP()==PO64_OK&&sc133_commit_state_disk_policy(&fs,&state_runtime,&bundle_ticket,SC133_STATE_MERGE,true,0,0)==PO64_DENIED);
+ assert(nas133_data_read(&fs,&state_runtime,&bob_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,true,&v)==PO64_OK&&!memcmp(out,"frame=thin",10));
+ /* A running exact target must not retain references across an atomic swap.
+  * Ordinary process exit/reconciliation is required, not forced termination. */
+ uint32_t live_pid=0,other_pid=0;struct pr_admission running={PR_NATIVE_USER,0,510,0x51000,4096,"Capsule target"};
+ assert(pr_admit(&state_processes,&running,&live_pid)==PR_OK&&usr_bind(&state_runtime,bob_sid,live_pid,510)==USR_OK);
+ assert(usr_record_package(&state_runtime,live_pid,510,0x51000,bob_app.sha,bob_app.bytes)==USR_OK);
+ bundle_row=find(&bundle_state);bundle_writes=writes;
+ assert(BUNDLE_PREP()==PO64_OK&&sc133_commit_state_disk_policy(&fs,&state_runtime,&bundle_ticket,SC133_STATE_REPLACE_SELECTED,true,0,0)==PO64_BUSY&&writes==bundle_writes&&!bundle_mem.active);
+ assert(sc133_commit_state_disk_policy(&fs,&state_runtime,&bundle_ticket,SC133_STATE_REPLACE_SELECTED,true,0,0)==PO64_STALE);
+ assert(BUNDLE_PREP()==PO64_OK&&sc133_commit_state_disk_policy(&fs,&state_runtime,&bundle_ticket,SC133_STATE_MERGE,true,0,0)==PO64_BUSY&&writes==bundle_writes);
+ assert(pr_find(&state_processes,live_pid)->state==PR_READY);
+ assert(pr_transition(&state_processes,live_pid,510,PR_EXITED)==PR_OK);(void)usr_reconcile(&state_runtime);assert(pr_reap(&state_processes,live_pid,510)==PR_OK);
+ /* An unrelated verified package must not prevent import. */
+ running.scheduler_handle=511;running.page_root=0x52000;running.label="Unrelated package";
+ assert(pr_admit(&state_processes,&running,&other_pid)==PR_OK&&usr_bind(&state_runtime,bob_sid,other_pid,511)==USR_OK);
+ assert(usr_record_package(&state_runtime,other_pid,511,0x52000,dependency_review.package_sha,primary_n)==USR_OK);
+ bundle_row=find(&bundle_state);
+ assert(BUNDLE_PREP()==PO64_OK&&sc133_commit_state_disk_policy(&fs,&state_runtime,&bundle_ticket,SC133_STATE_REPLACE_SELECTED,true,0,0)==PO64_OK);
+ assert(pr_find(&state_processes,other_pid)->state==PR_READY);
+ assert(pr_transition(&state_processes,other_pid,511,PR_EXITED)==PR_OK);(void)usr_reconcile(&state_runtime);assert(pr_reap(&state_processes,other_pid,511)==PR_OK);
+ puts("CAPSULE133 active target guard: merge and replace denied without writes, ticket consumed, normal exit/reconcile permits replacement, unrelated app unaffected PASS");
+ assert(sc133_commit_state_disk_policy(&fs,&state_runtime,&bundle_ticket,SC133_STATE_REPLACE_SELECTED,true,0,0)==PO64_STALE);
+ assert(nas133_data_read(&fs,&state_runtime,&bob_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,true,&v)==PO64_OK&&!memcmp(out,"frame=bold",10));
+ assert(nas133_data_read(&fs,&state_runtime,&bob_app,NAC133_DATA,(const uint8_t *)"not-selected",12,0,out,sizeof out,true,&v)==PO64_OK&&v.copied==7&&!memcmp(out,"private",7));
+ puts("CAPSULE133 bundle reviewed replacement: no-consent refusal, one-shot, merge conflict, selected change and unselected data PASS");
  assert(bundle_mem.allocations==bundle_mem.releases&&cap133_pool_audit(&job_bank));
  #undef BUNDLE_PREP
  #undef BUNDLE_COMMIT
@@ -1055,7 +1288,9 @@ static void state_flat_test(const struct ac132_identity *a,const struct ac132_id
  assert(nas133_data_write(&fs,&state_runtime,&e,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,0,(const uint8_t *)"frame=live",10,true)==PO64_OK);
  assert(nas133_data_read(&fs,&state_runtime,&e,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,true,&v)==PO64_OK&&!memcmp(out,"frame=live",10));
  assert(nas133_data_write(&fs,&state_runtime,&e,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,0,(const uint8_t *)"overwrite!",10,true)==PO64_DENIED);
- state_disk_export_test(&state_runtime,&e,"FreshSettings.capsule","frame=live");
+ /* Actual StyleFS boundary, including UTF-8 bytes and the mandatory suffix. */
+ char long_name[SD64_NAME+1];memset(long_name,'a',SD64_NAME-8);memcpy(long_name,"Ж",2);memcpy(long_name+SD64_NAME-8,".capsule",9);
+ assert(strlen(long_name)==SD64_NAME);state_disk_export_test(&state_runtime,&e,long_name,"frame=live");
  assert(usr_lock(&state_runtime)==USR_OK);cold();assert(STATE_READ(a)==PO64_OK&&!memcmp(out,"frame=live",10));
  puts("CAPSULE133 fresh ordinary install: first approved native create, private durable tree, initial IO recovery, no implicit overwrite, export without prior import PASS");
 
@@ -1074,7 +1309,8 @@ int main(int argc,char **argv){
  assert(ac132_authenticate(&fs,&gate,2,0,&alice,&authenticated)==PO64_OK&&authenticated.account_id==a.account_id);
  struct sd64_key src=key(a.profile_id,"External.tea");struct po64_row row;
  assert(po64_create_file(&fs,snap(),&src,bytes,read_pkg,0,&row)==PO64_OK);row=find(&src);
- if(argc==4){assert(!strcmp(argv[3],"--state-only"));assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)==PO64_OK);state_flat_test(&a,&buser,review.package_sha,&src,argv[2]);return 0;}
+ if(argc==4&&!strcmp(argv[3],"--explorer-state")){explorer_provider_test(&a,&buser);explorer_independent_installation_test(&a);return 0;}
+ if(argc==4){assert(!strcmp(argv[3],"--state-only"));explorer_provider_test(&a,&buser);assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)==PO64_OK);state_flat_test(&a,&buser,review.package_sha,&src,argv[2]);return 0;}
  struct nta133_review loaded={0};size_t n=999;
  assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_END&&n==999);zeroed();
  assert(nac133_install(&fs,&a,&row,review.package_sha,true,false,scratch,bytes)==PO64_DENIED);
