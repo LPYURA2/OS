@@ -712,8 +712,8 @@ enum po64_status po64_create_empty(struct po64_service *s,struct po64_snapshot s
   s->runs,s->previous,s->run_cap,snap.sequence,hold(s),&copy,id,0,0,0,0,&next);
  return edit_finish(s,pr,&next);
 }
-enum po64_status po64_create_file(struct po64_service *s,struct po64_snapshot snap,
- const struct sd64_key *key,uint64_t bytes,pp64_source source,void *ctx,struct po64_row *out){
+static enum po64_status create_file(struct po64_service *s,struct po64_snapshot snap,
+ const struct sd64_key *key,uint64_t bytes,pp64_source source,void *ctx,struct po64_row *out,struct sfs64_inventory fence){
  enum po64_status rc=edit_ready(s,snap);
  if(rc!=PO64_OK)return rc;
  if(!span(s,key,sizeof *key)||!span(s,out,sizeof *out)||!sd64_key_valid(key)||
@@ -730,10 +730,50 @@ enum po64_status po64_create_file(struct po64_service *s,struct po64_snapshot sn
  struct sd64_key copy=*key;struct pp64_pair next;
  s->busy=true;
  enum pp64_status pr=pp130_put_fenced(s->block,&s->layout,s->work,s->nodes,s->node_cap,
-  s->runs,s->previous,s->run_cap,snap.sequence,hold(s),&copy,id,0,bytes,source,ctx,&next);
+  s->runs,s->previous,s->run_cap,snap.sequence,fence,&copy,id,0,bytes,source,ctx,&next);
  rc=edit_finish(s,pr,&next);
  if(rc==PO64_OK)*out=(struct po64_row){.entry={copy,id,SD64_FILE},.bytes=bytes,.revision=1};
  return rc;
+}
+enum po64_status po64_create_file(struct po64_service *s,struct po64_snapshot snap,
+ const struct sd64_key *key,uint64_t bytes,pp64_source source,void *ctx,struct po64_row *out){
+ return create_file(s,snap,key,bytes,source,ctx,out,s?hold(s):(struct sfs64_inventory){0});
+}
+static bool transient_layout(const struct pp64_layout *a,const struct pp64_layout *b){
+ return a->owner==b->owner&&a->receipt==b->receipt&&a->dir==b->dir&&a->inode==b->inode&&a->data==b->data&&
+  a->dir_sectors==b->dir_sectors&&a->inode_sectors==b->inode_sectors&&a->data_sectors==b->data_sectors&&a->data_start==b->data_start;
+}
+static enum po64_status transient_plan(struct po64_service *s,struct po64_snapshot snap,uint64_t bytes,size_t *count){
+ if(!bytes)return PO64_INVALID;
+ if(s->hold_count||s->reader||s->writer||s->copy||s->block->busy)return PO64_BUSY;
+ for(unsigned i=0;i<po64_handle_capacity(s);i++)if(po64_handle_at(s,i)->token)return PO64_BUSY;
+ struct sfs64_space space;
+ enum po64_status rc=po116_space(s,snap,0,&space);if(rc!=PO64_OK)return rc;
+ /* Both the temporary stream and final file must fit without overlapping. */
+ if(sfs64_sectors(bytes)>space.free_sectors/2)return PO64_FULL;
+ enum pp64_status pr=pp64_plan(s->block,&s->layout,&s->work->pair,s->nodes,s->node_cap,s->runs,s->previous,s->run_cap,
+  snap.sequence,bytes,s->work->plan,PP64_FILE_RUNS,count);
+ if(pr!=PP64_OK){if(pr==PP64_IO||pr==PP64_CORRUPT||pr==PP64_UNCERTAIN)clear(s);return status(pr);}
+ return *count?PO64_OK:PO64_CORRUPT;
+}
+enum po64_status po133_plan_transient(struct po64_service *s,struct po64_snapshot snap,
+ uint64_t bytes,struct po133_transient_stage *out){
+ enum po64_status rc=edit_ready(s,snap);if(rc!=PO64_OK)return rc;
+ if(!span(s,out,sizeof *out))return PO64_INVALID;
+ size_t count=0;rc=transient_plan(s,snap,bytes,&count);if(rc!=PO64_OK)return rc;
+ out->block=s->block;out->layout=s->layout;out->sequence=snap.sequence;out->bytes=bytes;out->count=count;
+ for(size_t i=0;i<PP64_FILE_RUNS;i++)out->runs[i]=i<count?s->work->plan[i]:(struct sfs64_run){0};
+ return PO64_OK;
+}
+enum po64_status po133_create_file_staged(struct po64_service *s,struct po64_snapshot snap,
+ const struct sd64_key *key,const struct po133_transient_stage *stage,pp64_source source,void *ctx,struct po64_row *out){
+ enum po64_status rc=edit_ready(s,snap);if(rc!=PO64_OK)return rc;
+ if(!span(s,stage,sizeof *stage)||!stage->count||stage->count>PP64_FILE_RUNS||!stage->bytes||!source)return PO64_INVALID;
+ if(stage->block!=s->block||stage->sequence!=snap.sequence||!transient_layout(&stage->layout,&s->layout))return PO64_STALE;
+ size_t count=0;rc=transient_plan(s,snap,stage->bytes,&count);if(rc!=PO64_OK)return rc;
+ if(count!=stage->count)return PO64_STALE;
+ for(size_t i=0;i<count;i++)if(s->work->plan[i].first!=stage->runs[i].first||s->work->plan[i].sectors!=stage->runs[i].sectors)return PO64_STALE;
+ return create_file(s,snap,key,stage->bytes,source,ctx,out,(struct sfs64_inventory){stage->runs,stage->count});
 }
 enum po64_status po64_change_file(struct po64_service *s,struct po64_snapshot snap,
  const struct po64_row *old,const struct sd64_key *dest){

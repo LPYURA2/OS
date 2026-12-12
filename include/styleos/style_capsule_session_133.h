@@ -67,6 +67,14 @@ enum po64_status sc133_export_installed(struct po64_service *,const struct usr_r
 enum po64_status sc133_export_installed_portable(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
  const struct nas133_entry *,size_t,const struct sc133_export_file *,size_t,const struct sc133_export_stage *,
  bool (*)(void *,uint8_t *,size_t),void *,uint8_t *,size_t,bool,struct sc133_manifest *,uint8_t[32]);
+/* Same-volume portable export to an ordinary file, no archive-sized RAM or
+ * second drive. Only trusted, exclusive supervisor; destination, sources,
+ * consent, entropy and cancellation are bound to one authenticated session.
+ * Uses temporary free sectors and a fenced atomic copy, so disk space for
+ * two copies is needed until commit. No overwrite; no raw user grants. */
+enum po64_status sc133_export_disk_portable(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
+ const struct sd64_key *,const struct nas133_entry *,size_t,const struct sc133_export_file *,size_t,
+ struct nas133_job_memory,bool (*)(void *,uint8_t *,size_t),void *,bool (*)(void *),void *,uint8_t *,size_t,bool,struct po64_row *);
 /* Private selected-file import. Read through the current scoped grant, then
  * keep a stable copy independent of the protected catalog remount. Allocation
  * is resource-sized; a whole archive must fit the supplied private allocator.

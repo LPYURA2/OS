@@ -1,6 +1,7 @@
 #include "monocypher-ed25519.h"
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_capsule_session_133.h>
+#include <styleos/style_capsule_fs_133.h>
 static void wipe(uint8_t *p,size_t n){volatile uint8_t *v=p;while(n--)*v++=0;}
 static bool bound(const struct po64_service *fs,const struct usr_runtime *u,struct nas133_binding *out){
  if(!fs||!u||!u->ready||!fs->active||!fs->writable||!fs->namespace_root||!fs->namespace_parent||!fs->namespace_account||!fs->namespace_session)return false;
@@ -290,6 +291,107 @@ enum po64_status sc133_export_installed_portable(struct po64_service *fs,const s
  wipe(signer.secret,sizeof signer.secret);
  if(rc==PO64_OK)for(unsigned i=0;i<32;i++)pk[i]=key[i];
  return rc;
+}
+/* Private stage owns only free sectors selected under the exact snapshot.
+ * Source callbacks may read the mounted catalog, but these callbacks never
+ * enter the object broker or change any selected inode/directory metadata. */
+struct disk_export_stage {
+ struct po133_transient_stage plan;
+ uint64_t next;uint8_t sector[BS_SECTOR_BYTES];bool sealed,failed;
+ const struct usr_runtime *users;struct nas133_binding actor;
+ bool (*cancel)(void *);void *authority;
+};
+static bool disk_export_cancel(void *ctx){struct disk_export_stage *s=ctx;
+ return !selected(s->users,s->actor)||(s->cancel&&s->cancel(s->authority));
+}
+static bool disk_sector(const struct disk_export_stage *s,uint64_t logical,uint64_t *physical){
+ for(size_t i=0;i<s->plan.count;i++){
+  const struct sfs64_run *r=&s->plan.runs[i];
+  if(logical<r->sectors){*physical=r->first+logical;return true;}
+  logical-=r->sectors;
+ }return false;
+}
+static bool disk_stage_read_sector(struct disk_export_stage *s,uint64_t logical,uint8_t p[BS_SECTOR_BYTES]){
+ uint64_t physical;return disk_sector(s,logical,&physical)&&
+  bs_read_sector(s->plan.block,s->plan.layout.owner,s->plan.layout.data,physical,p)==BS_OK;
+}
+static bool disk_stage_flush(struct disk_export_stage *s,uint64_t logical){
+ uint64_t physical;uint8_t check[BS_SECTOR_BYTES];
+ if(!disk_sector(s,logical,&physical)||bs_write_sector(s->plan.block,s->plan.layout.owner,s->plan.layout.data,physical,s->sector)!=BS_OK||
+    !disk_stage_read_sector(s,logical,check)){s->failed=true;return false;}
+ unsigned diff=0;for(size_t i=0;i<sizeof check;i++)diff|=check[i]^s->sector[i];
+ if(diff)s->failed=true;
+ return !s->failed;
+}
+static bool disk_stage_write(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct disk_export_stage *s=ctx;
+ if(s->failed||s->sealed||!p||!n||disk_export_cancel(s))return false;
+ if(!at){
+  /* Format emits the signed header last. The first sector has already been
+   * fully initialized, including a zero prefix; replace only that prefix. */
+  if(n!=SC133_HEADER||s->next!=s->plan.bytes||!disk_stage_read_sector(s,0,s->sector)){s->failed=true;return false;}
+  for(size_t i=0;i<n;i++)s->sector[i]=p[i];
+  if(!disk_stage_flush(s,0))return false;
+  s->sealed=true;wipe(s->sector,sizeof s->sector);return true;
+ }
+ if(at!=s->next||at>s->plan.bytes||n>s->plan.bytes-at)return false;
+ for(size_t done=0;done<n;){
+  size_t within=(size_t)(s->next%BS_SECTOR_BYTES),k=BS_SECTOR_BYTES-within;
+  if(k>n-done)k=n-done;
+  for(size_t i=0;i<k;i++)s->sector[within+i]=p[done+i];
+  uint64_t logical=s->next/BS_SECTOR_BYTES;s->next+=k;done+=k;
+  if(s->next%BS_SECTOR_BYTES==0||s->next==s->plan.bytes){
+   if(!disk_stage_flush(s,logical))return false;
+   wipe(s->sector,sizeof s->sector);
+  }
+ }return true;
+}
+static bool disk_stage_read(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ struct disk_export_stage *s=ctx;
+ if(!s->sealed||s->failed||!p||at>s->plan.bytes||n>s->plan.bytes-at||disk_export_cancel(s))return false;
+ for(size_t done=0;done<n;){
+  size_t within=(size_t)(at%BS_SECTOR_BYTES),k=BS_SECTOR_BYTES-within;
+  if(k>n-done)k=n-done;
+  if(!disk_stage_read_sector(s,at/BS_SECTOR_BYTES,s->sector)){s->failed=true;wipe(s->sector,sizeof s->sector);return false;}
+  for(size_t i=0;i<k;i++)p[done+i]=s->sector[within+i];
+  at+=k;done+=k;
+ }
+ wipe(s->sector,sizeof s->sector);return true;
+}
+enum po64_status sc133_export_disk_portable(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
+ const struct sd64_key *dest,const struct nas133_entry *apps,size_t count,const struct sc133_export_file *files,size_t file_count,
+ struct nas133_job_memory memory,bool (*entropy)(void *,uint8_t *,size_t),void *entropy_ctx,bool (*cancel)(void *),void *authority,
+ uint8_t *scratch,size_t cap,bool consent,struct po64_row *out){
+ if(!dest||!sd64_key_valid(dest)||po134_stage_name(dest)||!entropy||!scratch||!out||!apps||!count||!memory.allocate||!memory.release)return PO64_INVALID;
+ if(!consent)return PO64_DENIED;
+ if(!fs||!po64_snapshot_available(fs,snapshot))return PO64_STALE;
+ struct nas133_binding actor;
+ if(!bound(fs,u,&actor)||!same(actor,apps[0].actor))return PO64_DENIED;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ struct po132_route route;
+ enum po64_status rc=po132_directory_route(fs,snapshot,actor.profile,dest->parent,0,&route);if(rc!=PO64_OK)return rc;
+ struct po64_row exists;
+ rc=po159_lookup(fs,snapshot,dest,&exists);if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ struct sc133_export_measurement m;
+ rc=sc133_export_measure(apps,count,files,file_count,true,&m);if(rc!=PO64_OK)return rc;
+ if(m.package_scratch>cap)return PO64_FULL;
+ struct disk_export_stage *s=memory.allocate(memory.ctx,sizeof *s);if(!s)return PO64_FULL;
+ wipe((uint8_t *)s,sizeof *s);s->next=SC133_HEADER;s->users=u;s->cancel=cancel;s->authority=authority;s->actor=actor;
+ rc=po133_plan_transient(fs,snapshot,m.archive_bytes,&s->plan);if(rc!=PO64_OK)goto done;
+ struct sc133_export_stage stage={s,s,disk_stage_write,disk_stage_read,0,disk_export_cancel};
+ struct sc133_manifest manifest;uint8_t key[32];
+ rc=sc133_export_installed_portable(fs,u,snapshot,apps,count,files,file_count,&stage,entropy,entropy_ctx,scratch,cap,true,&manifest,key);
+ if(s->failed){if(fs->active)(void)po64_unmount(fs);rc=PO64_UNCERTAIN;}
+ if(rc==PO64_OK){
+  struct nas133_binding now;struct po64_snapshot current;
+  if(!s->sealed||!bound(fs,u,&now)||!same(s->actor,now)||po64_snapshot(fs,&current)!=PO64_OK||current.sequence!=snapshot.sequence)rc=PO64_STALE;
+  else if(disk_export_cancel(s))rc=PO64_CANCELLED;
+  else rc=sc133_publish_staged_exact(fs,current,dest,&s->plan,disk_stage_read,s,key,&manifest,disk_export_cancel,s,out);
+ }
+ if(s->failed){if(fs->active)(void)po64_unmount(fs);rc=PO64_UNCERTAIN;}
+ else if(rc==PO64_IO&&disk_export_cancel(s))rc=PO64_CANCELLED;
+ done:
+ wipe((uint8_t *)s,sizeof *s);memory.release(memory.ctx,s,sizeof *s);return rc;
 }
 enum po64_status nas133_install(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_ticket *t,bool unsigned_only,bool consent,uint8_t *scratch,size_t cap){
  if(!t||!scratch||!styleos_package_size_valid(cap)||t->source.bytes>cap)return PO64_INVALID;

@@ -344,6 +344,49 @@ static void portable_export_test(struct usr_runtime *u,const struct nas133_entry
  puts("CAPSULE133 portable v2 export: no external signer, entropy refusal, fresh one-use keys, embedded public key, wrong pin and tamper refusal, exact atomic publication PASS");
 }
 static bool read_selected(void *ctx,uint64_t off,uint8_t *p,size_t n){const uint8_t *v=ctx;memcpy(p,v+off,n);return true;}
+/* Independent host file models removable-media bytes. No external key or
+ * object IDs are sent to the receiving installation. */
+static FILE *transfer_file;static uint64_t transfer_bytes,transfer_seen;
+static bool transfer_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ (void)ctx;if(at!=transfer_seen||n>transfer_bytes-at)return false;
+ if(fwrite(p,1,n,transfer_file)!=n)return false;
+ transfer_seen+=n;return true;
+}
+static bool transfer_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ (void)ctx;return at<=transfer_bytes&&n<=transfer_bytes-at&&at<=LONG_MAX&&
+  !fseek(transfer_file,(long)at,SEEK_SET)&&fread(p,1,n,transfer_file)==n;
+}
+static unsigned transfer_stop_after;
+static bool transfer_cancel(void *ctx){(void)ctx;return export_stop||(transfer_stop_after&&writes>=transfer_stop_after);}
+static void full_disk_export(struct usr_runtime *u,const struct nas133_entry *apps,const struct sc133_export_file *files){
+ struct sd64_key path=key(apps[0].actor.profile,"FullTransfer.capsule");
+ struct entropy_fixture entropy={0};struct po64_row published={0},absent;
+ struct sc133_export_measurement m;
+ job_pool_test_start();struct job_test_memory mem={0};struct nas133_job_memory memory={&mem,job_alloc,job_release};
+ assert(sc133_export_measure(apps,2,files,8,true,&m)==PO64_OK);
+ #define DISK_EXPORT(allow) sc133_export_disk_portable(&fs,u,snap(),&path,apps,2,files,8,memory,test_entropy,&entropy,transfer_cancel,0,scratch,sizeof scratch,allow,&published)
+ unsigned before=writes;
+ assert(DISK_EXPORT(false)==PO64_DENIED&&!entropy.calls&&!published.entry.target&&writes==before);
+ mem.refuse=true;assert(DISK_EXPORT(true)==PO64_FULL&&!mem.active&&!entropy.calls&&writes==before);mem.refuse=false;
+ export_stop=true;assert(DISK_EXPORT(true)==PO64_CANCELLED&&!entropy.calls&&!published.entry.target&&writes==before);export_stop=false;
+ entropy.fail=true;assert(DISK_EXPORT(true)==PO64_BUSY&&entropy.calls==1&&!published.entry.target&&writes==before);entropy.fail=false;
+ assert(po159_lookup(&fs,snap(),&path,&absent)==PO64_END);
+ transfer_stop_after=writes+3;assert(DISK_EXPORT(true)==PO64_CANCELLED&&writes>=transfer_stop_after&&!published.entry.target);transfer_stop_after=0;
+ assert(po159_lookup(&fs,snap(),&path,&absent)==PO64_END);
+ struct po133_transient_stage plan={0};before=writes;
+ assert(po133_plan_transient(&fs,snap(),UINT64_MAX,&plan)==PO64_FULL&&!plan.count&&writes==before);
+ assert(DISK_EXPORT(true)==PO64_OK&&published.bytes==m.archive_bytes&&published.revision==1);
+ before=writes;assert(DISK_EXPORT(true)==PO64_DENIED&&writes==before);
+ assert(!mem.active&&mem.allocations==mem.releases&&cap133_pool_audit(&job_bank));
+ #undef DISK_EXPORT
+ uint64_t token=0;transfer_file=tmpfile();assert(transfer_file);transfer_bytes=published.bytes;transfer_seen=0;
+ assert(po64_grant(&fs,77,&path,published.entry.target,published.revision,&token)==PO64_OK);
+ assert(po64_read(&fs,77,token,transfer_sink,0)==PO64_OK&&transfer_seen==transfer_bytes&&po64_revoke(&fs,77,token)==PO64_OK&&!fflush(transfer_file));
+ struct sc133_manifest verified;uint8_t public_key[32];
+ assert(sc133_candidate_key(transfer_source,0,transfer_bytes,public_key)==SC133_OK);
+ assert(sc133_verify(transfer_source,0,transfer_bytes,public_key,&verified)==SC133_OK&&verified.records==10&&verified.format==2);
+ printf("CAPSULE133 same-volume disk export: ordinary file %llu bytes, exact signed manifest, no overwrite, cancel/entropy refusal, copied to independent host transport PASS\n",(unsigned long long)transfer_bytes);
+}
 static void export_test(struct usr_runtime *u,const struct nas133_entry *flat,const struct nas133_entry *dep,const struct po64_row *download){
  struct nas133_entry apps[2]={*flat,*dep};struct sc133_export_file files[8]={0};
  memcpy(exported_primary_sha,flat->sha,32);memcpy(exported_dependency_sha,dep->sha,32);
@@ -412,6 +455,7 @@ static void export_test(struct usr_runtime *u,const struct nas133_entry *flat,co
   assert(po64_read(&fs,77,token,check_data,&check)==PO64_OK&&check.seen==lengths[i]&&po64_revoke(&fs,77,token)==PO64_OK);
  }
  portable_export_test(u,flat,&files[0]);
+ full_disk_export(u,apps,files);
  #undef EXPORT
  puts("CAPSULE133 nested export: explicit directories, missing parent/duplicate/alias/stale refusal before staging, same-name files and original bytes preserved PASS");
  puts("CAPSULE133 installed export: exact ordinary package without download, signed dependency, explicitly selected real StyleFS files, empty/9001-byte stream, duplicate/foreign/stale/refusal/cancel/IO, exact atomic publication and no overwrite PASS");
@@ -698,6 +742,60 @@ static void capsule_test(struct usr_runtime *u,struct ac132_gate *gate,const str
  puts("CAPSULE133 data recovery: cold exact updated bytes, write failure, revoked primary and retained data PASS");
  puts("CAPSULE133 protected catalog publication: exact session consent, duplicate/refusal/mutation/cancel/write failure, cold ordinary/mixed page/load/remove, cross-profile isolation, retained settings/data PASS");
 }
+static void independent_installation_test(void){
+ /* Retire the entire first installation. Reformat independent blank media
+  * and use a new service/runtime, with intentionally different directory IDs. */
+ assert(transfer_file&&transfer_bytes&&fs.active&&po64_unmount(&fs)==PO64_OK);
+ memset(&volume,0,sizeof volume);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
+ memset(&w,0,sizeof w);writes=fail=0;attach();
+ assert(dc64_provision(&b,7,l.dir,D)==DC64_OK&&ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
+ assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);mount();
+ (void)mkdir(1,"Unrelated");(void)mkdir(1,"System");uint64_t data=mkdir(1,"Data");(void)mkdir(data,"Users");
+ struct ac132_gate gate={0};struct ac132_login newuser={"Receiver",{0,0}};struct ac132_identity identity={0};
+ assert(ac132_create(&fs,&gate,0,0,0,&newuser,AC132_ADMIN,&identity)==PO64_OK);
+ struct sd64_key path=key(identity.profile_id,"FromUSB.capsule");struct po64_row received;
+ assert(po64_create_file(&fs,snap(),&path,transfer_bytes,transfer_source,0,&received)==PO64_OK);
+ assert(!fclose(transfer_file));transfer_file=0; /* remove the carrier */
+ static struct pr_table processes;static struct ws_service windows;static struct usr_runtime runtime;
+ struct usr_runtime *u=&runtime;pr_init(&processes);ws_init(&windows);assert(usr_init(u,&processes,&windows)==USR_OK);
+ uint32_t sid;assert(ac132_enter_session(&fs,u,&gate,1,0,&newuser,&sid)==PO64_OK);expect_empty(u);
+ job_pool_test_start();struct job_test_memory mem={0};struct nas133_job_memory memory={&mem,job_alloc,job_release};
+ struct sc133_managed_install ticket={0};struct pp96_reader cursor={0};
+ assert(sc133_prepare_managed_install(&fs,u,&received,&cursor,memory,0,0,&ticket)==PO64_OK&&ticket.list.count==2&&ticket.shape.settings==1&&ticket.shape.data==7);
+ assert(sc133_commit_managed_install(&fs,u,&ticket,false,0,0)==PO64_DENIED);expect_empty(u);
+ assert(sc133_prepare_managed_install(&fs,u,&received,&cursor,memory,0,0,&ticket)==PO64_OK);
+ assert(sc133_commit_managed_install(&fs,u,&ticket,true,0,0)==PO64_OK&&!mem.active&&mem.allocations==mem.releases);
+ assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,&gate,2,0,&newuser,&sid)==PO64_OK);
+ struct nas133_entry app={0},dep={0},entry;struct nta133_review review;size_t n;
+ for(uint64_t i=0;i<2;i++){
+  assert(nas133_entry_at(&fs,u,i,&entry)==PO64_OK&&nas133_load(&fs,u,&entry,scratch,sizeof scratch,&review,&n)==PO64_OK);
+  if(!memcmp(entry.sha,exported_primary_sha,32)){app=entry;assert(!review.signed_package&&n==bytes-NTA133_SIGNED_HEADER&&!memcmp(scratch,pkg+NTA133_SIGNED_HEADER,n));}
+  else{assert(!memcmp(entry.sha,exported_dependency_sha,32)&&review.signed_package&&n==bytes&&!memcmp(scratch,pkg,n));dep=entry;}
+ }
+ assert(app.bytes&&dep.bytes&&nas133_entry_at(&fs,u,2,&entry)==PO64_END);
+ struct nac133_data_version v={0};uint8_t out[16];
+ assert(DR(&app,NAC133_SETTINGS,"Export-settings.ini",0,out,sizeof out,true,&v)==PO64_OK&&v.copied==8&&!memcmp(out,"graphite",8));
+ assert(DR(&app,NAC133_DATA,"Projects/one/Export-document.bin",0,scratch,sizeof selected_data,true,&v)==PO64_OK&&v.copied==sizeof selected_data&&!memcmp(scratch,selected_data,sizeof selected_data));
+ assert(DR(&app,NAC133_DATA,"Projects/two/Export-document.bin",0,out,sizeof out,true,&v)==PO64_OK&&v.copied==4&&!memcmp(out,"same",4));
+ assert(DR(&app,NAC133_DATA,"Export-empty.txt",0,out,sizeof out,true,&v)==PO64_OK&&v.bytes==0);
+ assert(DR(&app,NAC133_DATA,"Projects/two/Export-not-selected.txt",0,out,sizeof out,true,&v)==PO64_END);
+ assert(DR(&dep,NAC133_SETTINGS,"Export-settings.ini",0,out,sizeof out,true,&v)==PO64_DENIED);
+ assert(DW(&app,NAC133_DATA,"Projects/empty/received.txt",0,0,"receiver",8,true)==PO64_OK);
+ assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,&gate,3,0,&newuser,&sid)==PO64_OK);
+ app.actor.epoch=u->selection_epoch;app.actor.session=sid;
+ assert(DR(&app,NAC133_DATA,"Projects/empty/received.txt",0,out,sizeof out,true,&v)==PO64_OK&&v.copied==8&&!memcmp(out,"receiver",8));
+ /* A failed write to transient free sectors cannot publish an archive or
+  * damage the existing application/data; recover the selected root cold. */
+ struct sd64_key failed=key(identity.profile_id,"Failed.capsule");struct po64_row not_published={0};struct entropy_fixture entropy={0};
+ fail=writes+1;
+ assert(sc133_export_disk_portable(&fs,u,snap(),&failed,&app,1,0,0,memory,test_entropy,&entropy,0,0,scratch,sizeof scratch,true,&not_published)==PO64_UNCERTAIN&&!not_published.entry.target&&!mem.active&&mem.allocations==mem.releases);
+ assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,&gate,4,0,&newuser,&sid)==PO64_OK);
+ assert(po159_lookup(&fs,snap(),&failed,&not_published)==PO64_END);
+ app.actor.epoch=u->selection_epoch;app.actor.session=sid;
+ assert(DR(&app,NAC133_DATA,"Projects/empty/received.txt",0,out,sizeof out,true,&v)==PO64_OK&&v.copied==8&&!memcmp(out,"receiver",8));
+ puts("CAPSULE133 transient disk write failure: no publication and cold original data recovery PASS");
+ puts("CAPSULE133 independent installation: different blank StyleFS, new user/runtime, transport file only, signed/unsigned exact packages, settings/nested data/empty files, no unselected data, cold write/read PASS");
+}
 int main(int argc,char **argv){
  assert(argc==3);FILE *f=fopen(argv[1],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
  struct nta133_review review;assert(nta133_review_local(pkg,bytes,&review)==NTA133_OK);
@@ -858,6 +956,7 @@ int main(int argc,char **argv){
  assert(po64_revoke(&fs,77,token)==PO64_OK);assert(usr_lock(&u)==USR_OK);
  assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_DENIED&&!count&&!more);
  capsule_test(&u,&gate,&alice,&bob,&a,&review,&second,argv[1]);
+ independent_installation_test();
  puts("TEA133 signed envelope: signature/key/weak-key/magic/payload/truncation refusal, exact kind consent, durable signed catalog PASS");
  puts("TEA133 catalog page: two packages, one remount per page, no lookahead payload read, exact identities, allocation/busy/locked refusal PASS");
  puts("TEA133 session catalog: review, exact consent, protected remount, busy refusal, stale ticket, enumeration, cold load, lock/switch isolation and removal PASS");

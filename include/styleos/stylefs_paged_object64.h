@@ -175,6 +175,20 @@ enum po64_status po64_child_at(struct po64_service *,struct po64_snapshot,
  * Output metadata published only after durable successful commit. */
 enum po64_status po64_create_file(struct po64_service *,struct po64_snapshot,
  const struct sd64_key *,uint64_t bytes,pp64_source,void *,struct po64_row *);
+/* Private transient data staging. Only a serialized supervisor may use this
+ * plan, hold exclusive ownership across read-only remounts, and publish once
+ * at the exact same sequence. Runs are unreferenced in BOTH retained roots;
+ * crash/cancel leaves them unreferenced. No durable reservation or user ABI.
+ * Publication replans and fences the staging runs for the entire transaction. */
+struct po133_transient_stage {
+ struct bs_service *block;struct pp64_layout layout;
+ uint64_t sequence,bytes;size_t count;
+ struct sfs64_run runs[PP64_FILE_RUNS];
+};
+enum po64_status po133_plan_transient(struct po64_service *,struct po64_snapshot,
+ uint64_t,struct po133_transient_stage *);
+enum po64_status po133_create_file_staged(struct po64_service *,struct po64_snapshot,
+ const struct sd64_key *,const struct po133_transient_stage *,pp64_source,void *,struct po64_row *);
 enum po64_status po64_create_empty(struct po64_service *,struct po64_snapshot,
  const struct sd64_key *,uint64_t new_id);
 enum po64_status po64_change_file(struct po64_service *,struct po64_snapshot,
