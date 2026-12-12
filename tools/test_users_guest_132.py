@@ -573,6 +573,45 @@ def guest_capsule_consent(d, pid, gen, root, restored=False):
     print("GUEST133 Capsule SDK: actual external caller, invalid spans, paged local review, plain/early Enter refusal, cancel, " + ("restored exact read" if restored else "approved flat-scope denial") + ", one-shot receipt and intact output tail PASS",flush=True)
 
 
+def guest_capsule_write_or_cold_read(d,pid,gen,root,write):
+    """Independent proof of actual write, no overwrite and cold readback."""
+    identity=b" pid="+pid+b" gen="+gen+b" root="+root
+    shown=b"STYLEOS CAPSULE133 REVIEW SHOWN id="
+    decision=b"STYLEOS CAPSULE133 DECISION id="
+    receipt=b"STYLEOS CAPSULE133 WIRE TAKE"+identity+b" request="
+    cases=(("w",False,8,0x667aa2,0),("w",True,0,0x65b675,0),
+           ("w",True,2,0x657a52,0)) if write else (("r",True,0,0x75b675,16),)
+    for ordinal,(key,approve,status,color,copied) in enumerate(cases,1):
+        lines=complete_serial_lines(d.uart.read_bytes());before=len(lines)
+        occurrence=1+sum(l.startswith(shown) for l in lines)
+        d.click(150,145);keys(d,key)
+        line=wait(d,shown,seconds=120,occurrence=occurrence)
+        match=re.fullmatch(re.escape(shown)+rb"([0-9]+) page=0 last=0",line)
+        require(match,"write/read review did not start at first page");token=match[1]
+        d.screen(f"capsule-{'write' if write else 'cold-read'}-{ordinal}-first")
+        keys(d,"ret","ctrl-ret")
+        require(not any(l.startswith(decision+token+b" ") for l in complete_serial_lines(d.uart.read_bytes())[before:]),"incomplete write/read consent")
+        if approve:
+            keys(d,"right");wait(d,shown+token+b" page=32 last=1",seconds=120)
+            d.screen(f"capsule-{'write' if write else 'cold-read'}-{ordinal}-last");keys(d,"ctrl-ret")
+        else:keys(d,"esc")
+        wait(d,decision+token+f" approve={int(approve)} status=0".encode(),seconds=120)
+        request=f"0x{int(token):016x}".encode()
+        wait(d,receipt+request+f" status=0x{status:016x} bytes=0x{copied:016x}".encode(),seconds=120)
+        catalog_wait_until(d,before,lambda lines: any(l.startswith(b"STYLEOS NATIVE FRAME"+identity+b" ") and l.endswith(f" first=0x{color:016x}".encode()) and b" status=0x0000000000000000 " in l for l in lines),"missing exact write/read receipt proof frame")
+    print("GUEST133 Capsule SDK: "+("cancelled create, exact copied input write, duplicate create denied" if write else "cold fresh-process exact readback of committed data")+", one-shot receipt and intact output tail PASS",flush=True)
+
+
+def guest_capsule_write(d,b,protected=False):
+    bob,pid,gen,root,frame=catalog_open_external(d,b,protected)
+    guest_capsule_write_or_cold_read(d,pid,gen,root,True)
+    before=len(complete_serial_lines(d.uart.read_bytes()))
+    keys(d,"ctrl-alt-q");view(d,"CLOSE_APPS");keys(d,"ret")
+    catalog_wait_until(d,before,lambda lines: catalog_exit_ready(lines,pid,gen,root,0x3e,require_ack=True),"write fixture did not close normally")
+    wait(d,b"STYLEOS USER CLOSE_APPS132 COMPLETE action=0x0000000000000002",seconds=120)
+    welcome_ordinal(d,3,0)
+
+
 def guest_catalog_launch(d, b, protected=False, restored=False):
     bob, pid, gen, root, frame = catalog_open_external(d, b, protected)
     # A third-party client is not admitted to the historical blocking-input
@@ -583,6 +622,7 @@ def guest_catalog_launch(d, b, protected=False, restored=False):
     catalog_wait_until(d, before, lambda lines: catalog_live_input(lines, pid, gen, 0x1e),
                        "external app did not consume initial ordinary input")
     guest_capsule_consent(d,pid,gen,root,restored=restored)
+    if restored:guest_capsule_write_or_cold_read(d,pid,gen,root,False)
     before = len(complete_serial_lines(d.uart.read_bytes()))
     keys(d, "ctrl-alt-q"); view(d, "CLOSE_APPS"); keys(d, "esc")
     wait(d, b"STYLEOS USER CLOSE_APPS132 CANCELLED session=" + f"0x{bob[2]:016x}".encode(), seconds=120)
@@ -1879,6 +1919,8 @@ def main(efi, out, protected=False, capacity_only=False, memory_mib=4096, disk_b
             run_image(program,"put-pool-profile-fixture",f,public,str(capsule),str(b[1]),capsule.name)
         with guest(out/"capsule-import",disk,protected,memory_mib=memory_mib,cpus=cpus) as d:
             guest_capsule_import(d,b,protected);verify_root_lifecycle(d,1,memory_mib)
+        with guest(out/"capsule-restored-write",disk,protected,memory_mib=memory_mib,cpus=cpus) as d:
+            guest_capsule_write(d,b,protected);verify_root_lifecycle(d,1,memory_mib)
         with guest(out/"capsule-restored-launch",disk,protected,memory_mib=memory_mib,cpus=cpus) as d:
             guest_catalog_launch(d,b,protected,restored=True);verify_root_lifecycle(d,1,memory_mib)
         with disk.open("rb") as f:

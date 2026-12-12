@@ -311,6 +311,56 @@ def make(folder,index,name,color,file_probe_92=False,file_probe_94=False,file_pr
         mark('capsule_consumed');capcall(0x178,0x12000400,56);capstatus(2)
         emit(b'\xb8\x03\x01\x00\x00\x31\xdb\x89\xf1\xba\x01\x00\x00\x00\xcd\x80');capstatus(0)
         jump(b'\xe9','poll');mark('capsule_q')
+        # W creates a new file via the real SDK; R verifies it in a fresh
+        # process after a cold boot. Both use a separate path from the archive.
+        write_path=b'projects/independent/external-written.txt'
+        written=b'guest-written-42'
+        assert len(written)==16 and 32<len(write_path)<=64
+        for key,tag,op in ((0x11,'write',0x177),(0x13,'reread',0x176)):
+            emit(b'\x83\x7f\x10'+bytes([key]));jump(b'\x0f\x85','capsule_'+tag+'_next')
+            emit(b'\x83\x7f\x18\x01');jump(b'\x0f\x85','poll')
+            writing=op==0x177
+            words(0x300,struct.pack('<9Q',1,2,0x12000380,len(write_path),0x12000500 if writing else 0,16 if writing else 20,0,0,0))
+            words(0x380,write_path)
+            if writing:words(0x500,written)
+            emit(b'\x31\xdb');capcall(op,0x12000ff0,72);capstatus(1)
+            capcall(op,0x12000300,72);capstatus(0)
+            emit(b'\x48\x85\xd2');jump(b'\x0f\x84','fail');emit(b'\x48\x89\xd3')
+            # Overwrite the app buffer after submit. Committed bytes must be
+            # those copied by the kernel at submit, not this new value.
+            if writing:words(0x500,b'X'*16)
+            capcall(0x178,0x12000ff0,60);capstatus(1)
+            words(0x400,b'\xa5'*60)
+            mark('capsule_'+tag+'_take');capcall(0x178,0x12000400,60)
+            emit(b'\x83\xf8\x04');jump(b'\x0f\x84','capsule_'+tag+'_take');capstatus(0)
+            if writing:
+                # No copied data or fabricated file version in a write receipt.
+                emit(b'\x48\x83\xfa\x28');jump(b'\x0f\x85','fail')
+                for off in (0x408,0x410,0x418,0x420):
+                    emit(b'\x48\x83\xbe'+struct.pack('<I',off)+b'\x00');jump(b'\x0f\x85','fail')
+                for off in range(0x428,0x43c,4):
+                    emit(b'\x81\xbe'+struct.pack('<I',off)+b'\xa5'*4);jump(b'\x0f\x85','fail')
+                # Cancellation, success and duplicate-create refusal each have
+                # distinct proof colors. The guest expects all three in order.
+                for status,color in ((8,0x667aa2),(0,0x65b675),(2,0x657a52)):
+                    emit(b'\x48\x83\xbe'+struct.pack('<I',0x400)+bytes([status]));jump(b'\x0f\x85',f'write_status_next_{status}')
+                    emit(b'\xc7\x46\x10'+struct.pack('<I',color));jump(b'\xe9','capsule_write_consumed')
+                    mark(f'write_status_next_{status}')
+                jump(b'\xe9','fail')
+            else:
+                emit(b'\x48\x83\xfa\x38');jump(b'\x0f\x85','fail')
+                emit(b'\x48\x83\xbe'+struct.pack('<I',0x400)+b'\x00');jump(b'\x0f\x85','fail')
+                for off in (0x408,0x410):
+                    emit(b'\x48\x83\xbe'+struct.pack('<I',off)+b'\x00');jump(b'\x0f\x84','fail')
+                for off in (0x418,0x420):
+                    emit(b'\x48\x83\xbe'+struct.pack('<I',off)+b'\x10');jump(b'\x0f\x85','fail')
+                for i in range(0,16,4):
+                    emit(b'\x81\xbe'+struct.pack('<I',0x428+i)+written[i:i+4]);jump(b'\x0f\x85','fail')
+                emit(b'\x81\xbe'+struct.pack('<I',0x438)+b'\xa5'*4);jump(b'\x0f\x85','fail')
+                emit(b'\xc7\x46\x10'+struct.pack('<I',0x75b675))
+            mark('capsule_'+tag+'_consumed');capcall(0x178,0x12000400,60);capstatus(2)
+            emit(b'\xb8\x03\x01\x00\x00\x31\xdb\x89\xf1\xba\x01\x00\x00\x00\xcd\x80');capstatus(0)
+            jump(b'\xe9','poll');mark('capsule_'+tag+'_next')
     emit(b'\x83\x7f\x10\x10');jump(b'\x0f\x85','poll') # Q
     if close_on_alt_f4:mark('exit')
     emit(b'\xb8\x02\x00\x00\x00\xcd\x80')

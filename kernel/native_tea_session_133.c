@@ -51,6 +51,36 @@ static bool export_sign(void *ctx,const uint8_t h[SC133_SIGNED],uint8_t sig[64])
 static const uint8_t *export_path(const struct sc133_export_file *f,size_t *n){
  *n=f->path?f->path_bytes:f->row.entry.key.length;return f->path?f->path:f->row.entry.key.name;
 }
+static bool measure_add(uint64_t *total,uint64_t n){
+ if(n>UINT64_MAX-*total)return false;
+ *total+=n;return true;
+}
+enum po64_status sc133_export_measure(const struct nas133_entry *apps,size_t count,
+ const struct sc133_export_file *files,size_t file_count,bool portable,struct sc133_export_measurement *out){
+ if(!apps||!count||(file_count&&!files)||!out||count>SIZE_MAX-file_count||
+    count>SIZE_MAX/sizeof *apps||file_count>SIZE_MAX/sizeof *files)return PO64_INVALID;
+ struct sc133_export_measurement m={.records=count+file_count};
+ for(size_t i=0;i<count;i++){
+  if(!styleos_package_size_valid(apps[i].bytes))return PO64_INVALID;
+  struct sd64_key k=nac133_package_key(1,apps[i].sha);
+  if(!measure_add(&m.payload_bytes,SC133_RECORD)||!measure_add(&m.payload_bytes,k.length)||
+     !measure_add(&m.payload_bytes,apps[i].bytes))return PO64_FULL;
+  if(apps[i].bytes>m.package_scratch)m.package_scratch=apps[i].bytes;
+ }
+ for(size_t i=0;i<file_count;i++){
+  const struct sc133_export_file *f=&files[i];size_t n;const uint8_t *path=export_path(f,&n);
+  if((f->area!=NAC133_SETTINGS&&f->area!=NAC133_DATA)||(!f->path!=!f->path_bytes)||
+     !sd64_key_valid(&f->row.entry.key)||!nac133_data_path_valid(path,n)||
+     (f->row.entry.kind!=SD64_FILE&&f->row.entry.kind!=SD64_DIRECTORY)||
+     (f->row.entry.kind==SD64_DIRECTORY&&f->row.bytes))return PO64_INVALID;
+  if(!measure_add(&m.payload_bytes,SC133_RECORD)||!measure_add(&m.payload_bytes,n)||
+     !measure_add(&m.payload_bytes,f->row.bytes))return PO64_FULL;
+ }
+ m.archive_bytes=m.payload_bytes;
+ if(!measure_add(&m.archive_bytes,SC133_HEADER)||
+    (portable&&!measure_add(&m.archive_bytes,SC133_PUBLIC_KEY)))return PO64_FULL;
+ *out=m;return PO64_OK;
+}
 static bool path_equal(const uint8_t *a,size_t n,const uint8_t *b,size_t m){
  if(n!=m)return false;
  for(size_t i=0;i<n;i++)if(a[i]!=b[i])return false;
@@ -219,10 +249,17 @@ static enum po64_status export_selected(struct po64_service *fs,const struct usr
   }
   if(!parent_selected)return PO64_INVALID;
  }
+ struct sc133_export_measurement measured;
+ enum po64_status size_rc=sc133_export_measure(apps,count,files,file_count,portable,&measured);
+ if(size_rc!=PO64_OK)return size_rc;
  struct installed_export e={.apps=apps,.app_count=count,.files=files,.file_count=file_count,.stage=stage,.key=key,.portable=portable};
  struct request q={.op=EXPORT,.export=&e,.scratch=scratch,.cap=cap};
  enum po64_status rc=perform(fs,u,actor,&q);wipe(scratch,cap);
- if(rc==PO64_OK)*out=e.result;
+ if(rc==PO64_OK){
+  if(e.result.records!=measured.records||e.result.bytes!=measured.payload_bytes||
+     e.result.format!=(portable?2u:1u))return PO64_INVALID;
+  *out=e.result;
+ }
  return rc;
 }
 enum po64_status sc133_export_installed(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,

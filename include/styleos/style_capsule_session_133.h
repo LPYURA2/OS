@@ -47,6 +47,11 @@ enum po64_status sc133_commit_install(struct po64_service *,const struct usr_run
  * alone. On failure discard staging, never treat it as a valid result.
  * Caller quiesces/rebinds normal contexts as for nas133_load. */
 struct sc133_export_file {enum nac133_area area;struct po64_row row;const uint8_t *path;size_t path_bytes;};
+/* Logical size from immutable selected metadata, not authenticated catalog
+ * admission, consent or disk reservation. Export still validates sources. */
+struct sc133_export_measurement {uint64_t records,payload_bytes,archive_bytes,package_scratch;};
+enum po64_status sc133_export_measure(const struct nas133_entry *,size_t,
+ const struct sc133_export_file *,size_t,bool,struct sc133_export_measurement *);
 struct sc133_export_stage {void *storage,*authority;
  bool (*write)(void *,uint64_t,const uint8_t *,size_t);sc133_read read;
  bool (*sign)(void *,const uint8_t[SC133_SIGNED],uint8_t[64]);bool (*cancel)(void *);};

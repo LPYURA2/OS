@@ -107,6 +107,7 @@ jobs:
             build/drop-133-guest/catalog-install/catalog-*.ppm
             build/drop-133-guest/catalog-launch/catalog-*.ppm
             build/drop-133-guest/capsule-import/capsule-*.ppm
+            build/drop-133-guest/capsule-restored-write/capsule-*.ppm
             build/drop-133-guest/capsule-restored-launch/capsule-*.ppm
             build/drop-133-guest/format-fixtures/*
             build/drop-133-system/x86_64/StyleOS-owned-shell-865.iso

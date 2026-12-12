@@ -315,7 +315,16 @@ static void portable_export_test(struct usr_runtime *u,const struct nas133_entry
  entropy.fail=true;assert(PORT(true)==PO64_BUSY&&entropy.calls==1&&!portable_n&&!m.records);entropy.fail=false;
  entropy.zero=true;assert(PORT(true)==PO64_BUSY&&!portable_n&&!m.records);entropy.zero=false;
  export_stop=true;assert(PORT(true)==PO64_CANCELLED&&!portable_n&&!m.records);export_stop=false;
+ struct sc133_export_measurement measure={0};
+ assert(sc133_export_measure(app,1,pref,1,true,&measure)==PO64_OK&&measure.records==2&&measure.package_scratch==app->bytes);
+ struct sc133_export_file huge=*pref;huge.row.bytes=UINT64_MAX;struct sc133_export_measurement sentinel=measure;
+ assert(sc133_export_measure(app,1,&huge,1,true,&sentinel)==PO64_FULL&&!memcmp(&sentinel,&measure,sizeof measure));
+ huge=*pref;huge.row.bytes=UINT64_C(1)<<34;
+ assert(sc133_export_measure(app,1,&huge,1,true,&sentinel)==PO64_OK&&sentinel.package_scratch==app->bytes&&sentinel.archive_bytes>huge.row.bytes);
+ huge.row.entry.key.length=0;sentinel=measure;
+ assert(sc133_export_measure(app,1,&huge,1,true,&sentinel)==PO64_INVALID&&!memcmp(&sentinel,&measure,sizeof measure));
  assert(PORT(true)==PO64_OK&&m.format==2&&m.records==2&&portable_n==SC133_HEADER+m.bytes+SC133_PUBLIC_KEY);
+ assert(measure.archive_bytes==portable_n&&measure.payload_bytes==m.bytes);
  memcpy(old,pk,32);portable_n=0;assert(PORT(true)==PO64_OK&&memcmp(old,pk,32));
  assert(writes==before);memcpy(portable_public,pk,32);portable_manifest=m;
  assert(sc133_candidate_key(portable_stage_read,0,portable_n,old)==SC133_OK&&!memcmp(old,pk,32));
@@ -374,7 +383,12 @@ static void export_test(struct usr_runtime *u,const struct nas133_entry *flat,co
  files[2].row.entry.target=files[4].row.entry.target;assert(EXPORT(snap(),true)==PO64_STALE&&!exported_n);files[2]=saved_dir;
  exported_n=0;export_stop=true;assert(EXPORT(snap(),true)==PO64_CANCELLED&&!signatures&&!m.records);export_stop=false;
  exported_n=0;export_fail=true;assert(EXPORT(snap(),true)==PO64_IO&&!signatures&&!m.records);export_fail=false;
+ struct sc133_export_measurement measure={0},v2={0};
+ assert(sc133_export_measure(apps,2,files,8,false,&measure)==PO64_OK&&measure.records==10);
+ assert(sc133_export_measure(apps,2,files,8,true,&v2)==PO64_OK&&v2.archive_bytes==measure.archive_bytes+SC133_PUBLIC_KEY);
  exported_n=0;assert(EXPORT(snap(),true)==PO64_OK&&m.records==10&&signatures==1&&exported_n==m.bytes+SC133_HEADER);
+ assert(measure.archive_bytes==exported_n&&measure.payload_bytes==m.bytes&&measure.package_scratch==(apps[0].bytes>apps[1].bytes?apps[0].bytes:apps[1].bytes));
+ puts("CAPSULE133 export measurement: exact v1/v2 archive, nested selection and package scratch PASS");
  exported_manifest=m;exported_key=dest;struct po64_row out={0};struct sc133_manifest bad=m;bad.digest[0]^=1;
  assert(sc133_publish_exact(&fs,snap(),&dest,export_stage_read,0,exported_n,capsule_key,&bad,0,0,&out)==PO64_DENIED&&!out.entry.target);
  /* Even an independently valid signature cannot substitute the selected archive. */
