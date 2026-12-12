@@ -130,6 +130,24 @@ static bool check_entry(struct po64_service *fs,uint64_t parent,const char *name
                  (unsigned long long)row.revision,(unsigned long long)row.bytes);
     return close(fd)==0&&ok;
 }
+/* Test-only extraction from a cold, read-only mounted profile root. */
+static bool copy_out(void *opaque,uint64_t at,const uint8_t *bytes,size_t n){
+    struct source *dst=opaque;
+    return at<=dst->size&&n<=dst->size-at&&pwrite(dst->fd,bytes,n,(off_t)at)==(ssize_t)n;
+}
+static bool export_entry(struct po64_service *fs,uint64_t parent,const char *name,const char *path){
+    struct po64_snapshot snap;struct po64_row row;
+    if(po64_snapshot(fs,&snap)!=PO64_OK||child(fs,snap,parent,name,&row)!=PO64_OK||row.entry.kind!=SD64_FILE||row.bytes>INT64_MAX)return false;
+    int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+    if(fd<0)return false;
+    struct source dst={fd,row.bytes};
+    bool ok=po132_read_record(fs,snap,&row,copy_out,&dst)==PO64_OK&&fsync(fd)==0;
+    struct stat st;
+    if(ok)ok=fstat(fd,&st)==0&&st.st_size>=0&&(uint64_t)st.st_size==row.bytes;
+    if(close(fd))ok=false;
+    if(!ok)(void)unlink(path);
+    return ok;
+}
 static bool provision(struct image *image,const struct pv64_geometry *g){
     const unsigned rw=BS_READ|BS_WRITE;
     uint64_t generation;
@@ -466,10 +484,13 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
         uint64_t users=0,parent=0;struct po64_snapshot snap;
         ok=check_entry(&v.objects,3,"Users",NULL,false,&users)&&
            po64_snapshot(&v.objects,&snap)==PO64_OK&&
-           po132_directory_parent(&v.objects,snap,profile,&parent)==PO64_OK&&parent==users&&
-           check_entry(&v.objects,profile,mode==4?"Документы":"Загрузки",NULL,false,&folder);
+           po132_directory_parent(&v.objects,snap,profile,&parent)==PO64_OK&&parent==users;
+        if(ok){if(mode==7||mode==8)folder=profile;
+            else ok=check_entry(&v.objects,profile,mode==4?"Документы":"Загрузки",NULL,false,&folder);}
     }else if(ok)ok=check_entry(&v.objects,3,"Обновления",NULL,false,&folder);
     if(ok&&mode==0)ok=import_file(&v.objects,folder,filename,package);
+    if(ok&&mode==7)ok=profile&&export_entry(&v.objects,folder,filename,package);
+    if(ok&&mode==8)ok=profile&&check_entry(&v.objects,folder,filename,NULL,true,NULL);
     if(ok&&mode==3){
         struct po64_snapshot snap;struct po64_row row;uint64_t token=0;
         int source_fd=open(package,O_RDONLY|O_CLOEXEC);
@@ -605,6 +626,8 @@ int main(int argc,char **argv){
     bool catalog_absent=argc==7&&!strcmp(argv[1],"absent-pool-installed-app");
     bool catalog_check=catalog_absent||(argc==7&&!strcmp(argv[1],"check-pool-installed-app"));
     bool profile_copy=argc==7&&!strcmp(argv[1],"check-pool-profile-copy");
+    bool profile_extract=argc==7&&!strcmp(argv[1],"extract-pool-profile-root-file");
+    bool profile_absent=argc==7&&!strcmp(argv[1],"absent-pool-profile-root-file");
     /* Offline fixture import/verification, never an installed runtime path. */
     bool profile_fixture=argc==7&&(!strcmp(argv[1],"put-pool-profile-fixture")||!strcmp(argv[1],"check-pool-profile-fixture"));
     bool pool_bad=(argc==5||argc==6)&&(!strcmp(argv[1],"put-pool-bad-package")||!strcmp(argv[1],"verify-pool-bad-package"));
@@ -618,7 +641,7 @@ int main(int argc,char **argv){
         bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
         if(!known)return 2;
     }
-    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify&&!shared&&!profile_copy&&!profile_fixture&&!catalog_check)return 2;
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify&&!shared&&!profile_copy&&!profile_fixture&&!catalog_check&&!profile_extract&&!profile_absent)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -634,10 +657,10 @@ int main(int argc,char **argv){
                      !strcmp(argv[1],"verify-shared-empty"),NULL,NULL,shared_check?&q:NULL)?0:1;
     }
     if(prefs_create||prefs_verify)return initial_preferences(disk,prefs_create,argv+3)?0:1;
-    if(profile_copy||profile_fixture||catalog_check){
+    if(profile_copy||profile_fixture||catalog_check||profile_extract||profile_absent){
         char *end=NULL;errno=0;uint64_t profile=strtoull(argv[5],&end,10);
         if(errno||!profile||*end||*argv[5]<'0'||*argv[5]>'9')return 2;
-        unsigned mode=catalog_absent?6u:catalog_check?5u:profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
+        unsigned mode=profile_extract?7u:profile_absent?8u:catalog_absent?6u:catalog_check?5u:profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
         return pool_user_package(disk,argv[3],argv[4],mode,argv[6],profile)?0:1;
     }
     if(pool_user){

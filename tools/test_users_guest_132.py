@@ -745,7 +745,7 @@ def portable_capsule_fixture(external, output):
         output.write_bytes(header+sig.read_bytes()+payload+raw_public(key))
 
 
-def guest_capsule_import(d,b,protected=False):
+def guest_capsule_import(d,b,protected=False,review_pages=((1,0),(2,0),(3,0),(3,32))):
     initial_welcome(d);keys(d,"down","ret")
     if protected:
         view(d,"SECRET");keys(d,"t","e","a","7","ret")
@@ -769,16 +769,16 @@ def guest_capsule_import(d,b,protected=False):
         require(not any(l.startswith(commit) for l in complete_serial_lines(d.uart.read_bytes())),"early consent imported capsule")
         if attempt==1:
             keys(d,"esc");wait(d,b"STYLEOS CAPSULE133 IMPORT CANCEL",seconds=120);continue
-        for record,offset in ((1,0),(2,0),(3,0),(3,32)):
+        for record,offset in review_pages:
             keys(d,"right");wait(d,shown+token+f" record=0x{record:016x} offset=0x{offset:016x}".encode(),seconds=120)
-            if (record,offset)!=(3,32):
+            if (record,offset)!=review_pages[-1]:
                 keys(d,"ctrl-ret");require(not any(l.startswith(commit) for l in complete_serial_lines(d.uart.read_bytes())),"incomplete review imported capsule")
         d.screen("capsule-import-final");keys(d,"ctrl-ret");wait(d,commit+b"0x0000000000000000",seconds=120)
         keys(d,"esc")
     before=len(complete_serial_lines(d.uart.read_bytes()));keys(d,"f5")
     catalog_wait_until(d,before,lambda lines:catalog_refresh_ready(lines,pid),"Explorer did not rebind after Capsule import")
     keys(d,"ctrl-alt-q");view(d,"APPS_LOGOUT");keys(d,"ret");explorer_transition(d,"LOGOUT",pid,bob[2]);welcome_ordinal(d,3,0)
-    print("GUEST133 Capsule actual selected-file import: cancel, exact five rendered pages, early approval refusal, commit and Explorer rebind PASS",flush=True)
+    print("GUEST133 Capsule actual selected-file import: cancel, exact rendered pages, early approval refusal, commit and Explorer rebind PASS",flush=True)
 
 
 def catalog_fixture(out, external):
