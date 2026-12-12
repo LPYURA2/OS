@@ -29,12 +29,16 @@ static bool copy_bound(void *ctx,uint64_t at,uint8_t *p,size_t n){
 }
 static enum po64_status publish(struct po64_service *fs,struct po64_snapshot snap,
  const struct sd64_key *dest,sc133_read read,void *ctx,uint64_t size,const uint8_t key[32],
- const struct sc133_manifest *expected,bool (*cancel)(void *),void *authority,struct po64_row *out,const struct po133_transient_stage *stage){
+ const struct sc133_manifest *expected,bool (*cancel)(void *),void *authority,struct po64_row *out,const struct po133_transient_stage *stage,const struct sc133_state_manifest *state){
  if(!fs||!dest||!read||!key||!out||size<SC133_HEADER||!sd64_key_valid(dest)||po134_stage_name(dest))return PO64_INVALID;
  if(cancel&&cancel(authority))return PO64_CANCELLED;
  struct publish s={.read=read,.ctx=ctx,.cancel=cancel,.authority=authority,.size=size};
  if(!read(ctx,0,s.header,sizeof s.header))return PO64_IO;
- struct sc133_manifest m={0};enum sc133_status rc=sc133_verify(read_bound,&s,size,key,&m);
+ struct sc133_manifest m={0};enum sc133_status rc;
+ if(state){struct sc133_state_manifest sm;
+  rc=sc133_state_verify_for(read_bound,&s,size,key,&state->target,&sm);
+  if(rc==SC133_OK){m=sm.manifest;if(sm.settings!=state->settings||sm.data!=state->data||sm.paths!=state->paths)rc=SC133_AUTH;}
+ }else rc=sc133_verify(read_bound,&s,size,key,&m);
  if(cancel&&cancel(authority))return PO64_CANCELLED;
  if(rc!=SC133_OK)return rc==SC133_IO?PO64_IO:rc==SC133_AUTH?PO64_DENIED:PO64_INVALID;
  if(expected){unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=expected->digest[i]^m.digest[i];
@@ -47,18 +51,25 @@ static enum po64_status publish(struct po64_service *fs,struct po64_snapshot sna
 }
 enum po64_status sc133_publish(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
  sc133_read read,void *ctx,uint64_t size,const uint8_t key[32],bool (*cancel)(void *),void *authority,struct po64_row *out){
- return publish(fs,snap,dest,read,ctx,size,key,0,cancel,authority,out,0);
+ return publish(fs,snap,dest,read,ctx,size,key,0,cancel,authority,out,0,0);
 }
 enum po64_status sc133_publish_exact(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
  sc133_read read,void *ctx,uint64_t size,const uint8_t key[32],const struct sc133_manifest *expected,
  bool (*cancel)(void *),void *authority,struct po64_row *out){
  if(!expected)return PO64_INVALID;
- return publish(fs,snap,dest,read,ctx,size,key,expected,cancel,authority,out,0);
+ return publish(fs,snap,dest,read,ctx,size,key,expected,cancel,authority,out,0,0);
 }
 
 enum po64_status sc133_publish_staged_exact(struct po64_service *fs,struct po64_snapshot snap,
  const struct sd64_key *dest,const struct po133_transient_stage *stage,sc133_read read,void *ctx,const uint8_t key[32],
  const struct sc133_manifest *expected,bool (*cancel)(void *),void *authority,struct po64_row *out){
  if(!stage||!expected)return PO64_INVALID;
- return publish(fs,snap,dest,read,ctx,stage->bytes,key,expected,cancel,authority,out,stage);
+ return publish(fs,snap,dest,read,ctx,stage->bytes,key,expected,cancel,authority,out,stage,0);
+}
+
+enum po64_status sc133_publish_state_staged_exact(struct po64_service *fs,struct po64_snapshot snap,
+ const struct sd64_key *dest,const struct po133_transient_stage *stage,sc133_read read,void *ctx,const uint8_t key[32],
+ const struct sc133_state_manifest *expected,bool (*cancel)(void *),void *authority,struct po64_row *out){
+ if(!stage||!expected||expected->manifest.format!=3)return PO64_INVALID;
+ return publish(fs,snap,dest,read,ctx,stage->bytes,key,&expected->manifest,cancel,authority,out,stage,expected);
 }

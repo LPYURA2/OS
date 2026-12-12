@@ -18,4 +18,8 @@ enum po64_status sc133_publish_exact(struct po64_service *,struct po64_snapshot,
 enum po64_status sc133_publish_staged_exact(struct po64_service *,struct po64_snapshot,
  const struct sd64_key *,const struct po133_transient_stage *,sc133_read,void *,const uint8_t[32],
  const struct sc133_manifest *,bool (*)(void *),void *,struct po64_row *);
+/* State-only archive publication, separate from ordinary package export. */
+enum po64_status sc133_publish_state_staged_exact(struct po64_service *,struct po64_snapshot,
+ const struct sd64_key *,const struct po133_transient_stage *,sc133_read,void *,const uint8_t[32],
+ const struct sc133_state_manifest *,bool (*)(void *),void *,struct po64_row *);
 #endif

@@ -32,7 +32,9 @@ enum po64_status nac133_state_flat_destination(struct po64_service *,const struc
 /* Supervisor-only Capsule data operations. Never expose a raw catalog mount,
  * inode ID, or caller-selected package identity to an application. SHA must
  * identify the installed primary package in the authenticated account;
- * dependencies and flat installs without an explicitly published state tree have no implicit access. Path is relative to
+ * dependencies have no implicit access. A flat installation can publish its own
+ * initial private tree on the first explicitly approved create; no state
+ * is inherited from a removed package. Path is relative to
  * settings or data, length-delimited UTF-8 (no absolute/parent/staging paths).
  * Buffers, path, result and identity are trusted disjoint private storage.
  * Read returns an independently verified range and exact file revision.
@@ -42,6 +44,10 @@ enum nac133_area { NAC133_SETTINGS=1, NAC133_DATA=2 };
 /* Pure syntax check, no namespace lookup or file access. */
 bool nac133_data_path_valid(const uint8_t *,size_t);
 struct nac133_data_version {uint64_t id,revision,bytes;size_t copied;};
+/* Private metadata of an explicitly selected portable path. Resolves only
+ * the current primary's protected settings/data area; not a user grant. */
+enum po64_status nac133_state_export_row(struct po64_service *,const struct ac132_identity *,const uint8_t[32],
+ enum nac133_area,const uint8_t *,size_t,struct po64_row *);
 enum po64_status nac133_data_read(struct po64_service *,const struct ac132_identity *,const uint8_t[32],
  enum nac133_area,const uint8_t *,size_t,uint64_t,uint8_t *,size_t,struct nac133_data_version *);
 enum po64_status nac133_data_write(struct po64_service *,const struct ac132_identity *,const uint8_t[32],

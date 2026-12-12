@@ -275,6 +275,15 @@ static enum po64_status data_path(struct po64_service *fs,const struct ac132_ide
  if(!sd64_key_valid(&k)||po134_stage_name(&k))return PO64_INVALID;
  *out=k;return PO64_OK;
 }
+enum po64_status nac133_state_export_row(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],
+ enum nac133_area area,const uint8_t *path,size_t length,struct po64_row *out){
+ if(!out||!nac133_data_path_valid(path,length))return PO64_INVALID;
+ struct po64_snapshot s;struct sd64_key k;struct po64_row r;
+ enum po64_status rc=data_path(fs,a,sha,area,path,length,&s,&k);
+ if(rc==PO64_OK)rc=po159_lookup(fs,s,&k,&r);
+ if(rc==PO64_OK)*out=r;
+ return rc;
+}
 struct data_range {uint8_t *p;size_t cap,copied;uint64_t offset,total,seen;};
 static bool range_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
  struct data_range *r=ctx;if(at!=r->seen||at>r->total||n>r->total-at)return false;
@@ -308,11 +317,53 @@ static bool data_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
  for(size_t i=0;i<n;i++)p[i]=b->p[at+i];
  return true;
 }
+/* The first approved SDK create on an ordinary installed package must not
+ * require an earlier Capsule import. Publish its initial private state tree
+ * only after the requested file has been completely written. Subsequent
+ * writes use the existing exact-id/revision broker; no implicit replacement. */
+static enum po64_status first_state_write(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],
+ enum nac133_area area,const uint8_t *path,size_t length,const uint8_t *buf,size_t n,enum po64_status missing){
+ if(!fs||!fs->writable||(area!=NAC133_SETTINGS&&area!=NAC133_DATA)||!nac133_data_path_valid(path,length))return missing;
+ struct sd64_key dest;enum po64_status rc=nac133_state_flat_destination(fs,a,sha,true,&dest);
+ if(rc==PO64_END||rc==PO64_DENIED)return missing;
+ if(rc!=PO64_OK)return rc;
+ struct po64_snapshot s;rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)return rc;
+ struct po64_row row;rc=po159_lookup(fs,s,&dest,&row);
+ if(rc==PO64_OK)return missing;
+ if(rc!=PO64_END)return rc;
+ if(!fs->pair.id_floor||fs->pair.id_floor==UINT64_MAX)return PO64_FULL;
+ uint64_t id=fs->pair.id_floor+1;struct sd64_key stage=key(dest.parent,".style-copy-");stage.length=28;
+ for(unsigned i=0;i<16;i++)stage.name[12+i]=hex[(id>>(60-4*i))&15u];
+ rc=po64_mkdir(fs,s,&stage,0);if(rc!=PO64_OK)return rc;
+ uint64_t roots[2];for(unsigned i=0;i<2;i++){
+  struct sd64_key k=key(id,i?"data":"settings");rc=directory(fs,&k,true,&roots[i]);if(rc!=PO64_OK)goto fail;
+ }
+ struct sd64_key k={.parent=roots[area==NAC133_DATA]};
+ for(size_t i=0;i<length;i++){
+  if(path[i]=='/'){uint64_t parent;rc=directory(fs,&k,true,&parent);if(rc!=PO64_OK)goto fail;k=(struct sd64_key){.parent=parent};}
+  else k.name[k.length++]=path[i];
+ }
+ struct data_input b={buf,n};rc=po64_snapshot(fs,&s);
+ if(rc==PO64_OK)rc=po64_create_file(fs,s,&k,n,n?data_source:0,&b,&row);
+ if(rc!=PO64_OK)goto fail;
+ rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)goto fail;
+ row=(struct po64_row){.entry={stage,id,SD64_DIRECTORY}};
+ rc=po64_change_directory(fs,s,&row,&dest);if(rc==PO64_OK)return rc;
+ fail:
+ if(rc==PO64_UNCERTAIN||rc==PO64_CORRUPT||!fs->active)return PO64_UNCERTAIN;
+ row=(struct po64_row){.entry={stage,id,SD64_DIRECTORY}};
+ if(po64_snapshot(fs,&s)!=PO64_OK||po162_remove_tree(fs,s,&row)!=PO64_OK)return PO64_UNCERTAIN;
+ return rc;
+}
 enum po64_status nac133_data_write(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],
  enum nac133_area area,const uint8_t *path,size_t length,uint64_t id,uint64_t rev,const uint8_t *buf,size_t n){
  if((!buf&&n)||(!id!=!rev))return PO64_INVALID;
  struct po64_snapshot s;struct sd64_key k;struct po64_row r;
- enum po64_status rc=data_path(fs,a,sha,area,path,length,&s,&k);if(rc!=PO64_OK)return rc;
+ enum po64_status rc=data_path(fs,a,sha,area,path,length,&s,&k);
+ if(rc!=PO64_OK){
+  if(!id&&(rc==PO64_DENIED||rc==PO64_END))return first_state_write(fs,a,sha,area,path,length,buf,n,rc);
+  return rc;
+ }
  if(!fs->writable)return PO64_DENIED;
  rc=po159_lookup(fs,s,&k,&r);
  struct data_input b={buf,n};

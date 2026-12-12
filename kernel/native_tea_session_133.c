@@ -31,12 +31,12 @@ enum po64_status nas133_review(struct po64_service *fs,const struct usr_runtime 
 }
 struct actor_find {struct nas133_binding binding;struct ac132_identity identity;bool found;};
 static bool actor_visit(void *ctx,const struct ac132_summary *a){struct actor_find *f=ctx;if(a->ready&&a->identity.account_id==f->binding.account&&a->identity.profile_id==f->binding.profile){f->identity=a->identity;f->found=true;}return true;}
-enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE,CAPSULE,DATA_READ,DATA_WRITE,EXPORT,STATE_CAPSULE};
+enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE,CAPSULE,DATA_READ,DATA_WRITE,EXPORT,STATE_CAPSULE,STATE_EXPORT_ROW};
 struct installed_export {
  const struct nas133_entry *apps;size_t app_count;
  const struct sc133_export_file *files;size_t file_count;
  const struct sc133_export_stage *stage;const uint8_t *key;
- struct sc133_manifest result;bool portable;
+ struct sc133_manifest result;struct sc133_state_manifest state_result;bool portable,state_only;
 };
 struct export_source {
  struct po64_service *fs;const struct ac132_identity *account;const struct usr_runtime *users;
@@ -92,6 +92,14 @@ static bool path_equal(const uint8_t *a,size_t n,const uint8_t *b,size_t m){
  * identity on the same immutable snapshot used to stream the bytes. */
 static enum po64_status export_validate(struct export_source *s,const struct sc133_export_file *f){
  const struct po64_row *row=&f->row;struct po132_route route;
+ if(s->request->state_only){
+  size_t n;const uint8_t *path=export_path(f,&n);struct po64_row actual;
+  enum po64_status rc=nac133_state_export_row(s->fs,s->account,s->request->apps[0].sha,f->area,path,n,&actual);
+  if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+  if(actual.entry.key.parent!=row->entry.key.parent||!path_equal(actual.entry.key.name,actual.entry.key.length,row->entry.key.name,row->entry.key.length)||
+     actual.entry.target!=row->entry.target||actual.entry.kind!=row->entry.kind||actual.revision!=row->revision||actual.bytes!=row->bytes)return PO64_STALE;
+  return PO64_OK;
+ }
  enum po64_status rc=po132_directory_route(s->fs,s->snapshot,s->account->profile_id,row->entry.key.parent,0,&route);
  if(rc!=PO64_OK)return rc;
  size_t n;const uint8_t *path=export_path(f,&n);
@@ -144,7 +152,11 @@ static enum po64_status export_installed(struct po64_service *fs,const struct us
  }
  const struct sc133_export_stage *t=q->stage;
  struct sc133_export_ops ops={.source=&s,.stage=t->storage,.authority=&s,.describe=export_describe,.write=t->write,.readback=t->read,.sign=export_sign,.cancelled=export_cancel};
- enum sc133_status status=q->portable?sc133_export_stream_portable(&ops,export_record,q->app_count+q->file_count,q->key,&q->result):sc133_export_stream(&ops,export_record,q->app_count+q->file_count,q->key,&q->result);
+ enum sc133_status status;
+ if(q->state_only){struct sc133_state_target target={SC133_STATE_CATALOG,1,{0}};
+  for(unsigned i=0;i<32;i++)target.identity[i]=q->apps[0].sha[i];
+  status=sc133_state_export_stream(&ops,export_record,q->file_count,&target,q->key,&q->state_result);
+ }else status=q->portable?sc133_export_stream_portable(&ops,export_record,q->app_count+q->file_count,q->key,&q->result):sc133_export_stream(&ops,export_record,q->app_count+q->file_count,q->key,&q->result);
  if(status==SC133_OK)return PO64_OK;
  if(status==SC133_CANCELLED)return PO64_CANCELLED;
  if(s.error!=PO64_OK)return s.error;
@@ -160,7 +172,7 @@ struct state_capsule_guard {const struct usr_runtime *u;const struct state_capsu
 static bool state_capsule_cancelled(void *ctx){struct state_capsule_guard *g=ctx;
  return !selected(g->u,g->q->ticket->actor)||(g->q->cancel&&g->q->cancel(g->q->authority));
 }
-struct data_request {enum nac133_area area;const uint8_t *path;size_t length;uint64_t offset,id,rev;const uint8_t *input;struct nac133_data_version result;};
+struct data_request {enum nac133_area area;const uint8_t *path;size_t length;uint64_t offset,id,rev;const uint8_t *input;struct nac133_data_version result;struct po64_row row;};
 struct request {enum operation op;struct installed_export *export;struct data_request *data;const struct capsule_request *capsule;const struct state_capsule_request *state_capsule;const struct nas133_ticket *ticket;const struct nas133_entry *entry;uint64_t ordinal;uint8_t *scratch;size_t cap;bool unsigned_only,consent;struct nas133_entry result;struct nta133_review review;size_t bytes;
  struct start132_app *page;size_t page_cap,used;bool more;uint8_t *(*acquire)(size_t);void (*release)(uint8_t *,size_t);};
 static enum po64_status page_read(struct po64_service *fs,const struct ac132_identity *a,struct nas133_binding actor,struct request *q){
@@ -203,6 +215,7 @@ static enum po64_status perform(struct po64_service *fs,const struct usr_runtime
  if(rc==PO64_OK){
   switch(q->op){
   case EXPORT:rc=export_installed(fs,u,&f.identity,q->export,q->scratch,q->cap);break;
+  case STATE_EXPORT_ROW:{struct data_request *d=q->data;rc=nac133_state_export_row(fs,&f.identity,q->entry->sha,d->area,d->path,d->length,&d->row);break;}
   case INSTALL:rc=nac133_install(fs,&f.identity,&q->ticket->source,q->ticket->review.package_sha,q->unsigned_only,q->consent,q->scratch,q->cap);break;
   case ENTRY:q->result.actor=actor;rc=nac133_entry_at(fs,&f.identity,q->ordinal,q->result.sha,&q->result.bytes);break;
   case LOAD:rc=nac133_load(fs,&f.identity,q->entry->sha,q->scratch,q->cap,&q->review,&q->bytes);if(rc==PO64_OK&&q->bytes!=q->entry->bytes)rc=PO64_STALE;break;
@@ -229,19 +242,8 @@ static enum po64_status perform(struct po64_service *fs,const struct usr_runtime
  }
  return rc;
 }
-static enum po64_status export_selected(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
- const struct nas133_entry *apps,size_t count,const struct sc133_export_file *files,size_t file_count,const struct sc133_export_stage *stage,
- const uint8_t key[32],uint8_t *scratch,size_t cap,bool consent,struct sc133_manifest *out,bool portable){
- if(!fs||!u||!apps||!count||(file_count&&!files)||count>SIZE_MAX-file_count||count>SIZE_MAX/sizeof *apps||file_count>SIZE_MAX/sizeof *files||
-    !stage||!stage->write||!stage->read||!stage->sign||!key||!scratch||!styleos_package_size_valid(cap)||!out)return PO64_INVALID;
- if(!consent)return PO64_DENIED;
- if(!po64_snapshot_available(fs,snapshot))return PO64_STALE;
- struct nas133_binding actor;if(!bound(fs,u,&actor)||!same(actor,apps[0].actor))return PO64_DENIED;
- for(size_t i=0;i<count;i++){
-  if(!same(actor,apps[i].actor)||!styleos_package_size_valid(apps[i].bytes))return PO64_DENIED;
-  if(apps[i].bytes>cap)return PO64_FULL;
-  for(size_t j=0;j<i;j++){unsigned diff=0;for(unsigned n=0;n<32;n++)diff|=apps[i].sha[n]^apps[j].sha[n];if(!diff)return PO64_INVALID;}
- }
+static enum po64_status export_file_selection(const struct sc133_export_file *files,size_t file_count){
+ if((file_count&&!files)||file_count>SIZE_MAX/sizeof *files)return PO64_INVALID;
  for(size_t i=0;i<file_count;i++){
   const struct sc133_export_file *f=&files[i];const struct po64_row *row=&f->row;
   if((f->area!=NAC133_SETTINGS&&f->area!=NAC133_DATA)||(i&&f->area<files[i-1].area)||
@@ -258,6 +260,22 @@ static enum po64_status export_selected(struct po64_service *fs,const struct usr
   }
   if(!parent_selected)return PO64_INVALID;
  }
+ return PO64_OK;
+}
+static enum po64_status export_selected(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
+ const struct nas133_entry *apps,size_t count,const struct sc133_export_file *files,size_t file_count,const struct sc133_export_stage *stage,
+ const uint8_t key[32],uint8_t *scratch,size_t cap,bool consent,struct sc133_manifest *out,bool portable){
+ if(!fs||!u||!apps||!count||(file_count&&!files)||count>SIZE_MAX-file_count||count>SIZE_MAX/sizeof *apps||file_count>SIZE_MAX/sizeof *files||
+    !stage||!stage->write||!stage->read||!stage->sign||!key||!scratch||!styleos_package_size_valid(cap)||!out)return PO64_INVALID;
+ if(!consent)return PO64_DENIED;
+ if(!po64_snapshot_available(fs,snapshot))return PO64_STALE;
+ struct nas133_binding actor;if(!bound(fs,u,&actor)||!same(actor,apps[0].actor))return PO64_DENIED;
+ for(size_t i=0;i<count;i++){
+  if(!same(actor,apps[i].actor)||!styleos_package_size_valid(apps[i].bytes))return PO64_DENIED;
+  if(apps[i].bytes>cap)return PO64_FULL;
+  for(size_t j=0;j<i;j++){unsigned diff=0;for(unsigned n=0;n<32;n++)diff|=apps[i].sha[n]^apps[j].sha[n];if(!diff)return PO64_INVALID;}
+ }
+ enum po64_status valid=export_file_selection(files,file_count);if(valid!=PO64_OK)return valid;
  struct sc133_export_measurement measured;
  enum po64_status size_rc=sc133_export_measure(apps,count,files,file_count,portable,&measured);
  if(size_rc!=PO64_OK)return size_rc;
@@ -400,6 +418,53 @@ enum po64_status sc133_export_disk_portable(struct po64_service *fs,const struct
  else if(rc==PO64_IO&&disk_export_cancel(s))rc=PO64_CANCELLED;
  done:
  wipe((uint8_t *)s,sizeof *s);memory.release(memory.ctx,s,sizeof *s);return rc;
+}
+enum po64_status nas133_state_export_row(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_entry *app,
+ enum nac133_area area,const uint8_t *path,size_t length,struct po64_row *out){
+ if(!app||!out||!nac133_data_path_valid(path,length))return PO64_INVALID;
+ struct data_request d={.area=area,.path=path,.length=length};struct request q={.op=STATE_EXPORT_ROW,.entry=app,.data=&d};
+ enum po64_status rc=perform(fs,u,app->actor,&q);if(rc==PO64_OK)*out=d.row;return rc;
+}
+enum po64_status sc133_export_state_disk(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
+ const struct sd64_key *dest,const struct nas133_entry *app,const struct sc133_export_file *files,size_t count,
+ struct nas133_job_memory memory,bool (*entropy)(void *,uint8_t *,size_t),void *entropy_ctx,
+ bool (*cancel)(void *),void *authority,bool consent,struct po64_row *out){
+ if(!dest||!sd64_key_valid(dest)||po134_stage_name(dest)||!app||!count||!memory.allocate||!memory.release||!entropy||!out)return PO64_INVALID;
+ if(!consent)return PO64_DENIED;
+ if(!fs||!po64_snapshot_available(fs,snapshot))return PO64_STALE;
+ struct nas133_binding actor;if(!bound(fs,u,&actor)||!same(actor,app->actor))return PO64_DENIED;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ enum po64_status rc=export_file_selection(files,count);if(rc!=PO64_OK)return rc;
+ uint64_t payload=SC133_RECORD+6+SC133_STATE_TARGET_BYTES,archive;
+ for(size_t i=0;i<count;i++){size_t n;(void)export_path(&files[i],&n);
+  if(!measure_add(&payload,SC133_RECORD)||!measure_add(&payload,n)||!measure_add(&payload,files[i].row.bytes))return PO64_FULL;}
+ archive=payload;if(!measure_add(&archive,SC133_HEADER+SC133_PUBLIC_KEY))return PO64_FULL;
+ struct po132_route route;rc=po132_directory_route(fs,snapshot,actor.profile,dest->parent,0,&route);if(rc!=PO64_OK)return rc;
+ struct po64_row exists;rc=po159_lookup(fs,snapshot,dest,&exists);if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ struct disk_export_stage *s=memory.allocate(memory.ctx,sizeof *s);if(!s)return PO64_FULL;
+ wipe((uint8_t *)s,sizeof *s);s->next=SC133_HEADER;s->users=u;s->cancel=cancel;s->authority=authority;s->actor=actor;
+ uint8_t seed[32]={0},key[32]={0};struct portable_signer signer={0};unsigned nonzero=0;
+ rc=po133_plan_transient(fs,snapshot,archive,&s->plan);if(rc!=PO64_OK)goto done_state;
+ if(!entropy(entropy_ctx,seed,sizeof seed)){rc=PO64_BUSY;goto done_state;}
+ for(unsigned i=0;i<sizeof seed;i++)nonzero|=seed[i];
+ if(!nonzero){rc=PO64_BUSY;goto done_state;}
+ crypto_ed25519_key_pair(signer.secret,key,seed);wipe(seed,sizeof seed);
+ struct sc133_export_stage stage={s,s,disk_stage_write,disk_stage_read,0,disk_export_cancel};signer.stage=&stage;
+ struct sc133_export_stage local={s,&signer,disk_stage_write,disk_stage_read,portable_sign,portable_cancel};
+ struct installed_export e={.apps=app,.files=files,.file_count=count,.stage=&local,.key=key,.state_only=true};
+ struct request q={.op=EXPORT,.export=&e};
+ rc=perform(fs,u,actor,&q);
+ if(s->failed){if(fs->active)(void)po64_unmount(fs);rc=PO64_UNCERTAIN;}
+ if(rc==PO64_OK){struct nas133_binding now;struct po64_snapshot current;
+  if(e.state_result.manifest.records!=count+1||e.state_result.manifest.bytes!=payload||e.state_result.manifest.format!=3)rc=PO64_INVALID;
+  else if(!s->sealed||!bound(fs,u,&now)||!same(actor,now)||po64_snapshot(fs,&current)!=PO64_OK||current.sequence!=snapshot.sequence)rc=PO64_STALE;
+  else if(disk_export_cancel(s))rc=PO64_CANCELLED;
+  else rc=sc133_publish_state_staged_exact(fs,current,dest,&s->plan,disk_stage_read,s,key,&e.state_result,disk_export_cancel,s,out);
+ }
+ if(s->failed){if(fs->active)(void)po64_unmount(fs);rc=PO64_UNCERTAIN;}
+ else if(rc==PO64_IO&&disk_export_cancel(s))rc=PO64_CANCELLED;
+ done_state:
+ wipe(seed,sizeof seed);wipe(signer.secret,sizeof signer.secret);wipe((uint8_t *)s,sizeof *s);memory.release(memory.ctx,s,sizeof *s);return rc;
 }
 enum po64_status nas133_install(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_ticket *t,bool unsigned_only,bool consent,uint8_t *scratch,size_t cap){
  if(!t||!scratch||!styleos_package_size_valid(cap)||t->source.bytes>cap)return PO64_INVALID;

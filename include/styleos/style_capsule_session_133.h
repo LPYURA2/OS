@@ -75,6 +75,19 @@ enum po64_status sc133_export_installed_portable(struct po64_service *,const str
 enum po64_status sc133_export_disk_portable(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
  const struct sd64_key *,const struct nas133_entry *,size_t,const struct sc133_export_file *,size_t,
  struct nas133_job_memory,bool (*)(void *,uint8_t *,size_t),void *,bool (*)(void *),void *,uint8_t *,size_t,bool,struct po64_row *);
+/* Private selection and export of state from an admitted .tea, whether a
+ * direct install or the primary of a restored bundle. Explicitly selected
+ * relative paths only; provider/UI must exclude secrets and permissions.
+ * Row metadata is private and grants no authority. Each query remounts;
+ * caller captures the final snapshot after all queries, quiesces/rebinds.
+ * The disk export re-resolves all paths and exact revisions under the
+ * protected mount; no executable, package scratch or whole-archive RAM.
+ * Schema 1, exact package digest; no cross-version migration or overwrite. */
+enum po64_status nas133_state_export_row(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,
+ enum nac133_area,const uint8_t *,size_t,struct po64_row *);
+enum po64_status sc133_export_state_disk(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
+ const struct sd64_key *,const struct nas133_entry *,const struct sc133_export_file *,size_t,
+ struct nas133_job_memory,bool (*)(void *,uint8_t *,size_t),void *,bool (*)(void *),void *,bool,struct po64_row *);
 /* Private selected-file import. Read through the current scoped grant, then
  * keep a stable copy independent of the protected catalog remount. Allocation
  * is resource-sized; a whole archive must fit the supplied private allocator.
