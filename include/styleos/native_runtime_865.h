@@ -137,6 +137,19 @@ struct sc133_export_file;
 enum po64_status s133_capsule_export_selected(struct po64_snapshot,const struct sd64_key *,
  const struct nas133_entry *,size_t,const struct sc133_export_file *,size_t,
  bool,bool (*)(void *),void *,struct po64_row *);
+/* Native, supervisor-owned Capsule selection wizard. Rows are a viewport,
+ * never a selection quota; commands bind the token and current revision. */
+enum s133_export_screen {CE133_SUMMARY=1,CE133_SETTINGS,CE133_DATA,CE133_DEPS,CE133_DEST,CE133_REVIEW,CE133_RESULT};
+enum s133_export_action {CE133_CANCEL=1,CE133_OPEN,CE133_BACK,CE133_TOGGLE,CE133_UP,CE133_PREVIOUS,CE133_NEXT,CE133_ADVANCE};
+struct s133_export_choice {char name[256];uint64_t bytes;bool folder,selected,primary;};
+struct s133_export_view {uint64_t token,revision,apps,settings,data,review_index,review_count,offset,path_bytes,bytes;
+ unsigned screen,count,kind,copied;enum po64_status status;bool up,previous,more,last,directory;
+ char title[64],record_title[64],filename[64],location[256],destination[256];uint8_t path[32];struct s133_export_choice rows[5];};
+bool s133_export_ui_begin(const struct start132_app *);
+bool s133_export_ui_view(struct s133_export_view *);
+void s133_export_ui_cancel(void);
+void s133_export_ui_presented(uint64_t,uint64_t);
+void s133_export_ui_action(uint64_t,uint64_t,unsigned,unsigned);
 /* Internal safe-root bridge, not an app-facing API. Review returns borrowed
  * supervisor spans; a presentation must bind approval to the exact ID.
  * Do not pass client pointers, approval flags or client-supplied identity. */

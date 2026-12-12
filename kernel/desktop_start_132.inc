@@ -132,6 +132,10 @@ static bool start132_removable(unsigned i){
 static struct desk_box start132_remove_button(unsigned i){
  struct desk_box b=start132_side_row(START132_APPS,i);return (struct desk_box){b.x+b.w-34,b.y+5,30,30};
 }
+#if defined(STYLEOS_OWNED_SHELL_865)
+static struct desk_box start132_capsule_button(unsigned i){struct desk_box b=start132_side_row(START132_APPS,i);return (struct desk_box){b.x+b.w-112,b.y+5,74,30};}
+static void start132_request_capsule(unsigned i){if(!start132_removable(i))return;if(ce133_open(&start132_installed[i-start132_apps_builtin_count])){menu=false;start132_reset();shell_refreshed=true;}else{session_notice132="Создание капсулы недоступно";shell_refreshed=true;}}
+#endif
 static void start132_request_remove(unsigned i){
  if(!start132_removable(i))return;
  start132_remove_target=start132_installed[i-start132_apps_builtin_count];
@@ -143,6 +147,9 @@ static bool start132_click(int x,int y){
  unsigned n;const char *heading;const struct start132_item *items=start132_items(start132_page,&n,&heading);
  for(unsigned i=0;i<n;++i)if(contains(start132_side_row(start132_page,i),x,y)){
   if(start132_removable(i)&&contains(start132_remove_button(i),x,y))start132_request_remove(i);
+#if defined(STYLEOS_OWNED_SHELL_865)
+  else if(start132_removable(i)&&contains(start132_capsule_button(i),x,y))start132_request_capsule(i);
+#endif
   else start132_activate(&items[i]);
   return true;
  }
@@ -193,6 +200,9 @@ static void start132_activate(const struct start132_item *item){
 }
 static bool start132_key(unsigned key,unsigned mods){
  if((!mods&&(key==0x15b||key==0x3e||key==0x40))||key==DESK_KEY_LANGUAGE)return false;
+#if defined(STYLEOS_OWNED_SHELL_865)
+ if(mods==DESK_CTRL&&key==0x2e&&start132_page==START132_APPS&&start132_selection>=0){start132_request_capsule((unsigned)start132_selection);return true;}
+#endif
  if(mods)return true;
  unsigned n;const char *heading;const struct start132_item *items=start132_items(start132_page,&n,&heading);
  if((key==1||key==0x14b)&&start132_page==START132_REMOVE){start132_open(START132_APPS);return true;}
@@ -286,7 +296,12 @@ static void start132_draw(void){
                 start132_mini(b.x+12,b.y+8,item->glyph,enabled?LIGHT:MUTED);
                 const char *label=item->action==SM_LANGUAGE?(russian?"Язык ввода: RU / EN":"Язык ввода: EN / RU"):item->label;
                 bool removable=start132_removable(i);
+                #if defined(STYLEOS_OWNED_SHELL_865)
+                desk_text_scaled(b.x+50,b.y+11,b.w-(removable?172:62),label,enabled?LIGHT:MUTED,18,false,false);
+                if(removable){struct desk_box c=start132_capsule_button(i);desk_round(c,STY_THEME_BUTTON);desk_text_scaled(c.x+5,c.y+7,c.w-10,"Капсула",GOLD,12,false,false);}
+#else
                 desk_text_scaled(b.x+50,b.y+11,b.w-(removable?100:62),label,enabled?LIGHT:MUTED,18,false,false);
+#endif
                 if(removable){struct desk_box r=start132_remove_button(i);desk_round(r,STY_THEME_BUTTON);
                     desk_line(r.x+10,r.y+10,r.x+20,r.y+20,MUTED);desk_line(r.x+20,r.y+10,r.x+10,r.y+20,MUTED);}
 
