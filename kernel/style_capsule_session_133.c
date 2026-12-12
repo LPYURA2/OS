@@ -371,15 +371,19 @@ static enum po64_status state_status(enum sc133_status rc,bool stopped){
 enum po64_status sc133_prepare_state_flat(struct po64_service *fs,const struct usr_runtime *u,
  const struct sc133_state_target *target,sc133_read read,void *source,uint64_t total,struct nas133_job_memory memory,
  bool (*cancel)(void *),void *authority,struct sc133_state_ticket *t){
- if(!t||!target||target->kind!=SC133_STATE_CATALOG||target->schema!=1||!read||!memory.allocate||!memory.release)return PO64_INVALID;
+ if(!t||(target&&(target->kind!=SC133_STATE_CATALOG||target->schema!=1))||!read||!memory.allocate||!memory.release)return PO64_INVALID;
  if(t->pending||t->service||t->records||t->names)return PO64_BUSY;
  struct sc133_state_ticket next={.service=fs,.total=total,.memory=memory};
  if(!bound(fs,u,&next.actor))return PO64_DENIED;
  enum po64_status rc=po64_snapshot(fs,&next.snapshot);if(rc!=PO64_OK)return rc;
  struct state_reader r={read,source,{fs,u,next.actor,cancel,authority},false};
  enum sc133_status v=sc133_state_candidate_key(read_state,&r,total,next.key);
- if(v==SC133_OK)v=sc133_state_verify_for(read_state,&r,total,next.key,target,&next.manifest);
+ if(v==SC133_OK)v=target?sc133_state_verify_for(read_state,&r,total,next.key,target,&next.manifest):sc133_state_verify(read_state,&r,total,next.key,&next.manifest);
  if(v!=SC133_OK)return state_status(v,r.stopped);
+ /* The authenticated declaration is review information, not authority to
+  * apply. The protected catalog provider independently checks installation
+  * identity, schema, actor and conflicts at commit. Unknown providers fail. */
+ if(next.manifest.target.kind!=SC133_STATE_CATALOG||next.manifest.target.schema!=1)return PO64_DENIED;
  uint64_t count=next.manifest.manifest.records-1,paths=next.manifest.paths;
  if(!count||!paths||count>SIZE_MAX/sizeof *next.records||paths>SIZE_MAX)return PO64_FULL;
  next.record_bytes=(size_t)count*sizeof *next.records;next.name_bytes=(size_t)paths;
@@ -404,7 +408,7 @@ bool sc133_state_disk_live(struct po64_service *fs,const struct usr_runtime *u,c
 enum po64_status sc133_prepare_state_disk(struct po64_service *fs,const struct usr_runtime *u,const struct po64_row *row,
  struct pp96_reader *cursor,const struct sc133_state_target *target,struct nas133_job_memory memory,
  bool (*cancel)(void *),void *authority,struct sc133_state_disk_ticket *t){
- if(!t||!target||!memory.allocate||!memory.release)return PO64_INVALID;
+ if(!t||!memory.allocate||!memory.release)return PO64_INVALID;
  if(t->disk.service||t->state.service||t->state.pending)return PO64_BUSY;
  enum po64_status rc=capture_disk(fs,u,row,cursor,cancel,authority,&t->disk);
  if(rc!=PO64_OK)return rc;

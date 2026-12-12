@@ -964,7 +964,12 @@ static void state_flat_test(const struct ac132_identity *a,const struct ac132_id
  struct nas133_entry bob_app;assert(nas133_entry_at(&fs,&state_runtime,0,&bob_app)==PO64_OK&&!memcmp(bob_app.sha,sha,32));
  bob_row=find(&bob_state);job_pool_test_start();struct job_test_memory bob_mem={0};struct nas133_job_memory bob_memory={&bob_mem,job_alloc,job_release};
  struct sc133_state_disk_ticket bob_ticket={0};struct pp96_reader bob_cursor={0};
- assert(sc133_prepare_state_disk(&fs,&state_runtime,&bob_row,&bob_cursor,&target,bob_memory,0,0,&bob_ticket)==PO64_OK);
+ struct sc133_managed_install wrong_kind={0};unsigned writes_before_auto=writes;
+ assert(sc133_prepare_managed_install(&fs,&state_runtime,&bob_row,&bob_cursor,bob_memory,0,0,&wrong_kind)==PO64_INVALID);
+ assert(!wrong_kind.disk.service&&!bob_mem.active&&writes==writes_before_auto);
+ assert(sc133_prepare_state_disk(&fs,&state_runtime,&bob_row,&bob_cursor,0,bob_memory,0,0,&bob_ticket)==PO64_OK);
+ assert(writes==writes_before_auto&&sc133_state_disk_live(&fs,&state_runtime,&bob_ticket));
+ assert(bob_ticket.state.manifest.target.kind==target.kind&&bob_ticket.state.manifest.target.schema==target.schema&&!memcmp(bob_ticket.state.manifest.target.identity,target.identity,32));
  assert(sc133_commit_state_disk(&fs,&state_runtime,&bob_ticket,true,0,0)==PO64_OK&&!bob_mem.active&&bob_mem.allocations==bob_mem.releases);
  assert(nas133_data_read(&fs,&state_runtime,&bob_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,true,&v)==PO64_OK&&!memcmp(out,"frame=wide",10));
  assert(nas133_data_read(&fs,&state_runtime,&bob_app,NAC133_DATA,(const uint8_t *)"empty",5,0,out,sizeof out,true,&v)==PO64_END);

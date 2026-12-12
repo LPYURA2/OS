@@ -185,6 +185,9 @@ enum po64_status sc133_commit_managed_install(struct po64_service *,const struct
 /* State-only review for an already admitted flat package (schema 1).
  * Reader is a private source independent of the protected remount. The target
  * must be resolved by a trusted provider, not selected by filename or title.
+ * NULL target discovers the authenticated declared identity for UI review;
+ * this is NOT provider admission. Commit independently resolves the exact
+ * installed package and rejects unavailable or conflicting state.
  * Owns exact review metadata only, sized by an authenticated stream. Cancel
  * on session/snapshot retirement. Commit consumes the ticket on every path;
  * callers quiesce/rebind exactly as for ordinary installation. No user ABI. */
