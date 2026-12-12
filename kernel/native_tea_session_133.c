@@ -31,7 +31,7 @@ enum po64_status nas133_review(struct po64_service *fs,const struct usr_runtime 
 }
 struct actor_find {struct nas133_binding binding;struct ac132_identity identity;bool found;};
 static bool actor_visit(void *ctx,const struct ac132_summary *a){struct actor_find *f=ctx;if(a->ready&&a->identity.account_id==f->binding.account&&a->identity.profile_id==f->binding.profile){f->identity=a->identity;f->found=true;}return true;}
-enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE,CAPSULE,DATA_READ,DATA_WRITE,EXPORT,STATE_CAPSULE,STATE_EXPORT_ROW};
+enum operation {INSTALL,ENTRY,LOAD,REMOVE,PAGE,CAPSULE,DATA_READ,DATA_WRITE,EXPORT,STATE_CAPSULE,STATE_EXPORT_ROW,STATE_EXPORT_PAGE};
 struct installed_export {
  const struct nas133_entry *apps;size_t app_count;
  const struct sc133_export_file *files;size_t file_count;
@@ -172,7 +172,7 @@ struct state_capsule_guard {const struct usr_runtime *u;const struct state_capsu
 static bool state_capsule_cancelled(void *ctx){struct state_capsule_guard *g=ctx;
  return !selected(g->u,g->q->ticket->actor)||(g->q->cancel&&g->q->cancel(g->q->authority));
 }
-struct data_request {enum nac133_area area;const uint8_t *path;size_t length;uint64_t offset,id,rev;const uint8_t *input;struct nac133_data_version result;struct po64_row row;};
+struct data_request {enum nac133_area area;const uint8_t *path;size_t length;uint64_t offset,id,rev;const uint8_t *input;struct nac133_data_version result;struct po64_row row;struct po64_row *rows;size_t row_cap,used;};
 struct request {enum operation op;struct installed_export *export;struct data_request *data;const struct capsule_request *capsule;const struct state_capsule_request *state_capsule;const struct nas133_ticket *ticket;const struct nas133_entry *entry;uint64_t ordinal;uint8_t *scratch;size_t cap;bool unsigned_only,consent;struct nas133_entry result;struct nta133_review review;size_t bytes;
  struct start132_app *page;size_t page_cap,used;bool more;uint8_t *(*acquire)(size_t);void (*release)(uint8_t *,size_t);};
 static enum po64_status page_read(struct po64_service *fs,const struct ac132_identity *a,struct nas133_binding actor,struct request *q){
@@ -215,6 +215,7 @@ static enum po64_status perform(struct po64_service *fs,const struct usr_runtime
  if(rc==PO64_OK){
   switch(q->op){
   case EXPORT:rc=export_installed(fs,u,&f.identity,q->export,q->scratch,q->cap);break;
+  case STATE_EXPORT_PAGE:{struct data_request *d=q->data;rc=nac133_state_export_page(fs,&f.identity,q->entry->sha,d->area,d->path,d->length,q->ordinal,d->rows,d->row_cap,&d->used);break;}
   case STATE_EXPORT_ROW:{struct data_request *d=q->data;rc=nac133_state_export_row(fs,&f.identity,q->entry->sha,d->area,d->path,d->length,&d->row);break;}
   case INSTALL:rc=nac133_install(fs,&f.identity,&q->ticket->source,q->ticket->review.package_sha,q->unsigned_only,q->consent,q->scratch,q->cap);break;
   case ENTRY:q->result.actor=actor;rc=nac133_entry_at(fs,&f.identity,q->ordinal,q->result.sha,&q->result.bytes);break;
@@ -418,6 +419,13 @@ enum po64_status sc133_export_disk_portable(struct po64_service *fs,const struct
  else if(rc==PO64_IO&&disk_export_cancel(s))rc=PO64_CANCELLED;
  done:
  wipe((uint8_t *)s,sizeof *s);memory.release(memory.ctx,s,sizeof *s);return rc;
+}
+enum po64_status nas133_state_export_page(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_entry *app,
+ enum nac133_area area,const uint8_t *path,size_t length,uint64_t first,struct po64_row *rows,size_t cap,size_t *count){
+ if(!app||!rows||!cap||!count||cap>SIZE_MAX/sizeof *rows||(!path!=!length)||(length&&!nac133_data_path_valid(path,length)))return PO64_INVALID;
+ *count=0;struct data_request d={.area=area,.path=path,.length=length,.rows=rows,.row_cap=cap};
+ struct request q={.op=STATE_EXPORT_PAGE,.entry=app,.data=&d,.ordinal=first};
+ enum po64_status rc=perform(fs,u,app->actor,&q);if(rc==PO64_OK)*count=d.used;else wipe((uint8_t*)rows,cap*sizeof *rows);return rc;
 }
 enum po64_status nas133_state_export_row(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_entry *app,
  enum nac133_area area,const uint8_t *path,size_t length,struct po64_row *out){

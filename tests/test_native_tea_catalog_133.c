@@ -931,6 +931,16 @@ static void state_flat_test(const struct ac132_identity *a,const struct ac132_id
  #undef COMMIT_DISK_STATE
  assert(review_mem.allocations==review_mem.releases&&fs.namespace_root==a->profile_id);
  assert(nas133_data_read(&fs,&review_runtime,&review_app,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,true,&v)==PO64_OK&&v.copied==10&&!memcmp(out,"frame=wide",10));
+ struct po64_row page[2];size_t page_count=0;unsigned page_writes=writes;
+ assert(nas133_state_export_page(&fs,&review_runtime,&review_app,NAC133_SETTINGS,0,0,0,page,2,&page_count)==PO64_OK&&page_count==1&&page[0].entry.kind==SD64_DIRECTORY&&page[0].entry.key.length==5&&!memcmp(page[0].entry.key.name,"prefs",5));
+ assert(nas133_state_export_page(&fs,&review_runtime,&review_app,NAC133_SETTINGS,(const uint8_t*)"prefs",5,0,page,2,&page_count)==PO64_OK&&page_count==1&&page[0].bytes==10);
+ assert(nas133_state_export_page(&fs,&review_runtime,&review_app,NAC133_SETTINGS,(const uint8_t*)"prefs",5,1,page,2,&page_count)==PO64_OK&&page_count==0);
+ assert(nas133_state_export_page(&fs,&review_runtime,&review_app,NAC133_SETTINGS,(const uint8_t*)"prefs/frame.ini",15,0,page,2,&page_count)==PO64_DENIED&&!page_count);
+ assert(nas133_state_export_page(&fs,&review_runtime,&review_app,NAC133_SETTINGS,(const uint8_t*)"../System",9,0,page,2,&page_count)==PO64_INVALID);
+ struct nas133_entry other=review_app;other.actor.account++;
+ assert(nas133_state_export_page(&fs,&review_runtime,&other,NAC133_SETTINGS,0,0,0,page,2,&page_count)==PO64_DENIED&&!page_count);
+ assert(writes==page_writes&&fs.namespace_root==a->profile_id);
+ puts("CAPSULE133 protected state page: exact root/nested metadata, pagination, file/path/foreign refusal, no writes and scoped remount PASS");
  state_disk_export_test(&review_runtime,&review_app,"SelectedSettings.capsule","frame=wide");
  assert(usr_lock(&review_runtime)==USR_OK);cold();assert(STATE_READ(a)==PO64_OK&&v.copied==10&&!memcmp(out,"frame=wide",10));
  puts("CAPSULE133 state-only scoped review: exact inventory, no writes before consent, resource refusal, cancel, epoch/snapshot retirement, tamper, one-shot protected remount, scoped read PASS");

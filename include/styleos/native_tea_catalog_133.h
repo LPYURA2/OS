@@ -46,6 +46,10 @@ bool nac133_data_path_valid(const uint8_t *,size_t);
 struct nac133_data_version {uint64_t id,revision,bytes;size_t copied;};
 /* Private metadata of an explicitly selected portable path. Resolves only
  * the current primary's protected settings/data area; not a user grant. */
+/* Private page of explicitly scoped portable state. A null/zero path denotes
+ * the selected application's area root. Never accepts an arbitrary inode. */
+enum po64_status nac133_state_export_page(struct po64_service *,const struct ac132_identity *,const uint8_t[32],
+ enum nac133_area,const uint8_t *,size_t,uint64_t,struct po64_row *,size_t,size_t *);
 enum po64_status nac133_state_export_row(struct po64_service *,const struct ac132_identity *,const uint8_t[32],
  enum nac133_area,const uint8_t *,size_t,struct po64_row *);
 enum po64_status nac133_data_read(struct po64_service *,const struct ac132_identity *,const uint8_t[32],

@@ -275,6 +275,18 @@ static enum po64_status data_path(struct po64_service *fs,const struct ac132_ide
  if(!sd64_key_valid(&k)||po134_stage_name(&k))return PO64_INVALID;
  *out=k;return PO64_OK;
 }
+enum po64_status nac133_state_export_page(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],
+ enum nac133_area area,const uint8_t *path,size_t length,uint64_t first,struct po64_row *out,size_t cap,size_t *count){
+ if(!fs||!a||!sha||!out||!cap||!count||(!path!=!length)||(length&&!nac133_data_path_valid(path,length)))return PO64_INVALID;
+ struct po64_snapshot s;uint64_t parent;enum po64_status rc;
+ if(length){struct sd64_key k;struct po64_row r;rc=data_path(fs,a,sha,area,path,length,&s,&k);
+  if(rc==PO64_OK)rc=po159_lookup(fs,s,&k,&r);
+  if(rc!=PO64_OK)return rc;
+  if(r.entry.kind!=SD64_DIRECTORY)return PO64_DENIED;
+  parent=r.entry.target;
+ }else{rc=capsule_area(fs,a,sha,area,&s,&parent);if(rc!=PO64_OK)return rc;}
+ return po134_visible_children(fs,s,parent,first,out,cap,count);
+}
 enum po64_status nac133_state_export_row(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],
  enum nac133_area area,const uint8_t *path,size_t length,struct po64_row *out){
  if(!out||!nac133_data_path_valid(path,length))return PO64_INVALID;

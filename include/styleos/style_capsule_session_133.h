@@ -83,6 +83,8 @@ enum po64_status sc133_export_disk_portable(struct po64_service *,const struct u
  * The disk export re-resolves all paths and exact revisions under the
  * protected mount; no executable, package scratch or whole-archive RAM.
  * Schema 1, exact package digest; no cross-version migration or overwrite. */
+enum po64_status nas133_state_export_page(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,
+ enum nac133_area,const uint8_t *,size_t,uint64_t,struct po64_row *,size_t,size_t *);
 enum po64_status nas133_state_export_row(struct po64_service *,const struct usr_runtime *,const struct nas133_entry *,
  enum nac133_area,const uint8_t *,size_t,struct po64_row *);
 enum po64_status sc133_export_state_disk(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
