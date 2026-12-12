@@ -2206,6 +2206,10 @@ static bool mouse(const struct desk_event *event)
     const bool secondary=(event->buttons&2u)!=0;
     const bool secondary_press=secondary&&!native_secondary_down;
     native_secondary_down=secondary;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(menu&&secondary_press&&!down&&!mouse_down){(void)start132_secondary(mx,my);return false;}
+    if(menu&&start132_context_index>=0&&(event->dx||event->dy))shell_refreshed=true;
+#endif
 #endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
     if(update_visible||update_capture){

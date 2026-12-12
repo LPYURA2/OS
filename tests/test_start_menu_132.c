@@ -33,6 +33,10 @@ bool s132_start_app_remove(const struct start132_app *entry){
  if(!allow)return false;
  removed=entry->slot+1;--installed_count;return true;
 }
+#if defined(STYLEOS_OWNED_SHELL_865)
+static unsigned capsule_calls;
+static bool ce133_open(const struct start132_app *app){assert(app->local&&app->account==5&&app->profile==7&&app->epoch==9);capsule_calls++;return allow;}
+#endif
 #include "../kernel/desktop_start_132.inc"
 static void scene(void){desk_wallpaper();struct desk_box p=panel_box();desk_fill(p.x,p.y,p.w,p.h,PANEL);desk_icon(69,p.y+8,32,DESK_LOGO,LIGHT);start132_draw();}
 static void reset(void){menu=true;start132_reset();session_action132=command=opened=0;session_notice132=0;allow=power=true;}
@@ -88,6 +92,22 @@ static void run(int w,int h,const char *prefix){width=w;height=h;mx=w-1;my=0;siz
  hit(start132_remove_button(4));allow=false;hit(start132_side_row(start132_page,4));assert(!removed&&installed_count==1&&session_notice132);
  allow=true;hit(start132_remove_button(4));hit(start132_side_row(start132_page,4));assert(removed==1&&!installed_count&&start132_page==START132_APPS&&start132_apps_count==4);
  reset();installed_count=1;local_catalog=false;hit(start132_row(5));assert(!start132_removable(4));local_catalog=true;
+#if defined(STYLEOS_OWNED_SHELL_865)
+ reset();installed_count=1;capsule_calls=0;hit(start132_row(5));
+ struct desk_box app=start132_side_row(START132_APPS,4);
+ assert(start132_secondary(app.x+10,app.y+10)&&start132_context_index==4&&!capsule_calls);
+ assert(start132_context_box.x+start132_context_box.w<=width&&start132_context_box.y+start132_context_box.h<=panel_box().y);
+ scene();assert(start132_key(1,0)&&start132_context_index<0&&menu&&!capsule_calls);
+ assert(start132_secondary(app.x+10,app.y+10));hit(start132_context_row(1));assert(capsule_calls==1&&!menu);
+ reset();hit(start132_row(5));app=start132_side_row(START132_APPS,0);
+ assert(start132_secondary(app.x+10,app.y+10)&&start132_context_index==0);hit(start132_context_row(1));assert(capsule_calls==1&&menu&&session_notice132);
+ reset();installed_count=65;hit(start132_row(5));app=start132_side_row(START132_APPS,5);
+ assert(start132_secondary(app.x+10,app.y+10)&&start132_context_index<0);
+ reset();installed_count=1;hit(start132_row(5));app=start132_side_row(START132_APPS,4);
+ assert(start132_secondary(app.x+10,app.y+10));assert(start132_click(width-1,0)&&menu&&start132_context_index<0&&capsule_calls==1);
+ assert(start132_secondary(app.x+10,app.y+10));start132_apps_refresh(0);assert(start132_context_index<0);
+ assert(start132_secondary(app.x+10,app.y+10));assert(start132_key(0x150,0)&&start132_key(0x150,0)&&start132_context_selection==1);assert(start132_key(0x1c,0)&&capsule_calls==2&&!menu);
+#endif
  reset();installed_count=0;hit(start132_row(5));assert(start132_apps_count==4&&start132_apps_builtin_count==4);
  reset();catalog_ok=false;hit(start132_row(5));assert(start132_apps_count==5&&start132_apps[4].action==SM_UNAVAILABLE);hit(start132_side_row(start132_page,4));assert(menu);catalog_ok=true;installed_count=0;local_catalog=false;
  free(raw);printf("START132 %dx%d: all panels, pixel bounds, unified system/installed list, 65 app pagination, first-page launch, exact removal/cancel/refusal, profile/power, refusal, keyboard and outside-click PASS\n",w,h);

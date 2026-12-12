@@ -76,7 +76,7 @@ jobs:
             build/drop-133/$cc-close | tee build/drop-133/$cc-close.log
           done
           for cc in gcc clang; do
-            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEOS_INSTALLED_STYLEFS -DSTYLEOS_CLEAN_INSTALLED_130 -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_start_menu_132.c kernel/{desktop_draw,desktop_display}.c -o build/drop-133/$cc-start
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEOS_INSTALLED_STYLEFS -DSTYLEOS_CLEAN_INSTALLED_130 -DSTYLEOS_OWNED_SHELL_865 -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_start_menu_132.c kernel/{desktop_draw,desktop_display}.c -o build/drop-133/$cc-start
             build/drop-133/$cc-start | tee build/drop-133/$cc-start.log
           done
           python3 tools/test_native_desktop_bridge.py --output build/drop-133/desktop
