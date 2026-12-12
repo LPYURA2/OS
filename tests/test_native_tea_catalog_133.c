@@ -482,11 +482,18 @@ static void stream_import_test(struct usr_runtime *u,const struct po64_row *sour
 static void portable_import_test(struct usr_runtime *u){
  struct sd64_key path=key(fs.namespace_root,"Received.capsule");struct po64_row source;
  assert(po64_create_file(&fs,snap(),&path,portable_n,portable_stage_read,0,&source)==PO64_OK);
- struct sc133_disk_ticket t={0};struct pp96_reader cursor={0};struct sc133_package_review rows[1];struct sc133_package_list list={0};
- #define REVIEW() sc133_prepare_portable_disk_install(&fs,u,&source,&cursor,scratch,sizeof scratch,rows,1,&list,0,0,&t)
- #define COMMIT_PORT(yes) sc133_commit_disk_install(&fs,u,&t,scratch,sizeof scratch,yes,0,0)
+ job_pool_test_start();struct job_test_memory mem={0};
+ struct nas133_job_memory memory={&mem,job_alloc,job_release};
+ struct sc133_managed_install t={0};struct pp96_reader cursor={0};
+ #define REVIEW() sc133_prepare_managed_install(&fs,u,&source,&cursor,memory,0,0,&t)
+ #define COMMIT_PORT(yes) sc133_commit_managed_install(&fs,u,&t,yes,0,0)
  unsigned before=writes;
- assert(REVIEW()==PO64_OK&&list.manifest.format==2&&list.count==1&&!memcmp(t.review.key,portable_public,32)&&!memcmp(rows[0].tea.package_sha,exported_primary_sha,32)&&!rows[0].tea.signed_package);
+ mem.refuse=true;assert(REVIEW()==PO64_FULL&&!t.rows&&!mem.active&&writes==before);mem.refuse=false;
+ assert(REVIEW()==PO64_OK&&t.list.manifest.format==2&&t.list.count==1&&!memcmp(t.disk.review.key,portable_public,32)&&!memcmp(t.rows[0].tea.package_sha,exported_primary_sha,32)&&!t.rows[0].tea.signed_package);
+ assert(t.shape.packages==1&&t.shape.settings==1&&!t.shape.data&&t.scratch_bytes==t.rows[0].bytes&&t.row_bytes==sizeof *t.rows&&mem.active==1);
+ assert(REVIEW()==PO64_BUSY&&mem.active==1);sc133_cancel_managed_install(&t);assert(!t.rows&&!mem.active);
+ assert(REVIEW()==PO64_OK);mem.refuse=true;assert(COMMIT_PORT(true)==PO64_FULL&&!mem.active&&COMMIT_PORT(true)==PO64_STALE&&writes==before);mem.refuse=false;
+ assert(REVIEW()==PO64_OK);
  assert(COMMIT_PORT(false)==PO64_DENIED&&COMMIT_PORT(true)==PO64_STALE&&writes==before);expect_empty(u);
  assert(REVIEW()==PO64_OK);uint32_t sid=u->selected_session;assert(usr_lock(u)==USR_OK&&usr_select(u,sid)==USR_OK&&COMMIT_PORT(true)==PO64_STALE);expect_empty(u);
  assert(REVIEW()==PO64_OK&&COMMIT_PORT(true)==PO64_OK&&COMMIT_PORT(true)==PO64_STALE);
@@ -496,6 +503,8 @@ static void portable_import_test(struct usr_runtime *u){
  struct exact e={portable_archive,portable_n,0};uint64_t token=0;struct po64_row retained=find(&path);
  assert(retained.entry.target==source.entry.target&&retained.revision==source.revision&&retained.bytes==source.bytes);
  assert(po64_grant(&fs,77,&path,source.entry.target,source.revision,&token)==PO64_OK&&po64_read(&fs,77,token,check_data,&e)==PO64_OK&&e.seen==portable_n&&po64_revoke(&fs,77,token)==PO64_OK);
+ assert(mem.active==0&&mem.allocations==mem.releases&&!job_bank.capacity&&cap133_pool_audit(&job_bank));
+ puts("CAPSULE133 authenticated managed review: exact package count/maximum/record counts, PM132 allocation refusal, one-shot consent, workspace release before/after commit PASS");
  #undef REVIEW
  #undef COMMIT_PORT
  puts("CAPSULE133 portable v2 cold transfer: public key discovered from ordinary file, unsigned app review, decline/replay/stale epoch, real direct disk install in second profile, restored settings, retained source PASS");

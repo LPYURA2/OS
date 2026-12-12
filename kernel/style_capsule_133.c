@@ -63,8 +63,8 @@ static enum sc133_status path(struct cursor *s,uint64_t n,bool single){
     }
     return !part||(dots&&part<=2)?SC133_INVALID:SC133_OK;
 }
-enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,
-                               const uint8_t key[32],struct sc133_manifest *out){
+static enum sc133_status verify(sc133_read read,void *ctx,uint64_t total,
+                               const uint8_t key[32],struct sc133_manifest *out,struct sc133_shape *shape){
     uint8_t h[SC133_HEADER],buf[1024],digest[64],zero[32]={0};
     if(!read||!key||!out||total<SC133_HEADER||same(key,zero,32))return SC133_INVALID;
     if(!read(ctx,0,h,sizeof h))return SC133_IO;
@@ -77,7 +77,7 @@ enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,
     if(!signer_key(key)||crypto_ed25519_check(h+SC133_SIGNED,key,h,SC133_SIGNED))return SC133_AUTH;
     struct cursor s={.read=read,.ctx=ctx,.at=SC133_HEADER,.total=total};
     crypto_sha512_init(&s.sha);
-    unsigned previous=0;
+    unsigned previous=0;struct sc133_shape info={0};
     for(uint64_t i=0;i<count;i++){
         enum sc133_status rc=take(&s,buf,SC133_RECORD);if(rc!=SC133_OK)return rc;
         unsigned kind=le32(buf),flags=le32(buf+4);
@@ -86,6 +86,10 @@ enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,
            (i==0?kind!=SC133_APP:kind==SC133_APP)||
            (kind<=SC133_DEPENDENCY?flags||!data:flags>SC133_DIRECTORY||(flags&&data)))return SC133_INVALID;
         previous=kind;
+        if(kind<=SC133_DEPENDENCY){info.packages++;if(data>info.package_max)info.package_max=data;}
+        else if(kind==SC133_SETTINGS)info.settings++;else info.data++;
+        if(names>UINT64_MAX-info.paths)return SC133_INVALID;
+        info.paths+=names;
         rc=path(&s,names,kind<=SC133_DEPENDENCY);if(rc!=SC133_OK)return rc;
         if(data>s.total-s.at)return SC133_INVALID;
         while(data){
@@ -98,7 +102,14 @@ enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,
     if(!same(digest,h+32,64))return SC133_AUTH;
     struct sc133_manifest m={.records=count,.bytes=bytes,.format=format};
     for(unsigned i=0;i<64;i++)m.digest[i]=digest[i];
-    *out=m;return SC133_OK;
+    *out=m;if(shape){info.manifest=m;*shape=info;}return SC133_OK;
+}
+enum sc133_status sc133_verify(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],struct sc133_manifest *out){
+ return verify(read,ctx,total,key,out,0);
+}
+enum sc133_status sc133_inspect(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],struct sc133_shape *out){
+ if(!out)return SC133_INVALID;
+ struct sc133_manifest m;return verify(read,ctx,total,key,&m,out);
 }
 
 /* Export only to an unpublished staging object. The first header write is

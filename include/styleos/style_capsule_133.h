@@ -12,6 +12,11 @@ enum sc133_status { SC133_OK, SC133_INVALID, SC133_AUTH, SC133_IO, SC133_CANCELL
 struct sc133_manifest { uint64_t records,bytes; uint8_t digest[64]; uint64_t format; };
 typedef bool (*sc133_read)(void *,uint64_t,uint8_t *,size_t);
 enum sc133_status sc133_verify(sc133_read,void *,uint64_t,const uint8_t[32],struct sc133_manifest *);
+/* Counts and allocation requirements derived only from a successfully
+ * authenticated complete record stream. Counts are not installation consent.
+ * No caller quota, no archive-sized allocation. */
+struct sc133_shape {struct sc133_manifest manifest;uint64_t packages,package_max,settings,data,paths;};
+enum sc133_status sc133_inspect(sc133_read,void *,uint64_t,const uint8_t[32],struct sc133_shape *);
 /* Portable v2 contains a public key footer. This returns an UNTRUSTED
  * candidate only: it is not publisher authentication or install consent.
  * Callers must verify the whole archive with the exact returned key. */

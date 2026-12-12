@@ -82,6 +82,11 @@ int main(void){
     f.n=at;sign(f.p,at,5,sk);
     struct sc133_manifest m={0};assert(sc133_verify(read_at,&f,at,pk,&m)==SC133_OK);
     assert(m.records==5&&m.bytes==at-SC133_HEADER);
+    struct sc133_shape shape={0};assert(sc133_inspect(read_at,&f,at,pk,&shape)==SC133_OK);
+    assert(shape.packages==2&&shape.package_max==1234&&shape.settings==2&&shape.data==1&&shape.paths==strlen("App.teaSupport.teaprefsprefs/configfiles/media.bin"));
+    struct sc133_shape original=shape;
+    f.p[at-1]^=1;assert(sc133_inspect(read_at,&f,at,pk,&shape)==SC133_AUTH&&!memcmp(&shape,&original,sizeof shape));f.p[at-1]^=1;
+    puts("CAPSULE133 authenticated sizing: multiple packages, maximum package rather than archive, separate settings/data counts, unchanged output on tamper PASS");
     struct sc133_manifest saved=m;
     assert(sc133_verify(read_at,&f,at,other,&m)==SC133_AUTH);
     assert(sc133_verify(read_at,&f,at-1,pk,&m)==SC133_INVALID);
