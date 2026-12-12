@@ -117,3 +117,59 @@ enum po64_status sc133_commit_file_install(struct po64_service *fs,const struct 
  enum po64_status rc=sc133_commit_install(fs,u,&t->review,stage_read,t,scratch,cap,consent,cancel,authority);
  sc133_cancel_file_install(t);return rc;
 }
+
+struct stream_copy {
+ struct sc133_stream_ticket *ticket;
+ uint64_t seen;
+ bool failed,stopped;
+ bool (*cancel)(void *);void *authority;
+};
+static bool copy_stream(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct stream_copy *c=ctx;struct sc133_stream_ticket *t=c->ticket;
+ if(c->cancel&&c->cancel(c->authority)){c->stopped=true;return false;}
+ if(at!=c->seen||at>t->bytes||n>t->bytes-at||!t->storage.append(t->stage,at,p,n)){c->failed=true;return false;}
+ c->seen+=n;return true;
+}
+static bool stream_stage_read(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ const struct sc133_stream_ticket *t=ctx;
+ return t->stage&&at<=t->bytes&&n<=t->bytes-at&&t->storage.read(t->stage,at,p,n);
+}
+void sc133_cancel_stream_install(struct sc133_stream_ticket *t){
+ if(!t)return;
+ if(t->stage)t->storage.discard(t->stage);
+ *t=(struct sc133_stream_ticket){0};
+}
+enum po64_status sc133_prepare_stream_install(struct po64_service *fs,const struct usr_runtime *u,const struct po64_row *row,
+ struct sc133_stream_storage storage,const uint8_t pk[32],uint8_t *scratch,size_t cap,struct sc133_package_review *rows,size_t slots,
+ struct sc133_package_list *out,bool (*cancel)(void *),void *authority,struct sc133_stream_ticket *t){
+ if(!t||!row||!storage.open||!storage.append||!storage.seal||!storage.read||!storage.discard||!pk||!scratch||!cap||!rows||!slots||!out||
+    row->entry.kind!=SD64_FILE||!row->revision||row->bytes<SC133_HEADER||!sd64_key_valid(&row->entry.key)||po134_stage_name(&row->entry.key))return PO64_INVALID;
+ if(t->stage||t->review.pending)return PO64_BUSY;
+ struct nas133_binding actor,now;if(!bound(fs,u,&actor))return PO64_DENIED;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ struct po64_snapshot snapshot;enum po64_status rc=po64_snapshot(fs,&snapshot);if(rc!=PO64_OK)return rc;
+ struct po64_row exact;rc=po159_lookup(fs,snapshot,&row->entry.key,&exact);
+ if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+ if(exact.entry.kind!=SD64_FILE||exact.entry.target!=row->entry.target||exact.revision!=row->revision||exact.bytes!=row->bytes)return PO64_STALE;
+ struct sc133_stream_ticket next={.source=exact,.storage=storage,.bytes=exact.bytes};
+ rc=storage.open(storage.ctx,next.bytes,&next.stage);
+ if(rc!=PO64_OK||!next.stage){sc133_cancel_stream_install(&next);return rc==PO64_OK?PO64_IO:rc;}
+ struct stream_copy c={.ticket=&next,.cancel=cancel,.authority=authority};uint64_t token=0;
+ rc=po64_grant(fs,406,&exact.entry.key,exact.entry.target,exact.revision,&token);
+ if(rc==PO64_OK){rc=po64_read(fs,406,token,copy_stream,&c);
+  if(fs->active){enum po64_status revoked=po64_revoke(fs,406,token);if(revoked!=PO64_OK)rc=revoked;}}
+ if(c.stopped||(cancel&&cancel(authority)))rc=PO64_CANCELLED;
+ else if(c.failed)rc=PO64_IO;
+ if(rc==PO64_OK&&(c.seen!=next.bytes||!bound(fs,u,&now)||!same(actor,now)||!po64_snapshot_available(fs,snapshot)))rc=PO64_STALE;
+ if(rc==PO64_OK&&!storage.seal(next.stage,next.bytes))rc=PO64_IO;
+ if(rc==PO64_OK)rc=sc133_prepare_install(fs,u,stream_stage_read,&next,next.bytes,pk,scratch,cap,rows,slots,out,cancel,authority,&next.review);
+ if(rc==PO64_OK)*t=next;else sc133_cancel_stream_install(&next);
+ return rc;
+}
+enum po64_status sc133_commit_stream_install(struct po64_service *fs,const struct usr_runtime *u,struct sc133_stream_ticket *t,
+ uint8_t *scratch,size_t cap,bool consent,bool (*cancel)(void *),void *authority){
+ if(!t)return PO64_INVALID;
+ if(!t->stage||!t->review.pending)return PO64_STALE;
+ enum po64_status rc=sc133_commit_install(fs,u,&t->review,stream_stage_read,t,scratch,cap,consent,cancel,authority);
+ sc133_cancel_stream_install(t);return rc;
+}

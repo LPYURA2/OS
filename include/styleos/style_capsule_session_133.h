@@ -72,4 +72,33 @@ enum po64_status sc133_prepare_file_install(struct po64_service *,const struct u
 void sc133_cancel_file_install(struct sc133_file_ticket *);
 enum po64_status sc133_commit_file_install(struct po64_service *,const struct usr_runtime *,struct sc133_file_ticket *,
  uint8_t *,size_t,bool,bool (*)(void *),void *);
+/* Independent sequential staging backend. Open creates a private empty object;
+ * on failure it returns no handle. Append must write exact sequential bytes,
+ * seal completes the object, read provides exact random-access bytes. Discard
+ * retires the object on every terminal path. All callbacks are trusted,
+ * serialized, non-reentrant and must not use the source/catalog mount. This
+ * API does not provide a production disk allocator or persistent key store.
+ * No whole-archive allocation; ordinary individual package review still
+ * needs the supplied package scratch. Zero-initialize and never copy tickets. */
+struct sc133_stream_storage {
+ void *ctx;
+ enum po64_status (*open)(void *,uint64_t,void **);
+ bool (*append)(void *,uint64_t,const uint8_t *,size_t);
+ bool (*seal)(void *,uint64_t);
+ sc133_read read;
+ void (*discard)(void *);
+};
+struct sc133_stream_ticket {
+ struct sc133_restore_ticket review;
+ struct po64_row source;
+ struct sc133_stream_storage storage;
+ void *stage;
+ uint64_t bytes;
+};
+enum po64_status sc133_prepare_stream_install(struct po64_service *,const struct usr_runtime *,const struct po64_row *,
+ struct sc133_stream_storage,const uint8_t[32],uint8_t *,size_t,struct sc133_package_review *,size_t,
+ struct sc133_package_list *,bool (*)(void *),void *,struct sc133_stream_ticket *);
+void sc133_cancel_stream_install(struct sc133_stream_ticket *);
+enum po64_status sc133_commit_stream_install(struct po64_service *,const struct usr_runtime *,struct sc133_stream_ticket *,
+ uint8_t *,size_t,bool,bool (*)(void *),void *);
 #endif

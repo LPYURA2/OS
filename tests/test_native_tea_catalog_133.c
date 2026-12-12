@@ -9,6 +9,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 enum {D=2+16*8,I=2+16*8,F=4096,N=2+D+I+F};
 static uint8_t disk[N][512],durable[N][512];
@@ -372,6 +373,61 @@ static void cold_export_read(void){
  puts("CAPSULE133 exported archive read from cold StyleFS, exact authenticated manifest PASS");
 }
 static bool stop_midcopy(void *ctx){unsigned *n=ctx;return ++*n>=3;}
+/* Anonymous host file stands in for independent storage; no archive-sized
+ * allocation in the adapter. This is not a production StyleOS disk backend. */
+struct stream_fixture {FILE *file;uint64_t total,seen;size_t opens,closes,largest;bool fail_open,fail_append,fail_seal,fail_read,sealed;};
+static enum po64_status stream_open(void *ctx,uint64_t total,void **out){
+ struct stream_fixture *f=ctx;assert(!f->file&&!*out);
+ if(f->fail_open)return PO64_FULL;
+ f->file=tmpfile();if(!f->file)return PO64_IO;
+ f->total=total;f->seen=0;f->sealed=false;f->opens++;*out=f;return PO64_OK;
+}
+static bool stream_append(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct stream_fixture *f=ctx;assert(f->file&&!f->sealed&&at==f->seen&&n<=f->total-at);
+ if(f->fail_append)return false;
+ if(n>f->largest)f->largest=n;
+ if(fwrite(p,1,n,f->file)!=n)return false;
+ f->seen+=n;return true;
+}
+static bool stream_seal(void *ctx,uint64_t total){
+ struct stream_fixture *f=ctx;assert(f->file&&!f->sealed&&total==f->total&&f->seen==total);
+ if(f->fail_seal||fflush(f->file))return false;
+ f->sealed=true;return true;
+}
+static bool stream_read(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ struct stream_fixture *f=ctx;assert(f->file&&f->sealed&&at<=f->total&&n<=f->total-at);
+ return !f->fail_read&&at<=LONG_MAX&&!fseek(f->file,(long)at,SEEK_SET)&&fread(p,1,n,f->file)==n;
+}
+static void stream_discard(void *ctx){struct stream_fixture *f=ctx;assert(f->file&&!fclose(f->file));f->file=0;f->sealed=false;f->closes++;}
+static void stream_import_test(struct usr_runtime *u,const struct po64_row *source,const struct po64_row *foreign){
+ struct stream_fixture f={0};struct sc133_stream_storage storage={&f,stream_open,stream_append,stream_seal,stream_read,stream_discard};
+ struct sc133_stream_ticket t={0};struct sc133_package_review rows[2];struct sc133_package_list list={0};
+ size_t cap=bytes>primary_n?bytes:primary_n;assert(cap<=sizeof scratch&&source->bytes>cap);
+ #define SP(row,pk,cancel,ctx) sc133_prepare_stream_install(&fs,u,row,storage,pk,scratch,cap,rows,2,&list,cancel,ctx,&t)
+ #define SC(yes) sc133_commit_stream_install(&fs,u,&t,scratch,cap,yes,0,0)
+ unsigned before=writes;struct po64_row stale=*source;stale.revision++;
+ assert(SP(&stale,capsule_key,0,0)==PO64_STALE&&!f.opens);
+ assert(SP(foreign,capsule_key,0,0)==PO64_DENIED&&!f.file);
+ f.fail_open=true;assert(SP(source,capsule_key,0,0)==PO64_FULL&&!f.file);f.fail_open=false;
+ f.fail_append=true;assert(SP(source,capsule_key,0,0)==PO64_IO&&!f.file);f.fail_append=false;
+ f.fail_seal=true;assert(SP(source,capsule_key,0,0)==PO64_IO&&!f.file);f.fail_seal=false;
+ f.fail_read=true;assert(SP(source,capsule_key,0,0)==PO64_IO&&!f.file);f.fail_read=false;
+ unsigned calls=0;assert(SP(source,capsule_key,stop_midcopy,&calls)==PO64_CANCELLED&&!f.file);
+ uint8_t wrong[32]={1};assert(SP(source,wrong,0,0)==PO64_DENIED&&!f.file);
+ assert(SP(source,capsule_key,0,0)==PO64_OK&&f.file&&f.sealed&&f.seen==source->bytes&&f.largest<cap);
+ assert(SP(source,capsule_key,0,0)==PO64_BUSY&&SC(false)==PO64_DENIED&&SC(true)==PO64_STALE&&!f.file);
+ assert(SP(source,capsule_key,0,0)==PO64_OK);sc133_cancel_stream_install(&t);assert(SC(true)==PO64_STALE&&!f.file);
+ assert(SP(source,capsule_key,0,0)==PO64_OK);assert(!fseek(f.file,-1,SEEK_END)&&fputc(exported[exported_n-1]^1,f.file)!=EOF&&!fflush(f.file));
+ assert(SC(true)==PO64_DENIED&&!f.file);expect_empty(u);
+ assert(SP(source,capsule_key,0,0)==PO64_OK);uint32_t sid=u->selected_session;
+ assert(usr_lock(u)==USR_OK&&usr_select(u,sid)==USR_OK&&SC(true)==PO64_STALE&&!f.file);expect_empty(u);
+ assert(writes==before);
+ assert(SP(source,capsule_key,0,0)==PO64_OK&&list.count==2&&!memcmp(list.manifest.digest,exported_manifest.digest,64));
+ assert(SC(true)==PO64_OK&&SC(true)==PO64_STALE&&!f.file&&f.opens==f.closes);
+ printf("CAPSULE133 independent stream: archive %llu bytes > package scratch %zu, largest source chunk %zu, open/append/seal/read faults, cancel/tamper/stale epoch, exact commit and %zu/%zu discards PASS\n",(unsigned long long)source->bytes,cap,f.largest,f.closes,f.opens);
+ #undef SP
+ #undef SC
+}
 static void export_import_test(struct usr_runtime *u,const struct po64_row *foreign){
  job_pool_test_start();struct job_test_memory mem={0};
  struct nas133_job_memory memory={&mem,job_alloc,job_release};
@@ -403,7 +459,8 @@ static void export_import_test(struct usr_runtime *u,const struct po64_row *fore
  assert(PREP(&source,capsule_key,2,0,0)==PO64_OK);
  assert(list.count==2&&list.manifest.records==10&&!memcmp(list.manifest.digest,exported_manifest.digest,64));
  assert(!rows[0].tea.signed_package&&rows[1].tea.signed_package&&!memcmp(rows[0].tea.package_sha,exported_primary_sha,32)&&!memcmp(rows[1].tea.package_sha,exported_dependency_sha,32));
- assert(COMMIT(true)==PO64_OK&&COMMIT(true)==PO64_STALE&&!mem.active&&!t.stage);
+ sc133_cancel_file_install(&t);assert(!mem.active&&!t.stage);
+ stream_import_test(u,&source,foreign);
  struct pm132_stats stats;assert(mem.allocations==mem.releases&&pm132_stats(&job_pool,&stats)&&!stats.used&&!job_bank.capacity&&cap133_pool_audit(&job_bank));
  struct po64_row retained=find(&src);struct exact check={exported,exported_n,0};uint64_t token=0;
  assert(retained.entry.target==source.entry.target&&retained.revision==source.revision&&retained.bytes==source.bytes);
