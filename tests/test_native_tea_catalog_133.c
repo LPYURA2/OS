@@ -796,8 +796,64 @@ static void independent_installation_test(void){
  puts("CAPSULE133 transient disk write failure: no publication and cold original data recovery PASS");
  puts("CAPSULE133 independent installation: different blank StyleFS, new user/runtime, transport file only, signed/unsigned exact packages, settings/nested data/empty files, no unselected data, cold write/read PASS");
 }
+static bool state_replay_mutate,state_replay_fail,state_replay_stop;
+static uint64_t state_replay_offset;
+static bool read_state_flat(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ if(!read_capsule(ctx,at,p,n))return false;
+ if(capsule_pass>=2&&at<=state_replay_offset&&state_replay_offset-at<n){
+  if(state_replay_fail)return false;
+  if(state_replay_mutate)p[state_replay_offset-at]^=1;
+  if(state_replay_stop)capsule_last=true;
+ }
+ return true;
+}
+static bool state_cancel(void *ctx){(void)ctx;return state_replay_stop&&capsule_last;}
+static void state_flat_test(const struct ac132_identity *a,const struct ac132_identity *buser,const uint8_t sha[32],const struct sd64_key *src){
+ struct sc133_state_target target={SC133_STATE_CATALOG,1,{0}};memcpy(target.identity,sha,32);
+ uint8_t seed[32]={29};crypto_ed25519_key_pair(capsule_secret,capsule_key,seed);
+ capsule_n=SC133_HEADER;uint8_t binding[40]={0};put(binding,target.kind,4);put(binding+4,target.schema,4);memcpy(binding+8,sha,32);
+ append(SC133_STATE_TARGET,"target",binding,sizeof binding);
+ size_t at=capsule_n;append(SC133_SETTINGS,"prefs",(const uint8_t *)"",0);put(capsule+at+4,SC133_DIRECTORY,4);
+ append(SC133_SETTINGS,"prefs/frame.ini",(const uint8_t *)"frame=wide",10);
+ append(SC133_DATA,"empty",(const uint8_t *)"",0);
+ memcpy(capsule,"STYCAP03",8);put(capsule+8,3,4);put(capsule+12,0x8664,4);put(capsule+16,4,8);put(capsule+24,capsule_n-SC133_HEADER,8);resign_capsule();
+ memcpy(capsule+capsule_n,capsule_key,32);capsule_n+=32;
+ struct sc133_state_manifest m;capsule_pass=0;assert(sc133_state_verify_for(read_capsule,0,capsule_n,capsule_key,&target,&m)==SC133_OK);
+ struct po64_row published={0};struct nac133_data_version v={0};uint8_t out[16];
+ #define APPLY(actor,yes) sc133_publish_state_flat(&fs,snap(),actor,&target,read_state_flat,0,capsule_n,capsule_key,&m,yes,state_cancel,0,&published)
+ #define STATE_READ(actor) nac133_data_read(&fs,actor,sha,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,&v)
+ assert(STATE_READ(a)==PO64_DENIED);assert(APPLY(a,false)==PO64_DENIED);assert(APPLY(buser,true)!=PO64_OK&&!published.entry.target);
+ struct po64_snapshot stale=snap();(void)mkdir(a->profile_id,"StateTest");assert(sc133_publish_state_flat(&fs,stale,a,&target,read_capsule,0,capsule_n,capsule_key,&m,true,0,0,&published)==PO64_STALE);
+ capsule_pass=0;capsule[SC133_HEADER+70+24+5+24+15]^=1;assert(APPLY(a,true)==PO64_DENIED&&!published.entry.target);capsule[SC133_HEADER+70+24+5+24+15]^=1;
+ state_replay_offset=SC133_HEADER+70+24+5+24+15;
+ capsule_pass=0;state_replay_mutate=true;assert(APPLY(a,true)==PO64_DENIED&&!published.entry.target&&STATE_READ(a)==PO64_DENIED);state_replay_mutate=false;
+ capsule_pass=0;state_replay_fail=true;enum po64_status fault=APPLY(a,true);fprintf(stderr,"state replay fault=%d active=%d published=%llu\n",fault,fs.active,(unsigned long long)published.entry.target);assert(fault==PO64_UNCERTAIN&&!published.entry.target);state_replay_fail=false;if(!fs.active||fault==PO64_UNCERTAIN)cold();assert(STATE_READ(a)==PO64_DENIED);
+ capsule_pass=0;capsule_last=false;state_replay_stop=true;fault=APPLY(a,true);fprintf(stderr,"state replay cancel=%d active=%d\n",fault,fs.active);assert(fault==PO64_CANCELLED&&!published.entry.target);state_replay_stop=false;if(!fs.active||fault==PO64_UNCERTAIN)cold();assert(STATE_READ(a)==PO64_DENIED);
+ struct sd64_key state_dest;assert(nac133_state_flat_destination(&fs,a,sha,false,&state_dest)==PO64_OK);
+ struct po64_row hidden;assert(po134_visible_child(&fs,snap(),state_dest.parent,0,&hidden)==PO64_END);
+ fail=writes+1;capsule_pass=0;assert(APPLY(a,true)!=PO64_OK&&!published.entry.target);cold();assert(STATE_READ(a)==PO64_DENIED);
+ capsule_pass=0;assert(APPLY(a,true)==PO64_OK&&published.entry.target);assert(STATE_READ(a)==PO64_OK&&v.copied==10&&!memcmp(out,"frame=wide",10));
+ assert(APPLY(a,true)==PO64_DENIED);assert(STATE_READ(buser)!=PO64_OK);
+ cold();assert(STATE_READ(a)==PO64_OK&&v.copied==10&&!memcmp(out,"frame=wide",10));
+ assert(nac133_data_write(&fs,a,sha,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,v.id,v.revision,(const uint8_t *)"frame=thin",10)==PO64_OK);
+ cold();assert(STATE_READ(a)==PO64_OK&&!memcmp(out,"frame=thin",10));
+ static struct pr_table state_processes;static struct ws_service state_windows;static struct usr_runtime state_runtime;
+ pr_init(&state_processes);ws_init(&state_windows);assert(usr_init(&state_runtime,&state_processes,&state_windows)==USR_OK);
+ struct ac132_gate state_gate={0};struct ac132_login state_login={"Alice",{0,0}};uint32_t sid;
+ assert(ac132_enter_session(&fs,&state_runtime,&state_gate,1,0,&state_login,&sid)==PO64_OK);
+ struct nas133_entry e={0};assert(nas133_entry_at(&fs,&state_runtime,0,&e)==PO64_OK&&!memcmp(e.sha,sha,32));
+ assert(po159_lookup(&fs,snap(),&state_dest,&hidden)==PO64_DENIED);
+ assert(nas133_data_read(&fs,&state_runtime,&e,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,false,&v)==PO64_DENIED);
+ assert(nas133_data_read(&fs,&state_runtime,&e,NAC133_SETTINGS,(const uint8_t *)"prefs/frame.ini",15,0,out,sizeof out,true,&v)==PO64_OK&&!memcmp(out,"frame=thin",10));
+ assert(usr_lock(&state_runtime)==USR_OK);cold();
+ uint8_t enumerated[32];uint64_t size;assert(nac133_entry_at(&fs,a,0,enumerated,&size)==PO64_OK&&!memcmp(sha,enumerated,32));assert(nac133_entry_at(&fs,a,1,enumerated,&size)==PO64_END);
+ assert(nac133_remove(&fs,a,sha,true)==PO64_OK);struct po64_row row=find(src);assert(nac133_install(&fs,a,&row,sha,true,true,scratch,bytes)==PO64_OK);cold();assert(STATE_READ(a)==PO64_DENIED);
+ puts("CAPSULE133 state-only real StyleFS: existing flat package, exact target, consent, stale/foreign/tamper/conflict refusal, replay tamper/IO/cancel/write failure, cold settings read/write, scoped broker, catalog unchanged, no reinstall inheritance PASS");
+ #undef APPLY
+ #undef STATE_READ
+}
 int main(int argc,char **argv){
- assert(argc==3);FILE *f=fopen(argv[1],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
+ assert(argc==3||argc==4);FILE *f=fopen(argv[1],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
  struct nta133_review review;assert(nta133_review_local(pkg,bytes,&review)==NTA133_OK);
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);mount();
  uint64_t system=mkdir(1,"System"),data=mkdir(1,"Data"),users=mkdir(data,"Users");
@@ -807,6 +863,7 @@ int main(int argc,char **argv){
  assert(ac132_authenticate(&fs,&gate,2,0,&alice,&authenticated)==PO64_OK&&authenticated.account_id==a.account_id);
  struct sd64_key src=key(a.profile_id,"External.tea");struct po64_row row;
  assert(po64_create_file(&fs,snap(),&src,bytes,read_pkg,0,&row)==PO64_OK);row=find(&src);
+ if(argc==4){assert(!strcmp(argv[3],"--state-only"));assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)==PO64_OK);state_flat_test(&a,&buser,review.package_sha,&src);return 0;}
  struct nta133_review loaded={0};size_t n=999;
  assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_END&&n==999);zeroed();
  assert(nac133_install(&fs,&a,&row,review.package_sha,true,false,scratch,bytes)==PO64_DENIED);

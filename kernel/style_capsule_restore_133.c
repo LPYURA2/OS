@@ -180,3 +180,62 @@ enum po64_status sc133_publish_capsule(struct po64_service *fs,const struct ac13
  struct po64_snapshot s;rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)return rc;
  return restore_tree(fs,s,&dest,read,ctx,total,pk,0,expected,actor,scratch,cap,true,cancel,authority,out);
 }
+
+/* Pull-based StyleFS provider: create exact files in a private hidden tree
+ * with the same bounded streaming primitive as full Capsule restoration.
+ * Hash the actual staged stream again before a single durable rename. */
+enum po64_status sc133_publish_state_flat(struct po64_service *fs,struct po64_snapshot snap,
+ const struct ac132_identity *actor,const struct sc133_state_target *target,sc133_read read,void *ctx,uint64_t total,
+ const uint8_t pk[32],const struct sc133_state_manifest *expected,bool consent,bool (*cancel)(void *),void *authority,struct po64_row *out){
+ if(!consent)return PO64_DENIED;
+ if(!fs||!actor||!target||!read||!pk||!expected||!out||target->kind!=SC133_STATE_CATALOG||target->schema!=1)return PO64_INVALID;
+ if(!po64_snapshot_available(fs,snap))return PO64_STALE;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ struct sc133_state_manifest m;enum sc133_status verified=sc133_state_verify_for(read,ctx,total,pk,target,&m);
+ if(verified!=SC133_OK)return verified==SC133_AUTH?PO64_DENIED:verified==SC133_IO?PO64_IO:PO64_INVALID;
+ unsigned diff=0;for(unsigned i=0;i<64;i++)diff|=m.manifest.digest[i]^expected->manifest.digest[i];
+ for(unsigned i=0;i<32;i++)diff|=m.target.identity[i]^expected->target.identity[i];
+ if(diff||m.manifest.records!=expected->manifest.records||m.manifest.bytes!=expected->manifest.bytes||
+    m.manifest.format!=expected->manifest.format||m.target.kind!=expected->target.kind||m.target.schema!=expected->target.schema||
+    m.settings!=expected->settings||m.data!=expected->data||m.paths!=expected->paths)return PO64_DENIED;
+ struct sd64_key dest;enum po64_status rc=nac133_state_flat_destination(fs,actor,target->identity,true,&dest);if(rc!=PO64_OK)return rc;
+ rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)return rc;
+ struct po64_row row;rc=po159_lookup(fs,snap,&dest,&row);if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ if(!fs->pair.id_floor||fs->pair.id_floor==UINT64_MAX)return PO64_FULL;
+ uint64_t id=fs->pair.id_floor+1;struct sd64_key stage=key(dest.parent,".style-copy-");stage.length=28;
+ static const uint8_t hex[]="0123456789abcdef";
+ for(unsigned i=0;i<16;i++)stage.name[12+i]=hex[(id>>(60-4*i))&15u];
+ struct restore r={.fs=fs,.read=read,.ctx=ctx,.cancel=cancel,.authority=authority,.at=SC133_HEADER,.total=total-SC133_PUBLIC_KEY};
+ if(cancelled(&r))return PO64_CANCELLED;
+ rc=po64_mkdir(fs,snap,&stage,0);if(rc!=PO64_OK)return rc;
+ uint64_t roots[2];for(unsigned i=0;i<2;i++){
+  struct sd64_key k=key(id,i?"data":"settings");rc=mkdir_new(&r,&k,&row);if(rc!=PO64_OK)goto fail;roots[i]=row.entry.target;
+ }
+ crypto_sha512_init(&r.sha);uint8_t h[SC133_RECORD],binding[46];
+ if(!take(&r,h,sizeof h)||!take(&r,binding,sizeof binding)){rc=r.fault;goto fail;}
+ if(le(h,4)!=SC133_STATE_TARGET||le(h+4,4)||le(h+8,8)!=6||le(h+16,8)!=40||le(binding+6,4)!=target->kind||le(binding+10,4)!=target->schema){rc=PO64_DENIED;goto fail;}
+ diff=0;for(unsigned i=0;i<6;i++)diff|=binding[i]^(uint8_t)"target"[i];for(unsigned i=0;i<32;i++)diff|=binding[14+i]^target->identity[i];
+ if(diff){rc=PO64_DENIED;goto fail;}
+ unsigned previous=0;
+ for(uint64_t i=1;i<m.manifest.records;i++){
+  if(!take(&r,h,sizeof h)){rc=r.fault;goto fail;}
+  unsigned kind=(unsigned)le(h,4),flags=(unsigned)le(h+4,4);uint64_t n=le(h+8,8),bytes=le(h+16,8);
+  if(kind<SC133_SETTINGS||kind>SC133_DATA||kind<previous||flags>SC133_DIRECTORY||(flags&&bytes)){rc=PO64_INVALID;goto fail;}
+  previous=kind;struct sd64_key k;rc=read_path(&r,n,roots[kind-SC133_SETTINGS],false,&k);if(rc!=PO64_OK)goto fail;
+  if(bytes>r.total-r.at){rc=PO64_INVALID;goto fail;}
+  rc=stage_record(&r,&k,kind,flags,bytes,0,0,id,0,0);if(rc!=PO64_OK)goto fail;
+ }
+ if(r.at!=r.total){rc=PO64_INVALID;goto fail;}
+ uint8_t digest[64];crypto_sha512_final(&r.sha,digest);diff=0;for(unsigned i=0;i<64;i++)diff|=digest[i]^m.manifest.digest[i];
+ if(diff){rc=PO64_DENIED;goto fail;}
+ if(cancelled(&r)){rc=PO64_CANCELLED;goto fail;}
+ struct sd64_key again;rc=nac133_state_flat_destination(fs,actor,target->identity,false,&again);if(rc!=PO64_OK)goto fail;
+ if(again.parent!=dest.parent||again.length!=dest.length){rc=PO64_STALE;goto fail;}
+ for(unsigned i=0;i<dest.length;i++)if(again.name[i]!=dest.name[i]){rc=PO64_STALE;goto fail;}
+ rc=po64_snapshot(fs,&snap);if(rc!=PO64_OK)goto fail;
+ row=(struct po64_row){.entry={stage,id,SD64_DIRECTORY}};
+ rc=po64_change_directory(fs,snap,&row,&dest);if(rc!=PO64_OK)goto fail;
+ row.entry.key=dest;*out=row;return PO64_OK;
+fail:
+ return abort_stage(&r,&stage,id,rc);
+}

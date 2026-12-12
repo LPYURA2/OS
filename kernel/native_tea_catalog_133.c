@@ -188,6 +188,28 @@ enum po64_status nac133_entry_at(struct po64_service *fs,const struct ac132_iden
  }
 }
 
+/* A state-only import for an existing flat installation owns an independent
+ * protected directory, keyed by the lifetime-unique package row and revision.
+ * It is never a catalog entry and cannot be inherited by a reinstall. */
+enum po64_status nac133_state_flat_destination(struct po64_service *fs,const struct ac132_identity *a,
+ const uint8_t sha[32],bool create,struct sd64_key *out){
+ if(!sha||!out)return PO64_INVALID;
+ enum po64_status rc=actor_check(fs,a);if(rc!=PO64_OK)return rc;
+ if(create&&!fs->writable)return PO64_DENIED;
+ struct sd64_key direct;rc=location(fs,a,sha,false,&direct);if(rc!=PO64_OK)return rc;
+ struct po64_snapshot s;struct po64_row pkg;rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)return rc;
+ rc=po159_lookup(fs,s,&direct,&pkg);if(rc!=PO64_OK)return rc;
+ uint8_t digest[32];if(!package_row(&pkg,digest)||!equal(digest,sha,32)||!pkg.entry.target||!pkg.revision)return PO64_CORRUPT;
+ uint64_t system,root,account;struct sd64_key k=key(1,"System");
+ rc=directory(fs,&k,false,&system);if(rc!=PO64_OK)return rc;
+ k=key(system,"PortableState.v1");rc=directory(fs,&k,create,&root);if(rc!=PO64_OK)return rc;
+ k=(struct sd64_key){.parent=root,.length=33};k.name[16]='-';
+ for(unsigned i=0;i<16;i++){k.name[i]=hex[(a->account_id>>(60-4*i))&15u];k.name[17+i]=hex[(a->profile_id>>(60-4*i))&15u];}
+ rc=directory(fs,&k,create,&account);if(rc!=PO64_OK)return rc;
+ k=(struct sd64_key){.parent=account,.length=33};k.name[16]='-';
+ for(unsigned i=0;i<16;i++){k.name[i]=hex[(pkg.entry.target>>(60-4*i))&15u];k.name[17+i]=hex[(pkg.revision>>(60-4*i))&15u];}
+ *out=k;return PO64_OK;
+}
 /* Resolve the exact *currently installed* primary of a published bundle.
  * The old primary marker of an uninstalled bundle grants nothing; dependencies
  * and a normal reinstall of the same digest cannot inherit the old data. */
@@ -200,7 +222,18 @@ static enum po64_status capsule_area(struct po64_service *fs,const struct ac132_
  struct po64_row pkg,marker,dir;
  rc=find_package(fs,*s,&direct,&pkg);if(rc!=PO64_OK)return rc;
  uint8_t digest[32];if(!package_row(&pkg,digest)||!equal(digest,sha,32))return PO64_CORRUPT;
- if(pkg.entry.key.parent==direct.parent)return PO64_DENIED;
+ if(pkg.entry.key.parent==direct.parent){
+  struct sd64_key state;rc=nac133_state_flat_destination(fs,a,sha,false,&state);
+  if(rc!=PO64_OK)return rc==PO64_END?PO64_DENIED:rc;
+  rc=po64_snapshot(fs,s);if(rc!=PO64_OK)return rc;
+  rc=po159_lookup(fs,*s,&state,&dir);if(rc!=PO64_OK)return rc==PO64_END?PO64_DENIED:rc;
+  if(dir.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
+  struct sd64_key area_key=key(dir.entry.target,area==NAC133_SETTINGS?"settings":"data");
+  rc=po159_lookup(fs,*s,&area_key,&dir);
+  if(rc==PO64_END||(rc==PO64_OK&&dir.entry.kind!=SD64_DIRECTORY))return PO64_CORRUPT;
+  if(rc==PO64_OK)*parent=dir.entry.target;
+  return rc;
+ }
  uint64_t bundle;
  rc=po132_directory_parent(fs,*s,pkg.entry.key.parent,&bundle);if(rc!=PO64_OK)return rc;
  struct sd64_key k=key(bundle,"primary");rc=po159_lookup(fs,*s,&k,&marker);

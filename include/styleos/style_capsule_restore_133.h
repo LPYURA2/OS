@@ -25,4 +25,13 @@ enum po64_status sc133_restore_reviewed_tree(struct po64_service *,struct po64_s
 enum po64_status sc133_publish_capsule(struct po64_service *,const struct ac132_identity *,
  sc133_read,void *,uint64_t,const uint8_t[32],const struct sc133_manifest *,
  uint8_t *,size_t,bool (*)(void *),void *,struct po64_row *);
+/* First state-only import into an existing flat installation (schema 1).
+ * Trusted caller authenticates actor, establishes provider compatibility,
+ * serializes unrestricted mount, and consumes exact local review/consent.
+ * Source independent of fs. Reject conflicts, no merge/overwrite. Live
+ * reads resolve only the fully published tree of the current package row.
+ * This is not a session ticket, UI, or built-in provider. */
+enum po64_status sc133_publish_state_flat(struct po64_service *,struct po64_snapshot,
+ const struct ac132_identity *,const struct sc133_state_target *,sc133_read,void *,uint64_t,
+ const uint8_t[32],const struct sc133_state_manifest *,bool,bool (*)(void *),void *,struct po64_row *);
 #endif
