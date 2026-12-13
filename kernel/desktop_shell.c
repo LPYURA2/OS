@@ -1037,14 +1037,18 @@ static void tea133_choose(enum sc133_state_policy policy){s133_capsule_import_ch
 static void tea133_import_draw(struct desk_box b){
  const struct s133_import_page *p=&tea133_import_info;const char hex[]="0123456789abcdef";
  int x=b.x+14,r=b.x+b.w-14;char num[24],line[33];
- desk_text_scaled(x,b.y+10,r-x,p->state_only?"Style Capsule — импорт настроек":"Style Capsule — импорт",LIGHT,18,true,false);
+ desk_text_scaled(x,b.y+10,r-x,p->workspace?"Style Capsule — импорт пространства":p->state_only?"Style Capsule — импорт настроек":"Style Capsule — импорт",LIGHT,18,true,false);
  desk_text_scaled(x,b.y+35,r-x,"Целостность проверена. Происхождение неизвестно.",GOLD,14,false,false);
- const char *kind=p->kind==SC133_APP?"Приложение":p->kind==SC133_DEPENDENCY?"Зависимость":p->kind==SC133_SETTINGS?(p->flags?"Настройки: папка":"Настройки: файл"):(p->flags?"Данные: папка":"Данные: файл");
+ const char *kind=p->workspace&&p->kind==0?(p->workspace_window?"Состояние окна":"Имя пространства"):p->kind==SC133_APP?"Приложение":p->kind==SC133_DEPENDENCY?"Зависимость":p->kind==SC133_SETTINGS?(p->flags?"Настройки: папка":"Настройки: файл"):(p->flags?"Данные: папка":"Данные: файл");
  desk_text_scaled(x,b.y+58,r-x,kind,LIGHT,16,false,false);
  process_decimal(num,p->index+1);int end=desk_text(x,b.y+82,r,"Запись: ",MUTED);end=desk_text(end,b.y+82,r,num,LIGHT);end=desk_text(end,b.y+82,r," / ",MUTED);process_decimal(num,p->count);desk_text(end,b.y+82,r,num,LIGHT);
  process_decimal(num,p->bytes);end=desk_text(x,b.y+104,r,"Байт: ",MUTED);desk_text(end,b.y+104,r,num,LIGHT);
- if(!p->explorer_preview&&(p->state_only||p->kind<=SC133_DEPENDENCY)){desk_text_scaled(x,b.y+128,r-x,p->builtin_explorer?"Штатный Проводник · схема 1":p->state_only?"Цель SHA-256, схема 1":p->signed_package?"Подпись пакета верна; издатель неизвестен":"Пакет без подписи; издатель неизвестен",MUTED,14,false,false);
+ if(!p->explorer_preview&&(p->state_only||(p->kind&&p->kind<=SC133_DEPENDENCY))){desk_text_scaled(x,b.y+128,r-x,p->builtin_explorer?"Штатный Проводник · схема 1":p->state_only?"Цель SHA-256, схема 1":p->signed_package?"Подпись пакета верна; издатель неизвестен":"Пакет без подписи; издатель неизвестен",MUTED,14,false,false);
   for(unsigned k=0;k<2;k++){for(unsigned i=0;i<16;i++){line[2*i]=hex[p->sha[k*16+i]>>4];line[2*i+1]=hex[p->sha[k*16+i]&15];}line[32]=0;desk_text_scaled(x,b.y+148+17*k,r-x,line,MUTED,14,false,false);}
+ }
+ if(p->workspace){
+  const char *review=p->workspace_target==3?"Конфликт: импорт будет отклонён":p->workspace_target==2?(p->kind==0?"Имя занято: импорт будет отклонён":"Существующие данные: только точное совпадение"):p->workspace_target==1?"Новая запись":p->workspace_package==1?"Пакет будет установлен":p->workspace_package==2?"Точный пакет уже установлен":"Восстановление логического состояния";
+  desk_text_scaled(x,b.y+181,r-x,review,GOLD,13,false,false);
  }
  process_decimal(num,p->offset+1);end=desk_text(x,b.y+190,r,"Путь, байт: ",MUTED);desk_text(end,b.y+190,r,num,LIGHT);
  unsigned at=0;for(unsigned row=0;row<4;row++){unsigned j=0;for(unsigned i=0;i<8&&at<p->copied;i++,at++){unsigned c=p->path[at];if(c>=33&&c<=126&&c!='\\')line[j++]=(char)c;else{line[j++]='\\';line[j++]='x';line[j++]=hex[c>>4];line[j++]=hex[c&15];}}line[j]=0;desk_text_scaled(x,b.y+212+row*17,r-x,line,LIGHT,14,false,false);}
@@ -1056,7 +1060,7 @@ static void tea133_import_draw(struct desk_box b){
    desk_text_scaled(x,b.y+165,r-x,"Проводник · схема 1",MUTED,14,false,false);
   }
  }
- desk_text_scaled(x,b.y+288,r-x,p->last?(p->needs_close?"Ctrl+Enter — подготовить; Esc — отменить":p->state_only?"Ctrl+Enter — применить; Esc — отменить":"Ctrl+Enter — установить; Esc — отменить"):"Стрелка вправо — следующая страница",MUTED,14,false,false);
+ desk_text_scaled(x,b.y+288,r-x,p->last?(p->needs_close?"Ctrl+Enter — подготовить; Esc — отменить":p->workspace?"Ctrl+Enter — импортировать; Esc — отменить":p->state_only?"Ctrl+Enter — применить; Esc — отменить":"Ctrl+Enter — установить; Esc — отменить"):"Стрелка вправо — следующая страница",MUTED,14,false,false);
  if(p->needs_close&&p->last){
   desk_text_scaled(x,b.y+319,r-x,"Закройте все окна Проводника обычным способом.",LIGHT,14,false,false);
   desk_text_scaled(x,b.y+349,r-x,"После закрытия появится новое подтверждение.",GOLD,14,false,false);
@@ -1068,7 +1072,7 @@ static void tea133_import_draw(struct desk_box b){
   desk_text_scaled(x,b.y+367,r-x,"Закройте целевое приложение перед применением.",MUTED,14,false,false);
  }
  struct desk_box a=tea133_button(false),z=tea133_button(true);desk_round(a,0x34455e);desk_round(z,p->last?0x76572f:0x34455e);
- desk_text(a.x+8,a.y+6,a.x+a.w-4,"Отмена",LIGHT);desk_text(z.x+8,z.y+6,z.x+z.w-4,p->last?(p->needs_close?"Продолжить":p->state_only?"Применить":"Установить"):"Далее",LIGHT);
+ desk_text(a.x+8,a.y+6,a.x+a.w-4,"Отмена",LIGHT);desk_text(z.x+8,z.y+6,z.x+z.w-4,p->last?(p->needs_close?"Продолжить":p->workspace?"Импорт":p->state_only?"Применить":"Установить"):"Далее",LIGHT);
 }
 static void tea133_presented(size_t writes,bool full){
  if(tea133_modal!=5||!tea133_import_info.token||!full||writes!=(size_t)width*(size_t)height)return;
@@ -1083,9 +1087,9 @@ static void tea133_draw(void){
   desk_round(c,0x34455e);desk_text(c.x+6,c.y+3,c.x+c.w-4,"Отмена",LIGHT);return;}
  if(!tea133_modal)return;struct desk_box b=tea133_box();desk_round(b,WINDOW);desk_outline(b,GOLD);
  if(tea133_modal==5){tea133_import_draw(b);return;}
- desk_text(b.x+14,b.y+12,b.x+b.w-14,s133_tea_state_only()?"Импорт настроек":"Установка приложения",LIGHT);
+ desk_text(b.x+14,b.y+12,b.x+b.w-14,s133_tea_workspace()?"Импорт пространства":s133_tea_state_only()?"Импорт настроек":"Установка приложения",LIGHT);
  desk_text(b.x+14,b.y+43,b.x+b.w-14,tea133_title,LIGHT);
- desk_text(b.x+14,b.y+76,b.x+b.w-14,tea133_modal==2?(s133_tea_signed()?"Подпись верна. Издатель неизвестен":"Без подписи. Издатель неизвестен"):tea133_modal==3?(s133_tea_state_only()?"Настройки сохранены":"Пакет сохранён в каталоге"):(s133_tea_state_only()?"Импорт недоступен или есть конфликт":"Установка недоступна"),GOLD);
+ desk_text(b.x+14,b.y+76,b.x+b.w-14,tea133_modal==2?(s133_tea_signed()?"Подпись верна. Издатель неизвестен":"Без подписи. Издатель неизвестен"):tea133_modal==3?(s133_tea_workspace()?"Пространство сохранено":s133_tea_state_only()?"Настройки сохранены":"Пакет сохранён в каталоге"):(s133_tea_workspace()?"Импорт не завершён; проверьте файлы и каталог":s133_tea_state_only()?"Импорт недоступен или есть конфликт":"Установка недоступна"),GOLD);
  if(tea133_modal==2)desk_text(b.x+14,b.y+102,b.x+b.w-14,"Ctrl+Enter или кнопка установки",MUTED);
  if(tea133_modal==2){struct desk_box a=tea133_button(false);desk_round(a,0x34455e);desk_text(a.x+8,a.y+6,a.x+a.w-4,"Отмена",LIGHT);}
  struct desk_box z=tea133_button(true);desk_round(z,0x76572f);desk_text(z.x+8,z.y+6,z.x+z.w-4,tea133_modal==2?"Установить":"Закрыть",LIGHT);

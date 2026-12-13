@@ -12,6 +12,9 @@
 #include <styleos/initial_setup_132.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_capsule_session_133.h>
+#include <styleos/style_space_portable_import_133.h>
+#include <styleos/style_space_portable_catalog_133.h>
+#include <styleos/style_space_portable_provider_133.h>
 #include <styleos/style_space_create_133.h>
 #include <styleos/style_space_explorer_133.h>
 #include <styleos/style_space_wire_133.h>
@@ -799,9 +802,11 @@ bool s131_explorer_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
 static uint64_t s87_volume_number(const uint8_t *p,unsigned n){
  uint64_t value=0;for(unsigned i=0;i<n;++i)value|=(uint64_t)p[i]<<(8*i);return value;
 }
-static struct {unsigned state;struct nf85_owner owner;uint8_t wire[56];struct nas133_ticket ticket;uint64_t epoch,token,index,offset,choice_revision;enum sc133_state_policy policy;bool portable,shown,state_only,detached;struct sc133_explorer_preview preview;} tea133;
+static struct {unsigned state;struct nf85_owner owner;uint8_t wire[56];struct nas133_ticket ticket;uint64_t epoch,token,index,offset,choice_revision;enum sc133_state_policy policy;bool portable,shown,state_only,detached,workspace;struct sc133_explorer_preview preview;} tea133;
 static uint64_t tea133_serial;
 static struct sc133_managed_install capsule133_import;
+static struct sp133_pi_review workspace133_import;
+static uint8_t *workspace133_path;static size_t workspace133_path_cap;
 static struct sc133_state_disk_ticket capsule133_state_import;
 static struct sc133_explorer_deferred tea133_deferred;
 static enum po64_status tea133_request(struct ex112_queue *q,const uint8_t *p){
@@ -2452,8 +2457,14 @@ bool s132_session_transition(bool logout,bool switching,bool clean,bool *changed
  }
  return true;
 }
-static void tea133_reset(void){tea133_deferred=(struct sc133_explorer_deferred){0};sc133_cancel_state_disk(&capsule133_state_import);sc133_cancel_managed_install(&capsule133_import);for(size_t i=0;i<sizeof tea133;i++)((uint8_t*)&tea133)[i]=0;}
+static void workspace133_cancel(void){
+ sp133_pi_cancel(&workspace133_import);
+ if(workspace133_path)s132_pool_capsule_release(0,workspace133_path,workspace133_path_cap);
+ workspace133_path=0;workspace133_path_cap=0;
+}
+static void tea133_reset(void){workspace133_cancel();tea133_deferred=(struct sc133_explorer_deferred){0};sc133_cancel_state_disk(&capsule133_state_import);sc133_cancel_managed_install(&capsule133_import);for(size_t i=0;i<sizeof tea133;i++)((uint8_t*)&tea133)[i]=0;}
 static bool tea133_prepare(struct po64_snapshot *old);
+static enum po64_status tea133_rebound(struct po64_snapshot,uint32_t,enum po64_status);
 static struct ex112_queue *tea133_owner(void){
  struct nf85_owner o=tea133.owner;
  const struct usr_runtime *u=usr_global();
@@ -2481,11 +2492,71 @@ static bool tea133_actor_live(void){
  const struct usr_runtime *u=usr_global();return u&&u->selection_epoch==tea133.epoch&&s132_authenticated_session()==tea133.owner.session;
 }
 static bool capsule133_import_live(void){
- return tea133.state==5&&(tea133.detached?tea133_actor_live():tea133_owner()!=0)&&(tea133.state_only?sc133_state_disk_live(&s34_work.volume.objects,usr_global(),&capsule133_state_import):sc133_managed_live(&s34_work.volume.objects,usr_global(),&capsule133_import));
+ return tea133.state==5&&(tea133.detached?tea133_actor_live():tea133_owner()!=0)&&(tea133.workspace?sp133_pi_live(&s34_work.volume.objects,usr_global(),&workspace133_import):tea133.state_only?sc133_state_disk_live(&s34_work.volume.objects,usr_global(),&capsule133_state_import):sc133_managed_live(&s34_work.volume.objects,usr_global(),&capsule133_import));
 }
 static void capsule133_import_reconcile(void){if(tea133.state&&(!(tea133.detached?tea133_actor_live():tea133_owner()!=0)||(tea133.state==5&&!capsule133_import_live())||(tea133.state==6&&!sc133_explorer_deferred_live(&s34_work.volume.objects,usr_global(),&tea133_deferred))))tea133_reset();}
+
+/* Immutable review pages: Space name, all windows, exact packages and all
+ * data paths. No launch or write during presentation. */
+static bool workspace133_page(struct s133_import_page *out){
+ const struct sp133_pi_review *t=&workspace133_import;
+ const struct sp133_pm_group *g=&t->decoded.group;
+ if(!t->destination_reviewed||!workspace133_path)return false;
+ uint64_t count=1+g->window_count+g->package_count+g->data_count,index=tea133.index;
+ if(index>=count)return false;
+ struct s133_import_page p={.workspace=true,.token=tea133.token,.index=index,.offset=tea133.offset,.count=count,.choice_revision=tea133.choice_revision};
+ const uint8_t *name=0;size_t n=0;struct sd64_key key;
+ if(!index){p.kind=0;p.workspace_target=t->space.kind;name=t->decoded.name.name;n=t->decoded.name.length;}
+ else if(--index<g->window_count){
+  const struct sp133_pm_window *w=&g->windows[index];p.kind=0;p.workspace_window=true;p.bytes=w->state_bytes;
+  if(w->kind==SP133_PM_EXPLORER){
+   size_t at=0;
+   for(size_t j=0;j<w->state_bytes;){
+    size_t len=(size_t)w->state[j]|((size_t)w->state[j+1]<<8);j+=2;
+    if(at)workspace133_path[at++]='/';
+    for(size_t k=0;k<len;k++)workspace133_path[at++]=w->state[j+k];
+    j+=len;
+   }
+   if(!at)workspace133_path[at++]='/';
+   name=workspace133_path;n=at;
+  }else{
+   key=nac133_package_key(1,g->packages[w->package-1].digest);name=key.name;n=key.length;
+  }
+ }else if((index-=g->window_count)<g->package_count){
+  const struct sp133_pm_package *pkg=&g->packages[index];p.kind=SC133_APP;p.bytes=pkg->bytes;
+  p.workspace_package=t->packages[index].installed;p.signed_package=t->packages[index].tea.signed_package;
+  for(unsigned j=0;j<32;j++)p.sha[j]=pkg->digest[j];
+  key=nac133_package_key(1,pkg->digest);name=key.name;n=key.length;
+ }else{
+  index-=g->package_count;if(index>=g->data_count)return false;
+  const struct sp133_pm_data *v=&g->data[index];
+  p.kind=v->area==NAC133_SETTINGS?SC133_SETTINGS:SC133_DATA;p.flags=v->kind==SD64_DIRECTORY;p.bytes=v->bytes;
+  p.workspace_target=t->targets[index].kind;
+  if(sp133_pc_state_path(g,(size_t)index,workspace133_path,workspace133_path_cap,&n)!=PO64_OK)return false;
+  name=workspace133_path;
+ }
+ if(!name||tea133.offset>=n)return false;
+ p.path_bytes=n;p.copied=(unsigned)(n-tea133.offset>32?32:n-tea133.offset);p.last=tea133.index+1==count&&tea133.offset+p.copied==n;
+ for(unsigned i=0;i<p.copied;i++)p.path[i]=name[tea133.offset+i];
+ *out=p;return true;
+}
+/* Self-contained SDK schemas only. Any extra exact package must actually
+ * have a window in this initial shared contract; explicit dependency
+ * manifests and required-file declarations are a later extension. */
+static enum po64_status workspace133_closure(void *ctx,const struct sp133_pi_review *t){
+ (void)ctx;
+ const struct sp133_pm_group *g=&t->decoded.group;
+ if(t->space.kind!=SP133_PI_NEW)return PO64_DENIED;
+ for(size_t i=0;i<g->package_count;i++){
+  bool used=false;
+  for(size_t j=0;j<g->window_count;j++)if(g->windows[j].kind==SP133_PM_PACKAGE&&g->windows[j].package==i+1){used=true;break;}
+  if(!used)return PO64_DENIED;
+ }
+ return sp133_pm_review(g,sp133_pp_provider,0);
+}
 bool s133_capsule_import_page(struct s133_import_page *out){
  if(!out||!capsule133_import_live())return false;
+ if(tea133.workspace)return workspace133_page(out);
  const struct sc133_state_ticket *s=&capsule133_state_import.state;
  uint64_t count=tea133.state_only?s->manifest.manifest.records-1:capsule133_import.shape.manifest.records;
  const struct sc133_record_review *records=tea133.state_only?s->records:capsule133_import.records;
@@ -2549,10 +2620,21 @@ unsigned s133_tea_view(char *title,size_t capacity){
     else if(tea133.portable){struct po64_snapshot old;rc=PO64_BUSY;
      if(tea133_prepare(&old)){
       struct nas133_job_memory memory={0,s132_pool_capsule_allocate,s132_pool_capsule_release};
-      rc=sc133_prepare_managed_install(s->fs,usr_global(),&row,&q->preview_reader,memory,0,0,&capsule133_import);
+      rc=sp133_pi_prepare(s->fs,usr_global(),&row,&q->preview_reader,memory,sp133_pp_provider,0,0,0,&workspace133_import);
+      if(rc==PO64_OK){
+       tea133.workspace=true;
+       rc=sp133_pi_review_destination(s->fs,usr_global(),&workspace133_import,0,0);
+       rc=tea133_rebound(old,o.session,rc);
+       if(rc==PO64_OK){
+        workspace133_path_cap=workspace133_import.buffers.manifest_bytes;
+        workspace133_path=memory.allocate(memory.ctx,workspace133_path_cap);
+        if(!workspace133_path)rc=PO64_FULL;
+       }
+       if(rc!=PO64_OK)workspace133_cancel();
+      }else if(rc==PO64_INVALID)rc=sc133_prepare_managed_install(s->fs,usr_global(),&row,&q->preview_reader,memory,0,0,&capsule133_import);
       /* Ordinary v2 remains unchanged. Only format refusal may try v3;
        * never retry an I/O failure, cancellation, stale or uncertain mount. */
-      if(rc==PO64_INVALID){rc=sc133_prepare_state_disk(s->fs,usr_global(),&row,&q->preview_reader,0,memory,0,0,&capsule133_state_import);
+      if(rc==PO64_INVALID&&!tea133.workspace){rc=sc133_prepare_state_disk(s->fs,usr_global(),&row,&q->preview_reader,0,memory,0,0,&capsule133_state_import);
        if(rc==PO64_DENIED)rc=sc133_prepare_state_disk(s->fs,usr_global(),&row,&q->preview_reader,&sc133_explorer_target,memory,0,0,&capsule133_state_import);
        tea133.state_only=rc==PO64_OK;}
      }
@@ -2568,6 +2650,7 @@ unsigned s133_tea_view(char *title,size_t capacity){
  return tea133.state;
 }
 bool s133_tea_state_only(void){return tea133.state_only;}
+bool s133_tea_workspace(void){return tea133.workspace;}
 bool s133_tea_signed(void){return tea133.state==2&&tea133.ticket.review.signed_package;}
 /* All protected catalog access uses the same serialized storage boundary. */
 static bool tea133_prepare(struct po64_snapshot *old){
@@ -3146,11 +3229,17 @@ void s133_tea_decide(bool accept){
   }
   struct po64_snapshot old;enum po64_status rc=PO64_BUSY;
   if(tea133_prepare(&old)){
-   if(p.builtin_explorer)rc=sc133_commit_explorer_state_disk(&s34_work.volume.objects,usr_global(),&capsule133_state_import,tea133.policy,true,tea133_explorers_closed(),0,0);
+   if(p.workspace){
+    struct sp133_pi_result result;
+    struct sd64_key name=workspace133_import.decoded.name;
+    rc=sp133_pi_restore_new(&s34_work.volume.objects,usr_global(),&workspace133_import,&name,
+       workspace133_closure,sp133_pp_localize,0,true,0,0,&result);
+    arch_puts("STYLEOS SPACE133 CAPSULE IMPORT");field("status",rc);field("created",result.created);field("installed",result.installed);field("published",result.published);arch_putc('\n');
+   }else if(p.builtin_explorer)rc=sc133_commit_explorer_state_disk(&s34_work.volume.objects,usr_global(),&capsule133_state_import,tea133.policy,true,tea133_explorers_closed(),0,0);
    else rc=tea133.state_only?sc133_commit_state_disk_policy(&s34_work.volume.objects,usr_global(),&capsule133_state_import,tea133.policy,true,0,0):sc133_commit_managed_install(&s34_work.volume.objects,usr_global(),&capsule133_import,true,0,0);
    rc=tea133_rebound(old,tea133.owner.session,rc);
   }
-  sc133_cancel_state_disk(&capsule133_state_import);sc133_cancel_managed_install(&capsule133_import);tea133.state=rc==PO64_OK?3:4;
+  workspace133_cancel();sc133_cancel_state_disk(&capsule133_state_import);sc133_cancel_managed_install(&capsule133_import);tea133.state=rc==PO64_OK?3:4;
   arch_puts("STYLEOS CAPSULE133 IMPORT COMMIT");field("status",rc);arch_putc('\n');return;
  }
  if(tea133.state!=2||!accept){if(tea133.state==2)arch_puts("STYLEOS TEA133 CANCEL\n");tea133_reset();return;}

@@ -125,9 +125,10 @@ void s90_native_file_pump(void);
 #include <styleos/style_capsule_133.h>
 #include <styleos/style_capsule_restore_133.h>
 /* Copied, bounded UI page of an exact authenticated selected-file import. */
-struct s133_import_page {uint64_t token,index,offset,path_bytes,bytes,count,choice_revision;unsigned kind,flags,copied;enum sc133_state_policy policy;bool signed_package,last,state_only,builtin_explorer,needs_close,explorer_preview,explorer_present;uint32_t explorer_current,explorer_incoming;uint8_t path[32],sha[32];};
+struct s133_import_page {uint64_t token,index,offset,path_bytes,bytes,count,choice_revision;unsigned kind,flags,copied,workspace_target,workspace_package;enum sc133_state_policy policy;bool signed_package,last,state_only,builtin_explorer,needs_close,explorer_preview,explorer_present,workspace,workspace_window;uint32_t explorer_current,explorer_incoming;uint8_t path[32],sha[32];};
 bool s133_capsule_import_page(struct s133_import_page *);
 bool s133_tea_state_only(void);
+bool s133_tea_workspace(void);
 void s133_capsule_import_presented(uint64_t,uint64_t,uint64_t,uint64_t);
 void s133_capsule_import_choose(uint64_t,uint64_t,enum sc133_state_policy);
 void s133_capsule_import_next(void);
