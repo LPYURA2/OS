@@ -125,4 +125,10 @@ struct sc133_workspace_ops {
  * stage on every failure, including cancellation after header write. */
 enum sc133_status sc133_workspace_export(const struct sc133_workspace_ops *,uint64_t manifest_bytes,
  uint64_t body_bytes,const uint8_t[32],struct sc133_workspace_manifest *);
+/* Push variant for a verified filesystem stream. Offsets are relative to
+ * the complete body and must be contiguous. No full-file allocation or
+ * repeated range scans. The stage must not reenter the source filesystem. */
+typedef bool (*sc133_workspace_stream)(void *,sc133_sink,void *);
+enum sc133_status sc133_workspace_export_stream(const struct sc133_workspace_ops *,sc133_workspace_stream,
+ uint64_t,uint64_t,const uint8_t[32],struct sc133_workspace_manifest *);
 #endif

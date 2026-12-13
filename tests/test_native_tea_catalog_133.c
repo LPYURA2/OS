@@ -2,6 +2,7 @@
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
 #include <styleos/style_space_portable_catalog_133.h>
+#include <styleos/style_space_portable_catalog_export_133.h>
 #include <styleos/style_space_wire_133.h>
 #include <styleos/style_space_batch_133.h>
 #include <styleos/style_space_mixed_restore_133.h>
@@ -261,6 +262,50 @@ static enum po64_status pc_convert(void *ctx,const struct sp133_pm_group *g,cons
  struct pc_fixture *f=ctx;f->calls++;
  return p==&g->packages[v->package-1]&&schema==v->schema&&bytes==v->state_bytes&&!memcmp(local,v->state,bytes)?PO64_OK:PO64_DENIED;
 }
+struct pce_test_stage {uint8_t *bytes;size_t size;unsigned writes,signs;bool cancel;uint8_t secret[64];};
+static bool pce_test_write(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct pce_test_stage *t=ctx;if(at>t->size||n>t->size-at||n>1024)return false;
+ memcpy(t->bytes+(size_t)at,p,n);t->writes++;return true;
+}
+static bool pce_test_read(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ struct pce_test_stage *t=ctx;if(at>t->size||n>t->size-at||n>1024)return false;
+ memcpy(p,t->bytes+(size_t)at,n);return true;
+}
+static bool pce_test_sign(void *ctx,const uint8_t h[SC133_SIGNED],uint8_t sig[64]){
+ struct pce_test_stage *t=ctx;t->signs++;crypto_ed25519_sign(sig,t->secret,h,SC133_SIGNED);return true;
+}
+static bool pce_test_cancel(void *ctx){struct pce_test_stage *t=ctx;return t->cancel&&t->writes>2;}
+static enum po64_status pce_test_provider(void *ctx,const struct sp133_pm_group *g,
+ const struct sp133_pm_package *p,const struct sp133_pm_window *v){
+ (void)ctx;
+ return p==&g->packages[v->package-1]&&((v->schema==3&&v->state_bytes==6)||(v->schema==7&&v->state_bytes==5))?PO64_OK:PO64_DENIED;
+}
+static void portable_catalog_export_test(struct usr_runtime *u,const struct sp133_catalog_binding *actor,
+ uint64_t sequence,const struct po64_row *receipt,const struct sp133_pm_group *g,struct sp133_pc_buffers *buf){
+ struct sd64_key name=receipt->entry.key;name.parent=1;
+ struct sp133_px_sizes size;assert(sp133_px_measure(g,&name,pce_test_provider,0,&size)==PO64_OK);
+ struct pce_test_stage t={.size=(size_t)(SC133_HEADER+size.body+SC133_PUBLIC_KEY)};
+ t.bytes=calloc(1,t.size);assert(t.bytes);uint8_t seed[32]={71},pk[32];crypto_ed25519_key_pair(t.secret,pk,seed);
+ uint8_t *manifest=malloc(size.manifest),*review_bytes=malloc(size.manifest);assert(manifest&&review_bytes);
+ struct sp133_pm_package rp[2];struct sp133_pm_data rd[3];struct sp133_pm_window rw[2];
+ struct sp133_pw_buffers review={review_bytes,size.manifest,rp,g->package_count,rd,g->data_count,rw,g->window_count};
+ struct sc133_export_stage stage={&t,&t,pce_test_write,pce_test_read,pce_test_sign,pce_test_cancel};
+ struct pc_fixture f={0};struct sc133_workspace_manifest result={0};unsigned before=writes;
+ #define PCE(allow) sp133_pce_export(&fs,u,actor,sequence,receipt,g,buf,pc_convert,&f,pce_test_provider,0,&stage,pk,manifest,size.manifest,&review,allow,&result)
+ buf->local.received=0;assert(PCE(false)==PO64_DENIED&&!t.writes&&!t.signs&&!f.calls&&writes==before);
+ assert(PCE(true)==PO64_OK&&t.signs==1&&f.calls==2&&writes==before&&fs.namespace_root==actor->profile);
+ assert(result.body_bytes==size.body&&result.manifest_bytes==size.manifest&&!memcmp(t.bytes,"STYCAP04",8));
+ assert(!memcmp(t.bytes+SC133_HEADER,"STYPGM02",8)&&rd[2].owner==g->data[2].owner&&rd[2].area==NAC133_SETTINGS);
+ assert(!memcmp(t.bytes+SC133_HEADER+size.body-7,"updated",7));
+ struct sc133_workspace_manifest saved=result;
+ t.cancel=true;t.writes=t.signs=0;buf->local.received=0;memset(t.bytes,0,t.size);
+ assert(PCE(true)==PO64_CANCELLED&&!t.signs&&!t.bytes[0]&&writes==before&&!memcmp(&saved,&result,sizeof result));
+ t.cancel=false;t.writes=0;buf->local.received=0;
+ assert(PCE(true)==PO64_OK&&t.signs==1&&writes==before);
+ #undef PCE
+ free(manifest);free(review_bytes);free(t.bytes);
+ puts("SPACE133 catalog export: saved real Space, installed tea bytes, profile file and protected settings, signed stage/readback, consent/cancel PASS");
+}
 static void portable_catalog_review_test(struct usr_runtime *u,const struct sp133_catalog_binding *binding,
  const struct po64_row *receipt,struct sp133_restore_bytes *local){
  struct sp133_pm_package packages[2]={0};struct sp133_pm_window windows[2]={0};
@@ -311,6 +356,7 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_INVALID&&!f.calls);
  scoped[2].area=NAC133_SETTINGS;scoped[2].digest[0]^=1;buf.local.received=0;
  assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_STALE&&!f.calls&&writes==before);
+ scoped[2].digest[0]^=1;portable_catalog_export_test(u,binding,sequence,receipt,&g,&buf);
  file_row=find(&file);assert(po64_change_file(&fs,snap(),&file_row,0)==PO64_OK);
  puts("SPACE133 scoped catalog: actual protected nested settings, package owner/area and digest refusal PASS");
  puts("SPACE133 portable catalog: protected saved row, actual installed packages and selected profile file, exact digest/revision, stale/foreign/geometry refusal PASS");

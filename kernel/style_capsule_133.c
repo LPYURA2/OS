@@ -401,24 +401,46 @@ enum sc133_status sc133_workspace_verify(sc133_read read,void *ctx,uint64_t tota
     *out=m;return SC133_OK;
 }
 static bool workspace_stopped(const struct sc133_workspace_ops *o){return o->cancelled&&o->cancelled(o->authority);}
-enum sc133_status sc133_workspace_export(const struct sc133_workspace_ops *o,uint64_t manifest,uint64_t body,
- const uint8_t key[32],struct sc133_workspace_manifest *out){
+struct workspace_emit {
+ const struct sc133_workspace_ops *ops;crypto_sha512_ctx sha;uint64_t at,body;enum sc133_status error;
+};
+static bool workspace_emit_body(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct workspace_emit *e=ctx;
+ if(e->error!=SC133_OK)return false;
+ if(workspace_stopped(e->ops)){e->error=SC133_CANCELLED;return false;}
+ if(at!=e->at||at>e->body||n>e->body-at||(!p&&n)){e->error=SC133_INVALID;return false;}
+ for(size_t done=0;done<n;){
+  size_t k=n-done>1024?1024:n-done;
+  if(workspace_stopped(e->ops)){e->error=SC133_CANCELLED;return false;}
+  if(!e->ops->write(e->ops->stage,SC133_HEADER+e->at,p+done,k)){e->error=SC133_IO;return false;}
+  crypto_sha512_update(&e->sha,p+done,k);e->at+=k;done+=k;
+ }
+ return true;
+}
+static enum sc133_status workspace_export_impl(const struct sc133_workspace_ops *o,sc133_workspace_stream stream,
+ uint64_t manifest,uint64_t body,const uint8_t key[32],struct sc133_workspace_manifest *out){
     uint8_t h[SC133_HEADER]={0},buf[1024],zero[32]={0};
-    if(!o||!o->body||!o->write||!o->readback||!o->sign||!key||!out||
+    if(!o||(!stream&&!o->body)||!o->write||!o->readback||!o->sign||!key||!out||
        !manifest||manifest>body||body>UINT64_MAX-SC133_HEADER-SC133_PUBLIC_KEY||same(key,zero,32))return SC133_INVALID;
     if(!signer_key(key))return SC133_AUTH;
     if(workspace_stopped(o))return SC133_CANCELLED;
-    crypto_sha512_ctx sha;crypto_sha512_init(&sha);
-    for(uint64_t at=0;at<body;){
+    struct workspace_emit e={.ops=o,.body=body,.error=SC133_OK};crypto_sha512_init(&e.sha);
+    if(stream){
+        bool ok=stream(o->source,workspace_emit_body,&e);
+        if(e.error!=SC133_OK)return e.error;
+        if(!ok)return workspace_stopped(o)?SC133_CANCELLED:SC133_IO;
+    }else for(uint64_t at=0;at<body;){
         if(workspace_stopped(o))return SC133_CANCELLED;
         size_t n=body-at>sizeof buf?sizeof buf:(size_t)(body-at);
-        if(!o->body(o->source,at,buf,n)||!o->write(o->stage,SC133_HEADER+at,buf,n))return SC133_IO;
-        crypto_sha512_update(&sha,buf,n);at+=n;
+        if(!o->body(o->source,at,buf,n))return SC133_IO;
+        if(!workspace_emit_body(&e,at,buf,n))return e.error;
+        at+=n;
     }
+    if(e.at!=body)return SC133_INVALID;
     if(workspace_stopped(o))return SC133_CANCELLED;
     for(unsigned i=0;i<8;i++)h[i]=(uint8_t)"STYCAP04"[i];
     put_le(h+8,4,4);put_le(h+12,0x8664,4);put_le(h+16,manifest,8);put_le(h+24,body,8);
-    crypto_sha512_final(&sha,h+32);
+    crypto_sha512_final(&e.sha,h+32);
     if(!o->sign(o->authority,h,h+SC133_SIGNED))return SC133_AUTH;
     if(workspace_stopped(o))return SC133_CANCELLED;
     if(!o->write(o->stage,SC133_HEADER+body,key,SC133_PUBLIC_KEY)||!o->write(o->stage,0,h,sizeof h))return SC133_IO;
@@ -428,4 +450,14 @@ enum sc133_status sc133_workspace_export(const struct sc133_workspace_ops *o,uin
     if(workspace_stopped(o))return SC133_CANCELLED;
     if(m.manifest_bytes!=manifest||m.body_bytes!=body||!same(m.digest,h+32,64))return SC133_AUTH;
     *out=m;return SC133_OK;
+}
+
+enum sc133_status sc133_workspace_export(const struct sc133_workspace_ops *o,uint64_t manifest,uint64_t body,
+ const uint8_t key[32],struct sc133_workspace_manifest *out){
+ return workspace_export_impl(o,0,manifest,body,key,out);
+}
+enum sc133_status sc133_workspace_export_stream(const struct sc133_workspace_ops *o,sc133_workspace_stream stream,
+ uint64_t manifest,uint64_t body,const uint8_t key[32],struct sc133_workspace_manifest *out){
+ if(!stream)return SC133_INVALID;
+ return workspace_export_impl(o,stream,manifest,body,key,out);
 }
