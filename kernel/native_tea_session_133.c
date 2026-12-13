@@ -2,6 +2,7 @@
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_capsule_session_133.h>
 #include <styleos/style_capsule_fs_133.h>
+#include <styleos/style_space_portable_catalog_export_133.h>
 static void wipe(uint8_t *p,size_t n){volatile uint8_t *v=p;while(n--)*v++=0;}
 static bool bound(const struct po64_service *fs,const struct usr_runtime *u,struct nas133_binding *out){
  if(!fs||!u||!u->ready||!fs->active||!fs->writable||!fs->namespace_root||!fs->namespace_parent||!fs->namespace_account||!fs->namespace_session)return false;
@@ -384,6 +385,52 @@ static bool disk_stage_read(void *ctx,uint64_t at,uint8_t *p,size_t n){
   at+=k;done+=k;
  }
  wipe(s->sector,sizeof s->sector);return true;
+}
+enum po64_status sp133_pce_export_disk(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
+ const struct sd64_key *dest,const struct sp133_catalog_binding *actor,const struct po64_row *source,const struct sp133_pm_group *g,
+ struct sp133_pc_buffers *buf,sp133_ps_convert_review conversion,void *conversion_ctx,sp133_pm_provider provider,void *provider_ctx,
+ uint8_t *manifest,size_t manifest_bytes,const struct sp133_pw_buffers *review,struct nas133_job_memory memory,
+ bool (*entropy)(void *,uint8_t *,size_t),void *entropy_ctx,bool (*cancel)(void *),void *authority,bool consent,struct po64_row *out){
+ if(!dest||!actor||!source||!g||!buf||!manifest||!review||!out||!entropy||!memory.allocate||!memory.release||
+    !sd64_key_valid(dest)||po134_stage_name(dest))return PO64_INVALID;
+ if(!consent)return PO64_DENIED;
+ if(!fs||!po64_snapshot_available(fs,snapshot))return PO64_STALE;
+ struct nas133_binding current;
+ if(!bound(fs,u,&current)||current.account!=actor->account||current.profile!=actor->profile||
+    current.epoch!=actor->epoch||current.session!=actor->session)return PO64_DENIED;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ struct po132_route route;
+ enum po64_status rc=po132_directory_route(fs,snapshot,current.profile,dest->parent,0,&route);if(rc!=PO64_OK)return rc;
+ struct po64_row exists;rc=po159_lookup(fs,snapshot,dest,&exists);if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ struct sd64_key name=source->entry.key;name.parent=1;
+ struct sp133_px_sizes sizes;rc=sp133_px_measure(g,&name,provider,provider_ctx,&sizes);if(rc!=PO64_OK)return rc;
+ if(manifest_bytes!=sizes.manifest||review->manifest_bytes!=sizes.manifest||
+    review->package_count!=g->package_count||review->data_count!=g->data_count||review->window_count!=g->window_count)return PO64_FULL;
+ struct disk_export_stage *s=memory.allocate(memory.ctx,sizeof *s);if(!s)return PO64_FULL;
+ wipe((uint8_t *)s,sizeof *s);s->next=SC133_HEADER;s->users=u;s->actor=current;s->cancel=cancel;s->authority=authority;
+ struct portable_signer signer={0};uint8_t seed[32]={0},key[32]={0};unsigned nonzero=0;
+ rc=po133_plan_transient(fs,snapshot,SC133_HEADER+sizes.body+SC133_PUBLIC_KEY,&s->plan);if(rc!=PO64_OK)goto done_workspace;
+ if(!entropy(entropy_ctx,seed,sizeof seed)){rc=PO64_BUSY;goto done_workspace;}
+ for(unsigned i=0;i<sizeof seed;i++)nonzero|=seed[i];
+ if(!nonzero){rc=PO64_BUSY;goto done_workspace;}
+ crypto_ed25519_key_pair(signer.secret,key,seed);wipe(seed,sizeof seed);
+ struct sc133_export_stage stage={s,s,disk_stage_write,disk_stage_read,0,disk_export_cancel};signer.stage=&stage;
+ struct sc133_export_stage local={s,&signer,disk_stage_write,disk_stage_read,portable_sign,portable_cancel};
+ struct sc133_workspace_manifest expected;
+ rc=sp133_pce_export(fs,u,actor,snapshot.sequence,source,g,buf,conversion,conversion_ctx,
+    provider,provider_ctx,&local,key,manifest,manifest_bytes,review,true,&expected);
+ if(s->failed){if(fs->active)(void)po64_unmount(fs);rc=PO64_UNCERTAIN;}
+ if(rc==PO64_OK){
+  struct nas133_binding now;struct po64_snapshot snap;
+  if(!s->sealed||!bound(fs,u,&now)||!same(current,now)||po64_snapshot(fs,&snap)!=PO64_OK||snap.sequence!=snapshot.sequence)rc=PO64_STALE;
+  else if(disk_export_cancel(s))rc=PO64_CANCELLED;
+  else rc=sc133_publish_workspace_staged_exact(fs,snap,dest,&s->plan,disk_stage_read,s,key,&expected,disk_export_cancel,s,out);
+ }
+ if(s->failed){if(fs->active)(void)po64_unmount(fs);rc=PO64_UNCERTAIN;}
+ else if(rc==PO64_IO&&disk_export_cancel(s))rc=PO64_CANCELLED;
+ done_workspace:
+ wipe(seed,sizeof seed);wipe(signer.secret,sizeof signer.secret);wipe((uint8_t *)s,sizeof *s);
+ memory.release(memory.ctx,s,sizeof *s);return rc;
 }
 enum po64_status sc133_export_disk_portable(struct po64_service *fs,const struct usr_runtime *u,struct po64_snapshot snapshot,
  const struct sd64_key *dest,const struct nas133_entry *apps,size_t count,const struct sc133_export_file *files,size_t file_count,

@@ -1,5 +1,15 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.137 — штатная запись общей капсулы на StyleFS (кандидат)
+
+База `6b381764875de8e07df89da880ddae852f9f20ca`, дерево `006a5bbb7382fc816061d717b4c78012972e8aeb`. 133.135 [49150111171](https://github.com/LPYURA2/OS/actions/runs/49150111171): broker-host, space-lifecycle, capsule-roundtrip PASS, installed-regression выполнялся при сверке. 133.136 [49151111397](https://github.com/LPYURA2/OS/actions/runs/49151111397) выполнялся. Последняя полная принятая 133.134.
+
+Добавлен sp133_pce_export_disk, использует существующий disk_export_stage, transient plan, одноразовый signer, actor/session/snapshot fence и ресурсный allocator. Полная общая капсула из ранее проверенного сохранённого Space, реальных .tea, selected profile files и package-owned settings/data. Отдельная sc133_publish_workspace_staged_exact переиспользует существующий bound copy и po133_create_file_staged, проверяет точный STYCAP04 digest/manifest/body и key перед публикацией. Формируется обычный новый файл в выбранном каталоге профиля, без второго накопителя, без полного архива в RAM, без перезаписи. Отмена/недостаток места/отказ до публикации не создают видимый файл; uncertain media требует штатного восстановления. Временные свободные сектора не являются опубликованным файлом. Исходный Space не изменяется. Legacy Capsule v1/v2/v3 не меняются, основной installer v4 не принимает. Caller обязан quiesce/rebind normal contexts; automatic selection, dependency closure, actual portable providers, import and UI остаются впереди.
+
+Расширен существующий host test на реальном StyleFS: согласие, отказ allocator, отмена после начала записи, нет видимого результата, успешный disk export, отказ overwrite, освобождение памяти, cold remount, readback всего файла и побайтовое сравнение с независимым проверенным stage, candidate key/verify, удаление только тестового файла. Это host fixture с реальными установленными пакетами, но не два независимых гостя и не штатный UI. Новые испытания локально не запускались, требуется CI.
+
+Точка 133.138: сверить CI 133.135–133.137; реализовать read-only review обычного workspace capsule файла на принимающей системе через имеющийся disk reader, проверку пакетов/данных и план назначения/конфликтов; затем group publication, каталог Space, открытие, ПКМ → Капсула и два независимых гостя. Не менять main, Alpha, Setup, Figma и принятый фундамент. GitHub-only, без force-push.
+
 ## 133.136 — экспорт реального состава в единую приватную капсулу (кандидат)
 
 База `8707d02e6e32dd0d96d2f07304662a593555797d`, дерево `dfff5f6d29afe40a0d9dad72096d516cb6b3ebc3`. 133.132 [49148170558](https://github.com/LPYURA2/OS/actions/runs/49148170558), 133.133 [49148859519](https://github.com/LPYURA2/OS/actions/runs/49148859519), 133.134 [49149263553](https://github.com/LPYURA2/OS/actions/runs/49149263553) окончательно 4/4 PASS. 133.135 [49150111171](https://github.com/LPYURA2/OS/actions/runs/49150111171) broker-host, capsule-roundtrip, space-lifecycle PASS, installed-regression выполнялся. Последняя полная принятая 133.134.

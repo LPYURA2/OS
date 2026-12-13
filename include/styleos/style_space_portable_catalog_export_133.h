@@ -99,4 +99,14 @@ static inline enum po64_status sp133_pce_export(struct po64_service *fs,const st
     po64_snapshot(fs,&s)!=PO64_OK||s.sequence!=sequence)return PO64_STALE;
  *out=q.result;return PO64_OK;
 }
+/* Existing same-volume Capsule staging and one-use signing, followed by
+ * exact ordinary-file publication. Supervisor owns immutable reviewed
+ * selections and disjoint resource-sized buffers, quiesces/rebinds normal
+ * contexts across remounts. Consent covers the entire group and destination.
+ * No replacement, no application launch, no source modification. */
+enum po64_status sp133_pce_export_disk(struct po64_service *,const struct usr_runtime *,struct po64_snapshot,
+ const struct sd64_key *,const struct sp133_catalog_binding *,const struct po64_row *,const struct sp133_pm_group *,
+ struct sp133_pc_buffers *,sp133_ps_convert_review,void *,sp133_pm_provider,void *,
+ uint8_t *,size_t,const struct sp133_pw_buffers *,struct nas133_job_memory,
+ bool (*)(void *,uint8_t *,size_t),void *,bool (*)(void *),void *,bool,struct po64_row *);
 #endif

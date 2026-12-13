@@ -280,6 +280,15 @@ static enum po64_status pce_test_provider(void *ctx,const struct sp133_pm_group 
  (void)ctx;
  return p==&g->packages[v->package-1]&&((v->schema==3&&v->state_bytes==6)||(v->schema==7&&v->state_bytes==5))?PO64_OK:PO64_DENIED;
 }
+struct pce_disk_control {unsigned entropy_calls,stop_after;};
+static bool pce_disk_entropy(void *ctx,uint8_t *p,size_t n){
+ struct pce_disk_control *c=ctx;c->entropy_calls++;
+ if(n!=32)return false;
+ memset(p,0,n);p[0]=71;return true;
+}
+static bool pce_disk_cancel(void *ctx){
+ struct pce_disk_control *c=ctx;return c->stop_after&&writes>=c->stop_after;
+}
 static void portable_catalog_export_test(struct usr_runtime *u,const struct sp133_catalog_binding *actor,
  uint64_t sequence,const struct po64_row *receipt,const struct sp133_pm_group *g,struct sp133_pc_buffers *buf){
  struct sd64_key name=receipt->entry.key;name.parent=1;
@@ -303,6 +312,37 @@ static void portable_catalog_export_test(struct usr_runtime *u,const struct sp13
  t.cancel=false;t.writes=0;buf->local.received=0;
  assert(PCE(true)==PO64_OK&&t.signs==1&&writes==before);
  #undef PCE
+ /* Use the actual disk Capsule stage and atomic ordinary file publication.
+  * The earlier independently verified memory result is the exact oracle. */
+ struct sd64_key dest=key(actor->profile,"Workspace-test.capsule");
+ struct pce_disk_control control={0};struct job_test_memory mem={0};
+ struct nas133_job_memory memory={&mem,job_alloc,job_release};struct po64_row published={0},absent;
+ #define PCE_DISK(allow) sp133_pce_export_disk(&fs,u,snap(),&dest,actor,receipt,g,buf,pc_convert,&f,pce_test_provider,0,manifest,size.manifest,&review,memory,pce_disk_entropy,&control,pce_disk_cancel,&control,allow,&published)
+ buf->local.received=0;
+ assert(PCE_DISK(false)==PO64_DENIED&&!control.entropy_calls&&!published.entry.target&&writes==before);
+ mem.refuse=true;
+ assert(PCE_DISK(true)==PO64_FULL&&!control.entropy_calls&&!mem.active&&writes==before);mem.refuse=false;
+ control.stop_after=writes+3;
+ assert(PCE_DISK(true)==PO64_CANCELLED&&!published.entry.target&&!mem.active);
+ assert(po159_lookup(&fs,snap(),&dest,&absent)==PO64_END);
+ control.stop_after=0;buf->local.received=0;
+ assert(PCE_DISK(true)==PO64_OK&&published.bytes==t.size&&published.revision==1);
+ before=writes;
+ assert(PCE_DISK(true)==PO64_DENIED&&writes==before&&!mem.active&&mem.allocations==mem.releases);
+ #undef PCE_DISK
+ uint64_t parent=fs.namespace_parent;uint8_t *disk_bytes=malloc(t.size);assert(disk_bytes);
+ cold();assert(po132_restrict_profile(&fs,actor->profile,parent,actor->account,actor->session)==PO64_OK);
+ struct po64_row actual=find(&dest);assert(actual.entry.target==published.entry.target&&actual.bytes==published.bytes);
+ struct sp133_restore_bytes disk_copy={disk_bytes,t.size,0};uint64_t token=0;
+ assert(po64_grant(&fs,77,&dest,actual.entry.target,actual.revision,&token)==PO64_OK);
+ assert(po64_read(&fs,77,token,sp133_restore_sink,&disk_copy)==PO64_OK&&po64_revoke(&fs,77,token)==PO64_OK);
+ assert(disk_copy.received==t.size&&!memcmp(disk_bytes,t.bytes,t.size));
+ struct sc133_workspace_manifest verified;uint8_t candidate[32];
+ assert(sc133_workspace_candidate_key(sp133_restore_reader,&disk_copy,t.size,candidate)==SC133_OK&&!memcmp(candidate,pk,32));
+ assert(sc133_workspace_verify(sp133_restore_reader,&disk_copy,t.size,candidate,&verified)==SC133_OK&&!memcmp(&saved,&verified,sizeof verified));
+ assert(po64_change_file(&fs,snap(),&actual,0)==PO64_OK);
+ free(disk_bytes);
+ puts("SPACE133 disk capsule: actual installed packages/settings/profile file, exact ordinary file after cold remount, consent/allocation/cancel/no overwrite PASS");
  free(manifest);free(review_bytes);free(t.bytes);
  puts("SPACE133 catalog export: saved real Space, installed tea bytes, profile file and protected settings, signed stage/readback, consent/cancel PASS");
 }
