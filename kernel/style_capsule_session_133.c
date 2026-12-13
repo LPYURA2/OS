@@ -601,14 +601,108 @@ static enum po64_status pi_save_query(struct po64_service *fs,const struct usr_r
     sp133_catalog_find(fs,u,b,s,q->name.name,q->name.length,&q->published)!=PO64_OK)return PO64_UNCERTAIN;
  return PO64_OK;
 }
-enum po64_status sp133_pi_restore_exact(struct po64_service *fs,const struct usr_runtime *u,
+/* Stage a complete initial settings/data tree for one newly installed
+ * flat package. No live tree exists at this destination. On refusal clean
+ * the unpublished stage, not any existing application or user data. */
+static struct sd64_key pi_key(uint64_t parent,const char *name){
+ struct sd64_key k={.parent=parent};while(name[k.length]){k.name[k.length]=(uint8_t)name[k.length];k.length++;}return k;
+}
+static enum po64_status pi_mkdir(struct po64_service *fs,const struct sd64_key *k,struct po64_row *row){
+ struct po64_snapshot s;enum po64_status rc=po64_snapshot(fs,&s);if(rc==PO64_OK)rc=po64_mkdir(fs,s,k,0);
+ if(rc==PO64_OK)rc=po64_snapshot(fs,&s);
+ return rc==PO64_OK?po159_lookup(fs,s,k,row):rc;
+}
+static enum po64_status pi_initial_state(struct po64_service *fs,const struct ac132_identity *actor,
+ struct pi_exact *q,size_t owner,uint64_t data_at){
+ struct sp133_pi_review *t=q->ticket;const struct sp133_pm_group *g=&t->decoded.group;
+ bool needed=false;for(size_t i=0;i<g->data_count;i++)if(g->data[i].owner==owner){needed=true;break;}
+ if(!needed)return PO64_END;
+ const uint8_t *sha=g->packages[owner-1].digest;struct sd64_key dest;
+ enum po64_status rc=nac133_state_flat_destination(fs,actor,sha,true,&dest);if(rc!=PO64_OK)return rc;
+ struct po64_snapshot s;rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)return rc;
+ struct po64_row row;rc=po159_lookup(fs,s,&dest,&row);if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ if(!fs->pair.id_floor||fs->pair.id_floor==UINT64_MAX)return PO64_FULL;
+ uint64_t id=fs->pair.id_floor+1;struct sd64_key stage=pi_key(dest.parent,".style-copy-");stage.length=28;
+ static const uint8_t hex[]="0123456789abcdef";
+ for(unsigned i=0;i<16;i++)stage.name[12+i]=hex[(id>>(60-4*i))&15u];
+ if(pi_stop(q))return PO64_CANCELLED;
+ rc=po64_mkdir(fs,s,&stage,0);if(rc!=PO64_OK)return rc;
+ struct po64_row staged={.entry={stage,id,SD64_DIRECTORY}};
+ uint64_t roots[2];
+ for(unsigned i=0;i<2;i++){
+  struct sd64_key k=pi_key(id,i?"data":"settings");rc=pi_mkdir(fs,&k,&row);if(rc!=PO64_OK)goto fail_initial;
+  roots[i]=row.entry.target;
+ }
+ uint64_t at=data_at;
+ for(size_t i=0;i<g->data_count;i++){
+  const struct sp133_pm_data *d=&g->data[i];uint64_t offset=at;at+=d->bytes;
+  if(d->owner!=owner)continue;
+  if(pi_stop(q)){rc=PO64_CANCELLED;goto fail_initial;}
+  struct sd64_key k={.parent=d->parent?t->targets[d->parent-1].existing.entry.target:roots[d->area-1],.length=d->name_bytes};
+  for(size_t j=0;j<d->name_bytes;j++)k.name[j]=d->name[j];
+  if(d->kind==SD64_DIRECTORY)rc=pi_mkdir(fs,&k,&row);
+  else{
+   rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)goto fail_initial;
+   struct pi_copy copy={.disk=&t->disk,.base=offset,.total=d->bytes,.digest=d->digest,.q=q};
+   crypto_sha512_init(&copy.sha);
+   rc=po64_create_file(fs,s,&k,d->bytes,d->bytes?pi_copy_source:0,&copy,&row);
+  }
+  if(rc!=PO64_OK)goto fail_initial;
+  t->targets[i].existing=row;
+ }
+ if(pi_stop(q)){rc=PO64_CANCELLED;goto fail_initial;}
+ rc=po64_snapshot(fs,&s);if(rc==PO64_OK)rc=po64_change_directory(fs,s,&staged,&dest);
+ if(rc==PO64_OK)return PO64_OK;
+fail_initial:
+ if(rc==PO64_UNCERTAIN||rc==PO64_CORRUPT||!fs->active)return PO64_UNCERTAIN;
+ if(po64_snapshot(fs,&s)!=PO64_OK||po162_remove_tree(fs,s,&staged)!=PO64_OK)return PO64_UNCERTAIN;
+ return pi_stop(q)?PO64_CANCELLED:rc;
+}
+struct pi_install {struct pi_exact *exact;uint8_t *scratch;size_t cap;struct sp133_pi_result *result;};
+static enum po64_status pi_install_query(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sp133_catalog_binding *binding,struct po64_snapshot s,void *ctx){
+ (void)u;
+ struct pi_install *r=ctx;struct pi_exact *q=r->exact;struct sp133_pi_review *t=q->ticket;
+ const struct sp133_pm_group *g=&t->decoded.group;
+ struct sp133_pc_actor a={.binding=binding};
+ enum po64_status rc=ac132_scan(fs,s,sp133_pc_visit,&a);if(rc!=PO64_OK)return rc;if(!a.found)return PO64_DENIED;
+ uint64_t at=SC133_HEADER+t->shape.envelope.manifest_bytes;
+ for(size_t i=0;i<g->package_count;i++){
+  const struct sp133_pm_package *p=&g->packages[i];uint64_t offset=at;at+=p->bytes;
+  if(t->packages[i].installed!=SP133_PI_PACKAGE_MISSING)continue;
+  if(pi_stop(q))return PO64_CANCELLED;
+  size_t n=(size_t)p->bytes;
+  if(n>r->cap)return PO64_FULL;
+  for(size_t pos=0;pos<n;){
+   size_t k=n-pos>1024?1024:n-pos;
+   if(pi_stop(q))return PO64_CANCELLED;
+   if(!disk_source_read(&t->disk,offset+pos,r->scratch+pos,k))return PO64_IO;
+   pos+=k;
+  }
+  rc=nac133_install_reviewed_bytes(fs,&a.identity,p->digest,!t->packages[i].tea.signed_package,true,r->scratch,n);
+  sp133_pc_wipe(r->scratch,n);
+  if(rc!=PO64_OK)return rc;
+  r->result->installed++;
+  /* Keep the originally reviewed MISSING marker until state publication. */
+ }
+ for(size_t i=0;i<g->package_count;i++)if(t->packages[i].installed==SP133_PI_PACKAGE_MISSING){
+  rc=pi_initial_state(fs,&a.identity,q,i+1,at);
+  if(rc!=PO64_OK&&rc!=PO64_END)return rc;
+  if(rc==PO64_OK){
+   r->result->state_trees++;
+   for(size_t j=0;j<g->data_count;j++)if(g->data[j].owner==i+1)r->result->created++;
+  }
+ }
+ return PO64_OK;
+}
+static enum po64_status pi_restore_impl(struct po64_service *fs,const struct usr_runtime *u,
  struct sp133_pi_review *t,const struct sd64_key *name,sp133_pi_closure closure,sp133_pi_localize localize,void *ctx,
- bool consent,bool (*cancel)(void *),void *authority,struct sp133_pi_result *out){
+ bool consent,bool (*cancel)(void *),void *authority,struct sp133_pi_result *out,bool allow_new){
  if(!t||!out)return PO64_INVALID;
  *out=(struct sp133_pi_result){0};
  enum po64_status rc=PO64_DENIED;
  struct pi_exact q={.ticket=t,.cancel=cancel,.authority=authority};
- size_t count=0;uint64_t new_sectors=0;
+ size_t count=0,package_cap=0;uint8_t *package_scratch=0;uint64_t new_sectors=0;
  if(!consent)goto done_exact;
  if(!sp133_pi_live(fs,u,t)||!t->destination_reviewed){rc=PO64_STALE;goto done_exact;}
  if(!name||!sp133_portable_component(name)||!closure){rc=PO64_INVALID;goto done_exact;}
@@ -616,10 +710,17 @@ enum po64_status sp133_pi_restore_exact(struct po64_service *fs,const struct usr
  const struct sp133_pm_group *g=&t->decoded.group;
  count=g->window_count;
  if(count>SIZE_MAX/sizeof *q.windows||count>SIZE_MAX/sizeof *q.ids||count>SIZE_MAX/sizeof *q.explorer){rc=PO64_FULL;goto done_exact;}
- for(size_t i=0;i<g->package_count;i++)if(t->packages[i].installed!=SP133_PI_PACKAGE_EXACT)goto done_exact;
+ for(size_t i=0;i<g->package_count;i++){
+  if(t->packages[i].installed==SP133_PI_PACKAGE_EXACT)continue;
+  if(!allow_new||t->packages[i].installed!=SP133_PI_PACKAGE_MISSING)goto done_exact;
+  uint64_t bytes=g->packages[i].bytes,sectors=bytes/512u+(bytes%512u!=0);
+  if(sectors>UINT64_MAX-new_sectors){rc=PO64_FULL;goto done_exact;}new_sectors+=sectors;
+  if(bytes>package_cap)package_cap=(size_t)bytes;
+ }
  for(size_t i=0;i<g->data_count;i++){
   const struct sp133_pm_data *d=&g->data[i];enum sp133_pi_target_kind k=t->targets[i].kind;
-  if(k!=SP133_PI_EXISTING&&(d->owner||k!=SP133_PI_NEW))goto done_exact;
+  if(k!=SP133_PI_EXISTING&&(k!=SP133_PI_NEW||
+     (d->owner&&(!allow_new||t->packages[d->owner-1].installed!=SP133_PI_PACKAGE_MISSING))))goto done_exact;
   if(k==SP133_PI_NEW&&d->kind==SD64_FILE){
    uint64_t sectors=d->bytes/512u+(d->bytes%512u!=0);
    if(sectors>UINT64_MAX-new_sectors){rc=PO64_FULL;goto done_exact;}new_sectors+=sectors;
@@ -637,6 +738,7 @@ enum po64_status sp133_pi_restore_exact(struct po64_service *fs,const struct usr
  q.windows=t->memory.allocate(t->memory.ctx,count*sizeof *q.windows);if(!q.windows)goto done_exact;
  q.ids=t->memory.allocate(t->memory.ctx,count*sizeof *q.ids);if(!q.ids)goto done_exact;
  q.explorer=t->memory.allocate(t->memory.ctx,count*sizeof *q.explorer);if(!q.explorer)goto done_exact;
+ if(package_cap){package_scratch=t->memory.allocate(t->memory.ctx,package_cap);if(!package_scratch)goto done_exact;}
  for(size_t i=0;i<count;i++){
   const struct sp133_pm_window *w=&g->windows[i];
   struct sp133_capture_window v={.runtime=SP133_NATIVE,.flags=w->flags,.x=w->x,.y=w->y,.width=w->width,.height=w->height};
@@ -660,12 +762,18 @@ enum po64_status sp133_pi_restore_exact(struct po64_service *fs,const struct usr
  struct sfs64_space space;rc=po116_space(fs,s,0,&space);if(rc!=PO64_OK)goto done_exact;
  /* Lower bound only; metadata/COW allocation can still fail per operation. */
  if(new_sectors>space.free_sectors){rc=PO64_FULL;goto done_exact;}
+ if(package_cap){
+  struct pi_install install={&q,package_scratch,package_cap,out};
+  rc=sp133_catalog_scoped_query(fs,u,&b,s.sequence,pi_install_query,&install);if(rc!=PO64_OK)goto done_exact;
+  if(!bound(fs,u,&now)||!same(now,t->actor)||po64_snapshot(fs,&s)!=PO64_OK){rc=PO64_STALE;goto done_exact;}
+ }
  uint64_t at=SC133_HEADER+envelope.manifest_bytes;
  for(size_t i=0;i<g->package_count;i++)at+=g->packages[i].bytes;
  for(size_t i=0;i<g->data_count;i++){
   const struct sp133_pm_data *d=&g->data[i];struct sp133_pi_target *target=&t->targets[i];
   if(pi_stop(&q)){rc=PO64_CANCELLED;goto done_exact;}
   if(target->kind==SP133_PI_EXISTING){out->reused++;at+=d->bytes;continue;}
+  if(d->owner){at+=d->bytes;continue;}
   struct sd64_key k={.parent=d->parent?t->targets[d->parent-1].existing.entry.target:b.profile,.length=d->name_bytes};
   for(size_t j=0;j<d->name_bytes;j++)k.name[j]=d->name[j];
   if(d->kind==SD64_DIRECTORY){
@@ -687,10 +795,22 @@ enum po64_status sp133_pi_restore_exact(struct po64_service *fs,const struct usr
  rc=sp133_catalog_scoped_query(fs,u,&b,s.sequence,pi_save_query,&q);
  if(rc==PO64_OK){out->space=q.published;out->published=true;}
  done_exact:
+ managed_release(t->memory,package_scratch,package_cap);
  managed_release(t->memory,q.windows,count*sizeof *q.windows);
  managed_release(t->memory,q.ids,count*sizeof *q.ids);
  managed_release(t->memory,q.explorer,count*sizeof *q.explorer);
  sp133_pi_cancel(t);return rc;
+}
+
+enum po64_status sp133_pi_restore_exact(struct po64_service *fs,const struct usr_runtime *u,
+ struct sp133_pi_review *t,const struct sd64_key *name,sp133_pi_closure closure,sp133_pi_localize localize,void *ctx,
+ bool consent,bool (*cancel)(void *),void *authority,struct sp133_pi_result *out){
+ return pi_restore_impl(fs,u,t,name,closure,localize,ctx,consent,cancel,authority,out,false);
+}
+enum po64_status sp133_pi_restore_new(struct po64_service *fs,const struct usr_runtime *u,
+ struct sp133_pi_review *t,const struct sd64_key *name,sp133_pi_closure closure,sp133_pi_localize localize,void *ctx,
+ bool consent,bool (*cancel)(void *),void *authority,struct sp133_pi_result *out){
+ return pi_restore_impl(fs,u,t,name,closure,localize,ctx,consent,cancel,authority,out,true);
 }
 
 /* Exact state-only review, no disk writes or data-sized allocation. */

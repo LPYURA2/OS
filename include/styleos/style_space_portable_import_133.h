@@ -45,8 +45,15 @@ void sp133_pi_cancel(struct sp133_pi_review *);
 typedef enum po64_status (*sp133_pi_localize)(void *,const struct sp133_pm_group *,
  const struct sp133_pm_package *,const struct sp133_pm_window *,uint64_t *,const uint8_t **,size_t *);
 typedef enum po64_status (*sp133_pi_closure)(void *,const struct sp133_pi_review *);
-struct sp133_pi_result {size_t created,reused;bool published;struct po64_row space;};
+struct sp133_pi_result {size_t created,reused,installed,state_trees;bool published;struct po64_row space;};
 enum po64_status sp133_pi_restore_exact(struct po64_service *,const struct usr_runtime *,
+ struct sp133_pi_review *,const struct sd64_key *,sp133_pi_closure,sp133_pi_localize,void *,
+ bool,bool (*)(void *),void *,struct sp133_pi_result *);
+/* Extended first import: admits missing packages through normal flat
+ * installation and publishes their initial protected state trees. Existing
+ * packages/state still require exact reuse. Counts report completed
+ * individual publications; no group rollback or automatic app launch. */
+enum po64_status sp133_pi_restore_new(struct po64_service *,const struct usr_runtime *,
  struct sp133_pi_review *,const struct sd64_key *,sp133_pi_closure,sp133_pi_localize,void *,
  bool,bool (*)(void *),void *,struct sp133_pi_result *);
 #endif

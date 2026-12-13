@@ -112,6 +112,25 @@ static enum po64_status read_package(struct po64_service *fs,struct po64_snapsho
 }
 /* Caller scratch must not overlap any trusted mutable state. This is a
  * supervisor-only API, never a syscall or application-provided pointer. */
+static enum po64_status install_bytes(struct po64_service *fs,const struct ac132_identity *a,
+ const uint8_t sha[32],const uint8_t *p,size_t n){
+ struct sd64_key dest;enum po64_status rc=location(fs,a,sha,true,&dest);struct po64_snapshot s;
+ if(rc==PO64_OK)rc=po64_snapshot(fs,&s);
+ if(rc==PO64_OK){struct po64_row existing;rc=find_package(fs,s,&dest,&existing);if(rc==PO64_END)rc=PO64_OK;else if(rc==PO64_OK)rc=PO64_DENIED;}
+ if(rc==PO64_OK){struct bytes b={(uint8_t *)p,n,0};struct po64_row installed;rc=po64_create_file(fs,s,&dest,b.n,source,&b,&installed);}
+ return rc;
+}
+enum po64_status nac133_install_reviewed_bytes(struct po64_service *fs,const struct ac132_identity *a,
+ const uint8_t sha[32],bool unsigned_only,bool consent,const uint8_t *p,size_t n){
+ if(!sha||!p||!styleos_package_size_valid(n))return PO64_INVALID;
+ if(!consent)return PO64_DENIED;
+ enum po64_status rc=actor_check(fs,a);if(rc!=PO64_OK)return rc;
+ if(!fs->writable)return PO64_DENIED;
+ struct nta133_review review;
+ if(nta133_review_package(p,n,&review)!=NTA133_OK||!equal(sha,review.package_sha,32)||
+    unsigned_only==review.signed_package)return PO64_DENIED;
+ return install_bytes(fs,a,sha,p,n);
+}
 enum po64_status nac133_install(struct po64_service *fs,const struct ac132_identity *a,const struct po64_row *row,const uint8_t sha[32],bool unsigned_only,bool consent,uint8_t *scratch,size_t cap){
  if(!row||!sha||!scratch||!styleos_package_size_valid(cap)||row->bytes>cap)return PO64_INVALID;
  if(!consent)return PO64_DENIED;
@@ -122,12 +141,7 @@ enum po64_status nac133_install(struct po64_service *fs,const struct ac132_ident
  rc=po132_directory_route(fs,s,a->profile_id,row->entry.key.parent,0,&route);if(rc!=PO64_OK)return rc;
  struct nta133_review review;rc=read_package(fs,s,row,sha,scratch,cap,&review);
  if(rc==PO64_OK&&unsigned_only==review.signed_package)rc=PO64_DENIED;
- if(rc==PO64_OK){
-  struct sd64_key dest;rc=location(fs,a,sha,true,&dest);
-  if(rc==PO64_OK)rc=po64_snapshot(fs,&s);
-  if(rc==PO64_OK){struct po64_row existing;rc=find_package(fs,s,&dest,&existing);if(rc==PO64_END)rc=PO64_OK;else if(rc==PO64_OK)rc=PO64_DENIED;}
-  if(rc==PO64_OK){struct bytes b={scratch,(size_t)row->bytes,0};struct po64_row installed;rc=po64_create_file(fs,s,&dest,b.n,source,&b,&installed);}
- }
+ if(rc==PO64_OK)rc=install_bytes(fs,a,sha,scratch,(size_t)row->bytes);
  wipe(scratch,cap);return rc;
 }
 enum po64_status nac133_load(struct po64_service *fs,const struct ac132_identity *a,const uint8_t sha[32],uint8_t *scratch,size_t cap,struct nta133_review *out,size_t *bytes){

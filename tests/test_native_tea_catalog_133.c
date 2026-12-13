@@ -301,6 +301,12 @@ static enum po64_status pi_test_localize(void *ctx,const struct sp133_pm_group *
  if(pce_test_provider(ctx,g,p,w)!=PO64_OK)return PO64_DENIED;
  *schema=w->schema;*state=w->state;*bytes=w->state_bytes;return PO64_OK;
 }
+static FILE *workspace_carrier;static size_t workspace_carrier_bytes;
+static bool workspace_carrier_read(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ (void)ctx;
+ return workspace_carrier&&at<=workspace_carrier_bytes&&n<=workspace_carrier_bytes-at&&
+  at<=LONG_MAX&&!fseek(workspace_carrier,(long)at,SEEK_SET)&&fread(p,1,n,workspace_carrier)==n;
+}
 static void portable_catalog_export_test(struct usr_runtime *u,const struct sp133_catalog_binding *actor,
  uint64_t sequence,const struct po64_row *receipt,const struct sp133_pm_group *g,struct sp133_pc_buffers *buf){
  struct sd64_key name=receipt->entry.key;name.parent=1;
@@ -418,6 +424,8 @@ static void portable_catalog_export_test(struct usr_runtime *u,const struct sp13
  puts("SPACE133 exact reuse import: consent/name conflict refusal, new profile file and independent saved Space, exact package/settings reuse PASS");
  sp133_pi_cancel(&incoming);assert(!incoming.pending&&!mem.active&&mem.allocations==mem.releases);
  puts("SPACE133 import review: ordinary disk capsule, actual native package admission review, profile conflict, protected pending, resource/cancel/stale retirement PASS");
+ assert(!workspace_carrier);workspace_carrier=tmpfile();assert(workspace_carrier);
+ workspace_carrier_bytes=t.size;assert(fwrite(disk_bytes,1,t.size,workspace_carrier)==t.size&&!fflush(workspace_carrier));
  free(disk_bytes);
  puts("SPACE133 disk capsule: actual installed packages/settings/profile file, exact ordinary file after cold remount, consent/allocation/cancel/no overwrite PASS");
  free(manifest);free(review_bytes);free(t.bytes);
@@ -1278,6 +1286,63 @@ static void independent_installation_test(void){
  puts("CAPSULE133 transient disk write failure: no publication and cold original data recovery PASS");
  puts("CAPSULE133 independent installation: different blank StyleFS, new user/runtime, transport file only, signed/unsigned exact packages, settings/nested data/empty files, no unselected data, cold write/read PASS");
 }
+static void workspace_independent_import_test(void){
+ assert(workspace_carrier&&workspace_carrier_bytes&&fs.active&&po64_unmount(&fs)==PO64_OK);
+ memset(&volume,0,sizeof volume);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
+ memset(&w,0,sizeof w);writes=fail=0;attach();
+ assert(dc64_provision(&b,7,l.dir,D)==DC64_OK&&ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);
+ assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);mount();
+ (void)mkdir(1,"Unrelated");(void)mkdir(1,"Unrelated2");(void)mkdir(1,"System");uint64_t data=mkdir(1,"Data");(void)mkdir(data,"Users");
+ struct ac132_gate gate={0};struct ac132_login newuser={"WorkspaceReceiver",{0,0}};struct ac132_identity identity={0};
+ assert(ac132_create(&fs,&gate,0,0,0,&newuser,AC132_ADMIN,&identity)==PO64_OK);
+ struct sd64_key path=key(identity.profile_id,"Workspace-from-USB.capsule");struct po64_row source;
+ assert(po64_create_file(&fs,snap(),&path,workspace_carrier_bytes,workspace_carrier_read,0,&source)==PO64_OK);
+ assert(!fclose(workspace_carrier));workspace_carrier=0;
+ static struct pr_table processes;static struct ws_service windows;static struct usr_runtime runtime;
+ struct usr_runtime *u=&runtime;pr_init(&processes);ws_init(&windows);assert(usr_init(u,&processes,&windows)==USR_OK);
+ uint32_t sid;assert(ac132_enter_session(&fs,u,&gate,1,0,&newuser,&sid)==PO64_OK);expect_empty(u);
+ job_pool_test_start();struct job_test_memory mem={0};struct nas133_job_memory memory={&mem,job_alloc,job_release};
+ struct sp133_pi_review ticket={0};struct pp96_reader cursor={0};struct sp133_pi_result result={0};
+ struct sd64_key name=key(1,"Restored-workspace");uint8_t owner_sha[32];size_t package_count=0;uint64_t expected_schema[2];
+ #define WORKSPACE_PREP() do{assert(sp133_pi_prepare(&fs,u,&source,&cursor,memory,pce_test_provider,0,0,0,&ticket)==PO64_OK);assert(sp133_pi_review_destination(&fs,u,&ticket,0,0)==PO64_OK);}while(0)
+ WORKSPACE_PREP();
+ assert(ticket.space.kind==SP133_PI_NEW&&ticket.decoded.group.window_count==2&&ticket.decoded.group.data_count==3);
+ package_count=ticket.decoded.group.package_count;assert(package_count);
+ for(size_t i=0;i<package_count;i++)assert(ticket.packages[i].installed==SP133_PI_PACKAGE_MISSING);
+ for(size_t i=0;i<3;i++)assert(ticket.targets[i].kind==SP133_PI_NEW);
+ memcpy(owner_sha,ticket.decoded.group.packages[ticket.decoded.group.data[2].owner-1].digest,32);
+ for(size_t i=0;i<2;i++)expected_schema[i]=ticket.decoded.group.windows[i].schema;
+ unsigned before=writes;
+ assert(sp133_pi_restore_new(&fs,u,&ticket,&name,pi_test_closure,pi_test_localize,0,false,0,0,&result)==PO64_DENIED&&!mem.active&&writes==before);
+ expect_empty(u);
+ WORKSPACE_PREP();
+ assert(sp133_pi_restore_exact(&fs,u,&ticket,&name,pi_test_closure,pi_test_localize,0,true,0,0,&result)==PO64_DENIED&&!mem.active&&writes==before);
+ WORKSPACE_PREP();
+ assert(sp133_pi_restore_new(&fs,u,&ticket,&name,pi_test_closure,pi_test_localize,0,true,0,0,&result)==PO64_OK);
+ assert(result.published&&result.installed==package_count&&result.state_trees==1&&result.created==3&&!mem.active&&mem.allocations==mem.releases);
+ #undef WORKSPACE_PREP
+ assert(usr_lock(u)==USR_OK);cold();assert(ac132_enter_session(&fs,u,&gate,2,0,&newuser,&sid)==PO64_OK);
+ struct nas133_entry app={0},entry;struct nta133_review review;size_t n=0;
+ for(size_t i=0;i<package_count;i++){
+  assert(nas133_entry_at(&fs,u,i,&entry)==PO64_OK);
+  assert(nas133_load(&fs,u,&entry,scratch,sizeof scratch,&review,&n)==PO64_OK&&n==entry.bytes);
+  if(!memcmp(entry.sha,owner_sha,32))app=entry;
+ }
+ assert(app.bytes&&nas133_entry_at(&fs,u,package_count,&entry)==PO64_END);
+ struct nac133_data_version version={0};uint8_t out[16];
+ assert(nas133_data_read(&fs,u,&app,NAC133_SETTINGS,(const uint8_t *)"prefs/active",12,0,out,sizeof out,true,&version)==PO64_OK&&version.copied==7&&!memcmp(out,"updated",7));
+ struct sd64_key file=key(identity.profile_id,"Workspace-test.txt");assert(find(&file).bytes==5);
+ struct sp133_catalog_binding actor;assert(sp133_catalog_bind(&fs,u,&actor)==PO64_OK);
+ uint8_t envelope[1024];assert(result.space.bytes<=sizeof envelope);
+ struct batch_snapshot restored={.row=result.space,.bytes={envelope,(size_t)result.space.bytes,0}};
+ assert(sp133_catalog_scoped_query(&fs,u,&actor,snap().sequence,batch_read,&restored)==PO64_OK);
+ struct sp133_manifest manifest;assert(sp133_verify(sp133_restore_reader,&restored.bytes,restored.bytes.bytes,&manifest)==PO64_OK&&manifest.count==2);
+ for(size_t i=0;i<2;i++){
+  struct sp133_window window;
+  assert(sp133_window_at(sp133_restore_reader,&restored.bytes,restored.bytes.bytes,i,&window)==PO64_OK&&window.schema==expected_schema[i]);
+ }
+ puts("SPACE133 independent workspace import: blank StyleFS, new user/runtime, carrier only, missing packages and protected settings, file and saved space after cold restart PASS");
+}
 static uint8_t explorer_packet[EX153_STATE_BYTES],explorer_scratch[EX153_STATE_BYTES];
 static bool explorer_packet_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
  (void)ctx;if(at>sizeof explorer_packet||n>sizeof explorer_packet-at)return false;
@@ -1894,6 +1959,7 @@ int main(int argc,char **argv){
  assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_DENIED&&!count&&!more);
  capsule_test(&u,&gate,&alice,&bob,&a,&review,&second,argv[1]);
  independent_installation_test();
+ workspace_independent_import_test();
  puts("TEA133 signed envelope: signature/key/weak-key/magic/payload/truncation refusal, exact kind consent, durable signed catalog PASS");
  puts("TEA133 catalog page: two packages, one remount per page, no lookahead payload read, exact identities, allocation/busy/locked refusal PASS");
  puts("TEA133 session catalog: review, exact consent, protected remount, busy refusal, stale ticket, enumeration, cold load, lock/switch isolation and removal PASS");

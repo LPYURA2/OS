@@ -11,6 +11,12 @@
  * reviewed kind (true unsigned, false signed); consent is mandatory for both. */
 enum po64_status nac133_install(struct po64_service *,const struct ac132_identity *,
  const struct po64_row *,const uint8_t[32],bool,bool,uint8_t *,size_t);
+/* Private import of immutable reviewed package bytes from an authenticated
+ * archive. Same admission and ordinary flat catalog publication as install.
+ * Caller owns disjoint scratch; consent binds exact digest and signed kind.
+ * Does not accept a client pointer or confer launch authority. */
+enum po64_status nac133_install_reviewed_bytes(struct po64_service *,const struct ac132_identity *,
+ const uint8_t[32],bool,bool,const uint8_t *,size_t);
 /* Load and revalidate the exact installed bytes into trusted scratch;
  * success is NOT permission to run as a different account. On failure wipe
  * scratch, leave review unchanged. No global registry mutation. */
