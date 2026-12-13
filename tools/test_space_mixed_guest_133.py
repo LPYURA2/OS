@@ -47,9 +47,28 @@ def build(out):
 
 
 def frame_matches(log,o,colour):
+    # The fixture calls sty_window_frame(0,...). The receipt logs the
+    # requested window argument, not the resolved window ID. The channel
+    # accepts zero only for the unique window of this exact live owner.
     pid,gen,root,window=o
-    prefix=b'STYLEOS NATIVE FRAME pid='+pid+b' gen='+gen+b' root='+root+b' window='+window+b' '
-    return any(l.startswith(prefix) and b' status='+field_hex(0)+b' ' in l and l.endswith(b' first='+field_hex(colour)) for l in log)
+    if window==field_hex(0):return False
+    prefix=b'STYLEOS NATIVE FRAME pid='+pid+b' gen='+gen+b' root='+root+b' window='+field_hex(0)+b' va='
+    pattern=re.escape(prefix)+rb'0x[0-9a-f]{16} count='+field_hex(1)+b' status='+field_hex(0)+b' first='+field_hex(colour)
+    return any(re.fullmatch(pattern,l) for l in log)
+
+
+def frame_contract():
+    o=tuple(field_hex(i) for i in (5,34,0xa4e9000,3))
+    pid,gen,root,window=o
+    line=b'STYLEOS NATIVE FRAME pid='+pid+b' gen='+gen+b' root='+root+b' window='+field_hex(0)+b' va='+field_hex(0x12000010)+b' count='+field_hex(1)+b' status='+field_hex(0)+b' first='+field_hex(0x2579a1)
+    assert frame_matches([line],o,0x2579a1)
+    for key,old,new in ((b'pid',pid,field_hex(6)),(b'gen',gen,field_hex(35)),(b'root',root,field_hex(0xa4ea000)),
+                        (b'window',field_hex(0),window),(b'count',field_hex(1),field_hex(2)),(b'status',field_hex(0),field_hex(3))):
+        assert not frame_matches([line.replace(key+b'='+old,key+b'='+new)],o,0x2579a1)
+    assert not frame_matches([line],o,0x5d359a)
+    assert not frame_matches([line[:-1]],o,0x2579a1)
+    assert not frame_matches([line],(pid,gen,root,field_hex(0)),0x2579a1)
+    print('SPACE133 mixed frame evidence: implicit unique window, exact owner, status, count and colour PASS',flush=True)
 
 
 def draft_frame(d,start,o,colour):
@@ -105,6 +124,7 @@ def poweroff_mixed(d,f,app):
 
 
 def main(efi,out):
+    frame_contract()
     out.mkdir(parents=True,exist_ok=False)
     version=subprocess.check_output(['qemu-system-x86_64','--version'],text=True);require(re.search(r'\bversion 8\.2\.2\b',version),'QEMU 8.2.2 required')
     (out/'qemu-version.log').write_text(version);app=build(out/'fixture');program=helper(out)
