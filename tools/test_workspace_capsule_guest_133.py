@@ -17,9 +17,10 @@ from system_update import raw_public
 from test_users_guest_132 import (DISK_BYTES, fresh, guest, guest_catalog_install,
     guest_capsule_import, keys, require, verify)
 from test_space_lifecycle_guest_133 import (LAUNCH, lines, field_hex, owner,
-    expect, park_after, explorer, login, create, select_saved, presented, result_page)
+    expect, park_after, explorer, login, create, select_saved, presented, result_page,
+    save_close, poweroff_live_desktop, layout_rows)
 from test_space_mixed_guest_133 import (build, launch_draft, edit, draft_frame,
-    no_retirement, poweroff_mixed)
+    no_retirement, poweroff_mixed, mixed_close_evidence)
 
 PAGE=b'STYLEOS CAPSULE133 EXPORT PAGE token='
 COMMIT=b'STYLEOS CAPSULE133 USER EXPORT status='
@@ -28,7 +29,7 @@ PAYLOAD=b'Workspace project data, exact cold transfer.\n'
 
 
 def export(d,f):
-    select_saved(d,f,True)
+    select_saved(d,f,False)
     y=(f.h-54-438)//2+82+18
     x=f.w//2-100
     d.move(x,y)
@@ -70,7 +71,7 @@ def export(d,f):
     d.screen('space-export-success');keys(d,'esc')
 
 
-def verify_capsule(path,app):
+def verify_capsule(path,app,saved_layout):
     blob=path.read_bytes()
     package=app.read_bytes()
     require(len(blob)>192 and blob[:8]==b'STYCAP04','wrong workspace envelope')
@@ -94,12 +95,12 @@ def verify_capsule(path,app):
     require(struct.unpack_from('<QI',m,at+88)==(0,0) and m[at+100:at+100+n]==PROJECT.encode(),'wrong selected profile path')
     at+=100+n
     window_pages=[]
-    seen=set()
+    seen=set();layout=[]
     for index in range(w):
         kind,flags,x,y,width,height,pkg,schema,sz=struct.unpack_from('<IIiiiiQQQ',m,at)
         state=m[at+48:at+48+sz];at+=48+sz
         require(width>0 and height>0 and kind not in seen,'wrong window inventory')
-        seen.add(kind)
+        seen.add(kind);layout.append((flags,x,y,width,height))
         if kind==1:
             require(pkg==0 and schema==1 and not state,'wrong Explorer root state')
             window_pages.append((index+1,0))
@@ -108,6 +109,7 @@ def verify_capsule(path,app):
             require(kind==2 and pkg==1 and schema==((1<<63)|(1<<62)|1) and state==expected_state,'wrong required-file draft')
             window_pages.extend((index+1,offset) for offset in (0,32,64))
     require(seen=={1,2} and at==len(m),'wrong manifest boundaries')
+    require(layout==saved_layout,'export lost latest saved geometry/order/flags')
     require(blob[160+manifest:-32]==package+PAYLOAD,'wrong exact payload bytes')
     print('SPACE133 capsule independent exact package, draft, file, manifest and signature PASS',flush=True)
     return tuple(window_pages+[(3,0),(3,32),(3,64),(4,0)])
@@ -134,13 +136,16 @@ def main(efi,out):
     with source.open('r+b') as f:run_image(program,'put-pool-profile-fixture',f,public,str(project),str(sb[1]),PROJECT)
     with guest(out/'source-export',source,True) as d:
         f=login(d,sb);one=explorer(d,sb[1]);other=explorer(d,sb[1],True);draft=launch_draft(d,f)
-        edit(d,draft,'b',0x5d359a);create(d,f,(one,draft))
-        start=len(lines(d));export(d,f);no_retirement(lines(d)[start:],(one,other,draft))
-        poweroff_mixed(d,f,draft)
+        edit(d,draft,'a',0x426e31);create(d,f,(one,draft))
+        edit(d,draft,'b',0x5d359a);start=len(lines(d))
+        save_close(d,f,(one,draft),other,evidence=lambda log,selected,untouched,before:mixed_close_evidence(log,selected,untouched,before,draft))
+        saved_layout=layout_rows(lines(d)[start:],b'SAVED',2,(one,draft))
+        start=len(lines(d));export(d,f);no_retirement(lines(d)[start:],(other,))
+        poweroff_live_desktop(d,f,(other,))
     verify(program,source,public,pkg)
     capsule=out/'000-0.capsule'
     with source.open('rb') as f:run_image(program,'extract-pool-profile-root-file',f,public,str(capsule),str(sb[1]),'workspace.capsule')
-    pages=verify_capsule(capsule,app)
+    pages=verify_capsule(capsule,app,saved_layout)
     with dest.open('r+b') as f:
         run_image(program,'absent-pool-profile-root-file',f,public,'-',str(db[1]),PROJECT)
         run_image(program,'absent-pool-profile-root-file',f,public,'-',str(db[1]),app.name)
@@ -158,6 +163,7 @@ def main(efi,out):
         p,_=result_page(d,start);require(p[:3]==(1,1,0),'cold restore failed')
         restored=[owner(l) for l in lines(d)[start:] if l.startswith(LAUNCH)]
         require(len(restored)==2,'wrong restored window count')
+        require(layout_rows(lines(d)[start:],b'RESTORED',2,restored)==saved_layout,'destination lost last closed window layout')
         packages=[o for o in restored if b'STYLEOS TEA133 PACKAGE OWNER pid='+o[0]+b' gen='+o[1]+b' root='+o[2] in lines(d)[start:]]
         require(len(packages)==1,'missing exact installed package owner')
         draft=packages[0];one=next(o for o in restored if o!=draft)

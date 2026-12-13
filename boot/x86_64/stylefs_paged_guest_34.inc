@@ -2712,6 +2712,7 @@ static struct {struct nwc_task *tasks,*chosen;size_t count;struct sp133_selectio
 static struct sp133_member_group *space133_groups;
 static struct {struct sp133_member_group *group;struct sp133_batch batch;
  struct sp133_catalog_binding binding;uint64_t object;uint32_t focus;
+ struct sp133_mixed_item *layout;size_t layout_bytes;
 } space133_restore_pending;
 static struct {struct sp133_batch batch;struct nwc_task *members;size_t count;
  struct sp133_catalog_binding binding;struct po64_row row;uint64_t sequence;
@@ -2755,6 +2756,48 @@ static bool space133_member(const struct nwc_task *t){
 static void space133_group_publish(struct sp133_member_group *g,const struct sp133_catalog_binding *b,uint64_t object,size_t count){
  g->object=object;g->account=b->account;g->profile=b->profile;g->session=b->session;g->count=count;g->next=space133_groups;space133_groups=g;
 }
+/* Compare live supervisor-owned windows to the immutable restored plan.
+ * Only publish a restored group after all exact owners, positions, sizes,
+ * minimized flags and requested focus agree. No screenshot approximation. */
+static void space133_layout_receipt(const char *phase,size_t index,uint32_t window,struct ws_bounds v,uint32_t flags){
+ arch_puts(phase);field("index",index);field("window",window);
+ field("x",(uint64_t)(int64_t)v.x);field("y",(uint64_t)(int64_t)v.y);
+ field("width",v.width);field("height",v.height);field("flags",flags);arch_putc('\n');
+}
+static void space133_saved_layout(const uint32_t *order,const struct sp133_capture_window *w,size_t count){
+ for(size_t i=0;i<count;i++)space133_layout_receipt("STYLEOS SPACE133 SAVED LAYOUT",i,order[i],
+  (struct ws_bounds){w[i].x,w[i].y,w[i].width,w[i].height},w[i].flags);
+}
+static enum po64_status space133_restored_layout(const struct nwc_service *n,const struct nwc_task *tasks,
+ const struct sp133_mixed_item *items,size_t count,uint32_t focus){
+ if(!n||!tasks||!items||!count)return PO64_INVALID;
+ size_t ordered=0;
+ for(unsigned slot=0;slot<ws_capacity(n->windows);slot++){
+  uint32_t id=ws_records_const(n->windows)[slot].id;
+  for(size_t j=0;j<count;j++)if(id==tasks[j].window_id){
+   if(j!=ordered++)return PO64_STALE;
+   break;
+  }
+ }
+ if(ordered!=count)return PO64_STALE;
+ for(size_t i=0;i<count;i++){
+  const struct sp133_restore_item *v=&items[i].view;
+  struct nwc_task live;const struct ws_window *w=ws_find(n->windows,tasks[i].window_id);
+  if(!w||!nwc_task_lookup(n,tasks[i].window_id,&live)||!sp133_same_owner(&tasks[i],&live)||
+     w->bounds.x!=v->bounds.x||w->bounds.y!=v->bounds.y||w->bounds.width!=v->bounds.width||w->bounds.height!=v->bounds.height||
+     live.minimized!=((v->flags&SP133_MINIMIZED)!=0)||((focus==live.window_id)!=((v->flags&SP133_FOCUSED)!=0)))return PO64_STALE;
+ }
+ for(size_t i=0;i<count;i++){
+  const struct ws_window *w=ws_find(n->windows,tasks[i].window_id);
+  uint32_t flags=(w->minimized?SP133_MINIMIZED:0)|(focus==w->id?SP133_FOCUSED:0);
+  space133_layout_receipt("STYLEOS SPACE133 RESTORED LAYOUT",i,w->id,w->bounds,flags);
+ }
+ return PO64_OK;
+}
+static void space133_restore_layout_free(void){
+ if(space133_restore_pending.layout)s132_pool_capsule_release(0,space133_restore_pending.layout,space133_restore_pending.layout_bytes);
+ space133_restore_pending.layout=0;space133_restore_pending.layout_bytes=0;
+}
 /* Only exact freshly admitted members of an uncommitted restore may be
  * retired on cancellation. Existing groups and unrelated apps are untouched. */
 static enum po64_status space133_restore_abort(enum po64_status rc){
@@ -2763,7 +2806,7 @@ static enum po64_status space133_restore_abort(enum po64_status rc){
  if(g){while(g->count){const struct nwc_task *t=&g->items[--g->count];const struct pr_entry *p=pr_find(pr_global(),t->pid);
   if(p&&p->scheduler_handle==t->generation&&p->page_root==t->root&&pr_is_live(pr_global(),t->pid)&&s865_native_stop(t->pid,t->generation,true)!=PS_OK)rc=PO64_UNCERTAIN;}
   space133_group_free(g);s88_native_file_reconcile();sample69_reconcile();}
- space133_restore_pending.group=0;return rc;
+ space133_restore_pending.group=0;space133_restore_layout_free();return rc;
 }
 bool s133_space_restore_pending(void){return space133_restore_pending.group!=0;}
 enum po64_status s133_space_restore_poll(uint32_t *focus){
@@ -2781,8 +2824,9 @@ enum po64_status s133_space_restore_poll(uint32_t *focus){
   if(t.minimized!=g->items[i].minimized&&nwc_task_set_minimized(n,&t,g->items[i].minimized)!=NWC_OK)rc=PO64_STALE;
  }
  size_t count=g->count;
+ if(rc==PO64_OK)rc=space133_restored_layout(n,g->items,space133_restore_pending.layout,count,space133_restore_pending.focus);
  if(rc==PO64_OK){sp133_batch_cancel(&space133_restore_pending.batch);*focus=space133_restore_pending.focus;
-  space133_group_publish(g,&b,space133_restore_pending.object,count);space133_restore_pending.group=0;
+  space133_group_publish(g,&b,space133_restore_pending.object,count);space133_restore_pending.group=0;space133_restore_layout_free();
  }else rc=space133_restore_abort(rc);
  arch_puts("STYLEOS SPACE133 RESTORE");field("status",rc);field("windows",count);arch_putc('\n');return rc;
 }
@@ -2882,7 +2926,7 @@ static enum po64_status space133_save_now(const uint8_t *name,size_t bytes,uint3
     for(size_t i=0;i<count;i++)for(size_t j=0;j<count;j++)if(order[i]==space133.chosen[j].window_id){group->items[i]=space133.chosen[j];break;}
     rc=sp133_create_scoped_commit_row(&s34_work.volume.objects,usr_global(),&request,true,&saved);
     rc=tea133_rebound(old,sid,rc);
-    if(rc==PO64_OK){space133_group_publish(group,&binding,saved.entry.target,count);group=0;}}}
+    if(rc==PO64_OK){space133_saved_layout(order,windows,count);space133_group_publish(group,&binding,saved.entry.target,count);group=0;}}}
  }
  space133_group_free(group);if(order)s132_pool_capsule_release(0,order,ob);if(states)s132_pool_capsule_release(0,states,sb);if(windows)s132_pool_capsule_release(0,windows,wb);
  arch_puts("STYLEOS SPACE133 CREATE");field("status",rc);arch_putc('\n');return rc;
@@ -2937,6 +2981,7 @@ static enum po64_status space133_save_current_now(struct po64_row row,struct sp1
   rc=used==count?sp133_live_collect(n,&selection,order,count,g->visibility.count?0:focus,batch?sp133_batch_capture_provider:space133_capture,batch?(void *)&mixed:(void *)&provider,windows,count):PO64_STALE;
   if(rc==PO64_OK&&!sp133_background_capture_flags(g,order,windows,count))rc=PO64_STALE;
   if(rc==PO64_OK){rc=sp133_catalog_scoped_update(fs,u,&b,sequence,&row,windows,count);rc=tea133_rebound(old,b.session,rc);}
+  if(rc==PO64_OK)space133_saved_layout(order,windows,count);
   if(rc==PO64_OK&&close){rc=sp133_member_request_close(n,g,&b,row.entry.target);if(g->closing)g->visibility.count=0;}
  }
  if(order)s132_pool_capsule_release(0,order,ob);if(states)s132_pool_capsule_release(0,states,sb);if(windows)s132_pool_capsule_release(0,windows,wb);
@@ -3066,8 +3111,10 @@ enum po64_status s133_space_restore(size_t index,uint32_t *focus){
   uint64_t now=s863_pointer_read();
   rc=now&&members==external?sp133_batch_begin(&space133_restore_pending.batch,&space133_exchanges,fs,u,SP133_APPLY,spec,members,now,UINT64_C(30000000000)):PO64_BUSY;
   if(rc==PO64_OK){group->count=used;space133_restore_pending.group=group;space133_restore_pending.binding=b;
-   space133_restore_pending.object=row.entry.target;space133_restore_pending.focus=target;group=0;rc=PO64_BUSY;}
+   space133_restore_pending.object=row.entry.target;space133_restore_pending.focus=target;
+   space133_restore_pending.layout=items;space133_restore_pending.layout_bytes=ib;items=0;group=0;rc=PO64_BUSY;}
  }
+ if(group&&rc==PO64_OK)rc=space133_restored_layout(n,tasks,items,count,target);
  if(group){if(rc!=PO64_OK){while(used){const struct nwc_task *t=&tasks[--used];if(s865_native_stop(t->pid,t->generation,true)!=PS_OK)rc=PO64_UNCERTAIN;}s88_native_file_reconcile();sample69_reconcile();}
   else{*focus=target;space133_group_publish(group,&b,row.entry.target,used);group=0;}}
  space133_group_free(group);if(spec)s132_pool_capsule_release(0,spec,sb);if(items)s132_pool_capsule_release(0,items,ib);s132_pool_capsule_release(0,q.bytes.data,q.bytes.bytes);

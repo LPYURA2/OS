@@ -73,6 +73,22 @@ def field_hex(x):
     return f'0x{x:016x}'.encode()
 
 
+def layout_rows(log, phase, count, owners=None):
+    prefix=b'STYLEOS SPACE133 '+phase+b' LAYOUT '
+    pattern=re.escape(prefix)+rb'index=(0x[0-9a-f]{16}) window=(0x[0-9a-f]{16}) x=(0x[0-9a-f]{16}) y=(0x[0-9a-f]{16}) width=(0x[0-9a-f]{16}) height=(0x[0-9a-f]{16}) flags=(0x[0-9a-f]{16})'
+    records=[]
+    def signed(v):return v-(1<<64) if v>=1<<63 else v
+    for line in log:
+        if not line.startswith(prefix):continue
+        match=re.fullmatch(pattern,line);require(match,'malformed layout receipt')
+        index,window,x,y,width,height,flags=map(lambda v:int(v,16),match.groups())
+        require(index==len(records) and window and width>0 and height>0 and not flags&~5,'invalid layout')
+        records.append((window,(flags,signed(x),signed(y),width,height)))
+    require(len(records)==count and len({w for w,_ in records})==count,'wrong layout count')
+    if owners is not None:require({w for w,_ in records}=={int(o[3],16) for o in owners},'layout owner mismatch')
+    return [layout for _,layout in records]
+
+
 def owner(line):
     m=re.fullmatch(re.escape(LAUNCH)+rb'pid=(0x[0-9a-f]{16}) gen=(0x[0-9a-f]{16}) root=(0x[0-9a-f]{16}) window=(0x[0-9a-f]{16})',line)
     require(m and all(int(v,16)>0 for v in m.groups()),'missing exact launch identity')

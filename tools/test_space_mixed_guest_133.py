@@ -15,7 +15,7 @@ from test_users_guest_132 import (DISK_BYTES, VIEW, catalog_exit_ready, catalog_
     guest, fresh, guest_catalog_install, keys, require, verify, view)
 from test_space_lifecycle_guest_133 import (LAUNCH, lines, field_hex, owner, expect, park_after,
     explorer, login, create, select_saved, open_wizard, result_page, save_current, save_close,
-    poweroff_desktop, close_evidence, RESOURCES)
+    poweroff_desktop, close_evidence, RESOURCES, layout_rows)
 
 
 def build(out, required_project=False):
@@ -197,6 +197,8 @@ def main(efi,out):
         selected=(one,draft);edit(d,draft,'a',0x426e31);create(d,f,selected)
         edit(d,draft,'b',0x5d359a);edit(d,draft,'d',0x5d359a);rejected_save(d,f,selected)
         edit(d,draft,'r',0x5d359a);save_current(d,f,selected);background_save(d,f,selected)
+        saved_at=max(i for i,x in enumerate(lines(d)) if x.startswith(b'STYLEOS SPACE133 SAVED LAYOUT index='+field_hex(0)))
+        saved_layout=layout_rows(lines(d)[saved_at:],b'SAVED',2,selected)
         no_retirement(lines(d),(other,));d.screen('mixed-before-poweroff');poweroff_mixed(d,f,draft)
     verify(program,disk,public,pkg)
     with guest(out/'mixed-cold',disk,True) as d:
@@ -205,6 +207,7 @@ def main(efi,out):
         restored=[owner(l) for l in lines(d)[start:] if l.startswith(LAUNCH)];require(len(restored)==2,'mixed restore count')
         packages=[o for o in restored if b'STYLEOS TEA133 PACKAGE OWNER pid='+o[0]+b' gen='+o[1]+b' root='+o[2] in lines(d)[start:]]
         require(len(packages)==1,'mixed restore package identity');draft=packages[0];one=next(o for o in restored if o!=draft)
+        require(layout_rows(lines(d)[start:],b'RESTORED',2,restored)==saved_layout,'cold restore lost saved window geometry/order/flags')
         draft_frame(d,start,draft,0x5d359a)
         marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+one[0]+b' op='+field_hex(14)+b' status='+field_hex(0)+b' directory='
         require(park_after(d,start,one[0],marker)==marker+field_hex(b[1]),'Explorer restored wrong directory')
