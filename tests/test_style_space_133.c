@@ -1,4 +1,5 @@
 #include <styleos/style_space_restore_133.h>
+#include <styleos/style_space_portable_path_133.h>
 #include "monocypher-ed25519.h"
 #include <assert.h>
 #include <stdio.h>
@@ -137,6 +138,49 @@ static void registered_restore_test(void){
  cold(bob);before=writes;assert(sp133_restore_plan_registered(&fs,&data,providers,2,plan,2,&count)==PO64_DENIED&&count==99&&writes==before);cold(alice);
  puts("SPACE133 registered restore: two identities and schemas, 131073 state bytes, cold read, unknown/duplicate/schema/corrupt/foreign refusal, whole-plan validation before dispatch PASS");
 }
+static void portable_path_test(void){
+ cold(alice);uint64_t a=mkdir(alice,"Project"),a2=mkdir(a,"Материалы");
+ struct po64_snapshot s=snap();struct po132_route route;
+ assert(po132_directory_route(&fs,s,alice,a2,0,&route)==PO64_OK&&route.depth==3);
+ struct sp133_explorer_state source={0},resolved={0};
+ memcpy(source.bytes,"STYEXSP1",8);sp133_explorer_put(source.bytes+8,1);
+ sp133_explorer_put(source.bytes+16,alice);sp133_explorer_put(source.bytes+24,alice);
+ sp133_explorer_put(source.bytes+32,a2);sp133_explorer_put(source.bytes+40,route.depth);
+ memcpy(source.bytes+48,route.proof,32);
+ uint8_t path[512]={0};size_t need=99,actual=99;unsigned before=writes;
+ assert(sp133_explorer_portable_export(&fs,s,source.bytes,sizeof source.bytes,0,0,&need)==PO64_OK);
+ const char second[]="Материалы";size_t len=strlen(second);
+ assert(need==2+7+2+len);
+ assert(sp133_explorer_portable_export(&fs,s,source.bytes,sizeof source.bytes,path,need-1,&actual)==PO64_FULL&&actual==99);
+ assert(sp133_explorer_portable_export(&fs,s,source.bytes,sizeof source.bytes,path,sizeof path,&actual)==PO64_OK&&actual==need&&writes==before);
+ assert(path[0]==7&&!path[1]&&!memcmp(path+2,"Project",7)&&path[9]==len&&!path[10]&&!memcmp(path+11,second,len));
+ assert(sp133_explorer_portable_resolve(&fs,s,path,need,&resolved)==PO64_OK&&!memcmp(&resolved,&source,sizeof source));
+ assert(sp133_explorer_portable_resolve(&fs,s,0,0,&resolved)==PO64_OK&&sp133_explorer_get(resolved.bytes+32)==alice);
+ source.bytes[48]^=1;assert(sp133_explorer_portable_export(&fs,s,source.bytes,sizeof source.bytes,path,sizeof path,&actual)==PO64_STALE);source.bytes[48]^=1;
+ cold(bob);s=snap();before=writes;
+ struct sp133_explorer_state untouched=resolved;
+ assert(sp133_explorer_portable_export(&fs,s,source.bytes,sizeof source.bytes,path,sizeof path,&actual)==PO64_DENIED);
+ assert(sp133_explorer_portable_resolve(&fs,s,path,need,&resolved)==PO64_END&&!memcmp(&resolved,&untouched,sizeof resolved)&&writes==before);
+ uint64_t b=mkdir(bob,"Project");struct sd64_key file=key(b,second);
+ assert(po64_create_empty(&fs,snap(),&file,0)==PO64_OK);
+ s=snap();before=writes;
+ assert(sp133_explorer_portable_resolve(&fs,s,path,need,&resolved)==PO64_DENIED&&!memcmp(&resolved,&untouched,sizeof resolved)&&writes==before);
+ struct po64_row row=find(&file);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ uint64_t b2=mkdir(b,second);assert(b2!=a2);s=snap();before=writes;
+ assert(sp133_explorer_portable_resolve(&fs,s,path,need,&resolved)==PO64_OK&&writes==before);
+ assert(sp133_explorer_get(resolved.bytes+8)==2&&sp133_explorer_get(resolved.bytes+16)==bob&&sp133_explorer_get(resolved.bytes+32)==b2);
+ assert(sp133_explorer_validate_saved(0,&fs,s,resolved.bytes,sizeof resolved.bytes)==PO64_OK);
+ assert(memcmp(source.bytes+48,resolved.bytes+48,32));
+ untouched=resolved;
+ const uint8_t bad[][5]={{2,0,'.','.',0},{1,0,'/',0,0},{1,0,0xc0,0,0},{0,0,0,0,0}};
+ const size_t sizes[]={4,3,3,2};
+ for(unsigned i=0;i<4;i++)assert(sp133_explorer_portable_resolve(&fs,s,bad[i],sizes[i],&resolved)==PO64_INVALID&&!memcmp(&resolved,&untouched,sizeof resolved));
+ assert(sp133_explorer_portable_resolve(&fs,s,path,need-1,&resolved)==PO64_INVALID);
+ assert(writes==before);mkdir(bob,"Later");
+ assert(sp133_explorer_portable_resolve(&fs,s,path,need,&resolved)==PO64_STALE);
+ cold(alice);
+ puts("SPACE133 portable Explorer path: exact UTF-8, fresh profile IDs and proof, root, missing/file/malformed/stale/foreign refusal, read-only PASS");
+}
 int main(void){
  used=SP133_HEADER;header(0);struct sp133_manifest m;assert(sp133_verify(reader,0,used,&m)==PO64_OK&&!m.count);
  for(unsigned i=0;i<40;i++){record(SP133_NATIVE,0,10,20,"styleos.explorer",0,0,i);}
@@ -173,5 +217,6 @@ int main(void){
  assert(save(&foreign,0)==PO64_OK);cold(bob);check(&foreign,image,used);cold(alice);check(&track,image,used);read_exact(&diploma,thesis,thesis_bytes);
  capture_test();
  registered_restore_test();
+ portable_path_test();
  puts("SPACE133 scoped durable snapshot: empty/40 windows, two named spaces, stable IDs, 131073 state bytes, cold read, atomic update, corruption/cancellation/write failure, stale and cross-profile refusal PASS");
 }
