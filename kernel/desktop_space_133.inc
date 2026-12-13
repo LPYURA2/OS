@@ -140,7 +140,8 @@ static void space133_secondary(int x,int y){
  space133_saved_menu=false;
  for(unsigned i=0;i<space133_saved_count;i++)if(contains(space133_row(i),x,y)){
   space133_saved_choice=i;struct desk_box b=space133_box();int w=220;
-  if(x>b.x+b.w-w-8)x=b.x+b.w-w-8;if(y>b.y+b.h-48)y=b.y+b.h-48;
+  if(x>b.x+b.w-w-8)x=b.x+b.w-w-8;
+  if(y>b.y+b.h-48)y=b.y+b.h-48;
   space133_saved_menu_box=(struct desk_box){x,y,w,40};
   space133_saved_menu=true;space133_status=PO64_OK;break;
  }

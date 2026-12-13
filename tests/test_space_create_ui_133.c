@@ -9,6 +9,12 @@
 static int width,height;
 static bool shell_refreshed,drop_picker_id,tea133_modal,tea133_waiting,update_visible,close133_waiting,session_action132;
 static struct s133_export_view ce133_ui;
+static bool capsule_fits=true,capsule_opened;
+static unsigned capsule_calls;
+static enum po64_status capsule_result=PO64_OK;
+static bool ce133_fits(void){return capsule_fits;}
+static void ce133_sync(void){assert(capsule_opened);ce133_ui.token=1;}
+enum po64_status s133_export_ui_begin_space(size_t index){assert(index==1);capsule_calls++;capsule_opened=capsule_result==PO64_OK;return capsule_result;}
 static struct ndb_input native_input;
 static struct desk_box work_area(void){return (struct desk_box){0,0,width,height-54};}
 static bool contains(struct desk_box b,int x,int y){return x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h;}
@@ -112,6 +118,24 @@ static void run(int w,int h){
  assert(space133_key(0x1e,0)&&space133_key(0x30,0));render(raw,n);hit(space133_button(3));assert(saves==3);hit(space133_button(0));
  assert(space133_quick_toggle(&t)&&space133_quick_toggle(&t)&&!space133_quick&&!backend);
  assert(space133_quick_toggle(&t)&&space133_key(1,0)&&!backend&&!space133_quick);
+ /* Real context menu input, using mocked exact-row backend. Verify no
+  * command before presentation, no action on outside click, refusal
+  * preserves Space modal, and successful handoff opens only Capsule. */
+ capsule_calls=0;capsule_opened=false;capsule_fits=true;capsule_result=PO64_OK;
+ assert(space133_open_saved());struct desk_box row=space133_row(1);
+ space133_secondary(row.x+2,row.y+2);assert(!space133_saved_menu&&!capsule_calls);
+ render(raw,n);space133_secondary(row.x+2,row.y+2);assert(space133_saved_menu&&!space133_presented);
+ hit(space133_saved_menu_box);assert(!capsule_calls&&!space133_saved_menu&&space133_visible);
+ render(raw,n);space133_secondary(row.x+2,row.y+2);render(raw,n);
+ assert(space133_key(1,0)&&!space133_saved_menu&&space133_visible&&!capsule_calls);
+ render(raw,n);space133_secondary(row.x+2,row.y+2);render(raw,n);hit(space133_button(0));
+ assert(!space133_saved_menu&&space133_visible&&!capsule_calls);
+ render(raw,n);space133_secondary(row.x+2,row.y+2);render(raw,n);capsule_fits=false;hit(space133_saved_menu_box);
+ assert(space133_visible&&!space133_saved_menu&&!capsule_calls&&space133_status==PO64_DENIED);
+ capsule_fits=true;capsule_result=PO64_DENIED;render(raw,n);space133_secondary(row.x+2,row.y+2);render(raw,n);hit(space133_saved_menu_box);
+ assert(space133_visible&&!space133_saved_menu&&capsule_calls==1&&!ce133_ui.token);
+ capsule_result=PO64_OK;render(raw,n);space133_secondary(row.x+2,row.y+2);render(raw,n);hit(space133_saved_menu_box);
+ assert(!space133_visible&&ce133_ui.token&&capsule_calls==2&&capsule_opened);ce133_ui.token=0;
  free(raw);printf("SPACE133 wizard %dx%d: paged selection, unsupported window, RU/EN name, pre-presentation refusal, one-shot save, saved catalog pagination, presented open, cancellation, modal exclusion, exact taskbar preselection and shared wizard PASS\n",w,h);
 }
 int main(void){run(800,600);run(1280,800);run(1920,1080);return 0;}
