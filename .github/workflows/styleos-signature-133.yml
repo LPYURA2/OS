@@ -201,6 +201,7 @@ jobs:
             build/space-mixed-guest/mixed-live/*.ppm
             build/space-mixed-guest/mixed-cold/*.ppm
 
+  # Independent jobs: one failure cannot suppress another variant's evidence.
   workspace-capsule:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -220,14 +221,6 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/test_workspace_capsule_guest_133.py --efi build/workspace-capsule-system/x86_64/BOOTX64.EFI --output build/workspace-capsule-guest | tee build/workspace-capsule-guest.log
-      - name: Independent installed Space Capsule with declared dependency
-        run: |
-          set -euo pipefail
-          python3 tools/test_workspace_capsule_guest_133.py --with-dependency --efi build/workspace-capsule-system/x86_64/BOOTX64.EFI --output build/workspace-dependency-guest | tee build/workspace-dependency-guest.log
-      - name: Independent installed Space Capsule with protected settings and data
-        run: |
-          set -euo pipefail
-          python3 tools/test_workspace_capsule_guest_133.py --with-protected --efi build/workspace-capsule-system/x86_64/BOOTX64.EFI --output build/workspace-protected-guest | tee build/workspace-protected-guest.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -240,6 +233,31 @@ jobs:
             build/workspace-capsule-guest/destination-import/*.ppm
             build/workspace-capsule-guest/destination-restore/*.ppm
             build/workspace-capsule-guest/000-0.capsule
+
+  workspace-dependency:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install guest dependencies from signed Ubuntu sources only
+        run: |
+          set -euo pipefail
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_opts=(-o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
+      - run: make system SYSTEM_OUT=build/workspace-dependency-system
+      - name: Independent installed Space Capsule with declared dependency
+        run: |
+          set -euo pipefail
+          python3 tools/test_workspace_capsule_guest_133.py --with-dependency --efi build/workspace-dependency-system/x86_64/BOOTX64.EFI --output build/workspace-dependency-guest | tee build/workspace-dependency-guest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workspace-dependency-evidence
+          path: |
             build/workspace-dependency-guest.log
             build/workspace-dependency-guest/**/*.log
             build/workspace-dependency-guest/**/command.json
@@ -247,6 +265,31 @@ jobs:
             build/workspace-dependency-guest/destination-import/*.ppm
             build/workspace-dependency-guest/destination-restore/*.ppm
             build/workspace-dependency-guest/000-0.capsule
+
+  workspace-protected:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install guest dependencies from signed Ubuntu sources only
+        run: |
+          set -euo pipefail
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_opts=(-o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
+      - run: make system SYSTEM_OUT=build/workspace-protected-system
+      - name: Independent installed Space Capsule with protected settings and data
+        run: |
+          set -euo pipefail
+          python3 tools/test_workspace_capsule_guest_133.py --with-protected --efi build/workspace-protected-system/x86_64/BOOTX64.EFI --output build/workspace-protected-guest | tee build/workspace-protected-guest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workspace-protected-evidence
+          path: |
             build/workspace-protected-guest.log
             build/workspace-protected-guest/**/*.log
             build/workspace-protected-guest/**/command.json
