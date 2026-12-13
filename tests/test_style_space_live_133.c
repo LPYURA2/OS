@@ -55,6 +55,30 @@ int main(void){
  assert(!ws_find(&windows,w3)->minimized&&pr_is_live(&processes,t3.pid)&&pr_is_live(&processes,foreign.pid));
  assert(sp133_selection_toggle(&ipc,&s,&t3)==PO64_STALE&&sp133_live_collect(&ipc,&s,order,2,w1,provider,0,out,2)==PO64_STALE);
  assert(sp133_selection_begin(&ipc,&s,items,2)==PO64_OK&&sp133_selection_toggle(&ipc,&s,&t1)==PO64_OK&&sp133_selection_toggle(&ipc,&s,&t2)==PO64_OK);
+ /* Background primitive: snapshot exact member lifetimes and their previous
+  * minimized state, never enqueue input or terminate a process. */
+ struct nwc_task previous[2];struct sp133_visibility visibility={.saved=previous,.capacity=2};
+ assert(sp133_member_visibility(&ipc,&group,&bind,78,&visibility,true)==PO64_DENIED&&!visibility.count);
+ group.items[1].generation++;assert(sp133_member_visibility(&ipc,&group,&bind,77,&visibility,true)==PO64_STALE&&!visibility.count&&!ws_find(&windows,w1)->minimized);group.items[1].generation--;
+ assert(sp133_member_visibility(&ipc,&group,&bind,77,&visibility,true)==PO64_OK&&visibility.count==2);
+ assert(ws_find(&windows,w1)->minimized&&ws_find(&windows,w2)->minimized&&!ws_find(&windows,w3)->minimized);
+ assert(pr_is_live(&processes,t1.pid)&&pr_is_live(&processes,t2.pid)&&pr_is_live(&processes,t3.pid)&&pr_is_live(&processes,foreign.pid));
+ assert(sp133_member_visibility(&ipc,&group,&bind,77,&visibility,true)==PO64_BUSY);
+ assert(usr_lock(&users)==USR_OK);assert(sp133_member_visibility(&ipc,&group,&bind,77,&visibility,false)!=PO64_OK&&visibility.count==2);
+ assert(usr_select(&users,b)==USR_OK);assert(sp133_member_visibility(&ipc,&group,&bind,77,&visibility,false)==PO64_STALE&&visibility.count==2);
+ assert(usr_select(&users,a)==USR_OK);bind.epoch=users.selection_epoch;
+ assert(ws_set_minimized(&windows,t2.pid,w2,false)==WS_OK);
+ assert(sp133_member_visibility(&ipc,&group,&bind,77,&visibility,false)==PO64_STALE&&visibility.count==2&&ws_find(&windows,w1)->minimized);
+ assert(ws_set_minimized(&windows,t2.pid,w2,true)==WS_OK);
+ assert(sp133_member_visibility(&ipc,&group,&bind,77,&visibility,false)==PO64_OK&&!visibility.count);
+ assert(!ws_find(&windows,w1)->minimized&&ws_find(&windows,w2)->minimized&&!ws_find(&windows,w3)->minimized);
+ assert(sp133_member_visibility(&ipc,&group,&bind,77,&visibility,false)==PO64_STALE);
+ struct nwc_event background_event;
+ assert(nwc_receive(&ipc,t1.pid,t1.generation,t1.root,w1,&background_event)==NWC_EMPTY);
+ assert(ws_set_minimized(&windows,t2.pid,w2,false)==WS_OK);
+ assert(nwc_receive(&ipc,t2.pid,t2.generation,t2.root,w2,&background_event)==NWC_EMPTY);
+ assert(ws_set_minimized(&windows,t2.pid,w2,true)==WS_OK);
+ puts("SPACE133 background visibility: exact members, original minimized state, stale/foreign/manual reveal refusal, no process stop or input PASS");
  struct sp133_member_group close_group=group;struct nwc_task close_items[]={t1,t2};close_group.items=close_items;
  struct nwc_event event;
  assert(sp133_member_request_close(&ipc,&close_group,&bind,78)==PO64_DENIED&&!close_group.closing);
