@@ -3,6 +3,7 @@
 #include <styleos/style_space_package_133.h>
 #include <styleos/style_space_portable_catalog_133.h>
 #include <styleos/style_space_portable_build_133.h>
+#include <styleos/style_space_portable_provider_133.h>
 #include <styleos/style_space_portable_catalog_export_133.h>
 #include <styleos/style_space_portable_import_133.h>
 #include <styleos/style_space_wire_133.h>
@@ -465,6 +466,26 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  struct sp133_pm_data data={.kind=SD64_FILE,.name_bytes=18,.name="Workspace-test.txt",.bytes=5};
  crypto_sha512(data.digest,pkg,5);
  struct sp133_pm_group g={SP133_PM_VERSION,packages,count,&data,1,windows,2};
+ /* Same public contract for independently admitted exact packages; no
+  * digest or title registry. Local-only schemas must fail closed. */
+ struct sp133_pm_window declared[2]={windows[0],windows[1]};
+ struct sp133_pm_group portable=g;portable.windows=declared;
+ assert(sp133_pm_review(&portable,sp133_pp_provider,0)==PO64_DENIED);
+ for(size_t i=0;i<2;i++){
+  const uint8_t *state=0;size_t bytes=0;uint64_t schema=0;
+  const struct sp133_pm_package *p=&packages[declared[i].package-1];
+  assert(sp133_pp_convert(0,p,declared[i].schema,declared[i].state,declared[i].state_bytes,&schema,&state,&bytes)==PO64_DENIED);
+  declared[i].schema=sty_space_portable_schema(declared[i].schema);
+  assert(sty_space_portable_schema_valid(declared[i].schema));
+  assert(sp133_pp_convert(0,p,declared[i].schema,declared[i].state,declared[i].state_bytes,&schema,&state,&bytes)==PO64_OK);
+  assert(sp133_pp_review(0,&portable,p,&declared[i],schema,state,bytes)==PO64_OK);
+  assert(sp133_pp_review(0,&portable,p,&declared[i],schema^1,state,bytes)==PO64_STALE);
+  assert(sp133_pp_localize(0,&portable,p,&declared[i],&schema,&state,&bytes)==PO64_OK);
+  assert(schema==declared[i].schema&&state==declared[i].state&&bytes==declared[i].state_bytes);
+ }
+ assert(sp133_pm_review(&portable,sp133_pp_provider,0)==PO64_OK);
+ assert(!sty_space_portable_schema(0)&&!sty_space_portable_schema(STY_SPACE_PORTABLE_FLAG)&&!sty_space_portable_schema_valid(STY_SPACE_PORTABLE_FLAG));
+ puts("SPACE133 shared portable SDK schema: independent package identities, local-only refusal, exact conversion and restore contract PASS");
  uint8_t saved[1024];struct po64_row actual[1];struct sp133_pc_buffers buf={.local={saved,local->bytes,0},
    .package=scratch,.package_cap=sizeof scratch,.rows=actual,.row_count=1};
  struct sp133_pc_reviewed result={0};struct pc_fixture f={0};uint64_t sequence=snap().sequence;unsigned before=writes;

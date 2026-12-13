@@ -2,6 +2,7 @@
 #define STYLEOS_SPACE_V1_H
 #include <styleos/native_v1.h>
 #include <styleos/space_wire_v1.h>
+#include <styleos/space_portable_v1.h>
 /* Poll at an application-defined safe point. STALE means no current request.
  * The app serializes its own edits/workers and validates schema on APPLY.
  * A successful SUBMIT is a response, not a durable workspace save. */

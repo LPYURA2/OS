@@ -147,7 +147,7 @@ enum po64_status s133_capsule_export_selected(struct po64_snapshot,const struct 
 enum s133_export_screen {CE133_SUMMARY=1,CE133_SETTINGS,CE133_DATA,CE133_DEPS,CE133_DEST,CE133_REVIEW,CE133_RESULT,CE133_NAME};
 enum s133_export_action {CE133_CANCEL=1,CE133_OPEN,CE133_BACK,CE133_TOGGLE,CE133_UP,CE133_PREVIOUS,CE133_NEXT,CE133_ADVANCE,CE133_NAME_INPUT,CE133_NAME_CLEAR,CE133_NAME_ERASE};
 struct s133_export_choice {char name[256];uint64_t bytes;bool folder,selected,primary;};
-struct s133_export_view {uint64_t token,revision,apps,settings,data,review_index,review_count,offset,path_bytes,bytes;
+struct s133_export_view {uint64_t token,revision,apps,settings,data,workspace_packages,review_index,review_count,offset,path_bytes,bytes;
  unsigned screen,count,kind,copied;enum po64_status status;bool up,previous,more,last,directory,state_only,builtin_explorer,workspace;
  char title[64],record_title[64],filename[SD64_NAME+1],name_edit[SD64_NAME+1],location[256],destination[256];uint8_t path[32];struct s133_export_choice rows[5];};
 bool s133_export_ui_begin(const struct start132_app *);
