@@ -15,7 +15,7 @@ from install_stylefs import helper, install_signed_pool, run_image
 from sign_installed_generation import sign
 from system_update import raw_public
 from test_users_guest_132 import (DISK_BYTES, fresh, guest, guest_catalog_install,
-    guest_capsule_import, keys, require, verify)
+    guest_capsule_import, keys, require, verify, catalog_wait_until)
 from test_space_lifecycle_guest_133 import (LAUNCH, lines, field_hex, owner,
     expect, park_after, explorer, login, create, select_saved, presented, result_page,
     save_close, poweroff_live_desktop, layout_rows)
@@ -24,8 +24,29 @@ from test_space_mixed_guest_133 import (build, launch_draft, edit, draft_frame,
 
 PAGE=b'STYLEOS CAPSULE133 EXPORT PAGE token='
 COMMIT=b'STYLEOS CAPSULE133 USER EXPORT status='
+ACTION=b'STYLEOS SPACE133 CAPSULE ACTION '
+PREPARE=b'STYLEOS SPACE133 CAPSULE PREPARE '
 PROJECT='000-project.txt'
 PAYLOAD=b'Workspace project data, exact cold transfer.\n'
+
+
+def workspace_page(d,start,prefix):
+    # Fail on an actual backend refusal rather than waiting two minutes
+    # for a page that cannot be presented. Retain exact stage evidence.
+    def terminal(log):
+        for line in log:
+            if line.startswith((ACTION,PREPARE)):
+                status=re.search(rb' status=(0x[0-9a-f]{16})',line)
+                require(status,'malformed workspace operation receipt')
+                require(status[1]==field_hex(0),'workspace operation refused: '+line.decode())
+        return any(line.startswith(prefix) for line in log)
+    try:
+        catalog_wait_until(d,start,terminal,'missing '+repr(prefix))
+    except RuntimeError:
+        print('\n'.join(x.decode(errors='replace') for x in lines(d)[start:] if x.startswith((ACTION,PREPARE,PAGE))),flush=True)
+        d.screen('workspace-export-refusal')
+        raise
+    return next(line for line in lines(d)[start:] if line.startswith(prefix))
 
 
 def export(d,f):
@@ -44,12 +65,15 @@ def export(d,f):
     # No manual file selection: the independent app declares its required
     # profile document via the public SDK. Verify exact bytes after export.
     keys(d,'f2','ctrl-a',*'workspace','ret','ctrl-ret')
-    first=expect(d,before,PAGE)
+    first=workspace_page(d,before,PAGE)
     m=re.fullmatch(re.escape(PAGE)+rb'(0x[0-9a-f]{16}) record=0x0000000000000000 offset=0x0000000000000000',first)
     require(m,'missing first workspace export page')
     token=m[1]
     # destination filename, folder, two windows (root + exact .tea identity),
     # one package, one data file. The order of the two windows is not assumed.
+    # Exactly one filename, one destination, two windows, one exact
+    # package and one required project file. The package key is 68 bytes.
+    # Window order may differ, so verify the offsets per record separately.
     pages=[first]
     detail=b'STYLEOS SPACE133 CAPSULE EXPORT REVIEW token='+token
     for page in range(10):
@@ -63,9 +87,15 @@ def export(d,f):
         start=len(lines(d));keys(d,'ctrl-ret')
         require(not any(l.startswith(COMMIT) for l in lines(d)),'premature approval')
         keys(d,'right')
-        next_page=expect(d,start,PAGE+token)
+        next_page=workspace_page(d,start,PAGE+token)
         require(next_page not in pages,'duplicate review page')
         pages.append(next_page)
+    observed={}
+    for line in pages:
+        match=re.fullmatch(re.escape(PAGE+token)+rb' record=(0x[0-9a-f]{16}) offset=(0x[0-9a-f]{16})',line)
+        require(match,'malformed exact review receipt')
+        record,offset=(int(x,16) for x in match.groups());observed.setdefault(record,[]).append(offset)
+    require(set(observed)==set(range(6)) and observed[0]==observed[1]==observed[5]==[0] and observed[4]==[0,32,64] and sorted((observed[2],observed[3]))==[[0],[0,32,64]],'wrong exact review pagination')
     d.screen('space-export-final')
     keys(d,'ctrl-ret');expect(d,before,COMMIT+field_hex(0))
     d.screen('space-export-success');keys(d,'esc')
@@ -134,6 +164,7 @@ def main(efi,out):
     with guest(out/'source-install',source,True) as d:guest_catalog_install(d,sb,True,expected_signed=False)
     project=out/PROJECT;project.write_bytes(PAYLOAD)
     with source.open('r+b') as f:run_image(program,'put-pool-profile-fixture',f,public,str(project),str(sb[1]),PROJECT)
+    with source.open('rb') as f:run_image(program,'check-pool-profile-fixture',f,public,str(project),str(sb[1]),PROJECT)
     with guest(out/'source-export',source,True) as d:
         f=login(d,sb);one=explorer(d,sb[1]);other=explorer(d,sb[1],True);draft=launch_draft(d,f)
         edit(d,draft,'a',0x426e31);create(d,f,(one,draft))
