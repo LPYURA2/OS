@@ -1,6 +1,7 @@
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
+#include <styleos/style_space_exchange_133.h>
 #include <styleos/style_capsule_session_133.h>
 #include <styleos/style_capsule_fs_133.h>
 #include <styleos/profile_session_132.h>
@@ -286,7 +287,52 @@ static void live_data_test(struct usr_runtime *u,const struct nas133_entry *ae,c
  struct nas133_binding fresh=ae->actor;fresh.epoch=call.epoch;
  assert(sp133_package_review(&fs,u,fresh,checkpoint.bytes,sizeof checkpoint.bytes,scratch,sizeof scratch,&reviewed,&reviewed_bytes)==PO64_OK&&reviewed_bytes==ae->bytes);
  assert(sp133_package_capture(&fs,u,&call,3,checkpoint_data,sizeof checkpoint_data,&other_checkpoint,&state)==PO64_OK&&!memcmp(checkpoint.bytes,other_checkpoint.bytes,sizeof checkpoint.bytes));
- d.epoch=call.epoch;queued_data_test(u,&call,&d);
+ d.epoch=call.epoch;queued_data_test(u,&call,&d);d.epoch=call.epoch;
+ job_pool_test_start();struct job_test_memory xm={0};struct sp133_exchanges x={.memory={&xm,job_alloc,job_release}};
+ uint64_t save=0,peer=0,restore=0;struct sp133_exchange_info info={0};struct sp133_live_state result={0};
+ static uint8_t payload[131073];for(size_t i=0;i<sizeof payload;i++)payload[i]=(uint8_t)(i*13u+5u);
+ unsigned exchange_writes=writes,exchange_reads=reads;
+ assert(sp133_exchange_begin(&x,&fs,u,&call,SP133_CAPTURE,0,0,0,0,&save)==PO64_OK&&save);
+ assert(sp133_exchange_begin(&x,&fs,u,&call,SP133_CAPTURE,0,0,0,0,&peer)==PO64_BUSY&&!peer);
+ assert(sp133_exchange_begin(&x,&fs,u,&d,SP133_CAPTURE,0,0,0,0,&peer)==PO64_OK&&peer!=save);
+ assert(sp133_exchange_submit(&x,&fs,u,&call,save,3,payload,sizeof payload)==PO64_STALE);
+ assert(sp133_exchange_query(&x,&fs,u,&call,&info)==PO64_OK&&info.id==save&&info.mode==SP133_CAPTURE);
+ assert(sp133_exchange_submit(&x,&fs,u,&d,save,3,payload,sizeof payload)==PO64_STALE);
+ assert(sp133_exchange_result(&x,&fs,u,&call,save,&result)==PO64_BUSY&&!result.identity);
+ xm.refuse=true;assert(sp133_exchange_submit(&x,&fs,u,&call,save,3,payload,sizeof payload)==PO64_FULL);xm.refuse=false;
+ assert(sp133_exchange_submit(&x,&fs,u,&call,save,3,payload,sizeof payload)==PO64_OK);
+ assert(sp133_exchange_submit(&x,&fs,u,&call,save,3,payload,sizeof payload)==PO64_STALE);
+ payload[0]^=0xff;assert(sp133_exchange_result(&x,&fs,u,&call,save,&result)==PO64_OK&&result.schema==3&&result.state_bytes==sizeof payload&&result.state[0]==5);
+ assert(sp133_exchange_query(&x,&fs,u,&d,&info)==PO64_OK&&info.id==peer);
+ assert(sp133_exchange_reply(&x,&fs,u,&d,peer,true)==PO64_INVALID);
+ assert(sp133_exchange_reply(&x,&fs,u,&d,peer,false)==PO64_OK&&sp133_exchange_result(&x,&fs,u,&d,peer,&state)==PO64_CANCELLED);
+ assert(sp133_exchange_cancel(&x,peer));
+ struct sp133_package_id exact;memcpy(exact.bytes,result.identity,sizeof exact.bytes);
+ assert(sp133_exchange_begin(&x,&fs,u,&d,SP133_APPLY,&exact,3,result.state,result.state_bytes,&restore)==PO64_DENIED&&!restore);
+ /* Fresh admission of the same installed package, with no inherited state. */
+ uint32_t next=0;struct pr_admission next_spec={PR_NATIVE_USER,0,419,0x59000,4096,"Restored package"};
+ assert(pr_admit(u->processes,&next_spec,&next)==PR_OK&&usr_bind(u,sid,next,419)==USR_OK&&usr_record_package(u,next,419,0x59000,ae->sha,ae->bytes)==USR_OK);
+ struct nas133_live_call fresh_call={next,419,0x59000,u->selection_epoch};
+ assert(sp133_exchange_begin(&x,&fs,u,&fresh_call,SP133_APPLY,&exact,3,result.state,result.state_bytes,&restore)==PO64_OK&&restore>save);
+ assert(sp133_exchange_cancel(&x,save));
+ assert(sp133_exchange_query(&x,&fs,u,&fresh_call,&info)==PO64_OK&&info.id==restore&&info.schema==3&&info.bytes==sizeof payload&&info.mode==SP133_APPLY);
+ assert(sp133_exchange_reply(&x,&fs,u,&fresh_call,restore,true)==PO64_INVALID);
+ assert(sp133_exchange_read(&x,&fs,u,&call,restore,0,payload,1)==PO64_STALE);
+ assert(sp133_exchange_read(&x,&fs,u,&fresh_call,restore,1,payload,1)==PO64_INVALID);
+ assert(sp133_exchange_read(&x,&fs,u,&fresh_call,restore,0,payload,65536)==PO64_OK);
+ assert(sp133_exchange_read(&x,&fs,u,&fresh_call,restore,65536,payload+65536,sizeof payload-65536)==PO64_OK);
+ for(size_t i=0;i<sizeof payload;i++)assert(payload[i]==(uint8_t)(i*13u+5u));
+ assert(sp133_exchange_reply(&x,&fs,u,&fresh_call,restore,true)==PO64_OK&&sp133_exchange_result(&x,&fs,u,&fresh_call,restore,&result)==PO64_OK);
+ assert(sp133_exchange_cancel(&x,restore)&&!sp133_exchange_cancel(&x,restore));
+ assert(sp133_exchange_begin(&x,&fs,u,&fresh_call,SP133_CAPTURE,0,0,0,0,&restore)==PO64_OK);
+ assert(sp133_exchange_query(&x,&fs,u,&fresh_call,&info)==PO64_OK&&sp133_exchange_submit(&x,&fs,u,&fresh_call,restore,1,0,0)==PO64_OK);
+ assert(pr_transition(u->processes,next,419,PR_EXITED)==PR_OK&&sp133_exchange_reconcile(&x,&fs,u)==1);
+ (void)usr_reconcile(u);assert(pr_reap(u->processes,next,419)==PR_OK);
+ assert(sp133_exchange_begin(&x,&fs,u,&call,SP133_CAPTURE,0,0,0,0,&save)==PO64_OK);
+ assert(usr_lock(u)==USR_OK&&sp133_exchange_reconcile(&x,&fs,u)==1&&!x.head&&!xm.active&&xm.allocations==xm.releases);
+ assert(usr_select(u,sid)==USR_OK);call.epoch=d.epoch=u->selection_epoch;
+ assert(!job_bank.capacity&&cap133_pool_audit(&job_bank)&&writes==exchange_writes&&reads==exchange_reads);
+ puts("SPACE133 logical state exchange: exact owner, private 131073-byte capture and apply, refusal, replay, stale epoch, retirement, allocation failure and cleanup PASS");
  assert(pr_transition(u->processes,child,412,PR_EXITED)==PR_OK&&pr_transition(u->processes,dep,411,PR_EXITED)==PR_OK&&pr_transition(u->processes,app,410,PR_EXITED)==PR_OK);
  assert(LR(&call,true)==PO64_DENIED);
  assert(sp133_package_capture(&fs,u,&call,3,checkpoint_data,sizeof checkpoint_data,&other_checkpoint,&state)==PO64_DENIED);
