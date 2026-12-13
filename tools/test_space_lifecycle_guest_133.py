@@ -193,6 +193,21 @@ def poweroff_desktop(d):
     require(d.proc.wait(timeout=120)==0 and b'STYLEOS S863 POWEROFF REQUEST Q35' in lines(d),'actual guest poweroff missing')
 
 
+def poweroff_live_desktop(d,f,selected):
+    # Use the real desktop power menu, not Ctrl+Alt+Q (logout). The latter
+    # correctly requests separate confirmation while Explorer is still live.
+    start=len(lines(d));d.click(60,f.h-28);expect(d,start,VIEW+b'START')
+    start_power=len(lines(d));keys(d,'up','ret');expect(d,start_power,b'STYLEOS START132 POWER')
+    confirm=len(lines(d));keys(d,'down','ret');expect(d,confirm,VIEW+b'POWEROFF')
+    log=lines(d)[start:]
+    require(d.proc.poll() is None,'guest exited before confirmation')
+    require(not any(l.startswith(LAUNCH) or l.startswith(VIEW+b'APPS_LOGOUT') for l in log),'power menu launched an app or requested logout')
+    for pid,gen,root,window in selected:
+        require(not any(l.startswith(b'STYLEOS NATIVE TERMINAL pid='+pid+b' gen='+gen+b' root='+root+b' ') or l==b'STYLEOS TEA69 RETIRED pid='+pid+b' window='+window for l in log),'selected process retired before poweroff confirmation')
+    d.screen('live-poweroff-confirm');keys(d,'ret')
+    require(d.proc.wait(timeout=120)==0 and b'STYLEOS S863 POWEROFF REQUEST Q35' in lines(d)[confirm:],'actual live guest poweroff missing')
+
+
 def main(efi,out):
     out.mkdir(parents=True,exist_ok=False)
     version=subprocess.check_output(['qemu-system-x86_64','--version'],text=True)
@@ -238,7 +253,7 @@ def main(efi,out):
         require(sorted(directories)==sorted((b[1],target)),'cold restore lost updated path')
         d.screen('cold-restored');keys(d,'esc');select_saved(d,f,True);start=len(lines(d));keys(d,'ret');p,_=presented(d,start)
         require(p[:3]==(1,1,0) and not any(l.startswith(LAUNCH) for l in lines(d)[start:]),'reopening duplicated workspace');keys(d,'esc')
-        save_current(d,f,restored);poweroff_desktop(d)
+        save_current(d,f,restored);poweroff_live_desktop(d,f,restored)
     verify(program,disk,public,pkg)
     with guest(out/'cold-after-save',disk,True) as d:
         f=login(d,b);select_saved(d,f,False);start=len(lines(d));keys(d,'ret')
