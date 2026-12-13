@@ -40,8 +40,8 @@ def export(d,f):
     d.screen('space-context')
     d.click(x+30,y+20)
     d.screen('space-capsule-summary')
-    # Select first visible profile file (named to sort before the .tea).
-    keys(d,'down','down','ret','space','ctrl-ret')
+    # No manual file selection: the independent app declares its required
+    # profile document via the public SDK. Verify exact bytes after export.
     keys(d,'f2','ctrl-a',*'workspace','ret','ctrl-ret')
     first=expect(d,before,PAGE)
     m=re.fullmatch(re.escape(PAGE)+rb'(0x[0-9a-f]{16}) record=0x0000000000000000 offset=0x0000000000000000',first)
@@ -50,7 +50,15 @@ def export(d,f):
     # destination filename, folder, two windows (root + exact .tea identity),
     # one package, one data file. The order of the two windows is not assumed.
     pages=[first]
-    for _ in range(9):
+    detail=b'STYLEOS SPACE133 CAPSULE EXPORT REVIEW token='+token
+    for page in range(10):
+        exact=expect(d,before,detail+b' record='+pages[-1].split(b' record=')[1]+b' ')
+        require(b' count='+field_hex(6)+b' ' in exact,'wrong inventory: '+repr(exact))
+        print('workspace export page',page,exact.decode(),flush=True)
+        if page==9:
+            require(exact.endswith(b'last='+field_hex(1)),'expected final review')
+            break
+        require(exact.endswith(b'last='+field_hex(0)),'review ended before all records')
         start=len(lines(d));keys(d,'ctrl-ret')
         require(not any(l.startswith(COMMIT) for l in lines(d)),'premature approval')
         keys(d,'right')
@@ -96,7 +104,8 @@ def verify_capsule(path,app):
             require(pkg==0 and schema==1 and not state,'wrong Explorer root state')
             window_pages.append((index+1,0))
         else:
-            require(kind==2 and pkg==1 and schema==(1<<63)|1 and state==struct.pack('<I',2),'wrong unsaved draft')
+            expected_state=b'STYREF01'+struct.pack('<IIH',1,17,15)+PROJECT.encode()+struct.pack('<I',2)
+            require(kind==2 and pkg==1 and schema==((1<<63)|(1<<62)|1) and state==expected_state,'wrong required-file draft')
             window_pages.extend((index+1,offset) for offset in (0,32,64))
     require(seen=={1,2} and at==len(m),'wrong manifest boundaries')
     require(blob[160+manifest:-32]==package+PAYLOAD,'wrong exact payload bytes')
@@ -109,7 +118,7 @@ def main(efi,out):
     version=subprocess.check_output(['qemu-system-x86_64','--version'],text=True)
     require(re.search(r'\bversion 8\.2\.2\b',version),'QEMU 8.2.2 required')
     (out/'qemu-version.log').write_text(version)
-    app=build(out/'fixture');program=helper(out)
+    app=build(out/'fixture',required_project=True);program=helper(out)
     public=out/'public.bin';pkg=out/'system.supdate'
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         key=Path(tmp)/'key.pem';subprocess.run(['openssl','genpkey','-algorithm','ED25519','-out',key],check=True)

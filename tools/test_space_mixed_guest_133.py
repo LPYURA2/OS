@@ -18,12 +18,13 @@ from test_space_lifecycle_guest_133 import (LAUNCH, lines, field_hex, owner, exp
     poweroff_desktop, close_evidence, RESOURCES)
 
 
-def build(out):
+def build(out, required_project=False):
     out.mkdir(parents=True,exist_ok=False)
     sdk=ROOT/'sdk/native';limits=native_policy();objects=[]
     flags=['gcc','-std=c11','-Oz','-Wall','-Wextra','-Werror','-ffreestanding','-fno-builtin',
            '-fno-pie','-fno-pic','-fno-stack-protector','-fno-asynchronous-unwind-tables',
            '-ffunction-sections','-fdata-sections','-mno-red-zone','-mgeneral-regs-only','-I'+str(sdk/'include')]
+    if required_project:flags.append('-DSPACE133_REQUIRED_PROJECT')
     for i,source in enumerate((ROOT/'tests/guest/space_state_133_client.c',sdk/'x86_64/syscall.c')):
         obj=out/f'{i}.o';subprocess.run([*flags,'-c',source,'-o',obj],check=True);objects.append(obj)
     entry=out/'entry.o';subprocess.run(['gcc','-c',ROOT/'apps/explorer/entry.S','-o',entry],check=True)

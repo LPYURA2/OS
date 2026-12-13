@@ -3598,7 +3598,9 @@ enum po64_status s133_export_ui_begin_space(size_t index){
 bool s133_export_ui_view(struct s133_export_view *out){if(!out||!ce133.token)return false;if(!ce133_session()||(ce133.screen!=CE133_RESULT&&!ce133_live())){ce133_reset();return false;}*out=ce133.view;return true;}
 void s133_export_ui_cancel(void){ce133_reset();}
 void s133_export_ui_presented(uint64_t token,uint64_t revision){if(ce133_live()&&ce133.token==token&&ce133.revision==revision&&ce133.screen==CE133_REVIEW&&ce133.view.status==PO64_OK&&!ce133.shown){
- ce133.shown=true;arch_puts("STYLEOS CAPSULE133 EXPORT PAGE");field("token",token);field("record",ce133.view.review_index);field("offset",ce133.view.offset);arch_putc('\n');}}
+ ce133.shown=true;arch_puts("STYLEOS CAPSULE133 EXPORT PAGE");field("token",token);field("record",ce133.view.review_index);field("offset",ce133.view.offset);arch_putc('\n');
+ if(ce133.workspace){arch_puts("STYLEOS SPACE133 CAPSULE EXPORT REVIEW");field("token",token);field("record",ce133.view.review_index);field("offset",ce133.view.offset);field("count",ce133.view.review_count);field("last",ce133.view.last);arch_putc('\n');}
+ }}
 static enum po64_status ce133_commit(bool (*cancel)(void *),void *authority){struct s133_export_view *v=&ce133.view;if(!ce133.shown||!v->last||v->status!=PO64_OK||!ce133_live())return PO64_DENIED;
  if(ce133.workspace){
   struct capsule133_gate g={0};if(!capsule133_gate_begin(&g))return PO64_BUSY;
