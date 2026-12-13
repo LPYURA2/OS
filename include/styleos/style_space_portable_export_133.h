@@ -37,7 +37,7 @@ static inline enum po64_status sp133_px_measure(const struct sp133_pm_group *g,c
   if(!sp133_px_add(&m,SP133_PW_PACKAGE)||!sp133_px_add(&body,g->packages[i].bytes))return PO64_FULL;
  }
  for(size_t i=0;i<g->data_count;i++){
-  if(!sp133_px_add(&m,SP133_PW_DATA+g->data[i].name_bytes)||!sp133_px_add(&body,g->data[i].bytes))return PO64_FULL;
+  if(!sp133_px_add(&m,(g->version==SP133_PM_VERSION?SP133_PW_DATA:SP133_PW_DATA_SCOPED)+g->data[i].name_bytes)||!sp133_px_add(&body,g->data[i].bytes))return PO64_FULL;
  }
  for(size_t i=0;i<g->window_count;i++){
   if(!sp133_px_add(&m,SP133_PW_WINDOW)||!sp133_px_add(&m,g->windows[i].state_bytes))return PO64_FULL;
@@ -52,7 +52,7 @@ static inline enum po64_status sp133_px_encode(const struct sp133_pm_group *g,co
  if(!m||!out)return PO64_INVALID;
  struct sp133_px_sizes size;enum po64_status rc=sp133_px_measure(g,name,provider,ctx,&size);if(rc!=PO64_OK)return rc;
  if(bytes!=size.manifest)return PO64_FULL;
- sp133_px_copy(m,(const uint8_t *)"STYPGM01",8);
+ sp133_px_copy(m,(const uint8_t *)(g->version==SP133_PM_VERSION?"STYPGM01":"STYPGM02"),8);
  sp133_px_put(m+8,name->length,8);sp133_px_put(m+16,g->package_count,8);
  sp133_px_put(m+24,g->data_count,8);sp133_px_put(m+32,g->window_count,8);
  size_t at=SP133_PW_HEADER;sp133_px_copy(m+at,name->name,name->length);at+=name->length;
@@ -64,7 +64,9 @@ static inline enum po64_status sp133_px_encode(const struct sp133_pm_group *g,co
   const struct sp133_pm_data *d=&g->data[i];uint8_t *p=m+at;
   sp133_px_put(p,d->parent,8);sp133_px_put(p+8,d->kind,4);sp133_px_put(p+12,d->name_bytes,4);
   sp133_px_put(p+16,d->bytes,8);sp133_px_copy(p+24,d->digest,64);
-  sp133_px_copy(p+SP133_PW_DATA,d->name,d->name_bytes);at+=SP133_PW_DATA+d->name_bytes;
+  size_t record=g->version==SP133_PM_VERSION?SP133_PW_DATA:SP133_PW_DATA_SCOPED;
+  if(g->version==SP133_PM_VERSION_SCOPED){sp133_px_put(p+88,d->owner,8);sp133_px_put(p+96,d->area,4);}
+  sp133_px_copy(p+record,d->name,d->name_bytes);at+=record+d->name_bytes;
  }
  for(size_t i=0;i<g->window_count;i++){
   const struct sp133_pm_window *w=&g->windows[i];uint8_t *p=m+at;
@@ -135,7 +137,7 @@ static inline enum po64_status sp133_px_export(const struct sp133_pm_group *g,co
  rc=sp133_pw_status(sc133_workspace_export(&wire,sizes.manifest,sizes.body,key,&m));if(rc!=PO64_OK)return rc;
  if(cursor.at!=sizes.body)return PO64_CORRUPT;
  struct sp133_pw_shape expected={.envelope=m,.packages=g->package_count,.data=g->data_count,
-  .windows=g->window_count,.name_bytes=name->length};
+  .windows=g->window_count,.name_bytes=name->length,.version=g->version};
  struct sp133_pw_reviewed checked;
  rc=sp133_pw_review(o->readback,o->stage,SC133_HEADER+sizes.body+SC133_PUBLIC_KEY,key,
     &expected,review,provider,provider_ctx,&checked);

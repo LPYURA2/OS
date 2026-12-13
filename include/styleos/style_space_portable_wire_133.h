@@ -11,13 +11,15 @@
  * (SHA256, LE64 bytes), 88-byte data records (LE64 parent, LE32 kind/name
  * bytes, LE64 bytes, SHA512) followed by name, 48-byte window records
  * (LE32 kind/flags/x/y/w/h, LE64 package/schema/state bytes) followed by
- * portable state. No serialized pointers, local IDs or padding.
+ * portable state. STYPGM02 adds LE64 package owner and LE32 area at
+ * offsets 88/96 of each data record (100 bytes before name). V1 unchanged.
+ * No serialized pointers, local IDs or padding.
  * Immutable source, serialized trusted supervisor, disjoint caller-owned
  * buffers. Nothing in this layer installs, grants, dispatches or writes. */
-enum { SP133_PW_HEADER=40,SP133_PW_PACKAGE=40,SP133_PW_DATA=88,SP133_PW_WINDOW=48 };
+enum { SP133_PW_HEADER=40,SP133_PW_PACKAGE=40,SP133_PW_DATA=88,SP133_PW_DATA_SCOPED=100,SP133_PW_WINDOW=48 };
 struct sp133_pw_shape {
  struct sc133_workspace_manifest envelope;
- size_t packages,data,windows,name_bytes;
+ size_t packages,data,windows,name_bytes;uint32_t version;
 };
 struct sp133_pw_buffers {
  uint8_t *manifest;size_t manifest_bytes;
@@ -41,16 +43,20 @@ static inline enum po64_status sp133_pw_status(enum sc133_status s){
  case SC133_IO:return PO64_IO;case SC133_CANCELLED:return PO64_CANCELLED;default:return PO64_INVALID;}
 }
 static inline bool sp133_pw_header(const uint8_t *h,uint64_t total,struct sp133_pw_shape *s){
- if(total<SP133_PW_HEADER||total>SIZE_MAX||sp133_pm_cmp(h,8,(const uint8_t *)"STYPGM01",8))return false;
+ if(total<SP133_PW_HEADER||total>SIZE_MAX)return false;
+ uint32_t version=!sp133_pm_cmp(h,8,(const uint8_t *)"STYPGM01",8)?SP133_PM_VERSION:
+                  !sp133_pm_cmp(h,8,(const uint8_t *)"STYPGM02",8)?SP133_PM_VERSION_SCOPED:0;
+ if(!version)return false;
+ size_t record=version==SP133_PM_VERSION?SP133_PW_DATA:SP133_PW_DATA_SCOPED;
  uint64_t left=total-SP133_PW_HEADER,n=sp133_pw_le(h+8,8),p=sp133_pw_le(h+16,8),d=sp133_pw_le(h+24,8),w=sp133_pw_le(h+32,8);
  if(!n||n>SD64_NAME||n>left||!w)return false;
  left-=n;
  if(p>left/SP133_PW_PACKAGE||p>SIZE_MAX/sizeof(struct sp133_pm_package))return false;
  left-=p*SP133_PW_PACKAGE;
- if(d>left/SP133_PW_DATA||d>SIZE_MAX/sizeof(struct sp133_pm_data))return false;
- left-=d*SP133_PW_DATA;
+ if(d>left/record||d>SIZE_MAX/sizeof(struct sp133_pm_data))return false;
+ left-=d*record;
  if(w>left/SP133_PW_WINDOW||w>SIZE_MAX/sizeof(struct sp133_pm_window))return false;
- s->packages=(size_t)p;s->data=(size_t)d;s->windows=(size_t)w;s->name_bytes=(size_t)n;return true;
+ s->packages=(size_t)p;s->data=(size_t)d;s->windows=(size_t)w;s->name_bytes=(size_t)n;s->version=version;return true;
 }
 /* Sizing only after authenticated envelope. Review reauthenticates and
  * compares this exact identity, then hashes the bytes actually decoded. */
@@ -105,7 +111,7 @@ static inline enum po64_status sp133_pw_review(sc133_read read,void *ctx,uint64_
  struct sp133_pw_shape s;enum po64_status rc=sp133_pw_inspect(read,ctx,total,key,&s);if(rc!=PO64_OK)return rc;
  if(s.envelope.manifest_bytes!=expected->envelope.manifest_bytes||s.envelope.body_bytes!=expected->envelope.body_bytes||
     sp133_pm_cmp(s.envelope.digest,64,expected->envelope.digest,64)||s.packages!=expected->packages||
-    s.data!=expected->data||s.windows!=expected->windows||s.name_bytes!=expected->name_bytes)return PO64_STALE;
+    s.data!=expected->data||s.windows!=expected->windows||s.name_bytes!=expected->name_bytes||s.version!=expected->version)return PO64_STALE;
  if(b->manifest_bytes!=s.envelope.manifest_bytes||b->package_count!=s.packages||b->data_count!=s.data||b->window_count!=s.windows)return PO64_FULL;
  size_t n=b->manifest_bytes;
  for(size_t at=0;at<n;){size_t k=n-at>1024?1024:n-at;
@@ -114,7 +120,7 @@ static inline enum po64_status sp133_pw_review(sc133_read read,void *ctx,uint64_
  }
  struct sp133_pw_shape parsed={0};
  if(!sp133_pw_header(b->manifest,n,&parsed)||parsed.packages!=s.packages||parsed.data!=s.data||
-    parsed.windows!=s.windows||parsed.name_bytes!=s.name_bytes)return PO64_INVALID;
+    parsed.windows!=s.windows||parsed.name_bytes!=s.name_bytes||parsed.version!=s.version)return PO64_INVALID;
  size_t at=SP133_PW_HEADER;
  struct sd64_key name={.parent=1,.length=(uint16_t)s.name_bytes};
  for(size_t j=0;j<s.name_bytes;j++)name.name[j]=b->manifest[at+j];
@@ -127,16 +133,18 @@ static inline enum po64_status sp133_pw_review(sc133_read read,void *ctx,uint64_
   if(!styleos_package_size_valid(v.bytes))return PO64_INVALID;
   b->packages[i]=v;at+=SP133_PW_PACKAGE;
  }
+ size_t data_record=s.version==SP133_PM_VERSION?SP133_PW_DATA:SP133_PW_DATA_SCOPED;
  for(size_t i=0;i<s.data;i++){
-  if(n-at<SP133_PW_DATA)return PO64_INVALID;
+  if(n-at<data_record)return PO64_INVALID;
   const uint8_t *p=b->manifest+at;uint64_t len=sp133_pw_le(p+12,4);
-  if(!len||len>SD64_NAME||len>n-at-SP133_PW_DATA)return PO64_INVALID;
+  if(!len||len>SD64_NAME||len>n-at-data_record)return PO64_INVALID;
   struct sp133_pm_data v={.parent=sp133_pw_le(p,8),.kind=(uint32_t)sp133_pw_le(p+8,4),
       .name_bytes=(uint16_t)len,.bytes=sp133_pw_le(p+16,8)};
   if(v.kind!=SD64_DIRECTORY&&v.kind!=SD64_FILE)return PO64_INVALID;
   for(unsigned j=0;j<64;j++)v.digest[j]=p[24+j];
-  for(size_t j=0;j<len;j++)v.name[j]=p[SP133_PW_DATA+j];
-  b->data[i]=v;at+=SP133_PW_DATA+(size_t)len;
+  if(s.version==SP133_PM_VERSION_SCOPED){v.owner=sp133_pw_le(p+88,8);v.area=(uint32_t)sp133_pw_le(p+96,4);}
+  for(size_t j=0;j<len;j++)v.name[j]=p[data_record+j];
+  b->data[i]=v;at+=data_record+(size_t)len;
  }
  for(size_t i=0;i<s.windows;i++){
   if(n-at<SP133_PW_WINDOW)return PO64_INVALID;
@@ -148,7 +156,7 @@ static inline enum po64_status sp133_pw_review(sc133_read read,void *ctx,uint64_
   at+=SP133_PW_WINDOW+(size_t)len;
  }
  if(at!=n)return PO64_INVALID;
- struct sp133_pm_group g={SP133_PM_VERSION,b->packages,s.packages,b->data,s.data,b->windows,s.windows};
+ struct sp133_pm_group g={s.version,b->packages,s.packages,b->data,s.data,b->windows,s.windows};
  uint64_t pos=s.envelope.manifest_bytes,body=s.envelope.body_bytes;
  crypto_sha512_ctx whole;crypto_sha512_init(&whole);crypto_sha512_update(&whole,b->manifest,n);
  uint8_t digest[64];

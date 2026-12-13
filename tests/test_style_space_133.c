@@ -227,7 +227,7 @@ static void portable_manifest_test(void){
  struct sp133_pm_data old=data[1];data[1]=data[0];assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);data[1]=old;
  data[2].digest[0]=1;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);data[2].digest[0]=0;
  data[2].name[0]='/';assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);data[2].name[0]='S';
- g.version=2;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);g.version=1;
+ g.version=3;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);g.version=1;
  f.refuse=true;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_DENIED&&f.calls==1);f.refuse=false;
  f.calls=0;windows[39].schema=8;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_DENIED&&f.calls==2);windows[39].schema=7;
  f.calls=0;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_OK&&f.calls==2&&writes==before);
@@ -345,7 +345,19 @@ static void portable_export_test(void){
  f.cancel=false;f.writes=0;windows[1].schema=99;
  assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,m,&r,&out)==PO64_DENIED&&!f.writes);windows[1].schema=7;
  assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,m,&r,&out)==PO64_OK&&!memcmp(px_stage,px_expected,f.total));
+ /* V2 keeps the same payload order but explicitly binds this file to
+  * package settings. Explorer can still resolve only the profile tree. */
+ decoded.group.version=SP133_PM_VERSION_SCOPED;data[1].owner=1;data[1].area=1;data[1].parent=0;
+ assert(sp133_px_measure(&decoded.group,&decoded.name,px_provider,&f,&size)==PO64_OK&&size.manifest==m+24&&size.body==body+24);
+ r.manifest_bytes=size.manifest;f.total+=24;f.writes=0;
+ assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,size.manifest,&r,&out)==PO64_OK);
+ assert(!memcmp(px_stage+SC133_HEADER,"STYPGM02",8)&&rd[1].owner==1&&rd[1].area==1&&rd[1].parent==0);
+ data[1].parent=1;f.writes=0;
+ assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,size.manifest,&r,&out)==PO64_INVALID&&!f.writes);
+ data[1].parent=0;data[1].owner=2;
+ assert(sp133_px_measure(&decoded.group,&decoded.name,px_provider,&f,&size)==PO64_INVALID);
  puts("SPACE133 portable export: canonical byte-for-byte signed group, separate streamed package/file sources, exact readback, mismatched source/cancel/provider refusal PASS");
+ puts("SPACE133 scoped v2 wire: package-owned settings, profile separation and cross-scope parent refusal PASS");
 }
 struct ps_fixture {unsigned calls;};
 static enum po64_status ps_review(void *ctx,const struct sp133_pm_group *g,const struct sp133_pm_package *p,

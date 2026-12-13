@@ -297,7 +297,22 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  buf.local.received=0;windows[1].x++;
  assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_DENIED&&!f.calls);windows[1].x--;
  assert(writes==before&&!memcmp(&old,&result,sizeof result)&&fs.namespace_root==binding->profile);
+ /* Real protected settings for the primary package from the batch;
+  * choose its ordinal by the original first window. */
+ struct sp133_pm_data scoped[3]={data,
+  {.kind=SD64_DIRECTORY,.name_bytes=5,.name="prefs",.owner=windows[0].package,.area=NAC133_SETTINGS},
+  {.parent=2,.kind=SD64_FILE,.name_bytes=6,.name="active",.bytes=7,.owner=windows[0].package,.area=NAC133_SETTINGS}};
+ crypto_sha512(scoped[2].digest,(const uint8_t *)"updated",7);
+ struct po64_row selected[3];uint8_t path[64];buf.rows=selected;buf.row_count=3;buf.path=path;buf.path_cap=sizeof path;
+ buf.local.received=0;g.version=SP133_PM_VERSION_SCOPED;g.data=scoped;g.data_count=3;f.calls=0;
+ assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_OK&&f.calls==2&&writes==before);
+ assert(selected[2].bytes==7&&selected[2].entry.key.parent==selected[1].entry.target);
+ buf.local.received=0;f.calls=0;scoped[2].area=NAC133_DATA;
+ assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_INVALID&&!f.calls);
+ scoped[2].area=NAC133_SETTINGS;scoped[2].digest[0]^=1;buf.local.received=0;
+ assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_STALE&&!f.calls&&writes==before);
  file_row=find(&file);assert(po64_change_file(&fs,snap(),&file_row,0)==PO64_OK);
+ puts("SPACE133 scoped catalog: actual protected nested settings, package owner/area and digest refusal PASS");
  puts("SPACE133 portable catalog: protected saved row, actual installed packages and selected profile file, exact digest/revision, stale/foreign/geometry refusal PASS");
 }
 static void batch_roundtrip(struct nwc_service *channel,struct usr_runtime *u,struct sp133_exchanges *x,const struct nas133_live_call *a,const struct nas133_live_call *d){
