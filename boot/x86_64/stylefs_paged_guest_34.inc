@@ -2815,12 +2815,13 @@ enum po64_status s133_space_restore(size_t index,uint32_t *focus){
    rc=items&&tasks?sp133_restore_plan(fs,&q.bytes,items,(size_t)m.count,&count):PO64_FULL;}}
  for(size_t i=0;rc==PO64_OK&&i<count;i++){
   if(s132_authenticated_session()!=b.session||u->selection_epoch!=b.epoch){rc=PO64_STALE;break;}
+  if(items[i].provider!=0){rc=PO64_DENIED;break;}
   struct s865_window_launch receipt={0};uint32_t id=s865_launch_system_explorer_restored(items[i].bounds,&receipt);if(!id){rc=PO64_FULL;break;}
   const struct pr_entry *owner=pr_find(pr_global(),receipt.pid);
   if(!owner||!owner->scheduler_handle){rc=PO64_UNCERTAIN;break;}
   tasks[used++]=(struct nwc_task){.window_id=id,.pid=receipt.pid,.generation=owner->scheduler_handle,.root=owner->page_root,.session_id=b.session};
   struct nwc_task t;if(!nwc_task_lookup(n,id,&t)||!sp133_same_owner(&tasks[used-1],&t)){rc=PO64_STALE;break;}
-  struct ex112_queue *ex=space133_queue(&t);rc=sp133_explorer_restore(ex,1,items[i].state.bytes,SP133_EXPLORER_BYTES);
+  struct ex112_queue *ex=space133_queue(&t);rc=sp133_explorer_restore(ex,items[i].schema,items[i].state,items[i].state_bytes);
   if(rc==PO64_OK&&(items[i].flags&SP133_MINIMIZED)&&nwc_task_set_minimized(n,&t,true)!=NWC_OK)rc=PO64_STALE;
   if(rc==PO64_OK&&(items[i].flags&SP133_FOCUSED))target=id;
  }

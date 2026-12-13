@@ -1,4 +1,4 @@
-#include <styleos/style_space_133.h>
+#include <styleos/style_space_restore_133.h>
 #include "monocypher-ed25519.h"
 #include <assert.h>
 #include <stdio.h>
@@ -101,6 +101,42 @@ static void capture_test(void){
  assert(sp133_verify(recovered,0,seen,&m)==PO64_OK&&!m.count);
  puts("SPACE133 streaming capture: 40 records, 131073 state bytes, independent byte comparison, cancellation, invalid focus and null state, failed write preserves old capture, cold replace, cross-profile refusal, empty capture PASS");
 }
+struct state_expect {size_t bytes;unsigned salt,calls;};
+static enum po64_status validate_fixture_state(void *ctx,struct po64_service *f,struct po64_snapshot s,const uint8_t *p,size_t n){
+ struct state_expect *e=ctx;e->calls++;
+ if(f->namespace_account!=1||f->namespace_root!=alice||s.mount!=f->mount_id)return PO64_DENIED;
+ if(n!=e->bytes)return PO64_INVALID;
+ for(size_t i=0;i<n;i++)if(p[i]!=(uint8_t)(i*37u+(i>>8)+e->salt))return PO64_CORRUPT;
+ return PO64_OK;
+}
+static void registered_restore_test(void){
+ /* Distinct mock providers exercise a real mixed, disk-backed envelope.
+  * These are validator fixtures, not applications installed in the OS. */
+ struct state_expect a={13,7,0},b={131073,19,0};
+ const struct sp133_restore_provider providers[]={
+  {.runtime=SP133_NATIVE,.identity=(const uint8_t *)"fixture.notes",.identity_bytes=13,.schema=1,.validate=validate_fixture_state,.context=&a},
+  {.runtime=SP133_NATIVE,.identity=(const uint8_t *)"fixture.game",.identity_bytes=12,.schema=3,.validate=validate_fixture_state,.context=&b}};
+ used=SP133_HEADER;record(SP133_NATIVE,0,10,20,"fixture.notes",1,a.bytes,a.salt);
+ record(SP133_NATIVE,SP133_FOCUSED,50,60,"fixture.game",3,b.bytes,b.salt);header(2);
+ struct sd64_key k=key(alice,"Mixed-providers");assert(save(&k,0)==PO64_OK);cold(alice);read_exact(&k,image,used);
+ struct sp133_restore_bytes data={restored,seen,seen};struct sp133_restore_item plan[2]={0};size_t count=99;unsigned before=writes;
+ assert(sp133_restore_plan_registered(&fs,&data,providers,1,plan,2,&count)==PO64_DENIED&&count==99&&!a.calls&&!b.calls);
+ struct sp133_restore_provider wrong[2]={providers[0],providers[1]};wrong[1].schema=4;
+ assert(sp133_restore_plan_registered(&fs,&data,wrong,2,plan,2,&count)==PO64_DENIED&&count==99&&!a.calls&&!b.calls);
+ struct sp133_restore_provider duplicates[3]={providers[0],providers[1],providers[0]};
+ assert(sp133_restore_plan_registered(&fs,&data,duplicates,3,plan,2,&count)==PO64_INVALID&&count==99&&!a.calls&&!b.calls);
+ assert(sp133_restore_plan_registered(&fs,&data,providers,2,plan,1,&count)==PO64_FULL&&count==99&&!a.calls&&!b.calls);
+ assert(sp133_restore_plan(&fs,&data,plan,2,&count)==PO64_DENIED&&count==99);
+ assert(sp133_restore_plan_registered(&fs,&data,providers,2,plan,2,&count)==PO64_OK&&count==2&&a.calls==1&&b.calls==1);
+ assert(plan[0].provider==0&&plan[0].state_bytes==a.bytes&&plan[0].schema==1&&plan[0].bounds.x==10&&plan[0].flags==0);
+ assert(plan[1].provider==1&&plan[1].state_bytes==b.bytes&&plan[1].schema==3&&plan[1].bounds.x==50&&plan[1].flags==SP133_FOCUSED);
+ assert(plan[1].state==restored+SP133_HEADER+SP133_RECORD+13+a.bytes+SP133_RECORD+12);
+ count=99;b.salt++;assert(sp133_restore_plan_registered(&fs,&data,providers,2,plan,2,&count)==PO64_CORRUPT&&count==99&&writes==before);b.salt--;
+ restored[seen-1]^=1;unsigned calls=a.calls+b.calls;
+ assert(sp133_restore_plan_registered(&fs,&data,providers,2,plan,2,&count)==PO64_CORRUPT&&count==99&&a.calls+b.calls==calls);restored[seen-1]^=1;
+ cold(bob);before=writes;assert(sp133_restore_plan_registered(&fs,&data,providers,2,plan,2,&count)==PO64_DENIED&&count==99&&writes==before);cold(alice);
+ puts("SPACE133 registered restore: two identities and schemas, 131073 state bytes, cold read, unknown/duplicate/schema/corrupt/foreign refusal, whole-plan validation before dispatch PASS");
+}
 int main(void){
  used=SP133_HEADER;header(0);struct sp133_manifest m;assert(sp133_verify(reader,0,used,&m)==PO64_OK&&!m.count);
  for(unsigned i=0;i<40;i++){record(SP133_NATIVE,0,10,20,"styleos.explorer",0,0,i);}
@@ -136,5 +172,6 @@ int main(void){
  assert(save(&track,&old)==PO64_STALE);cold(bob);struct po64_row r;assert(po159_lookup(&fs,snap(),&track,&r)==PO64_DENIED);assert(po159_lookup(&fs,snap(),&foreign,&r)==PO64_END);
  assert(save(&foreign,0)==PO64_OK);cold(bob);check(&foreign,image,used);cold(alice);check(&track,image,used);read_exact(&diploma,thesis,thesis_bytes);
  capture_test();
+ registered_restore_test();
  puts("SPACE133 scoped durable snapshot: empty/40 windows, two named spaces, stable IDs, 131073 state bytes, cold read, atomic update, corruption/cancellation/write failure, stale and cross-profile refusal PASS");
 }

@@ -539,7 +539,7 @@ int main(void){
  assert(sp133_catalog_scoped_query(fs,&u,&active_binding,s.sequence,space_query_fixture_read,&query)==PO64_OK&&query.bytes.received==sizeof query_bytes&&writes==before);
  assert(ex133_catalog_rebind(&profile_queue,&volume,s)==PO64_OK&&profile_queue.scope.current==ad);
  struct sp133_restore_item planned={0};size_t planned_count=99;
- assert(sp133_restore_plan(fs,&query.bytes,&planned,1,&planned_count)==PO64_OK&&planned_count==1&&planned.bounds.width==320&&planned.bounds.height==240&&planned.flags==SP133_FOCUSED&&!memcmp(planned.state.bytes,captured.bytes,sizeof captured.bytes));
+ assert(sp133_restore_plan(fs,&query.bytes,&planned,1,&planned_count)==PO64_OK&&planned_count==1&&planned.bounds.width==320&&planned.bounds.height==240&&planned.flags==SP133_FOCUSED&&planned.provider==0&&planned.schema==1&&planned.state_bytes==sizeof captured.bytes&&!memcmp(planned.state,captured.bytes,sizeof captured.bytes));
  query_bytes[sizeof query_bytes-1]^=1;planned_count=99;
  assert(sp133_restore_plan(fs,&query.bytes,&planned,1,&planned_count)==PO64_CORRUPT&&planned_count==99&&writes==before);
  query_bytes[sizeof query_bytes-1]^=1;query.bytes.received--;
