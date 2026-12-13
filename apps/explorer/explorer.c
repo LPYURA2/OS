@@ -69,7 +69,7 @@ static uint64_t path_request_at(unsigned mode,const struct sty_ex_path *target,s
  uint64_t rc;
  do{rc=sty_explorer_take(q.value,wire,STY_EX_PATH_BYTES).status;if(rc==STY_F_BUSY)(void)sty_yield();}while(rc==STY_F_BUSY);
  if(rc!=STY_F_OK)return rc;
- if(!sty_ex_path_decode(wire,STY_EX_PATH_BYTES,out)||out->root!=root)return STY_F_CORRUPT;
+ if(!sty_ex_path_decode(wire,STY_EX_PATH_BYTES,out)||(root&&out->root!=root))return STY_F_CORRUPT;
  return STY_F_OK;
 }
 static uint64_t path_request(unsigned mode,const struct sty_ex_path *target,struct sty_ex_path *out){return path_request_at(mode,target,out,v.root_id,v.location);}
@@ -118,6 +118,18 @@ static void load(void){
  }
  v.count=count>ROWS?ROWS:count;
  v.more=count>ROWS;
+}
+/* A freshly admitted workspace Explorer may already point at a nested
+ * directory. Discover its real authorized root and breadcrumb from the
+ * existing broker, never mistake the first returned page for the root. */
+static void initial_load(void){
+ load();if(v.status!=STY_F_OK)return;
+ struct sty_ex_path p;uint64_t rc=path_request_at(4,0,&p,0,v.location);
+ if(rc!=STY_F_OK||p.current!=v.location.directory||p.depth-1>UINT32_MAX){
+  v.status=rc==STY_F_OK?STY_F_CORRUPT:rc;v.count=0;return;
+ }
+ v.root_id=p.root;v.depth=v.trail=(unsigned)(p.depth-1);
+ if(v.depth){v.graph=true;v.deep=v.deep_forward=p;}
 }
 /* Path entries come only from successful scoped navigation. An upward move
  * keeps the branch as forward history; selecting a new child discards it. */
@@ -607,7 +619,7 @@ static uint64_t state_take(struct sty_reply q,size_t n){
  return rc;
 }
 static void state_restore(void){
- if(v.status!=STY_F_OK||v.computer||v.depth)return;
+ if(v.status!=STY_F_OK||v.computer)return;
  state_root=v.root_id;state_mount=v.location.mount;
  uint64_t rc=state_take(sty_ex_state_load(),STY_EX_STATE_BYTES);
  state_profile=rc!=STY_F_DENIED;
@@ -1994,7 +2006,7 @@ static bool pointer_event(const struct sty_event *ev){
  return false;
 }
 void explorer_main(void){
- load();state_restore();
+ initial_load();state_restore();
  for(;;){
   /* Input may park the process instead of returning EMPTY. Save before
    * entering that trap, not only after a hypothetical empty poll. */

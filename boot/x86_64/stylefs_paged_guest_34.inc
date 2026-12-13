@@ -12,6 +12,8 @@
 #include <styleos/initial_setup_132.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_capsule_session_133.h>
+#include <styleos/style_space_create_133.h>
+#include <styleos/style_space_explorer_133.h>
 #endif
 enum { S34_OBJECTS=PG130_NODES,S34_RUNS=PG130_RUNS };
 #else
@@ -911,7 +913,7 @@ uint64_t s91_native_file_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_
    field("generation",q->volume?q->volume->generation:0);arch_putc('\n');
   }
   if(pending==token&&pending&&!q->id&&(kind==2||kind==3||kind==5||kind==EX154_PLACES||
-      kind==EX153_STATE_LOAD||kind==EX153_STATE_SAVE)){
+      kind==EX153_STATE_LOAD||kind==EX153_STATE_SAVE||(kind==EX161_PATH&&ordinal==4))){
    arch_puts("STYLEOS SYSTEM EXPLORER RECEIPT");field("pid",pid);field("op",kind);field("status",rc);
    field("directory",q->scope.depth?q->scope.current:0);arch_putc('\n');
   }
@@ -2571,6 +2573,225 @@ static enum po64_status tea133_rebound(struct po64_snapshot old,uint32_t sid,enu
   if(!ok){(void)pv64_close(&s34_work.volume);s34_work.root_view.valid=false;rc=PO64_UNCERTAIN;}
  }
  return rc;
+}
+#include <styleos/style_space_restore_133.h>
+#include <styleos/style_space_membership_133.h>
+/* Catalog page authority is separate from the create selection. A read-only
+ * page holds exact rows and sequence, never a caller-controlled path. */
+static struct {struct sp133_catalog_binding binding;uint64_t sequence;struct po64_row rows[PO64_PAGE_MAX];size_t count;} space133_saved;
+static void space133_saved_activity(const struct sp133_catalog_binding *,uint64_t,struct s133_space_saved *);
+struct space133_page_query {size_t first,cap,count;struct po64_row rows[PO64_PAGE_MAX];};
+static enum po64_status space133_list_query(struct po64_service *fs,const struct usr_runtime *u,const struct sp133_catalog_binding *b,struct po64_snapshot s,void *ctx){
+ struct space133_page_query *p=ctx;return sp133_catalog_list(fs,u,b,s,p->first,p->rows,p->cap,&p->count);
+}
+enum po64_status s133_space_saved_page(size_t first,struct s133_space_saved *out,size_t cap,size_t *count,bool *more){
+ space133_saved.count=0;
+ if(!out||!count||!more||!cap||cap>=PO64_PAGE_MAX||first>SIZE_MAX-cap)return PO64_INVALID;
+ struct po64_service *fs=&s34_work.volume.objects;const struct usr_runtime *u=usr_global();struct po64_snapshot old;
+ if(!tea133_prepare(&old))return PO64_BUSY;
+ struct sp133_catalog_binding b;enum po64_status rc=sp133_catalog_bind(fs,u,&b);if(rc!=PO64_OK)return rc;
+ struct space133_page_query q={.first=first,.cap=cap+1};
+ rc=sp133_catalog_scoped_query(fs,u,&b,old.sequence,space133_list_query,&q);rc=tea133_rebound(old,b.session,rc);if(rc!=PO64_OK)return rc;
+ *more=q.count>cap;*count=*more?cap:q.count;
+ for(size_t i=0;i<*count;i++){space133_saved.rows[i]=q.rows[i];out[i]=(struct s133_space_saved){0};
+  for(size_t j=0;j<q.rows[i].entry.key.length;j++)out[i].name[j]=(char)q.rows[i].entry.key.name[j];
+  space133_saved_activity(&b,q.rows[i].entry.target,&out[i]);}
+ space133_saved.binding=b;space133_saved.sequence=old.sequence;space133_saved.count=*count;return PO64_OK;
+}
+struct space133_read_query {struct po64_row row;struct sp133_restore_bytes bytes;};
+static enum po64_status space133_read_saved(struct po64_service *fs,const struct usr_runtime *u,const struct sp133_catalog_binding *b,struct po64_snapshot s,void *ctx){
+ struct space133_read_query *q=ctx;return sp133_catalog_read(fs,u,b,s,&q->row,sp133_restore_sink,&q->bytes);
+}
+/* Trusted shell wizard. Keep lifetime tokens, not ordinal-only authority. */
+static struct {struct nwc_task *tasks,*chosen;size_t count;struct sp133_selection selection;} space133;
+static struct sp133_member_group *space133_groups;
+static struct sp133_member_group *space133_group_new(size_t count){
+ if(!count||count>(SIZE_MAX-sizeof(struct sp133_member_group))/sizeof(struct nwc_task))return 0;
+ size_t bytes=sizeof(struct sp133_member_group)+count*sizeof(struct nwc_task);
+ struct sp133_member_group *g=s132_pool_capsule_allocate(0,bytes);if(!g)return 0;
+ *g=(struct sp133_member_group){.items=(struct nwc_task *)(g+1),.capacity=count};return g;
+}
+static void space133_group_free(struct sp133_member_group *g){if(g)s132_pool_capsule_release(0,g,sizeof *g+g->capacity*sizeof *g->items);}
+void s133_space_members_tick(void){
+ struct sp133_member_group **link=&space133_groups;
+ while(*link){struct sp133_member_group *g=*link;sp133_member_refresh(nwc_global(),g);
+  if(!g->count){*link=g->next;space133_group_free(g);}else link=&g->next;}
+}
+static void space133_saved_activity(const struct sp133_catalog_binding *b,uint64_t object,struct s133_space_saved *out){
+ s133_space_members_tick();
+ for(struct sp133_member_group *g=space133_groups;g;g=g->next)if(sp133_member_bound(g,b,object)){out->active=true;out->closing=g->closing;return;}
+}
+static bool space133_member(const struct nwc_task *t){
+ for(struct sp133_member_group *g=space133_groups;g;g=g->next)if(sp133_member_contains(g,t))return true;
+ return false;
+}
+static void space133_group_publish(struct sp133_member_group *g,const struct sp133_catalog_binding *b,uint64_t object,size_t count){
+ g->object=object;g->account=b->account;g->profile=b->profile;g->session=b->session;g->count=count;g->next=space133_groups;space133_groups=g;
+}
+void s133_space_cancel(void){
+ space133_saved.count=0;
+ if(space133.tasks)s132_pool_capsule_release(0,space133.tasks,space133.count*sizeof *space133.tasks);
+ if(space133.chosen)s132_pool_capsule_release(0,space133.chosen,space133.count*sizeof *space133.chosen);
+ space133.count=0;space133.tasks=space133.chosen=0;space133.selection=(struct sp133_selection){0};
+}
+static struct ex112_queue *space133_queue(const struct nwc_task *t){
+ return t&&s865_system_explorer_owner(t->pid,t->session_id)?ex133_context_find(&s133_contexts,t->pid,t->generation,t->root):0;
+}
+bool s133_space_begin(void){
+ s133_space_cancel();s133_space_members_tick();const struct nwc_service *n=nwc_global();
+ if(!s132_authenticated_session()||!s865_executor_idle())return false;
+ size_t count=nwc_task_snapshot(n,0,0);if(count>SIZE_MAX/sizeof(struct nwc_task))return false;
+ space133.count=count;
+ if(count){space133.tasks=s132_pool_capsule_allocate(0,count*sizeof *space133.tasks);space133.chosen=s132_pool_capsule_allocate(0,count*sizeof *space133.chosen);
+  if(!space133.tasks||!space133.chosen||nwc_task_snapshot(n,space133.tasks,count)!=count){s133_space_cancel();return false;}}
+ if(sp133_selection_begin(n,&space133.selection,space133.chosen,count)!=PO64_OK){s133_space_cancel();return false;}return true;
+}
+bool s133_space_page(size_t first,struct s133_space_row *rows,size_t cap,size_t *total,size_t *selected){
+ const struct nwc_service *n=nwc_global();if(!rows||!total||!selected||!sp133_selection_current(n,&space133.selection))return false;
+ *total=space133.count;*selected=space133.selection.count;
+ for(size_t i=0;i<cap;i++){
+  rows[i]=(struct s133_space_row){0};if(first>=space133.count||i>=space133.count-first)continue;
+  const struct nwc_task *t=&space133.tasks[first+i];struct nwc_task live;rows[i].window=t->window_id;
+  if(!nwc_task_lookup(n,t->window_id,&live)||!sp133_same_owner(t,&live))continue;
+  const struct ws_window *w=ws_find(n->windows,t->window_id);if(!w)continue;
+  for(size_t j=0;j<sizeof rows[i].title-1&&w->title[j];j++)rows[i].title[j]=w->title[j];
+  rows[i].supported=space133_queue(t)!=0&&!space133_member(t);rows[i].minimized=live.minimized;
+  for(size_t j=0;j<space133.selection.count;j++)if(sp133_same_owner(t,&space133.chosen[j]))rows[i].selected=true;
+ }return true;
+}
+enum po64_status s133_space_toggle(size_t index){
+ if(index>=space133.count||!space133_queue(&space133.tasks[index])||space133_member(&space133.tasks[index]))return PO64_DENIED;
+ return sp133_selection_toggle(nwc_global(),&space133.selection,&space133.tasks[index]);
+}
+bool s133_space_quick_live(void){
+ const struct nwc_service *n=nwc_global();
+ if(!space133.selection.count||!sp133_selection_current(n,&space133.selection))return false;
+ for(size_t i=0;i<space133.selection.count;i++){
+  const struct nwc_task *t=&space133.chosen[i];struct nwc_task live;
+  if(!nwc_task_lookup(n,t->window_id,&live)||!sp133_same_owner(t,&live)||!space133_queue(t)||space133_member(t))return false;
+ }return true;
+}
+bool s133_space_task_selected(const struct nwc_task *t){
+ if(!t||!sp133_selection_current(nwc_global(),&space133.selection))return false;
+ struct nwc_task live;
+ if(!nwc_task_lookup(nwc_global(),t->window_id,&live)||!sp133_same_owner(t,&live))return false;
+ for(size_t i=0;i<space133.selection.count;i++)if(sp133_same_owner(t,&space133.chosen[i]))return true;
+ return false;
+}
+enum po64_status s133_space_task_toggle(const struct nwc_task *t){
+ if(!t)return PO64_INVALID;
+ for(size_t i=0;i<space133.count;i++)if(sp133_same_owner(t,&space133.tasks[i]))return s133_space_toggle(i);
+ return PO64_STALE;
+}
+struct space133_provider {struct sp133_explorer_state *states;size_t used,count;const struct sp133_member_group *group;};
+static enum po64_status space133_capture(void *ctx,const struct nwc_task *t,struct sp133_live_state *out){
+ struct space133_provider *p=ctx;struct ex112_queue *q=space133_queue(t);
+ if(!q||p->used>=p->count||(p->group?!sp133_member_contains(p->group,t):space133_member(t)))return PO64_DENIED;
+ return sp133_explorer_capture(q,t,&p->states[p->used++],out);
+}
+enum po64_status s133_space_save(const uint8_t *name,size_t bytes,uint32_t raised,uint32_t focus){
+ const struct nwc_service *n=nwc_global();size_t count=space133.selection.count;
+ if(!count||!sp133_selection_current(n,&space133.selection))return PO64_STALE;
+ if(count>SIZE_MAX/sizeof(struct sp133_capture_window)||count>SIZE_MAX/sizeof(struct sp133_explorer_state)||count>SIZE_MAX/sizeof(uint32_t))return PO64_FULL;
+ size_t wb=count*sizeof(struct sp133_capture_window),sb=count*sizeof(struct sp133_explorer_state),ob=count*sizeof(uint32_t);
+ struct sp133_member_group *group=space133_group_new(count);
+ struct sp133_capture_window *windows=s132_pool_capsule_allocate(0,wb);
+ struct sp133_explorer_state *states=s132_pool_capsule_allocate(0,sb);uint32_t *order=s132_pool_capsule_allocate(0,ob);
+ enum po64_status rc=PO64_FULL;
+ if(group&&windows&&states&&order){
+  /* Match the compositor's back-to-front order, including its raised window. */
+  size_t used=0;bool top=false;
+  for(unsigned i=0;i<ws_capacity(n->windows);i++){uint32_t id=ws_records_const(n->windows)[i].id;
+   for(size_t j=0;j<count;j++)if(id==space133.chosen[j].window_id){if(id==raised)top=true;else if(used<count)order[used++]=id;break;}}
+  if(top&&used<count)order[used++]=raised;
+  struct po64_snapshot old;struct sp133_create_request request={0};struct space133_provider provider={states,0,count,0};
+  if(used!=count)rc=PO64_STALE;
+  else if(!tea133_prepare(&old))rc=PO64_BUSY;
+  else{rc=sp133_create_prepare(&s34_work.volume.objects,n,&space133.selection,order,count,focus,space133_capture,&provider,windows,count,name,bytes,&request);
+   if(rc==PO64_OK){uint32_t sid=space133.selection.session;struct sp133_catalog_binding binding=request.binding;struct po64_row saved={0};
+    for(size_t i=0;i<count;i++)for(size_t j=0;j<count;j++)if(order[i]==space133.chosen[j].window_id){group->items[i]=space133.chosen[j];break;}
+    rc=sp133_create_scoped_commit_row(&s34_work.volume.objects,usr_global(),&request,true,&saved);
+    rc=tea133_rebound(old,sid,rc);
+    if(rc==PO64_OK){space133_group_publish(group,&binding,saved.entry.target,count);group=0;}}}
+ }
+ space133_group_free(group);if(order)s132_pool_capsule_release(0,order,ob);if(states)s132_pool_capsule_release(0,states,sb);if(windows)s132_pool_capsule_release(0,windows,wb);
+ s133_space_cancel();arch_puts("STYLEOS SPACE133 CREATE");field("status",rc);arch_putc('\n');return rc;
+}
+/* Save the current exact live members before submitting normal Alt-F4.
+ * No untrusted app executes during capture/remount/rebind. A successful
+ * return means close requests were queued, NOT that processes have exited. */
+enum po64_status s133_space_save_close(size_t index,uint32_t raised,uint32_t focus){
+ if(index>=space133_saved.count)return PO64_STALE;
+ struct po64_row row=space133_saved.rows[index];struct sp133_catalog_binding b=space133_saved.binding;uint64_t sequence=space133_saved.sequence;
+ space133_saved.count=0;
+ struct po64_snapshot old;if(!tea133_prepare(&old))return PO64_BUSY;
+ if(old.sequence!=sequence)return PO64_STALE;
+ struct po64_service *fs=&s34_work.volume.objects;const struct usr_runtime *u=usr_global();struct sp133_catalog_binding current;
+ if(sp133_catalog_bind(fs,u,&current)!=PO64_OK||current.account!=b.account||current.profile!=b.profile||current.session!=b.session||current.epoch!=b.epoch)return PO64_STALE;
+ s133_space_members_tick();struct sp133_member_group *g=space133_groups;
+ while(g&&!sp133_member_bound(g,&b,row.entry.target))g=g->next;
+ if(!g||g->closing||!g->count)return PO64_BUSY;
+ size_t count=g->count;
+ if(count>SIZE_MAX/sizeof(struct sp133_capture_window)||count>SIZE_MAX/sizeof(struct sp133_explorer_state)||count>SIZE_MAX/sizeof(uint32_t))return PO64_FULL;
+ size_t wb=count*sizeof(struct sp133_capture_window),sb=count*sizeof(struct sp133_explorer_state),ob=count*sizeof(uint32_t);
+ struct sp133_capture_window *windows=s132_pool_capsule_allocate(0,wb);struct sp133_explorer_state *states=s132_pool_capsule_allocate(0,sb);uint32_t *order=s132_pool_capsule_allocate(0,ob);
+ struct nwc_service *n=(struct nwc_service *)nwc_global();enum po64_status rc=PO64_FULL;
+ if(windows&&states&&order){
+  size_t used=0;bool top=false;
+  for(unsigned i=0;i<ws_capacity(n->windows);i++){uint32_t id=ws_records_const(n->windows)[i].id;
+   for(size_t j=0;j<count;j++)if(id==g->items[j].window_id){if(id==raised)top=true;else if(used<count)order[used++]=id;break;}}
+  if(top&&used<count)order[used++]=raised;
+  struct sp133_selection selection={.session=b.session,.epoch=b.epoch,.items=g->items,.count=count,.capacity=g->capacity};
+  struct space133_provider provider={states,0,count,g};
+  rc=used==count?sp133_live_collect(n,&selection,order,count,focus,space133_capture,&provider,windows,count):PO64_STALE;
+  if(rc==PO64_OK){rc=sp133_catalog_scoped_update(fs,u,&b,sequence,&row,windows,count);rc=tea133_rebound(old,b.session,rc);}
+  if(rc==PO64_OK)rc=sp133_member_request_close(n,g,&b,row.entry.target);
+ }
+ if(order)s132_pool_capsule_release(0,order,ob);if(states)s132_pool_capsule_release(0,states,sb);if(windows)s132_pool_capsule_release(0,windows,wb);
+ arch_puts("STYLEOS SPACE133 SAVE CLOSE REQUEST");field("status",rc);field("windows",count);arch_putc('\n');return rc;
+}
+/* Restore only after complete validation and a fresh normal process admission.
+ * Until this synchronous command returns, no new app has been dispatched.
+ * Roll back only our own newly admitted processes on any failure. */
+enum po64_status s133_space_restore(size_t index,uint32_t *focus){
+ if(!focus||index>=space133_saved.count)return PO64_STALE;
+ struct po64_row row=space133_saved.rows[index];struct sp133_catalog_binding b=space133_saved.binding;uint64_t sequence=space133_saved.sequence;
+ space133_saved.count=0;
+ if(row.bytes>SIZE_MAX||row.bytes<SP133_HEADER)return PO64_INVALID;
+ struct po64_snapshot old;if(!tea133_prepare(&old))return PO64_BUSY;
+ if(old.sequence!=sequence)return PO64_STALE;
+ struct po64_service *fs=&s34_work.volume.objects;const struct usr_runtime *u=usr_global();
+ struct sp133_catalog_binding current;
+ if(sp133_catalog_bind(fs,u,&current)!=PO64_OK||current.account!=b.account||current.profile!=b.profile||current.session!=b.session||current.epoch!=b.epoch)return PO64_STALE;
+ s133_space_members_tick();
+ for(struct sp133_member_group *g=space133_groups;g;g=g->next)if(sp133_member_bound(g,&b,row.entry.target)){
+  enum po64_status rc=sp133_member_activate((struct nwc_service *)nwc_global(),g,&b,row.entry.target,focus);
+  if(rc!=PO64_END)return rc;
+ }
+ struct space133_read_query q={.row=row,.bytes={.bytes=(size_t)row.bytes}};
+ q.bytes.data=s132_pool_capsule_allocate(0,q.bytes.bytes);if(!q.bytes.data)return PO64_FULL;
+ enum po64_status rc=sp133_catalog_scoped_query(fs,u,&b,sequence,space133_read_saved,&q);rc=tea133_rebound(old,b.session,rc);
+ struct sp133_manifest m={0};size_t count=0,used=0,ib=0;uint32_t target=0;
+ struct sp133_restore_item *items=0;struct nwc_task *tasks=0;struct sp133_member_group *group=0;struct nwc_service *n=(struct nwc_service *)nwc_global();
+ if(rc==PO64_OK){if(q.bytes.received!=q.bytes.bytes)rc=PO64_CORRUPT;else rc=sp133_verify(sp133_restore_reader,&q.bytes,q.bytes.bytes,&m);}
+ if(rc==PO64_OK){if(!m.count||m.count>SIZE_MAX/sizeof *items||m.count>SIZE_MAX/sizeof *tasks)rc=PO64_FULL;
+  else{ib=(size_t)m.count*sizeof *items;items=s132_pool_capsule_allocate(0,ib);group=space133_group_new((size_t)m.count);tasks=group?group->items:0;
+   rc=items&&tasks?sp133_restore_plan(fs,&q.bytes,items,(size_t)m.count,&count):PO64_FULL;}}
+ for(size_t i=0;rc==PO64_OK&&i<count;i++){
+  if(s132_authenticated_session()!=b.session||u->selection_epoch!=b.epoch){rc=PO64_STALE;break;}
+  struct s865_window_launch receipt={0};uint32_t id=s865_launch_system_explorer_restored(items[i].bounds,&receipt);if(!id){rc=PO64_FULL;break;}
+  const struct pr_entry *owner=pr_find(pr_global(),receipt.pid);
+  if(!owner||!owner->scheduler_handle){rc=PO64_UNCERTAIN;break;}
+  tasks[used++]=(struct nwc_task){.window_id=id,.pid=receipt.pid,.generation=owner->scheduler_handle,.root=owner->page_root,.session_id=b.session};
+  struct nwc_task t;if(!nwc_task_lookup(n,id,&t)||!sp133_same_owner(&tasks[used-1],&t)){rc=PO64_STALE;break;}
+  struct ex112_queue *ex=space133_queue(&t);rc=sp133_explorer_restore(ex,1,items[i].state.bytes,SP133_EXPLORER_BYTES);
+  if(rc==PO64_OK&&(items[i].flags&SP133_MINIMIZED)&&nwc_task_set_minimized(n,&t,true)!=NWC_OK)rc=PO64_STALE;
+  if(rc==PO64_OK&&(items[i].flags&SP133_FOCUSED))target=id;
+ }
+ if(rc!=PO64_OK){while(used){const struct nwc_task *t=&tasks[--used];if(s865_native_stop(t->pid,t->generation,true)!=PS_OK)rc=PO64_UNCERTAIN;}s88_native_file_reconcile();sample69_reconcile();}
+ else{*focus=target;space133_group_publish(group,&b,row.entry.target,used);group=0;}
+ space133_group_free(group);if(items)s132_pool_capsule_release(0,items,ib);s132_pool_capsule_release(0,q.bytes.data,q.bytes.bytes);
+ arch_puts("STYLEOS SPACE133 RESTORE");field("status",rc);field("windows",count);arch_putc('\n');return rc;
 }
 /* All Capsule data jobs use the same exclusive remount/rebind as ordinary
  * package installation. Only the safe poll executes storage IO. These

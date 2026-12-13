@@ -253,7 +253,7 @@ static struct desk_box language_box(void)
 static struct desk_box start_box(void) { return (struct desk_box){9, panel_box().y + 1, 153, 51}; }
 static struct desk_box menu_box(void) {
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-    return (struct desk_box){9,panel_box().y-340,284,332};
+    return (struct desk_box){9,panel_box().y-380,284,372};
 #else
     return (struct desk_box){9,panel_box().y-273,313,260};
 #endif
@@ -1200,6 +1200,8 @@ static void ce133_mouse(int x,int y){if(!ce133_fits())return;unsigned s=ce133_ui
  if(s>=CE133_SETTINGS&&s<=CE133_DEST){const unsigned a[]={CE133_UP,CE133_PREVIOUS,CE133_NEXT};for(unsigned i=0;i<3;i++)if(contains(ce133_nav_box(i),x,y)){ce133_cmd(a[i],0);return;}}
  unsigned n=s==CE133_SUMMARY?5:s>=CE133_SETTINGS&&s<=CE133_DEST?ce133_ui.count:0;for(unsigned i=0;i<n;i++){struct desk_box row=ce133_row_box(i);if(contains(row,x,y)){ce133_choose_row(i,x<row.x+42);return;}}}
 
+#include "desktop_space_133.inc"
+
 /* The editor shorthand `length` must not rewrite a queue member name. */
 #pragma push_macro("length")
 #undef length
@@ -1334,7 +1336,7 @@ static bool keyboard(unsigned key, unsigned mods)
     last_file_click.at = 0;
     current_file_click.id = -1;
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
-    if(ce133_key(key,mods)||drop_picker_key(key,mods)||tea133_key(key,mods)||capsule133_key(key,mods))return true;
+    if(space133_key(key,mods)||ce133_key(key,mods)||drop_picker_key(key,mods)||tea133_key(key,mods)||capsule133_key(key,mods))return true;
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
     if(key==0x41u&&mods==DESK_SHIFT){new_explorer_requested=true;return true;}
 #endif
@@ -2177,6 +2179,9 @@ static void draw(void)
         const struct ws_window *w=ws_find(ws_global(),task->window_id);
         if(w&&w->owner_pid==task->pid&&b.w>=70)
             desk_text(b.x+45,b.y+14,b.x+b.w-3,w->title,color);
+#if defined(STYLEOS_CLEAN_INSTALLED_130)
+        if(space133_quick&&s133_space_task_selected(task))desk_outline(b,CE133_ACCENT);
+#endif
         if(native_drag_armed&&ndb_task_equal(task,&native_drag_hover))
             desk_outline(b,GOLD);
     }
@@ -2215,7 +2220,7 @@ static void draw(void)
     update_draw();
 #endif
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
-    drop_picker_draw();tea133_draw();capsule133_draw();ce133_draw();
+    drop_picker_draw();tea133_draw();capsule133_draw();ce133_draw();space133_quick_draw();space133_draw();
 #endif
     /* Draw a visible cursor last without using any firmware callbacks. */
     for (int i = 0; i < 14; ++i) desk_fill(mx, my + i, i / 2 + 2, 1, 0x0b1018);
@@ -2240,6 +2245,7 @@ static bool mouse(const struct desk_event *event)
     }
 #endif
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
+    if(space133_visible||space133_mouse_capture){mouse_down=down;native_secondary_down=(event->buttons&2)!=0;if(pressed&&space133_visible){space133_mouse_capture=true;space133_mouse(mx,my);}else if(!down)space133_mouse_capture=false;return false;}
     if(ce133_ui.token||ce133_capture){mouse_down=down;if(pressed&&ce133_ui.token){ce133_capture=true;ce133_mouse(mx,my);}else if(!down)ce133_capture=false;return false;}
     if(capsule133_id||capsule133_capture){
         if(pressed&&capsule133_id){capsule133_capture=true;
@@ -2305,9 +2311,21 @@ static bool mouse(const struct desk_event *event)
         mouse_down=down;
         return false;
     }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(space133_context&&pressed){(void)space133_quick_click(mx,my);if(space133_visible)space133_mouse_capture=true;else native_panel_press=true;mouse_down=down;return false;}
+    if(secondary_press&&!down&&!mouse_down&&!source&&!blocked&&space133_quick){
+        const struct nwc_task *task=ndb_task_hit(&native_panel,width,height,legacy_task_count(),mx,my);
+        if(task&&space133_quick_context(task,mx)){native_drag_cancel();return false;}
+        space133_quick_reset();
+    }
+    if(pressed&&space133_quick&&(blocked||source||event->modifiers!=DESK_CTRL))space133_quick_reset();
+#endif
     if(pressed&&!blocked&&!source){
         const struct nwc_task *task=ndb_task_hit(&native_panel,width,height,legacy_task_count(),mx,my);
         if(task){
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+            if(event->modifiers==DESK_CTRL){(void)space133_quick_toggle(task);native_panel_press=true;native_drag_cancel();mouse_down=down;current_file_click.id=-1;last_file_click.at=0;return false;}
+#endif
             bool minimize=!task->minimized&&native_input.focus==task->window_id;
             if(nwc_task_set_minimized((struct nwc_service *)nwc_global(),task,minimize)==NWC_OK){
                 native_input.focus=minimize?0:task->window_id;
@@ -2319,6 +2337,9 @@ static bool mouse(const struct desk_event *event)
             return false;
         }
     }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if(pressed&&space133_quick)space133_quick_reset();
+#endif
     if(secondary_press&&!down&&!mouse_down&&!source&&ndb_route_secondary((struct nwc_service *)nwc_global(),&native_input,width,work_area().h,mx,my,event->modifiers,blocked)){
         native_drag_cancel();current_file_click.id=-1;last_file_click.at=0;return false;
     }
@@ -2586,7 +2607,7 @@ void desk132_end_profile(void){
 }
 static void session_transition132(void){
 #if defined(STYLEOS_OWNED_SHELL_865)
-    ce133_close();capsule133_forget();capsule133_capture=false;
+    space133_close();space133_mouse_capture=false;ce133_close();capsule133_forget();capsule133_capture=false;
 #endif
     if(close133_waiting)close133_cancel_ui();
     unsigned action=session_action132;session_action132=0;
@@ -2706,7 +2727,9 @@ static void desktop_shell_step(void *opaque)
     }
 #endif
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
-    ce133_sync();drop_picker_sync();tea133_sync();capsule133_sync();
+    s133_space_members_tick();ce133_sync();drop_picker_sync();tea133_sync();capsule133_sync();
+    if(space133_visible&&(ce133_ui.token||drop_picker_id||tea133_modal||tea133_waiting||update_visible||close133_waiting||session_action132))space133_close();
+    if(space133_quick&&(menu||!space133_available()||!s133_space_quick_live()))space133_quick_reset();
 #endif
     struct desk_event e;
 #if (defined(STYLEOS_TEST_DESKTOP_INTERACTIVE_863) || defined(STYLEOS_OWNED_SHELL_865))
@@ -2820,6 +2843,25 @@ static void desktop_shell_step(void *opaque)
         size_t writes = desk_present(&damage, draw);
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
         capsule133_presented(writes,damage.all);tea133_presented(writes,damage.all);ce133_presented(writes,damage.all);
+        if(space133_visible&&damage.all&&writes==(size_t)width*(size_t)height&&!space133_presented){
+            space133_presented=true;
+            /* Evidence is emitted only after the actual complete modal frame.
+             * No names, paths, input text or saved application data. */
+            size_t rows=space133_result?0:space133_catalog?space133_saved_count:
+                space133_first>=space133_total?0:space133_total-space133_first>5?5:space133_total-space133_first;
+            arch_puts("STYLEOS SPACE133 PAGE");process_field(" catalog=",space133_catalog);
+            process_field(" result=",space133_result);process_field(" status=",space133_status);
+            process_field(" first=",space133_first);process_field(" count=",rows);
+            process_field(" selected=",space133_selected);process_field(" name-bytes=",space133_catalog?0:space133_name_bytes);arch_putc('\n');
+            for(size_t i=0;i<rows;i++){
+                arch_puts("STYLEOS SPACE133 ROW");process_field(" index=",i);
+                if(space133_catalog){process_field(" active=",space133_saved_rows[i].active);process_field(" closing=",space133_saved_rows[i].closing);}
+                else{process_field(" window=",space133_rows[i].window);process_field(" supported=",space133_rows[i].supported);process_field(" selected=",space133_rows[i].selected);}
+                arch_putc('\n');
+            }
+            arch_puts("STYLEOS SPACE133 PAGE END\n");
+        }
+        if(space133_context&&damage.all&&writes==(size_t)width*(size_t)height)space133_context_presented=true;
 #endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
         if(update_changed&&update_visible&&writes){

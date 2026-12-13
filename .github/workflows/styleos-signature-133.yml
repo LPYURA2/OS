@@ -70,6 +70,8 @@ jobs:
           for cc in gcc clang; do
             "$cc" -std=c11 -O0 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -fsanitize=address,undefined -fno-pie -no-pie -Iinclude -Ithird_party/monocypher tests/test_style_space_133.c kernel/{style_space_133,stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c third_party/monocypher/{monocypher,monocypher-ed25519}.c -o build/drop-133/$cc-space
             build/drop-133/$cc-space | tee build/drop-133/$cc-space.log
+            "$cc" -std=c11 -O0 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude -Isdk/native/include tests/test_style_space_live_133.c kernel/{native_window_channel,user_session_runtime,window_service,process_runtime}.c -o build/drop-133/$cc-space-live
+            build/drop-133/$cc-space-live | tee build/drop-133/$cc-space-live.log
           done
           bash tools/test_profile_session_132.sh build/drop-133/profile
           python3 tools/test_native_window_channel.py --output build/drop-133/window
@@ -81,6 +83,8 @@ jobs:
           for cc in gcc clang; do
             "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEOS_INSTALLED_STYLEFS -DSTYLEOS_CLEAN_INSTALLED_130 -DSTYLEOS_OWNED_SHELL_865 -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_start_menu_132.c kernel/{desktop_draw,desktop_display}.c -o build/drop-133/$cc-start
             build/drop-133/$cc-start | tee build/drop-133/$cc-start.log
+            "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -DSTYLEOS_LIVE_VOLUME_39 -DSTYLEOS_INSTALLED_STYLEFS -DSTYLEOS_CLEAN_INSTALLED_130 -DSTYLEOS_OWNED_SHELL_865 -fsanitize=address,undefined -fno-pie -no-pie -Iinclude tests/test_space_create_ui_133.c kernel/{desktop_draw,desktop_display}.c -o build/drop-133/$cc-space-ui
+            build/drop-133/$cc-space-ui | tee build/drop-133/$cc-space-ui.log
           done
           python3 tools/test_native_desktop_bridge.py --output build/drop-133/desktop
       - uses: actions/upload-artifact@v4
@@ -143,3 +147,28 @@ jobs:
             build/capsule-roundtrip-guest/destination-import/capsule-*.ppm
             build/capsule-roundtrip-guest/destination-launch/catalog-launch-frame.ppm
             build/capsule-roundtrip-guest/000-0.capsule
+
+  space-lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
+      - run: make system SYSTEM_OUT=build/space-lifecycle-system
+      - name: Installed Style Space lifecycle and cold restore
+        run: |
+          set -euo pipefail
+          python3 tools/test_space_lifecycle_guest_133.py --contract | tee build/space-lifecycle-contract.log
+          python3 tools/test_space_lifecycle_guest_133.py --efi build/space-lifecycle-system/x86_64/BOOTX64.EFI --output build/space-lifecycle-guest | tee build/space-lifecycle-guest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: space-lifecycle-evidence
+          path: |
+            build/space-lifecycle-*.log
+            build/space-lifecycle-guest/**/*.log
+            build/space-lifecycle-guest/**/command.json
+            build/space-lifecycle-guest/create-close/*.ppm
+            build/space-lifecycle-guest/cold-restore/*.ppm

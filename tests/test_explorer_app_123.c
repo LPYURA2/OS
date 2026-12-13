@@ -928,6 +928,13 @@ int main(void){
  assert(search_locate(0)&&v.graph&&v.depth==70&&v.rows[v.selected].id==1000);
  computer();assert(search_open()&&search_text((const uint8_t *)"z",1)&&search_start(false));while(search.running)assert(search_step());
  search.hits[0].parent.proof[0]^=1;assert(search_locate(0)&&v.computer&&v.scope_uncertain&&edit.result==STY_F_STALE);
+ /* Cold workspace admission may begin at a nested directory. Its first
+  * page must not become a new root; back navigation remains possible. */
+ search_close();preview_close();v=(struct view){0};dir=3;deep_mock=true;changed_receipt=false;
+ initial_load();assert(v.status==STY_F_OK&&v.root_id==1&&v.location.directory==4&&v.depth==3&&v.graph&&v.deep.current==4);
+ change_directory(true);assert(v.status==STY_F_OK&&v.depth==2&&v.location.directory==3);
+ change_directory(true);change_directory(true);assert(v.status==STY_F_OK&&!v.depth&&v.root_id==1&&v.location.directory==1);
+ v=(struct view){0};initial_load();assert(v.status==STY_F_OK&&!v.depth&&!v.graph&&v.root_id==1);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

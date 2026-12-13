@@ -1063,11 +1063,11 @@ def cold(d, a, b, protected=False, multi_explorer=False):
     d.click(60, frame.h - 28)
     view(d, "START")
     d.screen("start-main")
-    # Main box starts at h-394; click the profile, then the real flyout.
-    d.click(100, frame.h - 360)
+    # Main box starts at h-434; click the profile, then the real flyout.
+    d.click(100, frame.h - 400)
     wait(d, b"STYLEOS START132 PROFILE", seconds=120)
     d.screen("start-profile")
-    d.click(410, frame.h - 366)
+    d.click(410, frame.h - 406)
     wait(d, b"STYLEOS START132 PERSONAL", seconds=120)
     d.screen("start-personal")
     keys(d, "esc")
@@ -1079,9 +1079,9 @@ def cold(d, a, b, protected=False, multi_explorer=False):
     wait(d, b"STYLEOS START132 POWER", seconds=120)
     d.screen("start-power")
     keys(d, "esc")
-    d.click(100, frame.h - 360)
+    d.click(100, frame.h - 400)
     wait(d, b"STYLEOS START132 PROFILE", seconds=120, occurrence=2)
-    d.click(410, frame.h - 240)
+    d.click(410, frame.h - 280)
     view(d, "LOCK", 1)
     frame = d.screen("lock-switch")
     d.x, d.y = frame.w // 2, frame.h * 3 // 4

@@ -1,6 +1,6 @@
 /* Native Start menu. Included by desktop_shell.c and the host render/input test. */
 enum start132_page { START132_NONE, START132_PROFILE, START132_SETTINGS,
- START132_MANAGE, START132_APPS, START132_POWER, START132_PERSONAL, START132_REMOVE };
+ START132_MANAGE, START132_APPS, START132_POWER, START132_PERSONAL, START132_REMOVE, START132_SPACE };
 static enum start132_page start132_page;
 static int start132_selection=-1;
 static bool start132_keyboard_focus;
@@ -11,12 +11,13 @@ static void start132_context_close(void){start132_context_index=start132_context
 #endif
 static bool start132_key(unsigned key,unsigned mods);
 enum start132_action { SM_NONE, SM_EXPLORER, SM_TASKS, SM_ABOUT, SM_EDITOR,
- SM_NOTES, SM_LOCK, SM_SWITCH, SM_LOGOUT, SM_RESTART, SM_OFF, SM_LANGUAGE, SM_PERSONAL, SM_APP_NEXT, SM_APP_PREVIOUS, SM_APP_LAUNCH, SM_UNAVAILABLE, SM_APP_REMOVE, SM_APP_CANCEL };
+ SM_NOTES, SM_LOCK, SM_SWITCH, SM_LOGOUT, SM_RESTART, SM_OFF, SM_LANGUAGE, SM_PERSONAL, SM_APP_NEXT, SM_APP_PREVIOUS, SM_APP_LAUNCH, SM_UNAVAILABLE, SM_APP_REMOVE, SM_APP_CANCEL, SM_SPACE_CREATE, SM_SPACE_OPEN };
 enum start132_mini { MI_USER=100,MI_FOLDER,MI_GEAR,MI_MONITOR,MI_SLIDERS,MI_GRID,MI_POWER,
  MI_USERS,MI_LOGOUT,MI_LOCK,MI_RESTART,MI_PAPER,MI_NOTE,MI_INFO,MI_ARROW,MI_KEYBOARD };
 struct start132_item { const char *label; unsigned glyph; enum start132_action action; enum start132_page page; };
 static const struct start132_item start132_main[]={
  {"Профиль",MI_USER,SM_NONE,START132_PROFILE},
+ {"Рабочие пространства",MI_GRID,SM_NONE,START132_SPACE},
  {"Проводник",MI_FOLDER,SM_EXPLORER,START132_NONE},
  {"Параметры",MI_GEAR,SM_NONE,START132_SETTINGS},
  {"Панель процессов",MI_MONITOR,SM_TASKS,START132_NONE},
@@ -79,6 +80,9 @@ static void start132_apps_refresh(size_t offset){
  if(offset)start132_apps[start132_apps_count++]=(struct start132_item){"Назад",MI_ARROW,SM_APP_PREVIOUS,START132_NONE};
  if(more&&offset<=SIZE_MAX-START132_APP_PAGE)start132_apps[start132_apps_count++]=(struct start132_item){"Далее",MI_ARROW,SM_APP_NEXT,START132_NONE};
 }
+static const struct start132_item start132_space[]={
+ {"Создать",MI_GRID,SM_SPACE_CREATE,START132_NONE},
+ {"Открыть",MI_FOLDER,SM_SPACE_OPEN,START132_NONE}};
 static const struct start132_item start132_power[]={
  {"Перезагрузка",MI_RESTART,SM_RESTART,START132_NONE},
  {"Выключение",MI_POWER,SM_OFF,START132_NONE}};
@@ -93,6 +97,7 @@ static const struct start132_item *start132_items(enum start132_page page,unsign
  case START132_APPS:*n=start132_apps_count;*heading="Все приложения";return start132_apps;
  MENU132_CASE(START132_REMOVE,start132_remove_items,"Удаление приложения");
  MENU132_CASE(START132_POWER,start132_power,"Питание");
+ MENU132_CASE(START132_SPACE,start132_space,"Рабочие пространства");
  MENU132_CASE(START132_PERSONAL,start132_personal,"Настройки пользователя");
  default:*n=0;*heading="";return 0;
  }
@@ -109,7 +114,7 @@ static int start132_header(enum start132_page page){return page==START132_PROFIL
 static struct desk_box start132_side(enum start132_page page){
  unsigned n;const char *heading; (void)start132_items(page,&n,&heading);
  if(!n)return (struct desk_box){0};
- unsigned anchor=page==START132_POWER?6:(page==START132_APPS||page==START132_REMOVE)?5:page==START132_MANAGE?4:page==START132_SETTINGS?2:0;
+ unsigned anchor=page==START132_POWER?7:(page==START132_APPS||page==START132_REMOVE)?6:page==START132_MANAGE?5:page==START132_SETTINGS?3:page==START132_SPACE?1:0;
  struct desk_box m=menu_box(),a=start132_row(anchor);
  int h=start132_header(page)+(int)n*42+8;
  return (struct desk_box){m.x+m.w+4,clamp(a.y-8,8,panel_box().y-8-h),310,h};
@@ -130,6 +135,7 @@ static void start132_open(enum start132_page page){
  case START132_APPS:arch_puts("STYLEOS START132 APPS\n");break;
  case START132_POWER:arch_puts("STYLEOS START132 POWER\n");break;
  case START132_PERSONAL:arch_puts("STYLEOS START132 PERSONAL\n");break;
+ case START132_SPACE:arch_puts("STYLEOS START132 SPACE\n");break;
  default:break;
  }
 }
@@ -211,6 +217,14 @@ static void shell_reboot_request(void);
 static void start132_activate(const struct start132_item *item){
  if(item->page!=START132_NONE){start132_open(start132_page==item->page?START132_NONE:item->page);return;}
  if(item->action==SM_PERSONAL){start132_open(START132_PERSONAL);return;}
+ if(item->action==SM_SPACE_CREATE||item->action==SM_SPACE_OPEN){
+#if defined(STYLEOS_OWNED_SHELL_865)
+  if(item->action==SM_SPACE_CREATE?space133_open():space133_open_saved()){menu=false;start132_reset();}else session_notice132="Создание пространства недоступно";
+#else
+  session_notice132="Создание пространства недоступно";
+#endif
+  shell_refreshed=true;return;
+ }
  if(item->action==SM_UNAVAILABLE)return;
  if(item->action==SM_APP_CANCEL){start132_open(START132_APPS);return;}
  if(item->action==SM_APP_REMOVE){

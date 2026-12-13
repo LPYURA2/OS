@@ -70,6 +70,7 @@ bool s865_launch_native_sample(void);
 /* Returns the exact new or already-open native window, zero on refusal. */
 uint32_t s865_launch_system_explorer(void);
 uint32_t s865_launch_system_explorer_new(void);
+uint32_t s865_launch_system_explorer_restored(struct ws_bounds,struct s865_window_launch *);
 bool s865_system_explorer_owner(uint32_t,uint32_t);
 bool s865_input_parked(uint32_t,uint64_t,uint64_t);
 #endif
@@ -156,6 +157,24 @@ void s133_export_ui_cancel(void);
 void s133_export_ui_presented(uint64_t,uint64_t);
 /* Cancel callback is supervisor-only, synchronous, must not reenter runtime/storage. */
 void s133_export_ui_action(uint64_t,uint64_t,unsigned,unsigned,bool (*cancel)(void *),void *authority);
+/* Supervisor-only Style Space create wizard. Viewports are not selection quotas. */
+struct s133_space_row {char title[WS_TITLE_BYTES];uint32_t window;bool selected,supported,minimized;};
+bool s133_space_begin(void);
+void s133_space_cancel(void);
+bool s133_space_page(size_t,struct s133_space_row *,size_t,size_t *,size_t *);
+enum po64_status s133_space_toggle(size_t);
+/* Supervisor taskbar bridge: only an exact displayed lifetime is eligible. */
+struct nwc_task;
+enum po64_status s133_space_task_toggle(const struct nwc_task *);
+bool s133_space_task_selected(const struct nwc_task *);
+bool s133_space_quick_live(void);
+void s133_space_members_tick(void);
+enum po64_status s133_space_save(const uint8_t *,size_t,uint32_t raised,uint32_t focus);
+struct s133_space_saved {char name[SD64_NAME+1];bool active,closing;};
+/* Page and confirmation refer to the exact same catalog rows and epoch. */
+enum po64_status s133_space_saved_page(size_t,struct s133_space_saved *,size_t,size_t *,bool *);
+enum po64_status s133_space_restore(size_t,uint32_t *focus);
+enum po64_status s133_space_save_close(size_t,uint32_t raised,uint32_t focus);
 /* Internal safe-root bridge, not an app-facing API. Review returns borrowed
  * supervisor spans; a presentation must bind approval to the exact ID.
  * Do not pass client pointers, approval flags or client-supplied identity. */

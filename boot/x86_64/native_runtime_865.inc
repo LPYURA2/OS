@@ -997,7 +997,7 @@ static bool s865_system_explorer_owned(uint32_t pid,uint32_t sid,bool active){
  return false;
 }
 bool s865_system_explorer_owner(uint32_t pid,uint32_t sid){return s865_system_explorer_owned(pid,sid,true);}
-static uint32_t s865_launch_system_explorer_mode(bool another){
+static uint32_t s865_launch_system_explorer_mode(bool another,const struct ws_bounds *restored,struct s865_window_launch *receipt){
  if(!native_ready||!s865_executor_idle()||!native_audit(0)||!sample69_session_ready())return 0;
  unsigned capacity=0;const struct s865_window_launch *records=system_explorer_records(&capacity);
  unsigned free_slot=capacity;bool existing=false;
@@ -1022,7 +1022,7 @@ static uint32_t s865_launch_system_explorer_mode(bool another){
   system_explorer_manifest,sizeof system_explorer_manifest,sizeof system_explorer_package};
  struct s865_window_launch out={0};
  if(s865_native_launch_tea(system_explorer_package,sizeof system_explorer_package,&pin,sample69_session,
-     "Explorer",existing?(struct ws_bounds){240,160,640,400}:(struct ws_bounds){80,80,640,400},&out)!=PS_OK){
+     "Explorer",restored?*restored:existing?(struct ws_bounds){240,160,640,400}:(struct ws_bounds){80,80,640,400},&out)!=PS_OK){
 #ifdef STYLEOS_DYNAMIC_RUNTIME_132
   kr132_reclaim(table,sizeof(struct s865_window_launch));
 #endif
@@ -1044,10 +1044,13 @@ static uint32_t s865_launch_system_explorer_mode(bool another){
  unsigned now=0;struct s865_window_launch *publish=system_explorer_records(&now);
  if(free_slot>=now||publish[free_slot].pid||publish[free_slot].window)fail("132-explorer-live-publish");
  publish[free_slot]=out;
- return sample69_publish_receipt(out)?out.window:0;
+ if(!sample69_publish_receipt(out))return 0;
+ if(receipt)*receipt=out;
+ return out.window;
 }
-uint32_t s865_launch_system_explorer(void){return s865_launch_system_explorer_mode(false);}
-uint32_t s865_launch_system_explorer_new(void){return s865_launch_system_explorer_mode(true);}
+uint32_t s865_launch_system_explorer(void){return s865_launch_system_explorer_mode(false,0,0);}
+uint32_t s865_launch_system_explorer_new(void){return s865_launch_system_explorer_mode(true,0,0);}
+uint32_t s865_launch_system_explorer_restored(struct ws_bounds b,struct s865_window_launch *out){return out?s865_launch_system_explorer_mode(true,&b,out):0;}
 #endif
 bool s865_launch_native_sample(void){
 #ifdef STYLEOS_CLEAN_INSTALLED_130

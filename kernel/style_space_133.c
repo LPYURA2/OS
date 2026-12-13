@@ -1,4 +1,5 @@
 #include <styleos/style_space_133.h>
+#include "style_space_internal_133.h"
 #include "monocypher-ed25519.h"
 static uint64_t le(const uint8_t *p,unsigned n){uint64_t v=0;while(n)v=(v<<8)|p[--n];return v;}
 static int32_t signed32(const uint8_t *p){uint32_t x=(uint32_t)le(p,4);return x<=INT32_MAX?(int32_t)x:-1-(int32_t)(UINT32_MAX-x);}
@@ -71,10 +72,10 @@ static bool copy(void *ctx,uint64_t at,uint8_t *p,size_t n){
  if(s->at==s->total){uint8_t d[64];crypto_sha512_final(&s->sha,d);if(!equal(d,s->header+24,64))return false;}
  return !stopped(s);
 }
-enum po64_status sp133_save(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,const struct po64_row *old,
+static enum po64_status save_authorized(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,const struct po64_row *old,
  sp133_read read,void *ctx,uint64_t total,bool (*cancel)(void *),void *authority){
  if(!fs||!dest||!read||total<SP133_HEADER||!sd64_key_valid(dest)||po134_stage_name(dest))return PO64_INVALID;
- if(!fs->active||!fs->writable||!fs->namespace_root||!fs->namespace_account||!fs->namespace_session)return PO64_DENIED;
+ if(!fs->active||!fs->writable)return PO64_DENIED;
  if(old&&(old->entry.kind!=SD64_FILE||!sd64_key_valid(&old->entry.key)||sd64_compare(&old->entry.key,dest)))return PO64_INVALID;
  if(!po64_snapshot_available(fs,snap))return PO64_STALE;
  struct publish p={.read=read,.ctx=ctx,.total=total,.cancel=cancel,.authority=authority};
@@ -91,4 +92,91 @@ enum po64_status sp133_save(struct po64_service *fs,struct po64_snapshot snap,co
  rc=po64_write(fs,407,token,total,copy,&p);
  if(rc!=PO64_OK&&fs->active&&po64_revoke(fs,407,token)!=PO64_OK)return PO64_UNCERTAIN;
  return rc;
+}
+
+enum po64_status sp133_save(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,const struct po64_row *old,
+ sp133_read read,void *ctx,uint64_t total,bool (*cancel)(void *),void *authority){
+ if(!fs)return PO64_INVALID;
+ if(!fs->namespace_root||!fs->namespace_account||!fs->namespace_session)return PO64_DENIED;
+ return save_authorized(fs,snap,dest,old,read,ctx,total,cancel,authority);
+}
+
+/* The capture list is frozen by the supervisor. A cursor makes repeated
+ * forward reads linear, including the validation and atomic write passes. */
+struct capture_stream {
+ const struct sp133_capture_window *windows; size_t count,index;
+ uint64_t record_at,total; uint8_t header[SP133_HEADER];
+};
+static void encode_le(uint8_t *p,uint64_t v,unsigned n){while(n--){*p++=(uint8_t)v;v>>=8;}}
+static void capture_record(const struct sp133_capture_window *w,uint8_t *r){
+ encode_le(r,w->runtime,4);encode_le(r+4,w->flags,4);
+ encode_le(r+8,(uint32_t)w->x,4);encode_le(r+12,(uint32_t)w->y,4);
+ encode_le(r+16,(uint32_t)w->width,4);encode_le(r+20,(uint32_t)w->height,4);
+ encode_le(r+24,w->identity_bytes,8);encode_le(r+32,w->schema,8);encode_le(r+40,w->state_bytes,8);
+}
+static bool capture_read(void *opaque,uint64_t at,uint8_t *out,size_t n){
+ struct capture_stream *s=opaque;
+ if(at>s->total||n>s->total-at)return false;
+ while(n){
+  const uint8_t *source;uint64_t offset,available;uint8_t rec[SP133_RECORD];
+  if(at<SP133_HEADER){source=s->header;offset=at;available=SP133_HEADER-at;}
+  else{
+   if(at<s->record_at){s->index=0;s->record_at=SP133_HEADER;}
+   for(;;){
+    if(s->index==s->count)return false;
+    const struct sp133_capture_window *w=&s->windows[s->index];
+    uint64_t length=SP133_RECORD+(uint64_t)w->identity_bytes+w->state_bytes;
+    if(at-s->record_at>=length){s->record_at+=length;s->index++;continue;}
+    offset=at-s->record_at;
+    if(offset<SP133_RECORD){capture_record(w,rec);source=rec;available=SP133_RECORD-offset;}
+    else if((offset-=SP133_RECORD)<w->identity_bytes){source=w->identity;available=w->identity_bytes-offset;}
+    else{offset-=w->identity_bytes;source=w->state;available=w->state_bytes-offset;}
+    break;
+   }
+  }
+  size_t k=available<n?(size_t)available:n;
+  for(size_t i=0;i<k;i++)out[i]=source[offset+i];
+  at+=k;out+=k;n-=k;
+ }
+ return true;
+}
+static enum po64_status capture_authorized(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
+ const struct po64_row *old,const struct sp133_capture_window *windows,size_t count,bool (*cancel)(void *),void *authority){
+ if(!fs||!dest||(!windows&&count)||count>SIZE_MAX/sizeof *windows)return PO64_INVALID;
+ if(!fs->active||!fs->writable)return PO64_DENIED;
+ if(!po64_snapshot_available(fs,snap))return PO64_STALE;
+ struct capture_stream s={.windows=windows,.count=count,.record_at=SP133_HEADER,.total=SP133_HEADER};
+ for(size_t i=0;i<count;i++){
+  if(cancel&&cancel(authority))return PO64_CANCELLED;
+  const struct sp133_capture_window *w=&windows[i];
+  if(!w->identity||!w->identity_bytes||(w->state_bytes&&!w->state)||
+     s.total>UINT64_MAX-SP133_RECORD||w->identity_bytes>UINT64_MAX-s.total-SP133_RECORD||
+     w->state_bytes>UINT64_MAX-s.total-SP133_RECORD-w->identity_bytes)return PO64_INVALID;
+  s.total+=SP133_RECORD+(uint64_t)w->identity_bytes+w->state_bytes;
+ }
+ const uint8_t magic[8]={'S','T','Y','S','P','C','0','1'};
+ for(unsigned i=0;i<8;i++)s.header[i]=magic[i];
+ encode_le(s.header+8,count,8);encode_le(s.header+16,s.total-SP133_HEADER,8);
+ crypto_sha512_ctx hash;crypto_sha512_init(&hash);uint8_t chunk[1024];
+ for(uint64_t at=SP133_HEADER;at<s.total;){
+  if(cancel&&cancel(authority))return PO64_CANCELLED;
+  size_t n=s.total-at>sizeof chunk?sizeof chunk:(size_t)(s.total-at);
+  if(!capture_read(&s,at,chunk,n))return PO64_INVALID;
+  crypto_sha512_update(&hash,chunk,n);at+=n;
+ }
+ crypto_sha512_final(&hash,s.header+24);
+ return save_authorized(fs,snap,dest,old,capture_read,&s,s.total,cancel,authority);
+}
+
+enum po64_status sp133_capture_save(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
+ const struct po64_row *old,const struct sp133_capture_window *windows,size_t count,bool (*cancel)(void *),void *authority){
+ if(!fs)return PO64_INVALID;
+ if(!fs->namespace_root||!fs->namespace_account||!fs->namespace_session)return PO64_DENIED;
+ return capture_authorized(fs,snap,dest,old,windows,count,cancel,authority);
+}
+enum po64_status sp133_capture_save_trusted(struct po64_service *fs,struct po64_snapshot snap,const struct sd64_key *dest,
+ const struct po64_row *old,const struct sp133_capture_window *windows,size_t count,bool (*cancel)(void *),void *authority){
+ if(!fs)return PO64_INVALID;
+ if(fs->namespace_root||fs->namespace_account||fs->namespace_session)return PO64_DENIED;
+ return capture_authorized(fs,snap,dest,old,windows,count,cancel,authority);
 }

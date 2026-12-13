@@ -3,6 +3,10 @@
 #include <styleos/explorer_scope_111.h>
 #include <styleos/explorer_volume_115.h>
 #include <styleos/explorer_contexts_133.h>
+#include <styleos/style_space_explorer_133.h>
+#include <styleos/style_space_catalog_133.h>
+#include <styleos/style_space_create_133.h>
+#include <styleos/style_space_restore_133.h>
 #include <styleos/native_file_85.h>
 #include <styleos/explorer_v1.h>
 #include <sys/random.h>
@@ -59,6 +63,7 @@ static void format(void){
 static struct usr_runtime u;
 static struct pr_table processes;
 static struct ws_service windows;
+static struct nwc_service space_ipc;
 static struct sd64_key key(uint64_t parent,const char *name){struct sd64_key k={.parent=parent};k.length=strlen(name);memcpy(k.name,name,k.length);return k;}
 static struct po64_row find(struct po64_service *fs,uint64_t parent,const char *name){struct po64_snapshot s;struct po64_row r;struct sd64_key k=key(parent,name);assert(po64_snapshot(fs,&s)==PO64_OK);assert(po159_lookup(fs,s,&k,&r)==PO64_OK);return r;}
 static bool source(void *ctx,uint64_t at,uint8_t *p,size_t n){memcpy(p,(const char*)ctx+at,n);return true;}
@@ -210,6 +215,9 @@ static void shared_park_test(uint32_t pid,uint64_t handle,uint64_t root,uint64_t
  q->cross_clip.active=true;assert(ex132_capture(q,&park)==PO64_BUSY);q->cross_clip.active=false;
  unsigned before=writes;assert(ex132_capture(q,&park)==PO64_OK&&writes==before);
  assert(park.profile==profile&&park.volume_slot==1&&park.volume_identity==2&&park.path.root==1&&park.path.current==directory&&park.path.depth==71&&park.state_loaded);
+ struct sp133_explorer_state refused={0};struct sp133_live_state refused_state={0};
+ struct nwc_task shared_task={.pid=pid,.session_id=q->scope.owner.session,.generation=handle,.root=root};
+ assert(sp133_explorer_capture(q,&shared_task,&refused,&refused_state)==PO64_DENIED&&!refused_state.state);
  uint64_t old_mount=q->scope.snapshot.mount;
  ex112_discard(q);shared_close(g);
  open_park_queue(pid,handle,root,profile);
@@ -278,6 +286,17 @@ static void personal_workflow(struct po64_service *fs,uint32_t pid,uint64_t hand
  assert(ex119_edit(&scope,pid,handle,root,EX119_DELETE,ordinal,row.entry.target,row.revision,0,0,0)==PO64_OK);
  ex111_close(&scope);
 }
+static bool space_read(void *ctx,uint64_t at,uint8_t *out,size_t n){
+ if(at>SP133_HEADER+SP133_RECORD+20+SP133_EXPLORER_BYTES||n>SP133_HEADER+SP133_RECORD+20+SP133_EXPLORER_BYTES-at)return false;
+ memcpy(out,(uint8_t *)ctx+at,n);return true;
+}
+struct space_query_fixture {struct po64_row row;struct sp133_restore_bytes bytes;size_t count;};
+static enum po64_status space_query_fixture_list(struct po64_service *fs,const struct usr_runtime *u,const struct sp133_catalog_binding *b,struct po64_snapshot s,void *ctx){
+ struct space_query_fixture *q=ctx;return sp133_catalog_list(fs,u,b,s,0,&q->row,1,&q->count);
+}
+static enum po64_status space_query_fixture_read(struct po64_service *fs,const struct usr_runtime *u,const struct sp133_catalog_binding *b,struct po64_snapshot s,void *ctx){
+ struct space_query_fixture *q=ctx;return sp133_catalog_read(fs,u,b,s,&q->row,sp133_restore_sink,&q->bytes);
+}
 int main(void){
  format();struct po64_service *fs=&volume.objects;struct ac132_gate gate={0};
  struct ac132_login alice={"Alice",{0}},bob={"Bob",{0}},wrong={"Unknown",{0}};
@@ -299,6 +318,7 @@ int main(void){
  assert(po64_snapshot(fs,&old)==PO64_OK);uint64_t token=0;
  assert(po64_grant(fs,55,&bk,br.entry.target,br.revision,&token)==PO64_OK);
  pr_init(&processes);ws_init(&windows);assert(usr_init(&u,&processes,&windows)==USR_OK);
+ assert(nwc_start(&space_ipc,&processes,&u,&windows)==NWC_OK);
  uint32_t sa=99,sb=0;assert(ac132_enter_session(fs,&u,&gate,0,0,&wrong,&sa)==PO64_DENIED&&sa==99&&!u.selected_session&&!fs->namespace_root);
  assert(ac132_enter_session(fs,&u,&gate,1000,0,&alice,&sa)==PO64_OK&&sa!=99&&u.selected_session==sa&&fs->namespace_root==a.profile_id);
  assert(pool_free()==whole_free);
@@ -321,6 +341,7 @@ int main(void){
  assert(ex119_allow_edit(&scope,pa,10,40960)==PO64_OK);
  uint32_t win=0;assert(ws_open_app(&windows,&processes,pa,"Explorer",(struct ws_bounds){0,0,320,240},&win)==WS_OK);
  assert(usr_visible_windows(&u,0,0)==1);
+ assert(nwc_claim(&space_ipc,pa,10,40960,win)==NWC_OK);
  profile_ui(pa,10,40960,a.profile_id,b.profile_id,ad,1,true);
  assert(sp132_read(fs,&personal,&receipt)==PO64_DENIED);
  assert(sp132_profile_read(fs,&personal,&receipt)==PO64_END);
@@ -442,7 +463,210 @@ int main(void){
  assert(usr_select(&u,sa)==USR_OK);
  assert(nf85_close(&native_files,pa,10,40960,native_token)==PO64_OK);
  puts("PROFILE132 generic native file broker rejects mismatched profile and session PASS");
- assert(usr_lock(&u)==USR_OK);ex111_close(&scope);close_volume();
+ /* Real Explorer queue -> real native window selection -> durable Space
+  * snapshot -> fresh process and fresh authorized queue after cold mount. */
+ open_park_queue(pa,10,40960,a.profile_id);
+ assert(ex111_enter(&profile_queue.scope,pa,10,40960,visible_row(&profile_queue.scope,"Документы",&tmp))==PO64_OK);
+ struct nwc_task selected,selection_item;
+ assert(nwc_task_lookup(&space_ipc,win,&selected));
+ struct sp133_selection choice={0};assert(sp133_selection_begin(&space_ipc,&choice,&selection_item,1)==PO64_OK);
+ assert(sp133_selection_toggle(&space_ipc,&choice,&selected)==PO64_OK);
+ struct sp133_explorer_state captured={0};struct sp133_explorer_provider_context provider={&profile_queue,&captured};
+ struct sp133_capture_window window={0};struct sp133_live_state rejected={0};
+ struct nwc_task forged=selected;forged.generation++;
+ before=writes;assert(sp133_explorer_capture(&profile_queue,&forged,&captured,&rejected)==PO64_DENIED&&!rejected.state);
+ profile_queue.search_poll=true;
+ assert(sp133_live_collect(&space_ipc,&choice,&win,1,win,sp133_explorer_provider,&provider,&window,1)==PO64_BUSY);
+ profile_queue.search_poll=false;
+ assert(sp133_live_collect(&space_ipc,&choice,&win,1,win,sp133_explorer_provider,&provider,&window,1)==PO64_OK&&writes==before);
+ assert(window.width==320&&window.height==240&&window.flags==SP133_FOCUSED&&window.state_bytes==SP133_EXPLORER_BYTES);
+ /* Both UI entry points use the same prepared create command. It binds
+  * the real selection to the account before an exclusive remount. */
+ const uint8_t first[]="Курсач",second[]="Работа";
+ struct sp133_create_request prepared={0};struct sp133_capture_window prepared_window={0};
+ assert(sp133_create_prepare(fs,&space_ipc,&choice,&win,1,win,sp133_explorer_provider,&provider,&prepared_window,1,
+  first,sizeof first-1,&prepared)==PO64_OK&&writes==before);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_create_commit(fs,&u,s,&prepared,false,0,0)==PO64_CANCELLED&&!prepared.ready&&writes==before);
+ assert(sp133_create_commit(fs,&u,s,&prepared,true,0,0)==PO64_STALE);
+ assert(sp133_create_prepare(fs,&space_ipc,&choice,&win,1,win,sp133_explorer_provider,&provider,&prepared_window,1,
+  first,sizeof first-1,&prepared)==PO64_OK);
+ assert(sp133_create_prepare(fs,&space_ipc,&choice,&win,1,win,sp133_explorer_provider,&provider,&prepared_window,1,
+  second,sizeof second-1,&prepared)==PO64_BUSY);
+ struct sp133_catalog_binding created_binding=prepared.binding;
+ struct sd64_key workspace=key(a.profile_id,"Workspace-test");
+ assert(po64_snapshot(fs,&s)==PO64_OK&&sp133_capture_save(fs,s,&workspace,0,&window,1,0,0)==PO64_OK);
+ assert(ex119_refresh(&profile_queue.scope,pa,10,40960)==PO64_OK);
+ assert(ex111_enter(&profile_queue.scope,pa,10,40960,visible_row(&profile_queue.scope,"Документы",&tmp))==PO64_OK);
+ /* Production scoped commit, including rebind of the still-live Explorer. */
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ uint64_t original_mount=s.mount;
+ struct po64_row created_receipt={0};
+ assert(sp133_create_scoped_commit_row(fs,&u,&prepared,true,&created_receipt)==PO64_OK&&!prepared.ready&&created_receipt.entry.target);
+ assert(fs->namespace_root==a.profile_id&&fs->namespace_account==a.account_id&&fs->namespace_session==sa&&fs->mount_id!=original_mount);
+ assert(ex133_catalog_rebind(&profile_queue,&volume,s)==PO64_OK);
+ assert(profile_queue.scope.current==ad&&visible_row(&profile_queue.scope,"Saved",&tmp)<UINT64_MAX&&tmp.bytes==5);
+ assert(sp133_create_scoped_commit(fs,&u,&prepared,true)==PO64_STALE);
+ assert(sp133_create_prepare(fs,&space_ipc,&choice,&win,1,win,sp133_explorer_provider,&provider,&prepared_window,1,
+  first,sizeof first-1,&prepared)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);before=writes;
+ assert(sp133_create_scoped_commit(fs,&u,&prepared,false)==PO64_CANCELLED&&!prepared.ready&&writes==before&&fs->mount_id==s.mount);
+ assert(sp133_create_prepare(fs,&space_ipc,&choice,&win,1,win,sp133_explorer_provider,&provider,&prepared_window,1,
+  first,sizeof first-1,&prepared)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ uint64_t busy_token;struct po64_row busy_row=find(fs,a.profile_id,"Workspace-test");
+ assert(po64_grant(fs,55,&workspace,busy_row.entry.target,busy_row.revision,&busy_token)==PO64_OK);
+ before=writes;assert(sp133_create_scoped_commit(fs,&u,&prepared,true)==PO64_BUSY&&!prepared.ready&&writes==before&&fs->mount_id==s.mount);
+ assert(po64_revoke(fs,55,busy_token)==PO64_OK);
+ assert(sp133_create_prepare(fs,&space_ipc,&choice,&win,1,win,sp133_explorer_provider,&provider,&prepared_window,1,
+  first,sizeof first-1,&prepared)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_create_scoped_commit(fs,&u,&prepared,true)==PO64_DENIED&&!prepared.ready);
+ assert(fs->namespace_root==a.profile_id&&ex133_catalog_rebind(&profile_queue,&volume,s)==PO64_OK);
+ /* Read through the production scoped query, then preflight in the restricted
+  * mount before any launch. Retain the real live queue across both reads. */
+ uint8_t query_bytes[SP133_HEADER+SP133_RECORD+20+SP133_EXPLORER_BYTES];
+ struct space_query_fixture query={.bytes={query_bytes,sizeof query_bytes,0}};
+ struct sp133_catalog_binding active_binding;assert(sp133_catalog_bind(fs,&u,&active_binding)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);before=writes;
+ assert(sp133_catalog_scoped_query(fs,&u,&active_binding,s.sequence+1,space_query_fixture_list,&query)==PO64_STALE&&fs->mount_id==s.mount);
+ assert(sp133_catalog_scoped_query(fs,&u,&active_binding,s.sequence,space_query_fixture_list,&query)==PO64_OK&&query.count==1&&writes==before);
+ assert(query.row.entry.target==created_receipt.entry.target&&query.row.revision==created_receipt.revision);
+ assert(ex133_catalog_rebind(&profile_queue,&volume,s)==PO64_OK&&profile_queue.scope.current==ad);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ struct sp133_catalog_binding foreign_binding=active_binding;foreign_binding.account=b.account_id;
+ assert(sp133_catalog_scoped_query(fs,&u,&foreign_binding,s.sequence,space_query_fixture_read,&query)==PO64_STALE&&fs->mount_id==s.mount);
+ assert(sp133_catalog_scoped_query(fs,&u,&active_binding,s.sequence,space_query_fixture_read,&query)==PO64_OK&&query.bytes.received==sizeof query_bytes&&writes==before);
+ assert(ex133_catalog_rebind(&profile_queue,&volume,s)==PO64_OK&&profile_queue.scope.current==ad);
+ struct sp133_restore_item planned={0};size_t planned_count=99;
+ assert(sp133_restore_plan(fs,&query.bytes,&planned,1,&planned_count)==PO64_OK&&planned_count==1&&planned.bounds.width==320&&planned.bounds.height==240&&planned.flags==SP133_FOCUSED&&!memcmp(planned.state.bytes,captured.bytes,sizeof captured.bytes));
+ query_bytes[sizeof query_bytes-1]^=1;planned_count=99;
+ assert(sp133_restore_plan(fs,&query.bytes,&planned,1,&planned_count)==PO64_CORRUPT&&planned_count==99&&writes==before);
+ query_bytes[sizeof query_bytes-1]^=1;query.bytes.received--;
+ assert(sp133_restore_plan(fs,&query.bytes,&planned,1,&planned_count)==PO64_INVALID&&planned_count==99);
+ puts("SPACE133 scoped catalog read and complete restore preflight: exact row, same scope, stale sequence, foreign account, corrupt and short snapshot refusal PASS");
+ assert(po64_snapshot(fs,&s)==PO64_OK);struct sp133_capture_window changed_window=prepared_window;changed_window.width=480;
+ before=writes;assert(sp133_catalog_scoped_update(fs,&u,&active_binding,s.sequence+1,&query.row,&changed_window,1)==PO64_STALE&&writes==before);
+ assert(sp133_catalog_scoped_update(fs,&u,&foreign_binding,s.sequence,&query.row,&changed_window,1)==PO64_STALE&&writes==before);
+ assert(sp133_catalog_scoped_update(fs,&u,&active_binding,s.sequence,&query.row,&changed_window,1)==PO64_OK);
+ assert(ex133_catalog_rebind(&profile_queue,&volume,s)==PO64_OK&&profile_queue.scope.current==ad);
+ assert(po64_snapshot(fs,&s)==PO64_OK);before=writes;
+ assert(sp133_catalog_scoped_update(fs,&u,&active_binding,s.sequence,&query.row,&changed_window,1)==PO64_STALE&&writes==before);
+ assert(ex133_catalog_rebind(&profile_queue,&volume,s)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);struct space_query_fixture updated={.bytes={query_bytes,sizeof query_bytes,0}};
+ assert(sp133_catalog_scoped_query(fs,&u,&active_binding,s.sequence,space_query_fixture_list,&updated)==PO64_OK&&updated.count==1&&updated.row.entry.target==query.row.entry.target&&updated.row.revision!=query.row.revision);
+ assert(ex133_catalog_rebind(&profile_queue,&volume,s)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_catalog_scoped_query(fs,&u,&active_binding,s.sequence,space_query_fixture_read,&updated)==PO64_OK);
+ assert(ex133_catalog_rebind(&profile_queue,&volume,s)==PO64_OK);
+ assert(sp133_restore_plan(fs,&updated.bytes,&planned,1,&planned_count)==PO64_OK&&planned.bounds.width==480);
+ puts("SPACE133 scoped update: exact revision, same object, stale and foreign refusal, changed geometry readback, live queue rebind PASS");
+ ex112_discard(&profile_queue);assert(pr_is_live(&processes,pa)&&pr_is_live(&processes,pb));
+ ex111_close(&scope);close_volume();cold(true);assert(po64_snapshot(fs,&s)==PO64_OK);
+ struct po64_row empty_row;size_t empty_count=99;before=writes;
+ assert(sp133_catalog_list(fs,&u,&created_binding,s,0,&empty_row,1,&empty_count)==PO64_OK&&empty_count==1&&writes==before);
+ puts("SPACE133 scoped commit: exact live Explorer rebind, protected scope restored, busy grant/duplicate/cancel/one-shot refusal PASS");
+ assert(pr_is_live(&processes,pa)&&pr_is_live(&processes,pb));
+ assert(usr_lock(&u)==USR_OK);close_volume();cold(true);
+ assert(ac132_enter_session(fs,&u,&gate,1000,0,&alice,&again)==PO64_OK&&again==sa);
+ struct po64_row wsrow=find(fs,a.profile_id,"Workspace-test");
+ uint8_t wsbytes[SP133_HEADER+SP133_RECORD+20+SP133_EXPLORER_BYTES];uint64_t wstoken;
+ assert(wsrow.bytes==sizeof wsbytes&&po64_grant(fs,55,&workspace,wsrow.entry.target,wsrow.revision,&wstoken)==PO64_OK);
+ assert(po64_read(fs,55,wstoken,sink,wsbytes)==PO64_OK&&po64_revoke(fs,55,wstoken)==PO64_OK);
+ struct sp133_window saved_window;assert(sp133_window_at(space_read,wsbytes,sizeof wsbytes,0,&saved_window)==PO64_OK);
+ assert(saved_window.schema==1&&saved_window.state_bytes==SP133_EXPLORER_BYTES&&saved_window.id_bytes==20&&saved_window.width==320&&saved_window.flags==SP133_FOCUSED);
+ assert(!memcmp(wsbytes+saved_window.id_at,"org.styleos.explorer",20));
+ const uint8_t *locator=wsbytes+saved_window.state_at;assert(!memcmp(locator,captured.bytes,sizeof captured.bytes));
+ uint32_t fresh_pid=app(sa,31);open_park_queue(fresh_pid,31,31*4096,a.profile_id);
+ struct sp133_explorer_state damaged=captured;damaged.bytes[8]^=1;before=writes;
+ assert(sp133_explorer_restore(&profile_queue,1,damaged.bytes,sizeof damaged.bytes)==PO64_DENIED);
+ damaged=captured;damaged.bytes[48]^=1;
+ assert(sp133_explorer_restore(&profile_queue,1,damaged.bytes,sizeof damaged.bytes)==PO64_STALE);
+ assert(sp133_explorer_restore(&profile_queue,2,locator,SP133_EXPLORER_BYTES)==PO64_INVALID);
+ assert(profile_queue.scope.depth==1&&profile_queue.scope.current==a.profile_id&&!profile_queue.state_loaded&&writes==before);
+ assert(sp133_explorer_restore(&profile_queue,1,locator,SP133_EXPLORER_BYTES)==PO64_OK&&writes==before);
+ assert(profile_queue.scope.current==ad&&profile_queue.scope.depth==2&&profile_queue.scope.owner.pid==fresh_pid&&!profile_queue.state_loaded&&!profile_queue.state_id);
+ assert(visible_row(&profile_queue.scope,"Saved",&tmp)<UINT64_MAX&&tmp.bytes==5);
+ ex112_discard(&profile_queue);
+ puts("SPACE133 real Explorer provider: selected native window, authenticated directory, durable snapshot, cold new process restore, wrong owner/schema/account/proof and active worker refusal PASS");
+ /* Protected Space catalog: the same trusted capture, no user-visible
+  * file, and exact account / selection epoch on every unrestricted call. */
+ struct sp133_catalog_binding ca,cb;
+ assert(sp133_catalog_bind(fs,&u,&ca)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ struct po64_row list[2]={0},saved_row,second_row;size_t count=99;
+ assert(sp133_catalog_list(fs,&u,&ca,s,0,list,2,&count)==PO64_DENIED&&count==99);
+ close_volume();cold(true);
+ assert(po64_snapshot(fs,&s)==PO64_OK);before=writes;
+ assert(sp133_catalog_list(fs,&u,&ca,s,0,list,2,&count)==PO64_OK&&count==1&&writes==before);
+ struct sp133_catalog_binding bogus=ca;bogus.profile=b.profile_id;
+ assert(sp133_catalog_list(fs,&u,&bogus,s,0,list,2,&count)==PO64_DENIED&&writes==before);
+ assert(sp133_catalog_save(fs,&u,&ca,s,(const uint8_t *)"../bad",6,0,&window,1,0,0)==PO64_INVALID&&writes==before);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_catalog_list(fs,&u,&ca,s,0,list,1,&count)==PO64_OK&&count==1);
+ saved_row=list[0];assert(saved_row.bytes==sizeof wsbytes);
+ assert(sp133_catalog_save(fs,&u,&ca,s,first,sizeof first-1,0,&window,1,0,0)==PO64_DENIED);
+ uint8_t read_space[sizeof wsbytes];memset(read_space,0,sizeof read_space);
+ assert(sp133_catalog_read(fs,&u,&ca,s,&saved_row,sink,read_space)==PO64_OK&&!memcmp(read_space,query_bytes,sizeof query_bytes));
+ assert(sp133_catalog_save(fs,&u,&ca,s,second,sizeof second-1,0,&window,1,0,0)==PO64_OK);
+ assert(sp133_catalog_list(fs,&u,&ca,s,0,list,1,&count)==PO64_STALE);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_catalog_list(fs,&u,&ca,s,1,list,1,&count)==PO64_OK&&count==1);second_row=list[0];
+ assert(sp133_catalog_list(fs,&u,&ca,s,2,list,1,&count)==PO64_OK&&!count);
+ assert(sp133_catalog_save(fs,&u,&ca,s,first,sizeof first-1,&second_row,&window,1,0,0)==PO64_STALE);
+ struct sp133_capture_window changed=window;changed.x+=10;
+ fail=writes+1;assert(sp133_catalog_save(fs,&u,&ca,s,first,sizeof first-1,&saved_row,&changed,1,0,0)!=PO64_OK);
+ close_volume();cold(true);assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_catalog_read(fs,&u,&ca,s,&saved_row,sink,read_space)==PO64_OK&&!memcmp(read_space,query_bytes,sizeof query_bytes));
+ assert(sp133_catalog_save(fs,&u,&ca,s,first,sizeof first-1,&saved_row,&changed,1,0,0)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_catalog_read(fs,&u,&ca,s,&saved_row,sink,read_space)==PO64_STALE);
+ assert(sp133_catalog_list(fs,&u,&ca,s,0,list,2,&count)==PO64_OK&&count==2);saved_row=list[0];
+ assert(sp133_catalog_read(fs,&u,&ca,s,&saved_row,sink,read_space)==PO64_OK);
+ assert(sp133_window_at(space_read,read_space,sizeof read_space,0,&saved_window)==PO64_OK&&saved_window.x==changed.x);
+ /* The normal profile mount rejects the protected key by parent scope. */
+ assert(po132_restrict_profile(fs,a.profile_id,users,a.account_id,sa)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(po159_lookup(fs,s,&saved_row.entry.key,&tmp)==PO64_DENIED);
+ assert(po64_grant(fs,55,&saved_row.entry.key,saved_row.entry.target,saved_row.revision,&token)==PO64_DENIED);
+ assert(po64_change_file(fs,s,&saved_row,0)==PO64_DENIED);
+ assert(usr_lock(&u)==USR_OK);close_volume();cold(true);
+ assert(ac132_enter_session(fs,&u,&gate,1000,0,&bob,&again)==PO64_OK&&again==sb);
+ assert(sp133_catalog_bind(fs,&u,&cb)==PO64_OK);
+ close_volume();cold(true);assert(po64_snapshot(fs,&s)==PO64_OK);before=writes;
+ assert(sp133_catalog_list(fs,&u,&ca,s,0,list,2,&count)==PO64_DENIED);
+ assert(sp133_catalog_list(fs,&u,&cb,s,0,list,2,&count)==PO64_OK&&!count&&writes==before);
+ assert(sp133_catalog_read(fs,&u,&cb,s,&saved_row,sink,read_space)!=PO64_OK&&writes==before);
+ assert(sp133_catalog_save(fs,&u,&cb,s,first,sizeof first-1,0,0,0,0,0)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_catalog_list(fs,&u,&cb,s,0,list,2,&count)==PO64_OK&&count==1);
+ assert(sp133_catalog_read(fs,&u,&cb,s,&saved_row,sink,read_space)==PO64_DENIED);
+ assert(sp133_catalog_change(fs,&u,&cb,s,&saved_row,0,0,true)==PO64_DENIED);
+ assert(usr_lock(&u)==USR_OK);close_volume();cold(true);
+ assert(ac132_enter_session(fs,&u,&gate,1000,0,&alice,&again)==PO64_OK&&again==sa);
+ struct sp133_catalog_binding ca2;assert(sp133_catalog_bind(fs,&u,&ca2)==PO64_OK&&ca2.epoch!=ca.epoch);
+ close_volume();cold(true);assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_catalog_list(fs,&u,&ca,s,0,list,2,&count)==PO64_DENIED);
+ assert(sp133_catalog_list(fs,&u,&ca2,s,0,list,2,&count)==PO64_OK&&count==2);
+ assert(sp133_catalog_read(fs,&u,&ca2,s,&saved_row,sink,read_space)==PO64_OK);
+ assert(sp133_window_at(space_read,read_space,sizeof read_space,0,&saved_window)==PO64_OK&&saved_window.x==changed.x);
+ /* Rename and delete only catalog metadata, retaining source files. */
+ const uint8_t renamed[]="Учёба";
+ assert(sp133_catalog_change(fs,&u,&ca2,s,&saved_row,renamed,sizeof renamed-1,false)==PO64_DENIED);
+ assert(sp133_catalog_change(fs,&u,&ca2,s,&saved_row,second,sizeof second-1,true)==PO64_DENIED);
+ assert(sp133_catalog_change(fs,&u,&ca2,s,&saved_row,renamed,sizeof renamed-1,true)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_catalog_change(fs,&u,&ca2,s,&saved_row,0,0,true)!=PO64_OK);
+ assert(sp133_catalog_list(fs,&u,&ca2,s,0,list,2,&count)==PO64_OK&&count==2);
+ assert(list[1].entry.key.length==sizeof renamed-1&&!memcmp(list[1].entry.key.name,renamed,sizeof renamed-1));
+ assert(sp133_catalog_read(fs,&u,&ca2,s,&list[1],sink,read_space)==PO64_OK);
+ assert(sp133_window_at(space_read,read_space,sizeof read_space,0,&saved_window)==PO64_OK&&saved_window.x==changed.x);
+ assert(sp133_catalog_change(fs,&u,&ca2,s,&list[1],0,0,true)==PO64_OK);
+ assert(po64_snapshot(fs,&s)==PO64_OK);
+ assert(sp133_catalog_list(fs,&u,&ca2,s,0,list,2,&count)==PO64_OK&&count==1);
+ assert(find(fs,ad,"Saved").bytes==5);
+ puts("SPACE133 protected catalog: shared prepared create command, cancellation, one-shot consent, named spaces, exact revision, pagination, cold read, failed replace, confirmed rename/delete, source retained, no ordinary file grant, account/epoch isolation PASS");
+ assert(usr_lock(&u)==USR_OK);close_volume();
  cold(true);assert(sp132_read(fs,&personal,&receipt)==PO64_OK&&personal.keyboard==SP132_EN&&receipt.object==system_receipt.object);
  assert(sp132_profile_read(fs,&personal,&receipt)==PO64_DENIED);close_volume();
  puts("PROFILE132 independent durable keyboard preferences, idempotent write, stale receipts and untouched system defaults PASS");

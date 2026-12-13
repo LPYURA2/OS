@@ -61,6 +61,46 @@ static void check(const struct sd64_key *k,const uint8_t *expected,size_t bytes)
  assert(sp133_window_at(recovered,0,seen,1,&w)==PO64_OK&&w.runtime==SP133_WINSTYLE&&w.state_bytes==131073&&w.schema==2);
 }
 static enum po64_status save(const struct sd64_key *k,const struct po64_row *old){pass=0;return sp133_save(&fs,snap(),k,old,reader,0,used,stopped,0);}
+static bool cancel_now(void *ctx){(void)ctx;return true;}
+static void capture_test(void){
+ struct sd64_key k=key(alice,"Captured");
+ struct sp133_capture_window windows[40]={0};
+ static uint8_t state[131073];
+ for(size_t i=0;i<sizeof state;i++)state[i]=(uint8_t)(i*37u+(i>>8)+19);
+ used=SP133_HEADER;
+ for(unsigned i=0;i<40;i++){
+  const char *id=i==1?"win.audio.project":"styleos.explorer";
+  unsigned flags=i==1?SP133_MAXIMIZED|SP133_FOCUSED:i==39?SP133_MINIMIZED:0;
+  unsigned runtime=i==1?SP133_WINSTYLE:SP133_NATIVE;
+  size_t n=i==1?sizeof state:0;
+  windows[i]=(struct sp133_capture_window){.runtime=runtime,.flags=flags,.x=(int32_t)i-20,.y=40,.width=640,.height=400,
+    .identity=(const uint8_t *)id,.identity_bytes=strlen(id),.schema=n?2:0,.state=n?state:0,.state_bytes=n};
+  record(runtime,flags,(int32_t)i-20,40,id,n?2:0,n,19);
+ }
+ header(40);
+ unsigned before=writes;
+ assert(sp133_capture_save(&fs,snap(),&k,0,windows,40,cancel_now,0)==PO64_CANCELLED&&writes==before);
+ windows[39].flags=SP133_FOCUSED;
+ assert(sp133_capture_save(&fs,snap(),&k,0,windows,40,0,0)==PO64_INVALID&&writes==before);
+ windows[39].flags=SP133_MINIMIZED;
+ windows[1].state=0;assert(sp133_capture_save(&fs,snap(),&k,0,windows,40,0,0)==PO64_INVALID&&writes==before);windows[1].state=state;
+ assert(sp133_capture_save(&fs,snap(),&k,0,windows,40,0,0)==PO64_OK);
+ cold(alice);read_exact(&k,image,used);
+ struct sp133_manifest m;assert(sp133_verify(recovered,0,seen,&m)==PO64_OK&&m.count==40);
+ struct po64_row old=find(&k);windows[0].x=-100;
+ fail=writes+1;assert(sp133_capture_save(&fs,snap(),&k,&old,windows,40,0,0)!=PO64_OK);
+ cold(alice);read_exact(&k,image,used);
+ old=find(&k);assert(sp133_capture_save(&fs,snap(),&k,&old,windows,40,0,0)==PO64_OK);
+ cold(alice);old=find(&k);seen=0;uint64_t t;assert(po64_grant(&fs,17,&k,old.entry.target,old.revision,&t)==PO64_OK);
+ assert(po64_read(&fs,17,t,collect,0)==PO64_OK&&po64_revoke(&fs,17,t)==PO64_OK);
+ struct sp133_window w;assert(sp133_window_at(recovered,0,seen,0,&w)==PO64_OK&&w.x==-100);
+ cold(bob);assert(sp133_capture_save(&fs,snap(),&k,0,windows,40,0,0)==PO64_DENIED);
+ cold(alice);old=find(&k);assert(sp133_capture_save(&fs,snap(),&k,&old,0,0,0,0)==PO64_OK);
+ cold(alice);old=find(&k);assert(old.bytes==SP133_HEADER);seen=0;assert(po64_grant(&fs,17,&k,old.entry.target,old.revision,&t)==PO64_OK);
+ assert(po64_read(&fs,17,t,collect,0)==PO64_OK&&po64_revoke(&fs,17,t)==PO64_OK);
+ assert(sp133_verify(recovered,0,seen,&m)==PO64_OK&&!m.count);
+ puts("SPACE133 streaming capture: 40 records, 131073 state bytes, independent byte comparison, cancellation, invalid focus and null state, failed write preserves old capture, cold replace, cross-profile refusal, empty capture PASS");
+}
 int main(void){
  used=SP133_HEADER;header(0);struct sp133_manifest m;assert(sp133_verify(reader,0,used,&m)==PO64_OK&&!m.count);
  for(unsigned i=0;i<40;i++){record(SP133_NATIVE,0,10,20,"styleos.explorer",0,0,i);}
@@ -95,5 +135,6 @@ int main(void){
  read_exact(&diploma,thesis,thesis_bytes);assert(sp133_verify(recovered,0,seen,&m)==PO64_OK&&m.count==4);
  assert(save(&track,&old)==PO64_STALE);cold(bob);struct po64_row r;assert(po159_lookup(&fs,snap(),&track,&r)==PO64_DENIED);assert(po159_lookup(&fs,snap(),&foreign,&r)==PO64_END);
  assert(save(&foreign,0)==PO64_OK);cold(bob);check(&foreign,image,used);cold(alice);check(&track,image,used);read_exact(&diploma,thesis,thesis_bytes);
+ capture_test();
  puts("SPACE133 scoped durable snapshot: empty/40 windows, two named spaces, stable IDs, 131073 state bytes, cold read, atomic update, corruption/cancellation/write failure, stale and cross-profile refusal PASS");
 }
