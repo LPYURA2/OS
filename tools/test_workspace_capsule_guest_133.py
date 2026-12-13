@@ -49,7 +49,15 @@ def workspace_page(d,start,prefix):
     return next(line for line in lines(d)[start:] if line.startswith(prefix))
 
 
-def export(d,f):
+def exact_destination(d,start,marker,profile):
+    name=b'workspace.capsule'
+    expected=marker+b' parent='+field_hex(profile)+b' length='+field_hex(len(name))+b' sha512='+hashlib.sha512(name).hexdigest().encode()
+    actual=expect(d,start,marker)
+    require(actual==expected,'wrong exact capsule destination: '+repr(actual))
+    print(actual.decode(),flush=True)
+
+
+def export(d,f,profile):
     select_saved(d,f,False)
     y=(f.h-54-438)//2+82+18
     x=f.w//2-100
@@ -64,8 +72,15 @@ def export(d,f):
     d.screen('space-capsule-summary')
     # No manual file selection: the independent app declares its required
     # profile document via the public SDK. Verify exact bytes after export.
-    keys(d,'f2','ctrl-a',*'workspace','ret','ctrl-ret')
-    first=workspace_page(d,before,PAGE)
+    # Acknowledge each actual name-editor operation before sending the
+    # next key. A dropped event must fail at the editor, not at disk extraction.
+    for key,action,screen in [('f2',2,8),('ctrl-a',10,8)]+[(ch,9,8) for ch in 'workspace']+[('ret',8,1)]:
+        start=len(lines(d));keys(d,key)
+        receipt=workspace_page(d,start,ACTION+b'action='+field_hex(action)+b' screen='+field_hex(screen))
+        require(b' status='+field_hex(0)+b' ' in receipt,'name editor rejected input')
+    exact_destination(d,before,b'STYLEOS SPACE133 CAPSULE NAME ACCEPTED',profile)
+    start=len(lines(d));keys(d,'ctrl-ret')
+    first=workspace_page(d,start,PAGE)
     m=re.fullmatch(re.escape(PAGE)+rb'(0x[0-9a-f]{16}) record=0x0000000000000000 offset=0x0000000000000000',first)
     require(m,'missing first workspace export page')
     token=m[1]
@@ -97,7 +112,18 @@ def export(d,f):
         record,offset=(int(x,16) for x in match.groups());observed.setdefault(record,[]).append(offset)
     require(set(observed)==set(range(6)) and observed[0]==observed[1]==observed[5]==[0] and observed[4]==[0,32,64] and sorted((observed[2],observed[3]))==[[0],[0,32,64]],'wrong exact review pagination')
     d.screen('space-export-final')
-    keys(d,'ctrl-ret');expect(d,before,COMMIT+field_hex(0))
+    start=len(lines(d));keys(d,'ctrl-ret')
+    def committed(log):
+        for line in log:
+            if line.startswith(COMMIT):
+                require(line==COMMIT+field_hex(0),'workspace export commit refused: '+repr(line))
+                return True
+        return False
+    catalog_wait_until(d,start,committed,'missing workspace export commit')
+    exact_destination(d,start,b'STYLEOS SPACE133 CAPSULE PUBLISHED',profile)
+    published=expect(d,start,b'STYLEOS SPACE133 CAPSULE PUBLISHED ROW ')
+    require(all(int(value,16)>0 for value in re.findall(rb'0x[0-9a-f]{16}',published)),'invalid publication receipt')
+    print(published.decode(),flush=True)
     d.screen('space-export-success');keys(d,'esc')
 
 
@@ -175,7 +201,7 @@ def main(efi,out):
         edit(d,draft,'b',0x5d359a);start=len(lines(d))
         save_close(d,f,(one,draft),other,evidence=lambda log,selected,untouched,before:mixed_close_evidence(log,selected,untouched,before,draft))
         saved_layout=layout_rows(lines(d)[start:],b'SAVED',2,(one,draft))
-        start=len(lines(d));export(d,f);no_retirement(lines(d)[start:],(other,))
+        start=len(lines(d));export(d,f,sb[1]);no_retirement(lines(d)[start:],(other,))
         poweroff_live_desktop(d,f,(other,))
     verify(program,source,public,pkg)
     source_after=out/'source-project-after.txt'

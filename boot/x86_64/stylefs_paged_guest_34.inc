@@ -3647,6 +3647,14 @@ void s133_export_ui_presented(uint64_t token,uint64_t revision){if(ce133_live()&
  ce133.shown=true;arch_puts("STYLEOS CAPSULE133 EXPORT PAGE");field("token",token);field("record",ce133.view.review_index);field("offset",ce133.view.offset);arch_putc('\n');
  if(ce133.workspace){arch_puts("STYLEOS SPACE133 CAPSULE EXPORT REVIEW");field("token",token);field("record",ce133.view.review_index);field("offset",ce133.view.offset);field("count",ce133.view.review_count);field("last",ce133.view.last);arch_putc('\n');}
  }}
+/* Diagnostic receipt contains the exact name digest, not personal path text. */
+static void ce133_destination_receipt(const char *stage,const struct sd64_key *key){
+ uint8_t digest[64];static const char hex[]="0123456789abcdef";
+ crypto_sha512(digest,key->name,key->length);
+ arch_puts(stage);field("parent",key->parent);field("length",key->length);arch_puts(" sha512=");
+ for(unsigned i=0;i<sizeof digest;i++){arch_putc(hex[digest[i]>>4]);arch_putc(hex[digest[i]&15]);}
+ arch_putc('\n');
+}
 static enum po64_status ce133_commit(bool (*cancel)(void *),void *authority){struct s133_export_view *v=&ce133.view;if(!ce133.shown||!v->last||v->status!=PO64_OK||!ce133_live())return PO64_DENIED;
  if(ce133.workspace){
   struct capsule133_gate g={0};if(!capsule133_gate_begin(&g))return PO64_BUSY;
@@ -3654,7 +3662,20 @@ static enum po64_status ce133_commit(bool (*cancel)(void *),void *authority){str
   struct po64_row published;
   enum po64_status rc=sp133_pce_export_managed(ce133_fs(),usr_global(),g.old,&ce133.dest,&ce133.space.actor,&ce133.space.source,
    &ce133.space_group,sp133_pp_review,0,sp133_pp_provider,0,(struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release},s132_random,0,cancel,authority,true,&published);
-  return capsule133_gate_finish(&g,rc);
+  rc=capsule133_gate_finish(&g,rc);
+  if(rc!=PO64_OK)return rc;
+  /* Confirm the exact reviewed file is visible again on the rebound
+   * profile mount. A mismatch after publication is uncertain, not success
+   * or permission to retry a potentially completed write. */
+  struct po64_snapshot now;struct po64_row row;
+  if(po64_snapshot(ce133_fs(),&now)!=PO64_OK||
+     po159_lookup(ce133_fs(),now,&ce133.dest,&row)!=PO64_OK||
+     row.entry.kind!=SD64_FILE||row.entry.target!=published.entry.target||
+     row.revision!=published.revision||row.bytes!=published.bytes||
+     sd64_compare(&row.entry.key,&published.entry.key)!=0)return PO64_UNCERTAIN;
+  ce133_destination_receipt("STYLEOS SPACE133 CAPSULE PUBLISHED",&row.entry.key);
+  arch_puts("STYLEOS SPACE133 CAPSULE PUBLISHED ROW");field("id",row.entry.target);field("revision",row.revision);field("bytes",row.bytes);field("sequence",now.sequence);arch_putc('\n');
+  return PO64_OK;
  }
  if(ce133.builtin_explorer){struct capsule133_gate g={0};if(!capsule133_gate_begin(&g))return PO64_BUSY;
   if(g.old.mount!=ce133.snapshot.mount||g.old.sequence!=ce133.snapshot.sequence)return PO64_STALE;
@@ -3707,7 +3728,8 @@ void s133_export_ui_action(uint64_t token,uint64_t revision,unsigned action,unsi
   else if(action==CE133_NAME_ERASE){changed=ce133_name_erase(&ce133.name_draft);}
   else if(action==CE133_NAME_CLEAR){while(ce133.name_draft.length)ce133.name_draft.name[--ce133.name_draft.length]=0;changed=true;}
   else if(action==CE133_ADVANCE){struct sd64_key candidate;if(!ce133_name_finish(&ce133.name_draft,&candidate))error=PO64_INVALID;
-   else if((error=ce133_destination_available(&candidate))==PO64_OK){ce133.dest=candidate;ce133.screen=CE133_SUMMARY;changed=true;}}
+   else if((error=ce133_destination_available(&candidate))==PO64_OK){ce133.dest=candidate;ce133.screen=CE133_SUMMARY;changed=true;
+    if(ce133.workspace)ce133_destination_receipt("STYLEOS SPACE133 CAPSULE NAME ACCEPTED",&ce133.dest);}}
  }
  else if(ce133.screen==CE133_REVIEW){if(action==CE133_BACK){ce133.screen=CE133_SUMMARY;changed=true;}
   else if(action==CE133_ADVANCE&&ce133.shown){if(ce133.view.last){enum po64_status rc=ce133_commit(cancel,authority);ce133.screen=CE133_RESULT;ce133_bump();ce133_build_view();ce133.view.status=rc;arch_puts("STYLEOS CAPSULE133 USER EXPORT");field("status",rc);arch_putc('\n');return;}if(ce133.view.offset+ce133.view.copied<ce133.view.path_bytes)ce133.offset+=ce133.view.copied;else{ce133.review++;ce133.offset=0;}changed=true;}}
