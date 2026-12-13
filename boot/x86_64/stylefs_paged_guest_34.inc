@@ -3392,9 +3392,17 @@ static enum po64_status ce133_listing(struct s133_export_view *v){
 
 /* Production route for Explorer and any package declaring portable logical
  * state through the shared SDK. No fallback drops unsupported windows. */
-struct ce133_required_refs {struct sp133_pb_file_ref *rows;size_t count,capacity;};
-static enum po64_status ce133_required_ref(void *ctx,const uint8_t *path,size_t bytes){
+struct ce133_required_refs {
+ struct sp133_pb_file_ref *rows;size_t count,capacity;
+ struct sp133_pb_scoped_ref *scoped;size_t scoped_count,scoped_capacity;uint64_t owner;
+};
+static enum po64_status ce133_required_ref(void *ctx,unsigned area,const uint8_t *path,size_t bytes){
  struct ce133_required_refs *r=ctx;
+ if(area){
+  if(r->scoped_count==SIZE_MAX||(r->scoped&&r->scoped_count>=r->scoped_capacity))return PO64_FULL;
+  if(r->scoped)r->scoped[r->scoped_count]=(struct sp133_pb_scoped_ref){r->owner,area,path,bytes};
+  r->scoped_count++;return PO64_OK;
+ }
  if(r->count==SIZE_MAX||(r->rows&&r->count>=r->capacity))return PO64_FULL;
  if(r->rows)r->rows[r->count]=(struct sp133_pb_file_ref){path,bytes};
  r->count++;return PO64_OK;
@@ -3402,6 +3410,7 @@ static enum po64_status ce133_required_ref(void *ctx,const uint8_t *path,size_t 
 static enum po64_status ce133_required_windows(struct ce133_required_refs *r){
  for(size_t i=0;i<ce133.space.group.window_count;i++){
   const struct sp133_pm_window *w=&ce133.space.group.windows[i];if(w->kind!=SP133_PM_PACKAGE)continue;
+  r->owner=w->package;
   enum po64_status rc=sp133_pp_refs(w->schema,w->state,w->state_bytes,ce133_required_ref,r);
   if(rc!=PO64_OK)return rc;
  }
@@ -3416,13 +3425,15 @@ static enum po64_status ce133_workspace_review(void){
  }
  struct ce133_required_refs required={.count=count};
  enum po64_status measured=ce133_required_windows(&required);if(measured!=PO64_OK)return measured;
- count=required.count;
- if(count>SIZE_MAX/sizeof(struct sp133_pb_file_ref))return PO64_FULL;
- size_t rb=count*sizeof(struct sp133_pb_file_ref);
+ count=required.count;size_t scoped_count=required.scoped_count;
+ if(count>SIZE_MAX/sizeof(struct sp133_pb_file_ref)||scoped_count>SIZE_MAX/sizeof(struct sp133_pb_scoped_ref))return PO64_FULL;
+ size_t rb=count*sizeof(struct sp133_pb_file_ref),sb=scoped_count*sizeof(struct sp133_pb_scoped_ref);
  struct sp133_pb_file_ref *refs=rb?m.allocate(m.ctx,rb):0;
  uint8_t *bytes=cap?m.allocate(m.ctx,cap):0;
+ struct sp133_pb_scoped_ref *scoped=sb?m.allocate(m.ctx,sb):0;
+ struct sp133_pb_inventory protected={0};
  enum po64_status rc=PO64_FULL;
- if((rb&&!refs)||(cap&&!bytes))goto done;
+ if((rb&&!refs)||(cap&&!bytes)||(sb&&!scoped))goto done;
  size_t i=0,at=0;
  for(struct ce133_file *p=ce133.files;p;p=p->next)if(p->row.entry.kind==SD64_FILE){
   size_t begin=at;
@@ -3435,13 +3446,22 @@ static enum po64_status ce133_workspace_review(void){
   }
   refs[i++]=(struct sp133_pb_file_ref){bytes+begin,at-begin};
  }
- required=(struct ce133_required_refs){refs,i,count};
+ required=(struct ce133_required_refs){.rows=refs,.count=i,.capacity=count,.scoped=scoped,.scoped_capacity=scoped_count};
  rc=ce133_required_windows(&required);if(rc!=PO64_OK)goto done;
- if(required.count!=count){rc=PO64_STALE;goto done;}
+ if(required.count!=count||required.scoped_count!=scoped_count){rc=PO64_STALE;goto done;}
  sp133_pb_inventory_cancel(&ce133.space_inventory);
  ce133.space_group=(struct sp133_pm_group){0};
  if(ce133.space_path){m.release(m.ctx,ce133.space_path,ce133.space_path_cap);ce133.space_path=0;ce133.space_path_cap=0;}
- rc=sp133_pb_group_refs(ce133_fs(),usr_global(),&ce133.space,0,0,refs,count,sp133_pp_provider,0,0,0,&ce133.space_inventory,&ce133.space_group);
+ if(scoped_count){
+  struct po64_snapshot old;
+  if(!tea133_prepare(&old)){rc=PO64_BUSY;goto done;}
+  if(old.sequence!=ce133.space.sequence){rc=PO64_STALE;goto done;}
+  rc=sp133_pb_protected_refs(ce133_fs(),usr_global(),&ce133.space,scoped,scoped_count,&protected);
+  rc=tea133_rebound(old,ce133.actor.session,rc);
+  if(po64_snapshot(ce133_fs(),&ce133.snapshot)!=PO64_OK){rc=PO64_STALE;goto done;}
+  if(rc!=PO64_OK)goto done;
+ }
+ rc=sp133_pb_group_refs(ce133_fs(),usr_global(),&ce133.space,protected.rows,protected.count,refs,count,sp133_pp_provider,0,0,0,&ce133.space_inventory,&ce133.space_group);
  if(rc!=PO64_OK)goto done;
  size_t max=SD64_NAME;
  for(size_t j=0;j<ce133.space_group.window_count;j++)if(ce133.space_group.windows[j].kind==SP133_PM_EXPLORER&&ce133.space_group.windows[j].state_bytes>max)max=ce133.space_group.windows[j].state_bytes;
@@ -3452,13 +3472,15 @@ static enum po64_status ce133_workspace_review(void){
    if(n>SIZE_MAX-need){rc=PO64_FULL;goto done;}
    need+=n;if(!row->parent)break;k=(size_t)row->parent-1;
   }
+  if(ce133.space_group.data[j].owner){if(need>SIZE_MAX-65){rc=PO64_FULL;goto done;}need+=65;}
   if(need>max)max=need;
  }
  ce133.space_path=m.allocate(m.ctx,max);
  if(!ce133.space_path){rc=PO64_FULL;goto done;}
  ce133.space_path_cap=max;
 done:
- if(refs)m.release(m.ctx,refs,rb);if(bytes)m.release(m.ctx,bytes,cap);
+ if(refs)m.release(m.ctx,refs,rb);if(bytes)m.release(m.ctx,bytes,cap);if(scoped)m.release(m.ctx,scoped,sb);
+ sp133_pb_inventory_cancel(&protected);
  if(rc!=PO64_OK){sp133_pb_inventory_cancel(&ce133.space_inventory);ce133.space_group=(struct sp133_pm_group){0};}
  return rc;
 }
@@ -3496,7 +3518,13 @@ static bool ce133_workspace_record(uint64_t index,struct s133_export_view *v,con
  if(index>=g->data_count)return false;
  const struct sp133_pm_data *row=&g->data[index];
  if(sp133_pc_state_path(g,(size_t)index,ce133.space_path,ce133.space_path_cap,n)!=PO64_OK)return false;
- *name=ce133.space_path;v->kind=SC133_DATA;v->directory=row->kind==SD64_DIRECTORY;v->bytes=row->bytes;return true;
+ *name=ce133.space_path;v->kind=row->area==NAC133_SETTINGS?SC133_SETTINGS:SC133_DATA;v->directory=row->kind==SD64_DIRECTORY;v->bytes=row->bytes;
+ if(row->owner){const uint8_t *sha=g->packages[row->owner-1].digest;static const char hex[]="0123456789abcdef";
+  if(*n>ce133.space_path_cap-65)return false;
+  for(size_t i=*n;i;i--)ce133.space_path[i+64]=ce133.space_path[i-1];
+  for(unsigned i=0;i<32;i++){ce133.space_path[i*2]=hex[sha[i]>>4];ce133.space_path[i*2+1]=hex[sha[i]&15];}
+  ce133.space_path[64]='/';*n+=65;}
+ return true;
 }
 static bool ce133_review_row(struct s133_export_view *v){uint64_t i=ce133.review;const uint8_t *name=0;size_t n=0;struct sd64_key k;
  if(!i){v->kind=0;name=ce133.dest.name;n=ce133.dest.length;/* Destination directory path precedes filename, as separate exact record. */}

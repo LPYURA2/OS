@@ -7,7 +7,7 @@
  * and immutable saved row are separately checked by the catalog bridge.
  * State is untrusted input to the receiving app; never interpret it as an
  * address, permission, dependency, or instruction to the supervisor. */
-typedef enum po64_status (*sp133_pp_ref_visit)(void *,const uint8_t *,size_t);
+typedef enum po64_status (*sp133_pp_ref_visit)(void *,unsigned,const uint8_t *,size_t);
 /* Walk only the explicitly declared envelope, never an opaque app payload. */
 static inline enum po64_status sp133_pp_refs(uint64_t schema,const uint8_t *state,size_t bytes,
  sp133_pp_ref_visit visit,void *ctx){
@@ -17,25 +17,32 @@ static inline enum po64_status sp133_pp_refs(uint64_t schema,const uint8_t *stat
  struct sty_space_refs r;
  if(!sty_space_refs_begin(state,bytes,&r))return PO64_INVALID;
  while(r.remaining){
-  const uint8_t *path;size_t n;
-  if(!sty_space_refs_next(&r,&path,&n))return PO64_INVALID;
+  const uint8_t *path;size_t n;unsigned area;
+  if(!sty_space_refs_next_scoped(&r,&area,&path,&n))return PO64_INVALID;
   enum po64_status rc=sp133_portable_path_check(path,n);if(rc!=PO64_OK)return rc;
-  if(visit){rc=visit(ctx,path,n);if(rc!=PO64_OK)return rc;}
+  if(visit){rc=visit(ctx,area,path,n);if(rc!=PO64_OK)return rc;}
  }
  return PO64_OK;
 }
-/* Require exact file row in the signed canonical inventory. Scope is
- * ordinary profile data only, not another package's protected state. */
-static inline enum po64_status sp133_pp_require(void *ctx,const uint8_t *path,size_t bytes){
- const struct sp133_pm_group *g=ctx;size_t last=0,n=0;
- for(size_t at=0;at<bytes;){last=at;n=(size_t)path[at]|((size_t)path[at+1]<<8);at+=2+n;}
- uint64_t parent;enum po64_status rc=sp133_pm_directory(g,path,last,&parent);
- if(rc!=PO64_OK)return rc;
- for(size_t i=0;i<g->data_count;i++){
-  const struct sp133_pm_data *d=&g->data[i];if(d->owner||d->area)break;
-  if(!sp133_pm_data_cmp(d,parent,path+last+2,n))return d->kind==SD64_FILE?PO64_OK:PO64_DENIED;
+/* Resolve only canonical inventory rows in the declared owner/area. */
+struct sp133_pp_scope {const struct sp133_pm_group *group;uint64_t owner;};
+static inline enum po64_status sp133_pp_require(void *ctx,unsigned area,const uint8_t *path,size_t bytes){
+ const struct sp133_pp_scope *scope=ctx;const struct sp133_pm_group *g=scope->group;
+ uint64_t owner=area?scope->owner:0,parent=0;
+ if(area&&!owner)return PO64_DENIED;
+ for(size_t at=0;at<bytes;){
+  size_t n=(size_t)path[at]|((size_t)path[at+1]<<8);at+=2;
+  size_t i=0;
+  for(;i<g->data_count;i++){
+   const struct sp133_pm_data *d=&g->data[i];
+   if(d->owner==owner&&d->area==area&&!sp133_pm_data_cmp(d,parent,path+at,n))break;
+  }
+  if(i==g->data_count)return PO64_DENIED;
+  at+=n;
+  if(g->data[i].kind!=(at==bytes?SD64_FILE:SD64_DIRECTORY))return PO64_DENIED;
+  parent=i+1;
  }
- return PO64_DENIED;
+ return PO64_OK;
 }
 static inline enum po64_status sp133_pp_convert(void *ctx,const struct sp133_pm_package *p,
  uint64_t schema,const uint8_t *state,size_t bytes,uint64_t *out_schema,const uint8_t **out,size_t *n){
@@ -49,7 +56,8 @@ static inline enum po64_status sp133_pp_provider(void *ctx,const struct sp133_pm
  (void)ctx;
  if(!g||!p||!w||!g->packages||w->kind!=SP133_PM_PACKAGE||!w->package||w->package>g->package_count||
     p!=&g->packages[w->package-1]||!styleos_package_size_valid(p->bytes)||(w->state_bytes&&!w->state))return PO64_INVALID;
- return sp133_pp_refs(w->schema,w->state,w->state_bytes,sp133_pp_require,(void *)g);
+ struct sp133_pp_scope scope={g,w->package};
+ return sp133_pp_refs(w->schema,w->state,w->state_bytes,sp133_pp_require,&scope);
 }
 static inline enum po64_status sp133_pp_review(void *ctx,const struct sp133_pm_group *g,
  const struct sp133_pm_package *p,const struct sp133_pm_window *w,uint64_t schema,const uint8_t *state,size_t bytes){

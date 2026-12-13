@@ -552,6 +552,22 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  assert(sp133_pb_live(&fs,u,&builder)&&conversions==2&&builder.group.package_count==count&&builder.group.window_count==2&&writes==before);
  struct sp133_pm_group automatic;
  struct sp133_pb_inventory inventory={0};
+ const uint8_t prefs_path[]={5,0,'p','r','e','f','s',6,0,'a','c','t','i','v','e'};
+ struct sp133_pb_scoped_ref required_setting={windows[0].package,NAC133_SETTINGS,prefs_path,sizeof prefs_path};
+ assert(sp133_pb_protected_refs(&fs,u,&builder,&required_setting,1,&inventory)==PO64_OK);
+ assert(inventory.count==2&&inventory.rows[0].owner==windows[0].package&&inventory.rows[0].area==NAC133_SETTINGS);
+ assert(inventory.rows[1].parent==1&&inventory.rows[1].bytes==7&&!memcmp(inventory.rows[1].digest,scoped[2].digest,64));
+ assert(writes==before&&fs.namespace_root==binding->profile);sp133_pb_inventory_cancel(&inventory);
+ required_setting.owner=0;assert(sp133_pb_protected_refs(&fs,u,&builder,&required_setting,1,&inventory)==PO64_INVALID&&!inventory.rows);
+ required_setting.owner=windows[0].package;
+ uint8_t own_state[]={'S','T','Y','R','E','F','0','2',1,0,0,0,1,0,0,0,15,0,0,0,5,0,'p','r','e','f','s',6,0,'a','c','t','i','v','e'};
+ struct sp133_pm_window own_window=windows[0];own_window.schema=sty_space_portable_refs_schema(1);own_window.state=own_state;own_window.state_bytes=sizeof own_state;
+ struct sp133_pm_group own_group=g;own_group.windows=&own_window;own_group.window_count=1;
+ assert(sp133_pm_review(&own_group,sp133_pp_provider,0)==PO64_OK);
+ own_state[12]=2;assert(sp133_pm_review(&own_group,sp133_pp_provider,0)==PO64_DENIED);
+ own_state[12]=3;assert(sp133_pm_review(&own_group,sp133_pp_provider,0)==PO64_INVALID);
+ own_state[12]=1;assert(sp133_pm_review(&own_group,sp133_pp_provider,0)==PO64_OK);
+ puts("SPACE133 required scoped settings: exact owner, nested protected file digest and area refusal PASS");
  /* Shared Explorer path prefixes, canonical insertions before selected
   * rows, and preservation of existing package-owned parent references. */
  const uint8_t ab[]={1,0,'A',1,0,'B'},ac[]={1,0,'A',1,0,'C'},a_path[]={1,0,'A'};

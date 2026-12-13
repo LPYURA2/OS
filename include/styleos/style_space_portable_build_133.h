@@ -166,9 +166,9 @@ static inline void sp133_pb_inventory_cancel(struct sp133_pb_inventory *v){
 }
 /* Merge a single validated path component. Insert in canonical order and
  * rebase all existing parent ordinals, including package-owned rows. */
-static inline enum po64_status sp133_pb_inventory_dir(struct sp133_pb_inventory *v,uint64_t parent,
+static inline enum po64_status sp133_pb_inventory_dir_scoped(struct sp133_pb_inventory *v,uint64_t owner,unsigned area,uint64_t parent,
  const uint8_t *name,size_t n,uint64_t *ordinal){
- struct sp133_pm_data d={.parent=parent,.kind=SD64_DIRECTORY,.name_bytes=(uint16_t)n};
+ struct sp133_pm_data d={.parent=parent,.kind=SD64_DIRECTORY,.name_bytes=(uint16_t)n,.owner=owner,.area=area};
  for(size_t j=0;j<n;j++)d.name[j]=name[j];
  size_t at=0;
  while(at<v->count&&sp133_pm_scoped_cmp(&v->rows[at],&d)<0)at++;
@@ -183,6 +183,10 @@ static inline enum po64_status sp133_pb_inventory_dir(struct sp133_pb_inventory 
  for(size_t j=0;j<v->count;j++)
   if(j!=at&&v->rows[j].parent>(uint64_t)at)v->rows[j].parent++;
  *ordinal=(uint64_t)at+1;return PO64_OK;
+}
+static inline enum po64_status sp133_pb_inventory_dir(struct sp133_pb_inventory *v,uint64_t parent,
+ const uint8_t *name,size_t n,uint64_t *ordinal){
+ return sp133_pb_inventory_dir_scoped(v,0,0,parent,name,n,ordinal);
 }
 static inline enum po64_status sp133_pb_inventory_build_extra(const struct sp133_pm_group *source,
  const struct sp133_pm_data *selected,size_t count,size_t extra,struct nas133_job_memory memory,
@@ -353,5 +357,79 @@ static inline enum po64_status sp133_pb_group_refs(struct po64_service *fs,const
  *out=g;return PO64_OK;
 fail:
  sp133_pb_inventory_cancel(v);return rc;
+}
+/* Exact protected references belong only to the package whose state
+ * declared them. Resolve under the existing serialized catalog gate. */
+struct sp133_pb_scoped_ref {uint64_t owner;unsigned area;const uint8_t *path;size_t bytes;};
+struct sp133_pb_protected_request {
+ const struct sp133_pb *builder;const struct sp133_pb_scoped_ref *refs;size_t count;
+ struct sp133_pb_inventory *inventory;uint8_t *path;size_t cap;
+};
+static inline enum po64_status sp133_pb_protected_query(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sp133_catalog_binding *actor,struct po64_snapshot s,void *ctx){
+ (void)u;struct sp133_pb_protected_request *q=ctx;
+ struct sp133_pc_actor a={.binding=actor};
+ enum po64_status rc=ac132_scan(fs,s,sp133_pc_visit,&a);if(rc!=PO64_OK)return rc;
+ if(!a.found)return PO64_DENIED;
+ for(size_t i=0;i<q->count;i++){
+  const struct sp133_pb_scoped_ref *r=&q->refs[i];
+  const uint8_t *sha=q->builder->group.packages[r->owner-1].digest;
+  size_t used=0;uint64_t parent=0;
+  for(size_t at=0;at<r->bytes;){
+   size_t n=(size_t)r->path[at]|((size_t)r->path[at+1]<<8);at+=2;
+   const uint8_t *name=r->path+at;at+=n;
+   if(used)q->path[used++]='/';
+   for(size_t k=0;k<n;k++)q->path[used++]=name[k];
+   struct po64_row row;
+   rc=nac133_state_export_row(fs,&a.identity,sha,(enum nac133_area)r->area,q->path,used,&row);
+   if(rc!=PO64_OK)return rc;
+   if(at<r->bytes){
+    if(row.entry.kind!=SD64_DIRECTORY)return PO64_DENIED;
+    rc=sp133_pb_inventory_dir_scoped(q->inventory,r->owner,r->area,parent,name,n,&parent);
+   }else{
+    if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
+    struct sp133_pm_data d={.parent=parent,.kind=SD64_FILE,.name_bytes=(uint16_t)n,.bytes=row.bytes,.owner=r->owner,.area=r->area};
+    for(size_t k=0;k<n;k++)d.name[k]=name[k];
+    struct sp133_pc_hash hash={.total=row.bytes};crypto_sha512_init(&hash.sha);
+    rc=po132_read_record(fs,s,&row,sp133_pc_sink,&hash);if(rc!=PO64_OK)return rc;
+    if(hash.seen!=row.bytes)return PO64_STALE;
+    crypto_sha512_final(&hash.sha,d.digest);
+    rc=sp133_pb_inventory_file(q->inventory,&d);
+   }
+   if(rc!=PO64_OK)return rc;
+  }
+ }
+ return po64_snapshot_available(fs,s)?PO64_OK:PO64_STALE;
+}
+static inline enum po64_status sp133_pb_protected_refs(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sp133_pb *b,const struct sp133_pb_scoped_ref *refs,size_t count,struct sp133_pb_inventory *v){
+ if(!v||(!refs&&count))return PO64_INVALID;
+ if(!sp133_pb_live(fs,u,b))return PO64_STALE;
+ size_t capacity=0,cap=0;
+ for(size_t i=0;i<count;i++){
+  const struct sp133_pb_scoped_ref *r=&refs[i];
+  if(!r->owner||r->owner>b->group.package_count||r->area<1||r->area>2||!r->bytes)return PO64_INVALID;
+  enum po64_status rc=sp133_portable_path_check(r->path,r->bytes);if(rc!=PO64_OK)return rc;
+  if(r->bytes>cap)cap=r->bytes;
+  for(size_t at=0;at<r->bytes;){
+   size_t n=(size_t)r->path[at]|((size_t)r->path[at+1]<<8);at+=2+n;
+   if(capacity==SIZE_MAX)return PO64_FULL;
+   capacity++;
+  }
+ }
+ if(v->memory.allocate||v->rows)return PO64_BUSY;
+ if(capacity>SIZE_MAX/sizeof *v->rows)return PO64_FULL;
+ v->memory=b->memory;v->capacity=capacity;
+ if(!count)return PO64_OK;
+ v->rows=b->memory.allocate(b->memory.ctx,capacity*sizeof *v->rows);
+ uint8_t *path=b->memory.allocate(b->memory.ctx,cap);
+ enum po64_status rc=PO64_FULL;
+ if(v->rows&&path){
+  struct sp133_pb_protected_request q={b,refs,count,v,path,cap};
+  rc=sp133_catalog_scoped_query(fs,u,&b->actor,b->sequence,sp133_pb_protected_query,&q);
+ }
+ sp133_pb_release(b->memory,path,cap);
+ if(rc!=PO64_OK)sp133_pb_inventory_cancel(v);
+ return rc;
 }
 #endif
