@@ -1,6 +1,7 @@
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
+#include <styleos/style_space_portable_catalog_133.h>
 #include <styleos/style_space_wire_133.h>
 #include <styleos/style_space_batch_133.h>
 #include <styleos/style_space_mixed_restore_133.h>
@@ -254,6 +255,51 @@ static enum po64_status batch_package_review(void *ctx,const struct nas133_entry
  struct nta133_review review;size_t n=0;enum po64_status rc=nas133_load(&fs,r->users,e,scratch,sizeof scratch,&review,&n);
  return rc==PO64_OK&&n!=e->bytes?PO64_CORRUPT:rc;
 }
+struct pc_fixture {unsigned calls;};
+static enum po64_status pc_convert(void *ctx,const struct sp133_pm_group *g,const struct sp133_pm_package *p,
+ const struct sp133_pm_window *v,uint64_t schema,const uint8_t *local,size_t bytes){
+ struct pc_fixture *f=ctx;f->calls++;
+ return p==&g->packages[v->package-1]&&schema==v->schema&&bytes==v->state_bytes&&!memcmp(local,v->state,bytes)?PO64_OK:PO64_DENIED;
+}
+static void portable_catalog_review_test(struct usr_runtime *u,const struct sp133_catalog_binding *binding,
+ const struct po64_row *receipt,struct sp133_restore_bytes *local){
+ struct sp133_pm_package packages[2]={0};struct sp133_pm_window windows[2]={0};
+ for(size_t i=0;i<2;i++){
+  struct sp133_window w;assert(sp133_window_at(sp133_restore_reader,local,local->bytes,i,&w)==PO64_OK);
+  struct nas133_entry e;assert(sp133_package_decode(local->data+w.id_at,(size_t)w.id_bytes,(struct nas133_binding){0},&e));
+  memcpy(packages[i].digest,e.sha,32);packages[i].bytes=e.bytes;
+  windows[i]=(struct sp133_pm_window){.kind=SP133_PM_PACKAGE,.flags=w.flags,.x=w.x,.y=w.y,.width=w.width,.height=w.height,
+    .package=i+1,.schema=w.schema,.state=local->data+w.state_at,.state_bytes=(size_t)w.state_bytes};
+ }
+ size_t count=2;int cmp=memcmp(packages[0].digest,packages[1].digest,32);
+ if(cmp>0){struct sp133_pm_package p=packages[0];packages[0]=packages[1];packages[1]=p;windows[0].package=2;windows[1].package=1;}
+ if(!cmp){assert(packages[0].bytes==packages[1].bytes);count=1;windows[1].package=1;}
+ struct sd64_key file=key(binding->profile,"Workspace-test.txt");struct po64_row file_row;
+ assert(po64_create_file(&fs,snap(),&file,5,read_pkg,0,&file_row)==PO64_OK);
+ struct sp133_pm_data data={.kind=SD64_FILE,.name_bytes=18,.name="Workspace-test.txt",.bytes=5};
+ crypto_sha512(data.digest,pkg,5);
+ struct sp133_pm_group g={SP133_PM_VERSION,packages,count,&data,1,windows,2};
+ uint8_t saved[1024];struct po64_row actual[1];struct sp133_pc_buffers buf={.local={saved,local->bytes,0},
+   .package=scratch,.package_cap=sizeof scratch,.rows=actual,.row_count=1};
+ struct sp133_pc_reviewed result={0};struct pc_fixture f={0};uint64_t sequence=snap().sequence;unsigned before=writes;
+ assert(local->bytes<=sizeof saved);
+ assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_OK);
+ assert(f.calls==2&&writes==before&&result.sequence==sequence&&result.name.length==receipt->entry.key.length);
+ assert(actual[0].entry.target==file_row.entry.target&&actual[0].revision==file_row.revision&&fs.namespace_root==binding->profile);
+ assert(!memcmp(saved,local->data,local->bytes));
+ struct sp133_pc_reviewed old=result;
+ struct po64_row stale=*receipt;stale.revision++;buf.local.received=0;f.calls=0;
+ assert(sp133_pc_review(&fs,u,binding,sequence,&stale,&g,&buf,pc_convert,&f,&result)==PO64_STALE&&!f.calls);
+ buf.local.received=0;data.digest[0]^=1;
+ assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_STALE&&!f.calls);data.digest[0]^=1;
+ buf.local.received=0;struct sp133_catalog_binding wrong=*binding;wrong.epoch++;
+ assert(sp133_pc_review(&fs,u,&wrong,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_STALE&&!f.calls);
+ buf.local.received=0;windows[1].x++;
+ assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_DENIED&&!f.calls);windows[1].x--;
+ assert(writes==before&&!memcmp(&old,&result,sizeof result)&&fs.namespace_root==binding->profile);
+ file_row=find(&file);assert(po64_change_file(&fs,snap(),&file_row,0)==PO64_OK);
+ puts("SPACE133 portable catalog: protected saved row, actual installed packages and selected profile file, exact digest/revision, stale/foreign/geometry refusal PASS");
+}
 static void batch_roundtrip(struct nwc_service *channel,struct usr_runtime *u,struct sp133_exchanges *x,const struct nas133_live_call *a,const struct nas133_live_call *d){
  struct sp133_batch b={0};struct sp133_batch_spec spec[2]={{.owner=*a},{.owner=*d}};
  struct sp133_exchange_info info;struct sp133_live_state state={0};uint64_t unrelated=0;
@@ -297,6 +343,7 @@ static void batch_roundtrip(struct nwc_service *channel,struct usr_runtime *u,st
  uint8_t envelope[1024];struct batch_snapshot read={.row=receipt,.bytes={envelope,(size_t)receipt.bytes,0}};assert(receipt.bytes<=sizeof envelope);
  assert(sp133_catalog_scoped_query(&fs,u,&binding,snap().sequence,batch_read,&read)==PO64_OK&&read.bytes.received==read.bytes.bytes);
  struct sp133_manifest manifest;assert(sp133_verify(sp133_restore_reader,&read.bytes,read.bytes.bytes,&manifest)==PO64_OK&&manifest.count==2);
+ portable_catalog_review_test(u,&binding,&receipt,&read.bytes);
  struct sp133_mixed_item plan[2];size_t planned=99;struct batch_review_fixture reviewer={u,0,2};
  assert(sp133_mixed_restore_plan(&fs,u,&read.bytes,plan,2,&planned,batch_package_review,&reviewer)==PO64_DENIED&&planned==99&&reviewer.calls==2);
  reviewer.calls=reviewer.refuse=0;
