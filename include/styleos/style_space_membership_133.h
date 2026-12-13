@@ -5,6 +5,12 @@
 /* Live ownership is deliberately not persisted. A catalog object and an
  * authenticated session identify a group; only exact window lifetimes may
  * belong to it. Lock preserves live membership, not selection authority. */
+struct sp133_visibility {
+ struct nwc_task *saved;
+ size_t count,capacity;
+ uint64_t object,account,profile;
+ uint32_t session;
+};
 struct sp133_member_group {
  struct sp133_member_group *next;
  uint64_t object,account,profile;
@@ -12,6 +18,7 @@ struct sp133_member_group {
  struct nwc_task *items;
  size_t count,capacity;
  bool closing;
+ struct sp133_visibility visibility;
 };
 static inline bool sp133_member_bound(const struct sp133_member_group *g,const struct sp133_catalog_binding *b,uint64_t object){
  return g&&b&&object&&g->object==object&&g->account==b->account&&g->profile==b->profile&&g->session==b->session;
@@ -51,12 +58,6 @@ static inline enum po64_status sp133_member_activate(struct nwc_service *n,struc
  * snapshot storage; no process state, persisted snapshot or input is changed.
  * Restore only the same exact group and preserve each original minimized bit.
  * Caller serializes the action and must reconcile focus/taskbar separately. */
-struct sp133_visibility {
- struct nwc_task *saved;
- size_t count,capacity;
- uint64_t object,account,profile;
- uint32_t session;
-};
 static inline enum po64_status sp133_member_visibility(struct nwc_service *n,const struct sp133_member_group *g,
  const struct sp133_catalog_binding *b,uint64_t object,struct sp133_visibility *v,bool hide){
  if(!sp133_member_bound(g,b,object))return PO64_DENIED;
@@ -88,11 +89,63 @@ static inline enum po64_status sp133_member_visibility(struct nwc_service *n,con
    t.minimized=hide;
    if(nwc_task_set_minimized(n,&t,!hide)!=NWC_OK)restored=false;
   }
+  if(!restored&&hide){v->count=g->count;v->object=object;v->account=b->account;v->profile=b->profile;v->session=b->session;}
   return restored?PO64_STALE:PO64_UNCERTAIN;
  }
  if(hide){v->count=g->count;v->object=object;v->account=b->account;v->profile=b->profile;v->session=b->session;}
  else{v->count=0;v->object=v->account=v->profile=0;v->session=0;}
  return PO64_OK;
+}
+/* Match surviving exact lifetimes in their original order. A manual reveal
+ * activates the group and keeps that revealed window visible. Never hide a
+ * window during resume. Retired members cannot be mistaken for replacements. */
+static inline enum po64_status sp133_background_resume(struct nwc_service *n,struct sp133_member_group *g,
+ const struct sp133_catalog_binding *b,bool force,uint32_t *focus){
+ if(!g||!focus||!sp133_member_bound(g,b,g->object))return PO64_DENIED;
+ if(!n||!n->sessions||n->sessions->selected_session!=b->session||n->sessions->selection_epoch!=b->epoch)return PO64_STALE;
+ const struct usr_session *u=usr_find(n->sessions,b->session);
+ if(!u||u->state!=USR_ACTIVE||u->account_id!=b->account)return PO64_DENIED;
+ struct sp133_visibility *v=&g->visibility;
+ if(g->closing||!g->count||!v->count||!v->saved||v->saved==g->items||g->count>g->capacity||v->count>v->capacity||
+    v->object!=g->object||v->account!=b->account||v->profile!=b->profile||v->session!=b->session)return PO64_STALE;
+ size_t j=0;bool reveal=force;
+ for(size_t i=0;i<g->count;i++){
+  struct nwc_task live;
+  if(!nwc_task_lookup(n,g->items[i].window_id,&live)||!sp133_same_owner(&g->items[i],&live))return PO64_STALE;
+  while(j<v->count&&!sp133_same_owner(&v->saved[j],&live))++j;
+  if(j==v->count)return PO64_STALE;
+  ++j;if(!live.minimized)reveal=true;
+ }
+ if(!reveal){*focus=0;return PO64_OK;}
+ j=0;uint32_t target=0;
+ for(size_t i=0;i<g->count;i++){
+  struct nwc_task live;
+  if(!nwc_task_lookup(n,g->items[i].window_id,&live)||!sp133_same_owner(&g->items[i],&live))return PO64_UNCERTAIN;
+  while(j<v->count&&!sp133_same_owner(&v->saved[j],&live))++j;
+  if(j==v->count)return PO64_UNCERTAIN;
+  if(live.minimized&&!v->saved[j].minimized){if(nwc_task_set_minimized(n,&live,false)!=NWC_OK)return PO64_UNCERTAIN;live.minimized=false;}
+  if(!live.minimized)target=live.window_id;
+  ++j;g->items[i]=live;
+ }
+ v->count=0;v->object=v->account=v->profile=0;v->session=0;*focus=target;return PO64_OK;
+}
+/* The durable snapshot describes the workspace before visibility hiding,
+ * not a set of windows which merely happen to be minimized by the shell. */
+static inline bool sp133_background_capture_flags(const struct sp133_member_group *g,const uint32_t *order,
+ struct sp133_capture_window *windows,size_t count){
+ const struct sp133_visibility *v=&g->visibility;
+ if(!v->count)return true;
+ if(!order||!windows||count!=g->count||v->count>v->capacity||!v->saved)return false;
+ for(size_t i=0;i<count;i++){
+  const struct nwc_task *member=0,*prior=0;
+  for(size_t j=0;j<g->count;j++)if(g->items[j].window_id==order[i]){member=&g->items[j];break;}
+  if(!member)return false;
+  for(size_t j=0;j<v->count;j++)if(sp133_same_owner(member,&v->saved[j])){prior=&v->saved[j];break;}
+  if(!prior)return false;
+  windows[i].flags&=~(SP133_MINIMIZED|SP133_FOCUSED);
+  if(prior->minimized)windows[i].flags|=SP133_MINIMIZED;
+ }
+ return true;
 }
 /* Only exact, still-live members may receive a cooperative close request.
  * This function MUST be called after durable save and scope restoration.

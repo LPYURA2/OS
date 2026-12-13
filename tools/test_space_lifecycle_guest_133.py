@@ -47,11 +47,11 @@ def page_after(log):
             p = nums(log[start],PAGE,('catalog','result','status','first','count','selected','name-bytes'))
             catalog,result,status,first,count,selected,name_bytes=p
             require(catalog in (0,1) and result in (0,1) and count<=5 and (not result or not count), 'invalid page')
-            fields=('index','active','closing') if catalog else ('index','window','supported','selected')
+            fields=('index','active','closing','background') if catalog else ('index','window','supported','selected')
             rows=[nums(l,ROW,fields) for l in log[start+1:i]]
             require(len(rows)==count and all(r[0]==j for j,r in enumerate(rows)), 'page rows incomplete/out of order')
             if catalog:
-                require(all(r[1] in (0,1) and r[2] in (0,1) and r[2]<=r[1] for r in rows), 'invalid catalog activity')
+                require(all(r[1] in (0,1) and r[2] in (0,1) and r[2]<=r[1] and r[3] in (0,1) and r[3]<=r[1] and not (r[2] and r[3]) for r in rows), 'invalid catalog activity')
             else:
                 require(all(r[2] in (0,1) and r[3] in (0,1) for r in rows), 'invalid selection')
             latest=p,rows
@@ -154,10 +154,25 @@ def create(d,f,selected):
     require(p[:3]==(0,1,0),'create not successful');d.screen('created');keys(d,'esc')
 
 
-def select_saved(d,f,active):
+def select_saved(d,f,active,background=False):
     p,rows=open_wizard(d,f,True)
-    require(rows==[(0,int(active),0)],'unexpected saved workspace activity')
-    p,rows=click_row(d,f,0);require(rows==[(0,int(active),0)],'catalog selection changed activity')
+    require(rows==[(0,int(active),0,int(background))],'unexpected saved workspace activity')
+    p,rows=click_row(d,f,0);require(rows==[(0,int(active),0,int(background))],'catalog selection changed activity')
+
+
+def background_roundtrip(d,f,selected):
+    select_saved(d,f,True);start=len(lines(d))
+    d.click(f.w//2,(f.h-54-438)//2+318)
+    expect(d,start,b'STYLEOS SPACE133 BACKGROUND status='+field_hex(0)+b' windows='+field_hex(len(selected)))
+    p,_=presented(d,start);require(p[:3]==(1,1,0),'background action failed');keys(d,'esc')
+    select_saved(d,f,True,True);restore=len(lines(d));keys(d,'ret')
+    expect(d,restore,b'STYLEOS SPACE133 FOREGROUND status='+field_hex(0)+b' windows='+field_hex(len(selected)))
+    p,_=presented(d,restore);require(p[:3]==(1,1,0),'foreground action failed');keys(d,'esc')
+    select_saved(d,f,True);keys(d,'esc')
+    log=lines(d)[start:];require(not any(l.startswith(LAUNCH) for l in log),'background duplicated processes')
+    for pid,gen,root,window in selected:
+        require(not any(l.startswith(b'STYLEOS NATIVE TERMINAL pid='+pid+b' gen='+gen+b' root='+root+b' ') or l==b'STYLEOS TEA69 RETIRED pid='+pid+b' window='+window for l in log),'background retired selected process')
+    print('SPACE133 background and foreground without process restart PASS',flush=True)
 
 
 def save_current(d,f,selected):
@@ -166,7 +181,7 @@ def save_current(d,f,selected):
     d.click((f.w-w)//2+20+(w-48)//4,(f.h-54-438)//2+357)
     expect(d,start,b'STYLEOS SPACE133 SAVE CURRENT status='+field_hex(0)+b' windows='+field_hex(len(selected)))
     p,_=presented(d,start);require(p[:3]==(1,1,0),'save-only failed');keys(d,'esc')
-    p,rows=open_wizard(d,f,True);require(rows==[(0,1,0)],'save-only closed workspace');keys(d,'esc')
+    p,rows=open_wizard(d,f,True);require(rows==[(0,1,0,0)],'save-only closed workspace');keys(d,'esc')
     log=lines(d)[start:]
     require(not any(l.startswith(LAUNCH) for l in log),'save-only duplicated processes')
     for pid,gen,root,window in selected:
@@ -182,7 +197,7 @@ def save_close(d,f,selected,untouched=None):
     p,_=presented(d,start);require(p[:3]==(1,1,0),'close request failed')
     catalog_wait_until(d,start,lambda log:close_evidence(log,selected,untouched,before),'normal retirement/root release/image-page reduction missing')
     d.screen('close-complete');keys(d,'esc')
-    p,rows=open_wizard(d,f,True);require(rows==[(0,0,0)],'workspace is not closed');keys(d,'esc')
+    p,rows=open_wizard(d,f,True);require(rows==[(0,0,0,0)],'workspace is not closed');keys(d,'esc')
     print('SPACE133 actual cooperative retirement, exact root release and native image-page reduction PASS',flush=True)
 
 
@@ -236,6 +251,7 @@ def main(efi,out):
         start=len(lines(d));d.click(460,316);marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+two[0]+b' op='+field_hex(2)+b' status='+field_hex(0)+b' directory='
         target=int(park_after(d,start,two[0],marker)[len(marker):],16);require(target and target!=b[1],'did not change directory')
         save_current(d,f,(one,two))
+        background_roundtrip(d,f,(one,two))
         save_close(d,f,(one,two),other)
         start=len(lines(d));keys(d,'f7','f5');catalog_wait_until(d,start,lambda log:catalog_refresh_ready(log,other[0]),'unrelated Explorer no longer responsive')
         require(not any(l.startswith(LAUNCH) for l in lines(d)[start:]),'unrelated Explorer was replaced')
@@ -279,6 +295,13 @@ def contract():
         try:page_after(invalid)
         except RuntimeError:pass
         else:raise AssertionError('malformed page accepted')
+    cat=page.replace(b'catalog=0',b'catalog=1')
+    crow=b'STYLEOS SPACE133 ROW index=0 active=1 closing=0 background=1'
+    assert page_after([cat,crow,END])[1]==[(0,1,0,1)]
+    for invalid in (crow.replace(b'active=1',b'active=0'),crow.replace(b'closing=0',b'closing=1')):
+        try:page_after([cat,invalid,END])
+        except RuntimeError:pass
+        else:raise AssertionError('malformed background accepted')
     o=tuple(field_hex(i) for i in (2,17,0xa420000,7));pid,gen,root,window=o
     assert owner(LAUNCH+b'pid='+pid+b' gen='+gen+b' root='+root+b' window='+window)==o
     key=b'STYLEOS TEA70 INPUT-COUNTS pid='+pid+b' gen='+gen+b' kind='+field_hex(1)+b' code='+field_hex(0x3e)

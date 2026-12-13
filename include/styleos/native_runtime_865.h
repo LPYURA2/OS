@@ -170,10 +170,11 @@ bool s133_space_task_selected(const struct nwc_task *);
 bool s133_space_quick_live(void);
 void s133_space_members_tick(void);
 enum po64_status s133_space_save(const uint8_t *,size_t,uint32_t raised,uint32_t focus);
-struct s133_space_saved {char name[SD64_NAME+1];bool active,closing;};
+struct s133_space_saved {char name[SD64_NAME+1];bool active,closing,background;};
 /* Page and confirmation refer to the exact same catalog rows and epoch. */
 enum po64_status s133_space_saved_page(size_t,struct s133_space_saved *,size_t,size_t *,bool *);
 enum po64_status s133_space_restore(size_t,uint32_t *focus);
+enum po64_status s133_space_background(size_t,uint32_t *focus,uint32_t *raised);
 enum po64_status s133_space_save_current(size_t,uint32_t raised,uint32_t focus);
 enum po64_status s133_space_save_close(size_t,uint32_t raised,uint32_t focus);
 /* Internal safe-root bridge, not an app-facing API. Review returns borrowed

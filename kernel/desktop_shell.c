@@ -2855,7 +2855,7 @@ static void desktop_shell_step(void *opaque)
             process_field(" selected=",space133_selected);process_field(" name-bytes=",space133_catalog?0:space133_name_bytes);arch_putc('\n');
             for(size_t i=0;i<rows;i++){
                 arch_puts("STYLEOS SPACE133 ROW");process_field(" index=",i);
-                if(space133_catalog){process_field(" active=",space133_saved_rows[i].active);process_field(" closing=",space133_saved_rows[i].closing);}
+                if(space133_catalog){process_field(" active=",space133_saved_rows[i].active);process_field(" closing=",space133_saved_rows[i].closing);process_field(" background=",space133_saved_rows[i].background);}
                 else{process_field(" window=",space133_rows[i].window);process_field(" supported=",space133_rows[i].supported);process_field(" selected=",space133_rows[i].selected);}
                 arch_putc('\n');
             }

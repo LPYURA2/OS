@@ -1,6 +1,6 @@
 /* Style Space uses the same modal presentation and input ownership as
  * Capsule. The first provider covers live native Explorer windows. */
-static bool space133_catalog,space133_more,space133_closing_result,space133_saving_result;
+static bool space133_catalog,space133_more,space133_closing_result,space133_saving_result,space133_background_result;
 static bool space133_quick,space133_context,space133_context_presented;
 static struct desk_box space133_context_box;
 static size_t space133_saved_count,space133_saved_choice;
@@ -72,7 +72,7 @@ static void space133_saved_refresh(void){
 }
 static bool space133_open_saved(void){
  if(!space133_fits()||space133_visible||ce133_ui.token||drop_picker_id||tea133_modal||tea133_waiting||update_visible||close133_waiting||session_action132||native_input.capture)return false;
- space133_quick_reset();s133_space_cancel();space133_visible=true;space133_catalog=true;space133_result=false;space133_closing_result=space133_saving_result=false;space133_first=0;
+ space133_quick_reset();s133_space_cancel();space133_visible=true;space133_catalog=true;space133_result=false;space133_closing_result=space133_saving_result=space133_background_result=false;space133_first=0;
  native_drag_cancel();space133_saved_refresh();return true;
 }
 static void space133_restore(void){
@@ -92,6 +92,13 @@ static void space133_save_current(bool close){
  space133_status=close?s133_space_save_close(space133_saved_choice,native_input.raised,native_input.focus):s133_space_save_current(space133_saved_choice,native_input.raised,native_input.focus);
  s133_space_cancel();space133_closing_result=close;space133_saving_result=!close;space133_result=true;space133_presented=false;shell_refreshed=true;
 }
+static void space133_background(void){
+ if(!space133_visible||!space133_catalog||space133_result||!space133_presented||space133_saved_choice>=space133_saved_count)return;
+ const struct s133_space_saved *v=&space133_saved_rows[space133_saved_choice];if(!v->active||v->closing||v->background)return;
+ space133_status=s133_space_background(space133_saved_choice,&native_input.focus,&native_input.raised);
+ s133_space_cancel();space133_background_result=true;space133_result=true;space133_presented=false;shell_refreshed=true;
+}
+static struct desk_box space133_background_button(void){struct desk_box b=space133_box();return (struct desk_box){b.x+20,b.y+302,b.w-40,32};}
 static struct desk_box space133_save_button(void){struct desk_box b=space133_box();return (struct desk_box){b.x+20,b.y+340,(b.w-48)/2,34};}
 static struct desk_box space133_close_button(void){struct desk_box b=space133_box();return (struct desk_box){b.x+28+(b.w-48)/2,b.y+340,(b.w-48)/2,34};}
 static void space133_action(unsigned i){
@@ -113,7 +120,7 @@ static void space133_draw(void){
  int x=b.x+20,w=b.w-40;
  desk_text_scaled(x,b.y+16,w,"Рабочие пространства",CE133_ACCENT,16,true,false);
  if(space133_result){
-  const char *msg=space133_catalog&&space133_closing_result?(space133_status==PO64_OK?"Запрошено закрытие окон":space133_status==PO64_UNCERTAIN?"Закрытие не подтверждено":"Операция не завершена"):space133_catalog&&space133_saving_result?(space133_status==PO64_OK?"Рабочее пространство сохранено":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":"Сохранение не выполнено"):space133_catalog?(space133_status==PO64_OK?"Рабочее пространство открыто":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":"Открытие недоступно"):space133_status==PO64_OK?"Рабочее пространство сохранено":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":space133_status==PO64_DENIED?"Имя занято или доступ запрещён":"Сохранение не выполнено";
+  const char *msg=space133_catalog&&space133_background_result?(space133_status==PO64_OK?"Окна пространства свёрнуты":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":"Сворачивание не выполнено"):space133_catalog&&space133_closing_result?(space133_status==PO64_OK?"Запрошено закрытие окон":space133_status==PO64_UNCERTAIN?"Закрытие не подтверждено":"Операция не завершена"):space133_catalog&&space133_saving_result?(space133_status==PO64_OK?"Рабочее пространство сохранено":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":"Сохранение не выполнено"):space133_catalog?(space133_status==PO64_OK?"Рабочее пространство открыто":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":"Открытие недоступно"):space133_status==PO64_OK?"Рабочее пространство сохранено":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":space133_status==PO64_DENIED?"Имя занято или доступ запрещён":"Сохранение не выполнено";
   desk_text_scaled(x,b.y+82,w,msg,CE133_TEXT,20,true,false);
   desk_text_scaled(x,b.y+126,w,space133_catalog&&space133_closing_result?"Дождитесь обычного завершения выбранных окон.":space133_catalog&&!space133_saving_result?"Остальные приложения не закрывались.":"Открытые приложения не закрывались.",CE133_MUTED,16,false,false);
   ce133_button_draw(space133_button(0),"Закрыть",true);return;
@@ -125,9 +132,10 @@ static void space133_draw(void){
    struct desk_box r=space133_row(i);bool selected=i==space133_saved_choice;
    desk_round(r,selected?CE133_ACCENT:CE133_ROW);
    desk_text_scaled(r.x+12,r.y+9,r.w-154,space133_saved_rows[i].name,selected?CE133_ON_ACCENT:CE133_TEXT,16,false,false);
-   desk_text_scaled(r.x+r.w-138,r.y+10,126,space133_saved_rows[i].closing?"Закрывается":space133_saved_rows[i].active?"Открыто":"Сохранено",selected?CE133_ON_ACCENT:CE133_MUTED,13,false,false);
+   desk_text_scaled(r.x+r.w-138,r.y+10,126,space133_saved_rows[i].closing?"Закрывается":space133_saved_rows[i].background?"В фоне":space133_saved_rows[i].active?"Открыто":"Сохранено",selected?CE133_ON_ACCENT:CE133_MUTED,13,false,false);
   }
-  desk_text_scaled(x,b.y+310,w,"Открытое пространство активируется без дублирования.",CE133_MUTED,14,false,false);
+  if(space133_saved_choice<space133_saved_count&&space133_saved_rows[space133_saved_choice].active&&!space133_saved_rows[space133_saved_choice].closing&&!space133_saved_rows[space133_saved_choice].background)ce133_button_draw(space133_background_button(),"Свернуть пространство",false);
+  else desk_text_scaled(x,b.y+310,w,"Открытое пространство активируется без дублирования.",CE133_MUTED,14,false,false);
   if(space133_saved_choice<space133_saved_count&&space133_saved_rows[space133_saved_choice].active&&!space133_saved_rows[space133_saved_choice].closing){ce133_button_draw(space133_save_button(),"Сохранить",true);ce133_button_draw(space133_close_button(),"Сохранить и закрыть",true);}
   ce133_button_draw(space133_button(0),"Закрыть",false);ce133_button_draw(space133_button(1),"Назад",false);ce133_button_draw(space133_button(2),"Далее",false);ce133_button_draw(space133_button(3),"Открыть",space133_saved_choice<space133_saved_count);return;
  }
@@ -152,7 +160,7 @@ static void space133_draw(void){
 static void space133_mouse(int x,int y){
  for(unsigned i=0;i<4;i++)if(contains(space133_button(i),x,y)){space133_action(i);return;}
  if(space133_result)return;
- if(space133_catalog){if(contains(space133_save_button(),x,y)){space133_save_current(false);return;}if(contains(space133_close_button(),x,y)){space133_save_current(true);return;}for(unsigned i=0;i<space133_saved_count;i++)if(contains(space133_row(i),x,y)){space133_saved_choice=i;space133_presented=false;shell_refreshed=true;return;}return;}
+ if(space133_catalog){if(contains(space133_background_button(),x,y)){space133_background();return;}if(contains(space133_save_button(),x,y)){space133_save_current(false);return;}if(contains(space133_close_button(),x,y)){space133_save_current(true);return;}for(unsigned i=0;i<space133_saved_count;i++)if(contains(space133_row(i),x,y)){space133_saved_choice=i;space133_presented=false;shell_refreshed=true;return;}return;}
  for(unsigned i=0;i<5&&space133_first+i<space133_total;i++)if(contains(space133_row(i),x,y)){space133_status=s133_space_toggle(space133_first+i);space133_refresh();return;}
 }
 static bool space133_key(unsigned key,unsigned mods){
