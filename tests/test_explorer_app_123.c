@@ -20,6 +20,9 @@ static void mock_proof(uint8_t *p,unsigned depth){for(unsigned i=0;i<32;++i)p[i]
 
 static uint64_t serial;
 static bool fail_row,allow_edit,bad_receipt,common_names,reverse_names,changed_receipt;
+static bool capsule_row_mock,capsule_revision_mock;
+static unsigned capsule_requests;
+static uint64_t capsule_mount_mock=1;
 static unsigned edits,edit_submissions;
 static uint64_t edit_response;
 static bool transfer_mock_cancel,transfer_mock_pause;
@@ -71,6 +74,7 @@ static void put_row(uint8_t *p,unsigned i){
  if(i){p[32]=1;sty_ex_put64(p+24,preview_mock_total?preview_mock_total:preview_mock_len?preview_mock_len:UINT64_C(1099511627776));}
  if(tree_mock&&dir)p[16]=40;
  if(bmp_names&&i){p[8]=5;p[41]='.';p[42]='b';p[43]='m';p[44]='p';}
+ if(capsule_row_mock&&i==1){p[8]=9;memcpy(p+40,"b.capsule",9);p[32]=capsule_revision_mock?2:1;}
  if(known_mock&&!dir&&(i==0||i==8||i==9)){
   const char *name=i==0?"Документы":i==8?"Проекты":"Музыка";
   size_t len=strlen(name);memset(p+40,0,256);memcpy(p+40,name,len);p[8]=(uint8_t)len;
@@ -85,6 +89,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
   memcpy(last_preview,p,sizeof last_preview);
   op=0x14d;phase=0;preview_mock_cancel=false;return (struct sty_reply){0,++serial};
  }
+ if(operation==0x14e&&arg==10){assert(capsule_row_mock&&length==56&&sty_ex_le64(p)==2&&sty_ex_le64(p+8)==capsule_mount_mock&&sty_ex_le64(p+40)==3&&sty_ex_le64(p+48)==1);++capsule_requests;return (struct sty_reply){STY_F_OK,0};}
  if(operation==0x14e&&arg==7){assert(address&&length==64&&sty_ex_le64(p)==9&&sty_ex_le64(p+40)==v.rows[v.selected].id&&sty_ex_le64(p+48)==v.rows[v.selected].revision);drop_file_mock_bytes=sty_ex_le64(p+56);++drop_file_requests;return (struct sty_reply){0,0};}
  if(operation==0x14e&&arg==8){assert(address&&length==32);++drop_file_takes;if(!drop_file_mock_ready)return (struct sty_reply){STY_F_BUSY,0};sty_ex_put64(p,9);sty_ex_put64(p+8,drop_file_mock_managed?0:123);sty_ex_put64(p+16,11);sty_ex_put64(p+24,drop_file_mock_bytes);return (struct sty_reply){0,0};}
  if(operation==0x14e&&arg==9){assert(!address&&length==9);++drop_file_cancels;return (struct sty_reply){0,0};}
@@ -200,7 +205,7 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
    unsigned total=mock_total();
    unsigned available=ordinal>=total?0:total-ordinal;
    unsigned count=available>STY_EX_PAGE_ROWS?STY_EX_PAGE_ROWS:available;
-   memset(p,0,length);p[0]=1;p[4]=(uint8_t)count;p[8]=tree_mock?(uint8_t)(1+mock_slot):1;p[16]=changed_receipt?2:1;sty_ex_put64(p+24,mock_current());
+   memset(p,0,length);p[0]=1;p[4]=(uint8_t)count;p[8]=capsule_row_mock?(uint8_t)capsule_mount_mock:tree_mock?(uint8_t)(1+mock_slot):1;p[16]=changed_receipt?2:1;sty_ex_put64(p+24,mock_current());
    for(unsigned i=0;i<count;++i)put_row(p+32+i*STY_EXPLORER_ROW_BYTES,ordinal+i);
    return (struct sty_reply){0,0};
   }
@@ -669,6 +674,15 @@ int main(void){
  changed_receipt=false;known_mock=false;v.first=0;load();
  assert(key(0x24,STY_MOD_CTRL)&&render()&&has_text("Стандартные папки не найдены"));
  assert(key(0x01,0)&&!quick&&edit_submissions==edits_before);
+ /* Repeat import after a catalog remount; reject a changed revision. */
+ capsule_row_mock=true;v.first=0;load();v.selected=1;
+ assert(open_selected()&&capsule_requests==1);
+ capsule_mount_mock=2;
+ assert(open_selected()&&capsule_requests==2&&v.location.mount==2);
+ capsule_revision_mock=true;
+ assert(open_selected()&&capsule_requests==2&&edit.notice&&edit.result==STY_F_STALE);
+ capsule_row_mock=capsule_revision_mock=false;capsule_mount_mock=1;
+ edit.notice=false;load();
  /* Open the exact selected regular file; text, HEX, stale reply,
   * binary pagination and size refusal all leave namespace unchanged. */
  preview_mock_len=12;memcpy(preview_mock_data,"Hello\nWorld!",12);load();v.selected=1;

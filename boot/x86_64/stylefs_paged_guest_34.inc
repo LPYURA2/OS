@@ -2547,12 +2547,7 @@ static enum po64_status workspace133_closure(void *ctx,const struct sp133_pi_rev
  (void)ctx;
  const struct sp133_pm_group *g=&t->decoded.group;
  if(t->space.kind!=SP133_PI_NEW)return PO64_DENIED;
- for(size_t i=0;i<g->package_count;i++){
-  bool used=false;
-  for(size_t j=0;j<g->window_count;j++)if(g->windows[j].kind==SP133_PM_PACKAGE&&g->windows[j].package==i+1){used=true;break;}
-  if(!used)return PO64_DENIED;
- }
- return sp133_pm_review(g,sp133_pp_provider,0);
+ return sp133_pp_closure(g);
 }
 bool s133_capsule_import_page(struct s133_import_page *out){
  if(!out||!capsule133_import_live())return false;

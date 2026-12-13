@@ -849,7 +849,18 @@ static bool open_selected(void){
  if(r->name_bytes>4){
   const uint8_t *p=r->name+r->name_bytes-4;
   if(capsule||(p[0]=='.'&&(p[1]=='t'||p[1]=='T')&&(p[2]=='e'||p[2]=='E')&&(p[3]=='a'||p[3]=='A'))){
-   if(!sty_ex_preview_encode(preview_request,sizeof preview_request,v.location,v.first+v.selected,r->id,r->revision))return false;
+   /* Read-only catalog review can replace the primary mount on cancel.
+    * Renew the observed receipt, but never open a substitute or changed file. */
+   const uint64_t id=r->id,revision=r->revision,directory=v.location.directory,root_id=v.root_id;
+   const unsigned volume=v.active_volume;
+   refresh();
+   if(v.status!=STY_F_OK||v.computer||v.scope_uncertain||v.active_volume!=volume||
+      v.root_id!=root_id||v.location.directory!=directory||v.selected>=v.count||
+      v.rows[v.selected].kind!=1||v.rows[v.selected].id!=id||
+      v.rows[v.selected].revision!=revision||v.first>UINT64_MAX-v.selected){
+    edit.result=v.status==STY_F_OK?STY_F_STALE:v.status;edit.notice=true;return true;
+   }
+   if(!sty_ex_preview_encode(preview_request,sizeof preview_request,v.location,v.first+v.selected,id,revision))return false;
    if(capsule)preview_request[0]=2; /* same scoped selection, distinct import action */
    struct sty_reply reply=sty_call(0x14eu,10,(uintptr_t)preview_request,sizeof preview_request);
    if(reply.status!=STY_F_INVALID){edit.result=reply.status;edit.notice=reply.status!=STY_F_OK;return true;}

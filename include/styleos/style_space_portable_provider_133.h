@@ -88,6 +88,27 @@ static inline enum po64_status sp133_pp_provider(void *ctx,const struct sp133_pm
  if(rc!=PO64_OK)return rc;
  return sp133_pp_refs(w->schema,w->state,w->state_bytes,sp133_pp_require,&scope);
 }
+/* Extra packages require an explicit dependency declaration. */
+struct sp133_pp_dep_match {const struct sp133_pm_package *p;bool found;};
+static inline enum po64_status sp133_pp_match_dependency(void *ctx,const struct sp133_pm_package *p){
+ struct sp133_pp_dep_match *m=ctx;
+ if(m->p->bytes==p->bytes&&!sp133_pm_cmp(m->p->digest,32,p->digest,32))m->found=true;
+ return PO64_OK;
+}
+static inline enum po64_status sp133_pp_closure(const struct sp133_pm_group *g){
+ enum po64_status rc=sp133_pm_review(g,sp133_pp_provider,0);if(rc!=PO64_OK)return rc;
+ for(size_t i=0;i<g->package_count;i++){
+  struct sp133_pp_dep_match m={.p=&g->packages[i]};
+  for(size_t j=0;j<g->window_count&&!m.found;j++){
+   const struct sp133_pm_window *w=&g->windows[j];if(w->kind!=SP133_PM_PACKAGE)continue;
+   if(w->package==i+1){m.found=true;break;}
+   rc=sp133_pp_dependencies(w->schema,w->state,w->state_bytes,sp133_pp_match_dependency,&m);
+   if(rc!=PO64_OK)return rc;
+  }
+  if(!m.found)return PO64_DENIED;
+ }
+ return PO64_OK;
+}
 static inline enum po64_status sp133_pp_review(void *ctx,const struct sp133_pm_group *g,
  const struct sp133_pm_package *p,const struct sp133_pm_window *w,uint64_t schema,const uint8_t *state,size_t bytes){
  enum po64_status rc=sp133_pp_provider(ctx,g,p,w);if(rc!=PO64_OK)return rc;

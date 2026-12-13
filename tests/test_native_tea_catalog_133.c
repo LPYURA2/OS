@@ -527,6 +527,16 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  dep_state[12]=3;assert(!sty_space_refs_begin(dep_state,sizeof dep_state,&ref_cursor));
  assert(sp133_pm_review(&dep_group,sp133_pp_provider,0)==PO64_INVALID);dep_state[12]=2;
  assert(sp133_pm_review(&dep_group,sp133_pp_provider,0)==PO64_OK);
+ assert(sp133_pp_closure(&dep_group)==PO64_OK);
+ struct sp133_pm_package extra_packages[2]={0};
+ extra_packages[0]=packages[0];extra_packages[1]=packages[0];
+ memset(extra_packages[0].digest,0,32);extra_packages[0].digest[31]=1;
+ memset(extra_packages[1].digest,0,32);extra_packages[1].digest[31]=2;
+ dep_group.packages=extra_packages;dep_group.package_count=2;
+ for(size_t k=0;k<2;k++)memcpy(dep_state+16+40*k,extra_packages[0].digest,32);
+ assert(sp133_pp_closure(&dep_group)==PO64_DENIED);
+ for(size_t k=0;k<2;k++)memcpy(dep_state+16+40*k,extra_packages[1].digest,32);
+ assert(sp133_pp_closure(&dep_group)==PO64_OK);
  puts("SPACE133 explicit dependency SDK: exact package inventory, deduplication, malformed and missing dependency refusal PASS");
  uint8_t saved[1024];struct po64_row actual[1];struct sp133_pc_buffers buf={.local={saved,local->bytes,0},
    .package=scratch,.package_cap=sizeof scratch,.rows=actual,.row_count=1};

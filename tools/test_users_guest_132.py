@@ -761,7 +761,19 @@ def guest_capsule_import(d,b,protected=False,review_pages=((1,0),(2,0),(3,0),(3,
     review=b"STYLEOS CAPSULE133 IMPORT REVIEW status=0x0000000000000000"
     shown=b"STYLEOS CAPSULE133 IMPORT PAGE token=";commit=b"STYLEOS CAPSULE133 IMPORT COMMIT status="
     for attempt in (1,2):
-        keys(d,"ret");wait(d,review,seconds=120,occurrence=attempt)
+        start=len(complete_serial_lines(d.uart.read_bytes()))
+        keys(d,"ret")
+        def reviewed(log):
+            for line in log:
+                if line.startswith(b"STYLEOS CAPSULE133 IMPORT REVIEW status="):
+                    require(line.startswith(review),"Capsule import refused: "+line.decode(errors="replace"))
+                    return True
+            return False
+        try:
+            catalog_wait_until(d,start,reviewed,"missing Capsule import review")
+        except RuntimeError:
+            d.screen(f"capsule-import-{attempt}-refusal")
+            raise
         first=wait(d,shown,seconds=120,occurrence=attempt)
         token=re.fullmatch(re.escape(shown)+rb"(0x[0-9a-f]{16}) record=0x0000000000000000 offset=0x0000000000000000",first)
         require(token,"wrong first import page");token=token[1]
