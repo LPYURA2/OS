@@ -2,6 +2,7 @@
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
 #include <styleos/style_space_portable_catalog_133.h>
+#include <styleos/style_space_portable_build_133.h>
 #include <styleos/style_space_portable_catalog_export_133.h>
 #include <styleos/style_space_portable_import_133.h>
 #include <styleos/style_space_wire_133.h>
@@ -431,6 +432,12 @@ static void portable_catalog_export_test(struct usr_runtime *u,const struct sp13
  free(manifest);free(review_bytes);free(t.bytes);
  puts("SPACE133 catalog export: saved real Space, installed tea bytes, profile file and protected settings, signed stage/readback, consent/cancel PASS");
 }
+static enum po64_status pb_test_convert(void *ctx,const struct sp133_pm_package *p,uint64_t schema,
+ const uint8_t *state,size_t bytes,uint64_t *portable_schema,const uint8_t **portable,size_t *n){
+ unsigned *calls=ctx;(*calls)++;
+ if(!p->bytes||!((schema==3&&bytes==6)||(schema==7&&bytes==5)))return PO64_DENIED;
+ *portable_schema=schema;*portable=state;*n=bytes;return PO64_OK;
+}
 static void portable_catalog_review_test(struct usr_runtime *u,const struct sp133_catalog_binding *binding,
  const struct po64_row *receipt,struct sp133_restore_bytes *local){
  struct sp133_pm_package packages[2]={0};struct sp133_pm_window windows[2]={0};
@@ -481,7 +488,32 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_INVALID&&!f.calls);
  scoped[2].area=NAC133_SETTINGS;scoped[2].digest[0]^=1;buf.local.received=0;
  assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&result)==PO64_STALE&&!f.calls&&writes==before);
- scoped[2].digest[0]^=1;portable_catalog_export_test(u,binding,sequence,receipt,&g,&buf);
+ scoped[2].digest[0]^=1;
+ /* Derive the actual export composition from the protected saved row,
+  * not the independent expected fixture arrays. One explicit dependency
+  * duplicates an actual window package and must not add another copy. */
+ struct job_test_memory build_mem={0};struct nas133_job_memory build_memory={&build_mem,job_alloc,job_release};
+ struct sp133_pb builder={0};unsigned conversions=0;
+ build_mem.refuse=true;
+ assert(sp133_pb_prepare(&fs,u,binding,sequence,receipt,0,0,build_memory,pb_test_convert,&conversions,0,0,&builder)==PO64_FULL);
+ assert(!build_mem.active&&!builder.prepared&&!conversions);build_mem.refuse=false;
+ assert(sp133_pb_prepare(&fs,u,binding,sequence,receipt,0,0,build_memory,0,0,0,0,&builder)==PO64_DENIED&&!build_mem.active&&!builder.prepared);
+ struct sp133_pm_package wrong_dep=packages[0];wrong_dep.bytes=wrong_dep.bytes==4097?4098:4097;
+ assert(sp133_pb_prepare(&fs,u,binding,sequence,receipt,&wrong_dep,1,build_memory,pb_test_convert,&conversions,0,0,&builder)==PO64_INVALID);
+ assert(!build_mem.active&&!builder.prepared&&!conversions);
+ assert(sp133_pb_prepare(&fs,u,binding,sequence,receipt,packages,1,build_memory,pb_test_convert,&conversions,0,0,&builder)==PO64_OK);
+ assert(sp133_pb_live(&fs,u,&builder)&&conversions==2&&builder.group.package_count==count&&builder.group.window_count==2&&writes==before);
+ struct sp133_pm_group automatic;
+ assert(sp133_pb_group(&fs,u,&builder,scoped,3,pce_test_provider,0,&automatic)==PO64_OK);
+ for(size_t i=0;i<count;i++)assert(!memcmp(automatic.packages[i].digest,packages[i].digest,32)&&automatic.packages[i].bytes==packages[i].bytes);
+ for(size_t i=0;i<2;i++){
+  const struct sp133_pm_window *v=&automatic.windows[i];assert(v->package==windows[i].package&&v->flags==windows[i].flags&&v->x==windows[i].x&&v->schema==windows[i].schema&&v->state_bytes==windows[i].state_bytes);
+  assert(!memcmp(v->state,windows[i].state,v->state_bytes));
+ }
+ portable_catalog_export_test(u,binding,sequence,receipt,&automatic,&buf);
+ assert(!sp133_pb_live(&fs,u,&builder));sp133_pb_cancel(&builder);
+ assert(!build_mem.active&&build_mem.allocations==build_mem.releases);
+ puts("SPACE133 automatic composition: exact saved catalog row, ordered windows, canonical unique package inventory, explicit portable conversion, export and retirement PASS");
  file_row=find(&file);assert(po64_change_file(&fs,snap(),&file_row,0)==PO64_OK);
  puts("SPACE133 scoped catalog: actual protected nested settings, package owner/area and digest refusal PASS");
  puts("SPACE133 portable catalog: protected saved row, actual installed packages and selected profile file, exact digest/revision, stale/foreign/geometry refusal PASS");

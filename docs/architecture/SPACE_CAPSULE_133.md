@@ -1,5 +1,15 @@
 # Style Space + Style Capsule — совместный блок (133.127)
 
+## 133.142 — автоматическое формирование окон и пакетов из сохранённого пространства (кандидат)
+
+База `78a2a07d207812e0802f28a90c9ff74f62f4d726`, дерево `4ede8e0bf88dcbdd197e0394b453c78dc74d03ea`. 133.141 [49159175459](https://github.com/LPYURA2/OS/actions/runs/49159175459) выполнялся при сверке, все четыре задания ещё in_progress. Последняя полная принятая 133.140 [49153059785](https://github.com/LPYURA2/OS/actions/runs/49153059785), 4/4 PASS. Не объявлять новый независимый импорт принятым до CI.
+
+Добавлен include/styleos/style_space_portable_build_133.h: считывает точный сохранённый STYSPC01 через существующий protected catalog gate, строит ordered windows и deduplicated sorted exact package inventory (digest+length), включая явные зависимости, преобразует Explorer paths из исходного профиля, для каждого package window требует explicit portable conversion callback. Resource-sized allocations, очистка и освобождение на отказе, bind actor/sequence, проверка всех identity до преобразования, никакого запуска, записи, выдачи прав или чтения состояния произвольного процесса. Выбранные profile files/settings/data присоединяются после определения canonical package ordinals, затем прежний provider review и реальные catalog/export checks. Это подготовительный backend для мастера, не UI. Автоматический сбор необходимых файлов/настроек/транзитивных зависимостей и production portable providers ещё отсутствуют; нельзя объявлять перенос всех приложений полностью готовым. Никакого whitelist.
+
+Host fixture строит группу из реального защищённого saved row, независимые окна, dedup explicit dependency, отказ conflicting identity/allocator/absent conversion, сверяет состояния и передаёт автоматически собранную группу в существующий реальный disk export/import тест. Новые испытания локально не выполнялись, требуется CI.
+
+Точка 133.143: сверить CI 133.141/142 (исправить реальные failures первыми), подключить inventory selection/profile paths и реальные portable state provider contract, штатный saved Space context menu → существующий Capsule workflow без фальшивых success кнопок; ordinary file import route; затем полный two-installed-QEMU acceptance. Не менять main, Alpha, Setup, Figma, принятый фундамент. GitHub-only, без force-push.
+
 ## 133.141 — импорт на чистую систему, отсутствующие приложения и начальные настройки (кандидат)
 
 База `154b502f164458b5603643707a0778d54990a816`, дерево `a76c51932dd8ad31bb24e1ac23cd8453f69866fd`. 133.137 [49151602197](https://github.com/LPYURA2/OS/actions/runs/49151602197), 133.138 [49152050689](https://github.com/LPYURA2/OS/actions/runs/49152050689), 133.139 [49152695193](https://github.com/LPYURA2/OS/actions/runs/49152695193), 133.140 [49153059785](https://github.com/LPYURA2/OS/actions/runs/49153059785) — каждый полный CI 4/4 PASS. Последняя принятая 133.140.
