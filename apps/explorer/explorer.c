@@ -325,7 +325,8 @@ static bool known_match(const struct sty_explorer_row *row,unsigned i){
  * directory, using fresh broker receipts; cached locators are not grants. */
 static bool profile_places_rebind(const struct sty_ex_places *places){
  if(v.computer||v.active_volume||v.scope_uncertain||clipboard.op||transfer_id||
-    v.root_id!=state_root||v.location.mount!=state_mount||places->sequence<v.location.sequence)return false;
+    v.root_id!=state_root||(v.location.mount!=state_mount&&v.location.mount!=places->mount)||
+    places->sequence<v.location.sequence)return false;
  struct sty_ex_receipt at;unsigned count;struct sty_ex_path path;
  if(request(STY_EX_PAGE,v.first,STY_EX_PAGE_BYTES)!=STY_F_OK||
     !sty_ex_page_decode(wire,sizeof wire,&at,search_page,STY_EX_PAGE_ROWS,&count)||

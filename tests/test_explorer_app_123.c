@@ -967,6 +967,18 @@ int main(void){
  rebind_path_root=28;assert(known_show()&&known_profile&&known[0].id==29&&state_mount==2&&v.location.mount==2);
  assert(pins[0].mount==2&&pins[1].mount==1&&recent[0].mount==2);
  assert(known_open(0)&&v.status==STY_F_OK&&v.depth==1&&v.location.directory==29);
+ /* The user may refresh before invoking Known Places. The current view
+  * already has a fresh mount while cached profile locators still have the
+  * previous mount. A third, unrelated mount must never be accepted. */
+ dir=0;v=(struct view){.root_id=28,.location={2,2,28}};
+ rebind_page_mount=rebind_places_mount=3;
+ refresh();assert(v.status==STY_F_OK&&v.location.mount==3&&state_mount==2);
+ v.location.mount=4;
+ assert(known_show()&&!known_profile&&state_mount==2&&pins[0].mount==2);
+ v.location.mount=3;
+ assert(known_show()&&known_profile&&known[0].id==29&&state_mount==3);
+ assert(pins[0].mount==3&&pins[1].mount==1&&recent[0].mount==3);
+ assert(known_open(0)&&v.status==STY_F_OK&&v.depth==1&&v.location.directory==29);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;
