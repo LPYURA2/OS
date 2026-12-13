@@ -615,9 +615,9 @@ enum po64_status nas133_data_write(struct po64_service *fs,const struct usr_runt
  struct request q={.op=DATA_WRITE,.data=&d,.entry=e,.cap=n};return perform(fs,u,e->actor,&q);
 }
 
-static bool live_entry(const struct po64_service *fs,const struct usr_runtime *u,const struct nas133_live_call *call,struct nas133_entry *e){
+bool nas133_live_entry(const struct po64_service *fs,const struct usr_runtime *u,const struct nas133_live_call *call,struct nas133_entry *e){
  struct nas133_binding actor;struct usr_package_identity pkg;struct usr_principal who;
- if(!call||!bound(fs,u,&actor)||call->epoch!=actor.epoch||
+ if(!e||!call||!bound(fs,u,&actor)||call->epoch!=actor.epoch||
     usr_resolve_package(u,call->pid,call->handle,call->root,&pkg,&who)!=USR_OK||
     who.account_id!=actor.account||who.session_id!=actor.session||!styleos_package_size_valid(pkg.bytes))return false;
  *e=(struct nas133_entry){.actor=actor,.bytes=pkg.bytes};for(unsigned i=0;i<32;i++)e->sha[i]=pkg.sha[i];return true;
@@ -626,14 +626,14 @@ enum po64_status nas133_live_data_read(struct po64_service *fs,const struct usr_
  enum nac133_area area,const uint8_t *path,size_t length,uint64_t offset,uint8_t *buf,size_t cap,bool approved,struct nac133_data_version *out){
  if(!call||!path||!length||(!buf&&cap)||!out)return PO64_INVALID;
  struct nas133_entry e;
- if(!approved||!live_entry(fs,u,call,&e)){wipe(buf,cap);return PO64_DENIED;}
+ if(!approved||!nas133_live_entry(fs,u,call,&e)){wipe(buf,cap);return PO64_DENIED;}
  return nas133_data_read(fs,u,&e,area,path,length,offset,buf,cap,approved,out);
 }
 enum po64_status nas133_live_data_write(struct po64_service *fs,const struct usr_runtime *u,const struct nas133_live_call *call,
  enum nac133_area area,const uint8_t *path,size_t length,uint64_t id,uint64_t rev,const uint8_t *buf,size_t n,bool approved){
  if(!call||!path||!length||(!buf&&n)||(!id!=!rev))return PO64_INVALID;
  struct nas133_entry e;
- if(!approved||!live_entry(fs,u,call,&e))return PO64_DENIED;
+ if(!approved||!nas133_live_entry(fs,u,call,&e))return PO64_DENIED;
  return nas133_data_write(fs,u,&e,area,path,length,id,rev,buf,n,approved);
 }
 
@@ -694,7 +694,7 @@ enum po64_status nas133_job_submit(struct nas133_jobs *q,const struct nas133_liv
     bytes>SIZE_MAX-sizeof(struct nas133_job)-length||!nac133_data_path_valid(path,length)||
     (op==NAS133_JOB_READ&&(data||id||revision))||(op==NAS133_JOB_WRITE&&(offset||(!id!=!revision)||(!data&&bytes))))return PO64_INVALID;
  if(q->busy)return PO64_BUSY;
- struct nas133_entry e;if(!live_entry(q->fs,q->users,call,&e))return PO64_DENIED;
+ struct nas133_entry e;if(!nas133_live_entry(q->fs,q->users,call,&e))return PO64_DENIED;
  (void)nas133_jobs_reconcile(q);
  if(q->serial==UINT64_MAX)return PO64_FULL;
  q->busy=true;size_t n=sizeof(struct nas133_job)+length+bytes;

@@ -1,5 +1,6 @@
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
+#include <styleos/style_space_package_133.h>
 #include <styleos/style_capsule_session_133.h>
 #include <styleos/style_capsule_fs_133.h>
 #include <styleos/profile_session_132.h>
@@ -239,10 +240,31 @@ static void live_data_test(struct usr_runtime *u,const struct nas133_entry *ae,c
  #define LR(c,allow) nas133_live_data_read(&fs,u,c,NAC133_DATA,(const uint8_t *)"document.txt",12,0,out,sizeof out,allow,&v)
  #define LW(c,allow) nas133_live_data_write(&fs,u,c,NAC133_DATA,(const uint8_t *)"live.txt",8,0,0,(const uint8_t *)"live",4,allow)
  assert(LR(&call,true)==PO64_DENIED&&!v.id);
+ struct sp133_package_id checkpoint={0},other_checkpoint={0};struct sp133_live_state state={0};
+ static const uint8_t checkpoint_data[]={0,7,0xff,19,0,42};
+ assert(sp133_package_capture(&fs,u,&call,3,checkpoint_data,sizeof checkpoint_data,&checkpoint,&state)==PO64_DENIED&&!state.identity);
  assert(usr_record_package(u,app,410,0x52000,ae->sha,ae->bytes)==USR_DENIED);
  assert(usr_record_package(u,app,410,0x51000,ae->sha,ae->bytes)==USR_OK);
  assert(usr_record_package(u,app,410,0x51000,de->sha,de->bytes)==USR_BUSY);
  assert(usr_resolve_package(u,app,410,0x51000,&identity,&who)==USR_OK&&identity.bytes==ae->bytes&&!memcmp(identity.sha,ae->sha,32)&&who.session_id==sid);
+ unsigned checkpoint_writes=writes;struct po64_snapshot checkpoint_snapshot=snap();
+ assert(sp133_package_capture(&fs,u,&call,0,checkpoint_data,sizeof checkpoint_data,&checkpoint,&state)==PO64_INVALID&&!state.identity);
+ assert(sp133_package_capture(&fs,u,&call,3,checkpoint_data,sizeof checkpoint_data,&checkpoint,&state)==PO64_OK);
+ assert(state.identity==checkpoint.bytes&&state.identity_bytes==SP133_PACKAGE_ID_BYTES&&state.schema==3&&state.state==checkpoint_data&&state.state_bytes==sizeof checkpoint_data);
+ assert(writes==checkpoint_writes&&po64_snapshot_available(&fs,checkpoint_snapshot));
+ struct nas133_entry decoded={0};assert(sp133_package_decode(state.identity,state.identity_bytes,ae->actor,&decoded)&&decoded.bytes==ae->bytes&&!memcmp(decoded.sha,ae->sha,32));
+ struct nta133_review reviewed;size_t reviewed_bytes=0;
+ assert(sp133_package_review(&fs,u,ae->actor,checkpoint.bytes,sizeof checkpoint.bytes,scratch,sizeof scratch,&reviewed,&reviewed_bytes)==PO64_OK);
+ assert(reviewed_bytes==ae->bytes&&!memcmp(reviewed.package_sha,ae->sha,32)&&writes==checkpoint_writes);
+ struct sp133_package_id bad=checkpoint;bad.bytes[4]='A';reviewed_bytes=123;
+ assert(sp133_package_review(&fs,u,ae->actor,bad.bytes,sizeof bad.bytes,scratch,sizeof scratch,&reviewed,&reviewed_bytes)==PO64_INVALID&&reviewed_bytes==123);
+ bad=checkpoint;bad.bytes[4]=bad.bytes[4]=='0'?'1':'0';
+ assert(sp133_package_review(&fs,u,ae->actor,bad.bytes,sizeof bad.bytes,scratch,sizeof scratch,&reviewed,&reviewed_bytes)!=PO64_OK&&reviewed_bytes==123);
+ struct nas133_entry wrong_size=*ae;wrong_size.bytes++;assert(sp133_package_encode(&wrong_size,&bad));
+ assert(sp133_package_review(&fs,u,ae->actor,bad.bytes,sizeof bad.bytes,scratch,sizeof scratch,&reviewed,&reviewed_bytes)!=PO64_OK&&reviewed_bytes==123);
+ struct nas133_binding wrong_actor=ae->actor;wrong_actor.account++;
+ assert(sp133_package_review(&fs,u,wrong_actor,checkpoint.bytes,sizeof checkpoint.bytes,scratch,sizeof scratch,&reviewed,&reviewed_bytes)!=PO64_OK&&reviewed_bytes==123);
+ assert(writes==checkpoint_writes);
  memset(out,0xa5,sizeof out);assert(LR(&call,false)==PO64_DENIED&&!v.id);for(size_t i=0;i<sizeof out;i++)assert(!out[i]);
  assert(LW(&call,false)==PO64_DENIED);
  assert(LR(&call,true)==PO64_OK&&v.bytes==10&&!memcmp(out,"owner data",10));assert(LW(&call,true)==PO64_OK);
@@ -250,16 +272,29 @@ static void live_data_test(struct usr_runtime *u,const struct nas133_entry *ae,c
  spec.scheduler_handle=411;spec.page_root=0x52000;assert(pr_admit(u->processes,&spec,&dep)==PR_OK&&usr_bind(u,sid,dep,411)==USR_OK);
  assert(usr_record_package(u,dep,411,0x52000,de->sha,de->bytes)==USR_OK);
  struct nas133_live_call d={dep,411,0x52000,epoch};assert(LR(&d,true)==PO64_DENIED&&LW(&d,true)==PO64_DENIED);
+ assert(sp133_package_capture(&fs,u,&d,9,checkpoint_data,sizeof checkpoint_data,&other_checkpoint,&state)==PO64_OK);
+ assert(memcmp(checkpoint.bytes,other_checkpoint.bytes,sizeof checkpoint.bytes)&&sp133_package_decode(state.identity,state.identity_bytes,de->actor,&decoded)&&!memcmp(decoded.sha,de->sha,32)&&state.schema==9);
+ assert(sp133_package_capture(&fs,u,&forged,3,checkpoint_data,sizeof checkpoint_data,&other_checkpoint,&state)==PO64_DENIED);
  spec.parent_pid=app;spec.scheduler_handle=412;spec.page_root=0x53000;assert(pr_admit(u->processes,&spec,&child)==PR_OK&&usr_bind(u,sid,child,412)==USR_OK);
  struct nas133_live_call c={child,412,0x53000,epoch};assert(LR(&c,true)==PO64_DENIED);
+ assert(sp133_package_capture(&fs,u,&c,3,checkpoint_data,sizeof checkpoint_data,&other_checkpoint,&state)==PO64_DENIED);
  assert(usr_lock(u)==USR_OK);assert(LR(&call,true)==PO64_DENIED);assert(usr_select(u,sid)==USR_OK);
- assert(LR(&call,true)==PO64_DENIED);call.epoch=u->selection_epoch;assert(LR(&call,true)==PO64_OK);
+ assert(LR(&call,true)==PO64_DENIED);
+ assert(sp133_package_capture(&fs,u,&call,3,checkpoint_data,sizeof checkpoint_data,&other_checkpoint,&state)==PO64_DENIED);
+ assert(sp133_package_review(&fs,u,ae->actor,checkpoint.bytes,sizeof checkpoint.bytes,scratch,sizeof scratch,&reviewed,&reviewed_bytes)!=PO64_OK);
+ call.epoch=u->selection_epoch;assert(LR(&call,true)==PO64_OK);
+ struct nas133_binding fresh=ae->actor;fresh.epoch=call.epoch;
+ assert(sp133_package_review(&fs,u,fresh,checkpoint.bytes,sizeof checkpoint.bytes,scratch,sizeof scratch,&reviewed,&reviewed_bytes)==PO64_OK&&reviewed_bytes==ae->bytes);
+ assert(sp133_package_capture(&fs,u,&call,3,checkpoint_data,sizeof checkpoint_data,&other_checkpoint,&state)==PO64_OK&&!memcmp(checkpoint.bytes,other_checkpoint.bytes,sizeof checkpoint.bytes));
  d.epoch=call.epoch;queued_data_test(u,&call,&d);
  assert(pr_transition(u->processes,child,412,PR_EXITED)==PR_OK&&pr_transition(u->processes,dep,411,PR_EXITED)==PR_OK&&pr_transition(u->processes,app,410,PR_EXITED)==PR_OK);
- assert(LR(&call,true)==PO64_DENIED);(void)usr_reconcile(u);
+ assert(LR(&call,true)==PO64_DENIED);
+ assert(sp133_package_capture(&fs,u,&call,3,checkpoint_data,sizeof checkpoint_data,&other_checkpoint,&state)==PO64_DENIED);
+ (void)usr_reconcile(u);
  assert(pr_reap(u->processes,child,412)==PR_OK&&pr_reap(u->processes,dep,411)==PR_OK&&pr_reap(u->processes,app,410)==PR_OK);
  #undef LR
  #undef LW
+ puts("SPACE133 installed package checkpoint binding: distinct exact packages, schema and opaque bytes, read-only verified review, invalid identity/size/actor/epoch and child/retired owner refusal PASS");
  puts("CAPSULE133 verified live package association: exact PID/handle/root/epoch, no child inheritance, immutable digest, separate approval, real data read/write, dependency and retired caller refusal PASS");
 }
 static enum po64_status queued_failed_write(struct usr_runtime *u,const struct nas133_entry *ae,struct nac133_data_version old){
