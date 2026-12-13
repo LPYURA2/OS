@@ -172,3 +172,4 @@ jobs:
             build/space-lifecycle-guest/**/command.json
             build/space-lifecycle-guest/create-close/*.ppm
             build/space-lifecycle-guest/cold-restore/*.ppm
+            build/space-lifecycle-guest/cold-after-save/*.ppm

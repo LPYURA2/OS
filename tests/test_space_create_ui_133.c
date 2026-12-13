@@ -35,13 +35,14 @@ enum po64_status s133_space_save(const uint8_t *name,size_t n,uint32_t raised,ui
 enum po64_status s133_space_task_toggle(const struct nwc_task *t){return t&&t->generation==17&&t->window_id?s133_space_toggle(t->window_id-1):PO64_STALE;}
 bool s133_space_task_selected(const struct nwc_task *t){return backend&&t&&t->generation==17&&t->window_id&&t->window_id<=8&&picks[t->window_id-1];}
 bool s133_space_quick_live(void){if(!backend)return false;for(unsigned i=0;i<8;i++)if(picks[i])return true;return false;}
-static unsigned restores,closes;
+static unsigned restores,closes,updates;
 enum po64_status s133_space_saved_page(size_t first,struct s133_space_saved *rows,size_t cap,size_t *count,bool *more){
  assert(cap==5&&first<=5);*count=first?2:5;*more=!first;
  for(size_t i=0;i<*count;i++){rows[i]=(struct s133_space_saved){.active=i==1};snprintf(rows[i].name,sizeof rows[i].name,"Space %zu",first+i);}
  return PO64_OK;
 }
 enum po64_status s133_space_restore(size_t index,uint32_t *focus){assert(index==1);restores++;*focus=77;return PO64_OK;}
+enum po64_status s133_space_save_current(size_t index,uint32_t raised,uint32_t focus){assert(index==1&&raised==77&&focus==77);updates++;return PO64_OK;}
 enum po64_status s133_space_save_close(size_t index,uint32_t raised,uint32_t focus){assert(index==1&&raised==77&&focus==77);closes++;return PO64_OK;}
 #include "../kernel/desktop_space_133.inc"
 static void hit(struct desk_box b){space133_mouse(b.x+b.w/2,b.y+b.h/2);}
@@ -74,6 +75,8 @@ static void run(int w,int h){
  render(raw,n);hit(space133_button(3));assert(restores==1&&native_input.focus==77&&space133_result);
  hit(space133_button(3));assert(restores==1);hit(space133_button(0));assert(!space133_visible);
  assert(space133_open_saved());hit(space133_row(0));assert(space133_key(1,0)&&!space133_visible&&restores==1);
+ updates=closes=0;assert(space133_open_saved());hit(space133_row(0));render(raw,n);hit(space133_save_button());assert(!updates);
+ hit(space133_row(1));hit(space133_save_button());assert(!updates);render(raw,n);hit(space133_save_button());assert(updates==1&&!closes&&space133_result&&space133_saving_result&&!space133_closing_result);hit(space133_save_button());assert(updates==1);render(raw,n);hit(space133_button(0));assert(!space133_visible);
  closes=0;assert(space133_open_saved());hit(space133_row(0));render(raw,n);hit(space133_close_button());assert(!closes);
  hit(space133_row(1));hit(space133_close_button());assert(!closes);render(raw,n);hit(space133_close_button());assert(closes==1&&space133_result&&space133_closing_result);hit(space133_close_button());assert(closes==1);render(raw,n);hit(space133_button(0));assert(!space133_visible);
  native_input=(struct ndb_input){.raised=6,.focus=1};

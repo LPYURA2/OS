@@ -160,9 +160,24 @@ def select_saved(d,f,active):
     p,rows=click_row(d,f,0);require(rows==[(0,int(active),0)],'catalog selection changed activity')
 
 
+def save_current(d,f,selected):
+    select_saved(d,f,True);start=len(lines(d))
+    w=620 if f.w>650 else f.w-24
+    d.click((f.w-w)//2+20+(w-48)//4,(f.h-54-438)//2+357)
+    expect(d,start,b'STYLEOS SPACE133 SAVE CURRENT status='+field_hex(0)+b' windows='+field_hex(len(selected)))
+    p,_=presented(d,start);require(p[:3]==(1,1,0),'save-only failed');keys(d,'esc')
+    p,rows=open_wizard(d,f,True);require(rows==[(0,1,0)],'save-only closed workspace');keys(d,'esc')
+    log=lines(d)[start:]
+    require(not any(l.startswith(LAUNCH) for l in log),'save-only duplicated processes')
+    for pid,gen,root,window in selected:
+        require(not any(l.startswith(b'STYLEOS NATIVE TERMINAL pid='+pid+b' gen='+gen+b' root='+root+b' ') or l==b'STYLEOS TEA69 RETIRED pid='+pid+b' window='+window for l in log),'save-only retired selected process')
+    print('SPACE133 save current while live PASS',flush=True)
+
+
 def save_close(d,f,selected,untouched=None):
     select_saved(d,f,True);before=latest_pages(lines(d));start=len(lines(d))
-    d.click(f.w//2,(f.h-54-438)//2+357)
+    w=620 if f.w>650 else f.w-24
+    d.click((f.w-w)//2+28+3*(w-48)//4,(f.h-54-438)//2+357)
     expect(d,start,b'STYLEOS SPACE133 SAVE CLOSE REQUEST status='+field_hex(0)+b' windows='+field_hex(len(selected)))
     p,_=presented(d,start);require(p[:3]==(1,1,0),'close request failed')
     catalog_wait_until(d,start,lambda log:close_evidence(log,selected,untouched,before),'normal retirement/root release/image-page reduction missing')
@@ -205,6 +220,7 @@ def main(efi,out):
         # Raised Explorer origin (240,160); first known row local (220,156).
         start=len(lines(d));d.click(460,316);marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+two[0]+b' op='+field_hex(2)+b' status='+field_hex(0)+b' directory='
         target=int(park_after(d,start,two[0],marker)[len(marker):],16);require(target and target!=b[1],'did not change directory')
+        save_current(d,f,(one,two))
         save_close(d,f,(one,two),other)
         start=len(lines(d));keys(d,'f7','f5');catalog_wait_until(d,start,lambda log:catalog_refresh_ready(log,other[0]),'unrelated Explorer no longer responsive')
         require(not any(l.startswith(LAUNCH) for l in lines(d)[start:]),'unrelated Explorer was replaced')
@@ -222,8 +238,20 @@ def main(efi,out):
         require(sorted(directories)==sorted((b[1],target)),'cold restore lost updated path')
         d.screen('cold-restored');keys(d,'esc');select_saved(d,f,True);start=len(lines(d));keys(d,'ret');p,_=presented(d,start)
         require(p[:3]==(1,1,0) and not any(l.startswith(LAUNCH) for l in lines(d)[start:]),'reopening duplicated workspace');keys(d,'esc')
-        save_close(d,f,restored);poweroff_desktop(d)
+        save_current(d,f,restored);poweroff_desktop(d)
     verify(program,disk,public,pkg)
+    with guest(out/'cold-after-save',disk,True) as d:
+        f=login(d,b);select_saved(d,f,False);start=len(lines(d));keys(d,'ret')
+        expect(d,start,b'STYLEOS SPACE133 RESTORE status='+field_hex(0)+b' windows='+field_hex(2));p,_=presented(d,start);require(p[:3]==(1,1,0),'restore after save-only poweroff failed')
+        restored=[owner(l) for l in lines(d)[start:] if l.startswith(LAUNCH)];require(len(restored)==2,'wrong restored process count')
+        directories=[]
+        for o in restored:
+            marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+o[0]+b' op='+field_hex(14)+b' status='+field_hex(0)+b' directory='
+            directories.append(int(park_after(d,start,o[0],marker)[len(marker):],16))
+        require(sorted(directories)==sorted((b[1],target)),'save-only poweroff lost saved paths')
+        d.screen('cold-after-save');keys(d,'esc');save_close(d,f,restored);poweroff_desktop(d)
+    verify(program,disk,public,pkg)
+    print('SPACE133 save current, poweroff while live and cold restore PASS',flush=True)
     print('SPACE133 installed create, update, close, unrelated window, poweroff, cold restore and no duplicate PASS',flush=True)
 
 

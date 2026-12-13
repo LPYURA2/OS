@@ -174,6 +174,7 @@ struct s133_space_saved {char name[SD64_NAME+1];bool active,closing;};
 /* Page and confirmation refer to the exact same catalog rows and epoch. */
 enum po64_status s133_space_saved_page(size_t,struct s133_space_saved *,size_t,size_t *,bool *);
 enum po64_status s133_space_restore(size_t,uint32_t *focus);
+enum po64_status s133_space_save_current(size_t,uint32_t raised,uint32_t focus);
 enum po64_status s133_space_save_close(size_t,uint32_t raised,uint32_t focus);
 /* Internal safe-root bridge, not an app-facing API. Review returns borrowed
  * supervisor spans; a presentation must bind approval to the exact ID.

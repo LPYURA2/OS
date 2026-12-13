@@ -2717,10 +2717,10 @@ enum po64_status s133_space_save(const uint8_t *name,size_t bytes,uint32_t raise
  space133_group_free(group);if(order)s132_pool_capsule_release(0,order,ob);if(states)s132_pool_capsule_release(0,states,sb);if(windows)s132_pool_capsule_release(0,windows,wb);
  s133_space_cancel();arch_puts("STYLEOS SPACE133 CREATE");field("status",rc);arch_putc('\n');return rc;
 }
-/* Save the current exact live members before submitting normal Alt-F4.
- * No untrusted app executes during capture/remount/rebind. A successful
- * return means close requests were queued, NOT that processes have exited. */
-enum po64_status s133_space_save_close(size_t index,uint32_t raised,uint32_t focus){
+/* Save the current exact live members; optionally submit normal Alt-F4.
+ * No untrusted app executes during capture/remount/rebind. Save-only never
+ * submits close requests. Save-and-close OK means queued, not exited. */
+static enum po64_status space133_save_current(size_t index,uint32_t raised,uint32_t focus,bool close){
  if(index>=space133_saved.count)return PO64_STALE;
  struct po64_row row=space133_saved.rows[index];struct sp133_catalog_binding b=space133_saved.binding;uint64_t sequence=space133_saved.sequence;
  space133_saved.count=0;
@@ -2745,11 +2745,13 @@ enum po64_status s133_space_save_close(size_t index,uint32_t raised,uint32_t foc
   struct space133_provider provider={states,0,count,g};
   rc=used==count?sp133_live_collect(n,&selection,order,count,focus,space133_capture,&provider,windows,count):PO64_STALE;
   if(rc==PO64_OK){rc=sp133_catalog_scoped_update(fs,u,&b,sequence,&row,windows,count);rc=tea133_rebound(old,b.session,rc);}
-  if(rc==PO64_OK)rc=sp133_member_request_close(n,g,&b,row.entry.target);
+  if(rc==PO64_OK&&close)rc=sp133_member_request_close(n,g,&b,row.entry.target);
  }
  if(order)s132_pool_capsule_release(0,order,ob);if(states)s132_pool_capsule_release(0,states,sb);if(windows)s132_pool_capsule_release(0,windows,wb);
- arch_puts("STYLEOS SPACE133 SAVE CLOSE REQUEST");field("status",rc);field("windows",count);arch_putc('\n');return rc;
+ arch_puts(close?"STYLEOS SPACE133 SAVE CLOSE REQUEST":"STYLEOS SPACE133 SAVE CURRENT");field("status",rc);field("windows",count);arch_putc('\n');return rc;
 }
+enum po64_status s133_space_save_current(size_t index,uint32_t raised,uint32_t focus){return space133_save_current(index,raised,focus,false);}
+enum po64_status s133_space_save_close(size_t index,uint32_t raised,uint32_t focus){return space133_save_current(index,raised,focus,true);}
 /* Restore only after complete validation and a fresh normal process admission.
  * Until this synchronous command returns, no new app has been dispatched.
  * Roll back only our own newly admitted processes on any failure. */
