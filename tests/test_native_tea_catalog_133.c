@@ -504,14 +504,38 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  assert(sp133_pb_prepare(&fs,u,binding,sequence,receipt,packages,1,build_memory,pb_test_convert,&conversions,0,0,&builder)==PO64_OK);
  assert(sp133_pb_live(&fs,u,&builder)&&conversions==2&&builder.group.package_count==count&&builder.group.window_count==2&&writes==before);
  struct sp133_pm_group automatic;
- assert(sp133_pb_group(&fs,u,&builder,scoped,3,pce_test_provider,0,&automatic)==PO64_OK);
+ struct sp133_pb_inventory inventory={0};
+ /* Shared Explorer path prefixes, canonical insertions before selected
+  * rows, and preservation of existing package-owned parent references. */
+ const uint8_t ab[]={1,0,'A',1,0,'B'},ac[]={1,0,'A',1,0,'C'},a_path[]={1,0,'A'};
+ struct sp133_pm_window explorer[3]={
+  {.kind=SP133_PM_EXPLORER,.schema=1,.width=1,.height=1,.state=ab,.state_bytes=sizeof ab},
+  {.kind=SP133_PM_EXPLORER,.schema=1,.width=1,.height=1,.state=ac,.state_bytes=sizeof ac},
+  {.kind=SP133_PM_EXPLORER,.schema=1,.width=1,.height=1,.state=a_path,.state_bytes=sizeof a_path}};
+ struct sp133_pm_group synthetic=builder.group;
+ synthetic.windows=explorer;synthetic.window_count=3;
+ assert(sp133_pb_inventory_build(&synthetic,scoped,3,build_memory,0,0,&inventory)==PO64_OK);
+ assert(inventory.count==6&&inventory.rows[0].name[0]=='A'&&inventory.rows[1].kind==SD64_FILE);
+ assert(inventory.rows[2].name[0]=='B'&&inventory.rows[2].parent==1&&inventory.rows[3].name[0]=='C'&&inventory.rows[3].parent==1);
+ assert(inventory.rows[4].owner==scoped[1].owner&&inventory.rows[5].parent==5&&!memcmp(inventory.rows[5].digest,scoped[2].digest,64));
+ synthetic.data=inventory.rows;synthetic.data_count=inventory.count;
+ assert(sp133_pm_review(&synthetic,0,0)==PO64_OK);
+ sp133_pb_inventory_cancel(&inventory);
+ struct sp133_pm_data blocked={.kind=SD64_FILE,.name_bytes=1,.name="A"};
+ assert(sp133_pb_inventory_build(&synthetic,&blocked,1,build_memory,0,0,&inventory)==PO64_DENIED&&!inventory.rows&&!inventory.memory.allocate);
+ build_mem.refuse=true;
+ assert(sp133_pb_inventory_build(&synthetic,scoped,3,build_memory,0,0,&inventory)==PO64_FULL&&!inventory.rows&&!inventory.memory.allocate);
+ build_mem.refuse=false;
+ assert(sp133_pb_group_auto(&fs,u,&builder,scoped,3,pce_test_provider,0,0,0,&inventory,&automatic)==PO64_OK);
+ assert(automatic.data_count==3);
+
  for(size_t i=0;i<count;i++)assert(!memcmp(automatic.packages[i].digest,packages[i].digest,32)&&automatic.packages[i].bytes==packages[i].bytes);
  for(size_t i=0;i<2;i++){
   const struct sp133_pm_window *v=&automatic.windows[i];assert(v->package==windows[i].package&&v->flags==windows[i].flags&&v->x==windows[i].x&&v->schema==windows[i].schema&&v->state_bytes==windows[i].state_bytes);
   assert(!memcmp(v->state,windows[i].state,v->state_bytes));
  }
  portable_catalog_export_test(u,binding,sequence,receipt,&automatic,&buf);
- assert(!sp133_pb_live(&fs,u,&builder));sp133_pb_cancel(&builder);
+ assert(!sp133_pb_live(&fs,u,&builder));sp133_pb_inventory_cancel(&inventory);sp133_pb_cancel(&builder);
  assert(!build_mem.active&&build_mem.allocations==build_mem.releases);
  puts("SPACE133 automatic composition: exact saved catalog row, ordered windows, canonical unique package inventory, explicit portable conversion, export and retirement PASS");
  file_row=find(&file);assert(po64_change_file(&fs,snap(),&file_row,0)==PO64_OK);
