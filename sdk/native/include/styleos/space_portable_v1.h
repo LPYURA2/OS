@@ -35,17 +35,38 @@ static inline uint64_t sty_space_portable_refs_schema(uint64_t version){
  * each LE32 path length. Area 0 = profile, 1 = own settings, 2 = own
  * application data. Never declare credentials or host-specific state. */
 enum sty_space_ref_area {STY_SPACE_PROFILE=0,STY_SPACE_SETTINGS=1,STY_SPACE_DATA=2};
-struct sty_space_refs {const uint8_t *at;size_t bytes;uint32_t remaining;bool scoped;};
+/* STYREF03: magic, LE32 reference count, LE32 dependency count,
+ * dependency records (32-byte exact package SHA-256 + LE64 package size),
+ * STYREF02 scoped file records, then opaque application payload.
+ * Dependencies request inclusion, never permission or automatic execution.
+ * The app must declare every required additional package explicitly. */
+struct sty_space_refs {const uint8_t *at;size_t bytes;uint32_t remaining;bool scoped;
+ const uint8_t *dependencies;uint32_t dependency_count;};
+static inline bool sty_space_refs_dep_at(const struct sty_space_refs *r,uint32_t index,
+ const uint8_t **digest,uint64_t *bytes){
+ if(!r||!digest||!bytes||index>=r->dependency_count||!r->dependencies)return false;
+ const uint8_t *p=r->dependencies+(size_t)index*40u;
+ uint64_t n=0;for(unsigned i=0;i<8;i++)n|=(uint64_t)p[32+i]<<(8*i);
+ *digest=p;*bytes=n;return true;
+}
 static inline uint32_t sty_space_refs_u32(const uint8_t *p){
  return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
 }
 static inline bool sty_space_refs_begin(const uint8_t *state,size_t bytes,struct sty_space_refs *out){
  if(!state||!out||bytes<12)return false;
  for(unsigned i=0;i<7;i++)if(state[i]!=(uint8_t)"STYREF0"[i])return false;
- if(state[7]!='1'&&state[7]!='2')return false;
- bool scoped=state[7]=='2';uint32_t count=sty_space_refs_u32(state+8);
- if(count>(bytes-12)/(scoped?11u:7u))return false;
- *out=(struct sty_space_refs){state+12,bytes-12,count,scoped};return true;
+ if(state[7]!='1'&&state[7]!='2'&&state[7]!='3')return false;
+ bool scoped=state[7]!='1';uint32_t count=sty_space_refs_u32(state+8),deps=0;
+ size_t head=12;const uint8_t *dep=0;
+ if(state[7]=='3'){
+  if(bytes<16)return false;
+  deps=sty_space_refs_u32(state+12);head=16;
+  if(deps>(bytes-head)/40u)return false;
+  dep=state+head;head+=(size_t)deps*40u;
+ }
+ if(count>(bytes-head)/(scoped?11u:7u))return false;
+ *out=(struct sty_space_refs){.at=state+head,.bytes=bytes-head,.remaining=count,
+  .scoped=scoped,.dependencies=dep,.dependency_count=deps};return true;
 }
 static inline bool sty_space_refs_next_scoped(struct sty_space_refs *r,unsigned *area,const uint8_t **path,size_t *bytes){
  if(!r||!area||!path||!bytes||!r->remaining)return false;

@@ -1,6 +1,7 @@
 #ifndef STYLEOS_SPACE_PORTABLE_BUILD_133_H
 #define STYLEOS_SPACE_PORTABLE_BUILD_133_H
 #include <styleos/style_space_portable_catalog_133.h>
+#include <styleos/style_space_portable_provider_133.h>
 /* Supervisor-owned composition of a saved Space, not an installer or
  * application callback in an unrestricted mount. Read exact catalog row,
  * build the ordered windows and unique exact package table automatically.
@@ -48,6 +49,17 @@ static inline enum po64_status sp133_pb_add(struct sp133_pb *b,const struct sp13
  for(size_t j=n;j>at;j--)b->packages[j]=b->packages[j-1];
  b->packages[at]=*p;b->group.package_count=n+1;return PO64_OK;
 }
+static inline enum po64_status sp133_pb_measure_dependency(void *ctx,const struct sp133_pm_package *p){
+ (void)p;size_t *n=ctx;if(*n==SIZE_MAX)return PO64_FULL;(*n)++;return PO64_OK;
+}
+static inline enum po64_status sp133_pb_insert_dependency(void *ctx,const struct sp133_pm_package *p){
+ return sp133_pb_add(ctx,p);
+}
+static inline enum po64_status sp133_pb_declared_dependencies(const struct sp133_restore_bytes *local,
+ const struct sp133_window *w,sp133_pp_dep_visit visit,void *ctx){
+ if((w->schema&(STY_SPACE_PORTABLE_FLAG|STY_SPACE_REFS_FLAG))!=(STY_SPACE_PORTABLE_FLAG|STY_SPACE_REFS_FLAG))return PO64_OK;
+ return sp133_pp_dependencies(w->schema,local->data+w->state_at,(size_t)w->state_bytes,visit,ctx);
+}
 static inline bool sp133_pb_explorer(const struct sp133_restore_bytes *local,const struct sp133_window *w){
  return w->id_bytes==20&&!sp133_pm_cmp(local->data+w->id_at,20,(const uint8_t *)"org.styleos.explorer",20);
 }
@@ -81,9 +93,18 @@ static inline enum po64_status sp133_pb_prepare(struct po64_service *fs,const st
  struct sp133_manifest m;
  rc=sp133_verify(sp133_restore_reader,&b->local,b->local.bytes,&m);if(rc!=PO64_OK)goto fail;
  if(!m.count){rc=PO64_DENIED;goto fail;}
- if(m.count>SIZE_MAX/sizeof *b->windows||dep_count>SIZE_MAX-(size_t)m.count||
-    (size_t)m.count+dep_count>SIZE_MAX/sizeof *b->packages){rc=PO64_FULL;goto fail;}
- b->window_cap=(size_t)m.count;b->package_cap=b->window_cap+dep_count;
+ if(m.count>SIZE_MAX/sizeof *b->windows){rc=PO64_FULL;goto fail;}
+ size_t total_deps=dep_count;
+ for(size_t i=0;i<(size_t)m.count;i++){
+  if(cancel&&cancel(authority)){rc=PO64_CANCELLED;goto fail;}
+  struct sp133_window w;rc=sp133_window_at(sp133_restore_reader,&b->local,b->local.bytes,i,&w);if(rc!=PO64_OK)goto fail;
+  if(sp133_pb_explorer(&b->local,&w))continue;
+  rc=sp133_pb_declared_dependencies(&b->local,&w,sp133_pb_measure_dependency,&total_deps);
+  if(rc!=PO64_OK)goto fail;
+ }
+ if(total_deps>SIZE_MAX-(size_t)m.count||
+    (size_t)m.count+total_deps>SIZE_MAX/sizeof *b->packages){rc=PO64_FULL;goto fail;}
+ b->window_cap=(size_t)m.count;b->package_cap=b->window_cap+total_deps;
  rc=PO64_FULL;
  b->windows=memory.allocate(memory.ctx,b->window_cap*sizeof *b->windows);if(!b->windows)goto fail;
  b->packages=memory.allocate(memory.ctx,b->package_cap*sizeof *b->packages);if(!b->packages)goto fail;
@@ -102,6 +123,8 @@ static inline enum po64_status sp133_pb_prepare(struct po64_service *fs,const st
    struct sp133_pm_package p;
    if(!convert||!sp133_pb_package(&b->local,&w,&p)){rc=PO64_DENIED;goto fail;}
    rc=sp133_pb_add(b,&p);if(rc!=PO64_OK)goto fail;
+   rc=sp133_pb_declared_dependencies(&b->local,&w,sp133_pb_insert_dependency,b);
+   if(rc!=PO64_OK)goto fail;
   }
  }
  if(b->path_bytes){b->paths=memory.allocate(memory.ctx,b->path_bytes);if(!b->paths){rc=PO64_FULL;goto fail;}}

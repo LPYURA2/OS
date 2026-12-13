@@ -24,6 +24,32 @@ static inline enum po64_status sp133_pp_refs(uint64_t schema,const uint8_t *stat
  }
  return PO64_OK;
 }
+/* Only the explicit STYREF03 section can request additional packages. */
+typedef enum po64_status (*sp133_pp_dep_visit)(void *,const struct sp133_pm_package *);
+static inline enum po64_status sp133_pp_dependencies(uint64_t schema,const uint8_t *state,size_t bytes,
+ sp133_pp_dep_visit visit,void *ctx){
+ if(!sty_space_portable_schema_valid(schema))return PO64_DENIED;
+ if(bytes&&!state)return PO64_INVALID;
+ if(!(schema&STY_SPACE_REFS_FLAG))return PO64_OK;
+ struct sty_space_refs r;
+ if(!sty_space_refs_begin(state,bytes,&r))return PO64_INVALID;
+ for(uint32_t i=0;i<r.dependency_count;i++){
+  const uint8_t *digest;struct sp133_pm_package p;
+  if(!sty_space_refs_dep_at(&r,i,&digest,&p.bytes)||!styleos_package_size_valid(p.bytes)||
+     sp133_pm_zero(digest,32))return PO64_INVALID;
+  for(unsigned j=0;j<32;j++)p.digest[j]=digest[j];
+  if(visit){enum po64_status rc=visit(ctx,&p);if(rc!=PO64_OK)return rc;}
+ }
+ return PO64_OK;
+}
+static inline enum po64_status sp133_pp_require_dependency(void *ctx,const struct sp133_pm_package *p){
+ const struct sp133_pm_group *g=ctx;
+ size_t lo=0,hi=g->package_count;
+ while(lo<hi){size_t mid=lo+(hi-lo)/2;if(sp133_pm_cmp(g->packages[mid].digest,32,p->digest,32)<0)lo=mid+1;else hi=mid;}
+ if(lo==g->package_count||sp133_pm_cmp(g->packages[lo].digest,32,p->digest,32)||
+    g->packages[lo].bytes!=p->bytes)return PO64_DENIED;
+ return PO64_OK;
+}
 /* Resolve only canonical inventory rows in the declared owner/area. */
 struct sp133_pp_scope {const struct sp133_pm_group *group;uint64_t owner;};
 static inline enum po64_status sp133_pp_require(void *ctx,unsigned area,const uint8_t *path,size_t bytes){
@@ -49,6 +75,7 @@ static inline enum po64_status sp133_pp_convert(void *ctx,const struct sp133_pm_
  (void)ctx;
  if(!p||!styleos_package_size_valid(p->bytes)||!out_schema||!out||!n||(bytes&&!state))return PO64_INVALID;
  enum po64_status rc=sp133_pp_refs(schema,state,bytes,0,0);if(rc!=PO64_OK)return rc;
+ rc=sp133_pp_dependencies(schema,state,bytes,0,0);if(rc!=PO64_OK)return rc;
  *out_schema=schema;*out=state;*n=bytes;return PO64_OK;
 }
 static inline enum po64_status sp133_pp_provider(void *ctx,const struct sp133_pm_group *g,
@@ -57,6 +84,8 @@ static inline enum po64_status sp133_pp_provider(void *ctx,const struct sp133_pm
  if(!g||!p||!w||!g->packages||w->kind!=SP133_PM_PACKAGE||!w->package||w->package>g->package_count||
     p!=&g->packages[w->package-1]||!styleos_package_size_valid(p->bytes)||(w->state_bytes&&!w->state))return PO64_INVALID;
  struct sp133_pp_scope scope={g,w->package};
+ enum po64_status rc=sp133_pp_dependencies(w->schema,w->state,w->state_bytes,sp133_pp_require_dependency,(void *)g);
+ if(rc!=PO64_OK)return rc;
  return sp133_pp_refs(w->schema,w->state,w->state_bytes,sp133_pp_require,&scope);
 }
 static inline enum po64_status sp133_pp_review(void *ctx,const struct sp133_pm_group *g,

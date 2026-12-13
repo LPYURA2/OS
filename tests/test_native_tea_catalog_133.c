@@ -503,6 +503,31 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  ref_state[12]=255;assert(sp133_pm_review(&refs_group,sp133_pp_provider,0)==PO64_INVALID);ref_state[12]=20;
  assert(sp133_pm_review(&refs_group,sp133_pp_provider,0)==PO64_OK);
  puts("SPACE133 shared portable SDK schema and required profile file envelope: exact inventory, malformed and missing reference refusal PASS");
+ /* An explicit additional package must match both digest and size.
+  * Duplicate declarations share one canonical package record. */
+ uint8_t dep_state[97]={'S','T','Y','R','E','F','0','3',0,0,0,0,2,0,0,0};
+ for(size_t k=0;k<2;k++){
+  memcpy(dep_state+16+40*k,packages[0].digest,32);
+  for(unsigned j=0;j<8;j++)dep_state[48+40*k+j]=(uint8_t)(packages[0].bytes>>(8*j));
+ }
+ dep_state[96]=0x42;
+ struct sp133_pm_window dep_window=declared[0];dep_window.package=1;
+ dep_window.schema=sty_space_portable_refs_schema(1);dep_window.state=dep_state;dep_window.state_bytes=sizeof dep_state;
+ struct sp133_pm_group dep_group=portable;dep_group.windows=&dep_window;dep_group.window_count=1;dep_group.package_count=1;
+ assert(sp133_pm_review(&dep_group,sp133_pp_provider,0)==PO64_OK);
+ assert(sty_space_refs_begin(dep_state,sizeof dep_state,&ref_cursor)&&ref_cursor.dependency_count==2);
+ assert(sty_space_refs_payload(&ref_cursor,&ref_payload,&payload_bytes)&&payload_bytes==1&&*ref_payload==0x42);
+ size_t dep_measured=0;
+ assert(sp133_pp_dependencies(dep_window.schema,dep_state,sizeof dep_state,sp133_pb_measure_dependency,&dep_measured)==PO64_OK&&dep_measured==2);
+ struct sp133_pm_package dep_rows[2]={0};struct sp133_pb dep_builder={.packages=dep_rows,.package_cap=2};
+ assert(sp133_pp_dependencies(dep_window.schema,dep_state,sizeof dep_state,sp133_pb_insert_dependency,&dep_builder)==PO64_OK);
+ assert(dep_builder.group.package_count==1&&!memcmp(dep_rows[0].digest,packages[0].digest,32)&&dep_rows[0].bytes==packages[0].bytes);
+ dep_state[56]^=1;assert(sp133_pm_review(&dep_group,sp133_pp_provider,0)==PO64_DENIED);dep_state[56]^=1;
+ dep_state[88]^=1;assert(sp133_pm_review(&dep_group,sp133_pp_provider,0)!=PO64_OK);dep_state[88]^=1;
+ dep_state[12]=3;assert(!sty_space_refs_begin(dep_state,sizeof dep_state,&ref_cursor));
+ assert(sp133_pm_review(&dep_group,sp133_pp_provider,0)==PO64_INVALID);dep_state[12]=2;
+ assert(sp133_pm_review(&dep_group,sp133_pp_provider,0)==PO64_OK);
+ puts("SPACE133 explicit dependency SDK: exact package inventory, deduplication, malformed and missing dependency refusal PASS");
  uint8_t saved[1024];struct po64_row actual[1];struct sp133_pc_buffers buf={.local={saved,local->bytes,0},
    .package=scratch,.package_cap=sizeof scratch,.rows=actual,.row_count=1};
  struct sp133_pc_reviewed result={0};struct pc_fixture f={0};uint64_t sequence=snap().sequence;unsigned before=writes;
