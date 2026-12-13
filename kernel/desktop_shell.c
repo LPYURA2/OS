@@ -2730,6 +2730,7 @@ static void desktop_shell_step(void *opaque)
     s133_space_members_tick();ce133_sync();drop_picker_sync();tea133_sync();capsule133_sync();
     if(space133_visible&&(ce133_ui.token||drop_picker_id||tea133_modal||tea133_waiting||update_visible||close133_waiting||session_action132))space133_close();
     if(space133_quick&&(menu||!space133_available()||!s133_space_quick_live()))space133_quick_reset();
+    space133_tick();
 #endif
     struct desk_event e;
 #if (defined(STYLEOS_TEST_DESKTOP_INTERACTIVE_863) || defined(STYLEOS_OWNED_SHELL_865))

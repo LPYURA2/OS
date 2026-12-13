@@ -3,7 +3,7 @@
 #include <styleos/style_space_package_133.h>
 #include <styleos/style_space_wire_133.h>
 #include <styleos/style_space_batch_133.h>
-#include <styleos/style_space_restore_133.h>
+#include <styleos/style_space_mixed_restore_133.h>
 #include <styleos/style_capsule_session_133.h>
 #include <styleos/style_capsule_fs_133.h>
 #include <styleos/profile_session_132.h>
@@ -248,6 +248,12 @@ static enum po64_status batch_read(struct po64_service *v,const struct usr_runti
 static enum po64_status batch_delete(struct po64_service *v,const struct usr_runtime *u,const struct sp133_catalog_binding *b,struct po64_snapshot s,void *ctx){
  return sp133_catalog_change(v,u,b,s,ctx,0,0,true);
 }
+struct batch_review_fixture {const struct usr_runtime *users;size_t calls,refuse;};
+static enum po64_status batch_package_review(void *ctx,const struct nas133_entry *e){
+ struct batch_review_fixture *r=ctx;if(++r->calls==r->refuse)return PO64_DENIED;
+ struct nta133_review review;size_t n=0;enum po64_status rc=nas133_load(&fs,r->users,e,scratch,sizeof scratch,&review,&n);
+ return rc==PO64_OK&&n!=e->bytes?PO64_CORRUPT:rc;
+}
 static void batch_roundtrip(struct nwc_service *channel,struct usr_runtime *u,struct sp133_exchanges *x,const struct nas133_live_call *a,const struct nas133_live_call *d){
  struct sp133_batch b={0};struct sp133_batch_spec spec[2]={{.owner=*a},{.owner=*d}};
  struct sp133_exchange_info info;struct sp133_live_state state={0};uint64_t unrelated=0;
@@ -291,10 +297,16 @@ static void batch_roundtrip(struct nwc_service *channel,struct usr_runtime *u,st
  uint8_t envelope[1024];struct batch_snapshot read={.row=receipt,.bytes={envelope,(size_t)receipt.bytes,0}};assert(receipt.bytes<=sizeof envelope);
  assert(sp133_catalog_scoped_query(&fs,u,&binding,snap().sequence,batch_read,&read)==PO64_OK&&read.bytes.received==read.bytes.bytes);
  struct sp133_manifest manifest;assert(sp133_verify(sp133_restore_reader,&read.bytes,read.bytes.bytes,&manifest)==PO64_OK&&manifest.count==2);
+ struct sp133_mixed_item plan[2];size_t planned=99;struct batch_review_fixture reviewer={u,0,2};
+ assert(sp133_mixed_restore_plan(&fs,u,&read.bytes,plan,2,&planned,batch_package_review,&reviewer)==PO64_DENIED&&planned==99&&reviewer.calls==2);
+ reviewer.calls=reviewer.refuse=0;
+ assert(sp133_mixed_restore_plan(&fs,u,&read.bytes,plan,1,&planned,batch_package_review,&reviewer)==PO64_FULL&&!reviewer.calls&&planned==99);
+ assert(sp133_mixed_restore_plan(&fs,u,&read.bytes,plan,2,&planned,batch_package_review,&reviewer)==PO64_OK&&planned==2&&reviewer.calls==2);
  struct sp133_batch_spec apply[2]={0};struct sp133_package_id identity[2];uint32_t newpid[2];
  for(size_t i=0;i<2;i++){
   struct sp133_window w;assert(sp133_window_at(sp133_restore_reader,&read.bytes,read.bytes.bytes,i,&w)==PO64_OK&&w.id_bytes==sizeof identity[i].bytes);
-  memcpy(identity[i].bytes,envelope+w.id_at,sizeof identity[i].bytes);
+  assert(plan[i].view.provider==1&&plan[i].view.state==envelope+w.state_at&&plan[i].view.schema==w.schema&&plan[i].view.flags==w.flags);
+  identity[i]=plan[i].identity;assert(!memcmp(identity[i].bytes,envelope+w.id_at,sizeof identity[i].bytes));
   struct nas133_binding actor={account,profile,u->selection_epoch,sid};struct nas133_entry e;struct nta133_review review;size_t n=0;
   assert(sp133_package_decode(identity[i].bytes,sizeof identity[i].bytes,actor,&e));
   assert(sp133_package_review(&fs,u,actor,identity[i].bytes,sizeof identity[i].bytes,scratch,sizeof scratch,&review,&n)==PO64_OK&&n==e.bytes);

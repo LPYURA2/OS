@@ -5,7 +5,7 @@ static bool space133_quick,space133_context,space133_context_presented;
 static struct desk_box space133_context_box;
 static size_t space133_saved_count,space133_saved_choice;
 static struct s133_space_saved space133_saved_rows[5];
-static bool space133_visible,space133_result,space133_presented,space133_mouse_capture;
+static bool space133_visible,space133_result,space133_presented,space133_mouse_capture,space133_waiting;
 static enum po64_status space133_status;
 static size_t space133_first,space133_total,space133_selected,space133_name_bytes;
 static char space133_name[SD64_NAME+1];
@@ -18,7 +18,7 @@ static void space133_quick_reset(void){
  if(space133_quick){s133_space_cancel();shell_refreshed=true;}
  space133_quick=space133_context=space133_context_presented=false;
 }
-static void space133_close(void){space133_quick_reset();if(space133_visible){s133_space_cancel();space133_visible=false;space133_presented=false;space133_name_bytes=0;space133_name[0]=0;shell_refreshed=true;}}
+static void space133_close(void){space133_quick_reset();if(space133_visible){s133_space_cancel();space133_visible=false;space133_waiting=false;space133_presented=false;space133_name_bytes=0;space133_name[0]=0;shell_refreshed=true;}}
 static void space133_refresh(void){
  if(!space133_visible||space133_result)return;
  if(!s133_space_page(space133_first,space133_rows,5,&space133_total,&space133_selected)){space133_close();return;}
@@ -78,7 +78,16 @@ static bool space133_open_saved(void){
 static void space133_restore(void){
  if(!space133_visible||!space133_catalog||space133_result||!space133_presented||space133_saved_choice>=space133_saved_count)return;
  uint32_t focus=0;space133_status=s133_space_restore(space133_saved_choice,&focus);
+ if(s133_space_restore_pending()){space133_waiting=true;space133_presented=false;shell_refreshed=true;return;}
  if(space133_status==PO64_OK&&focus)native_input.focus=native_input.raised=focus;
+ s133_space_cancel();space133_result=true;space133_presented=false;shell_refreshed=true;
+}
+static void space133_tick(void){
+ if(!space133_waiting)return;
+ uint32_t focus=0;enum po64_status rc=s133_space_restore_poll(&focus);
+ if(rc==PO64_BUSY&&s133_space_restore_pending())return;
+ space133_waiting=false;space133_status=rc;
+ if(rc==PO64_OK&&focus)native_input.focus=native_input.raised=focus;
  s133_space_cancel();space133_result=true;space133_presented=false;shell_refreshed=true;
 }
 static void space133_save(void){
@@ -103,7 +112,7 @@ static struct desk_box space133_save_button(void){struct desk_box b=space133_box
 static struct desk_box space133_close_button(void){struct desk_box b=space133_box();return (struct desk_box){b.x+28+(b.w-48)/2,b.y+340,(b.w-48)/2,34};}
 static void space133_action(unsigned i){
  if(i==0){space133_close();return;}
- if(space133_result)return;
+ if(space133_result||space133_waiting)return;
  if(space133_catalog){
   if(i==1&&space133_first>=5){space133_first-=5;space133_saved_refresh();}
   else if(i==2&&space133_more&&space133_first<=SIZE_MAX-5){space133_first+=5;space133_saved_refresh();}
@@ -119,6 +128,11 @@ static void space133_draw(void){
  struct desk_box b=space133_box();desk_round(b,CE133_SURFACE);desk_outline(b,CE133_ACCENT);
  int x=b.x+20,w=b.w-40;
  desk_text_scaled(x,b.y+16,w,"Рабочие пространства",CE133_ACCENT,16,true,false);
+ if(space133_waiting){
+  desk_text_scaled(x,b.y+82,w,"Восстановление пространства",CE133_TEXT,20,true,false);
+  desk_text_scaled(x,b.y+126,w,"Ожидание ответа приложений",CE133_MUTED,16,false,false);
+  ce133_button_draw(space133_button(0),"Отмена",true);return;
+ }
  if(space133_result){
   const char *msg=space133_catalog&&space133_background_result?(space133_status==PO64_OK?"Окна пространства свёрнуты":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":"Сворачивание не выполнено"):space133_catalog&&space133_closing_result?(space133_status==PO64_OK?"Запрошено закрытие окон":space133_status==PO64_UNCERTAIN?"Закрытие не подтверждено":"Операция не завершена"):space133_catalog&&space133_saving_result?(space133_status==PO64_OK?"Рабочее пространство сохранено":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":"Сохранение не выполнено"):space133_catalog?(space133_status==PO64_OK?"Рабочее пространство открыто":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":"Открытие недоступно"):space133_status==PO64_OK?"Рабочее пространство сохранено":space133_status==PO64_UNCERTAIN?"Результат не подтверждён":space133_status==PO64_DENIED?"Имя занято или доступ запрещён":"Сохранение не выполнено";
   desk_text_scaled(x,b.y+82,w,msg,CE133_TEXT,20,true,false);
@@ -159,7 +173,7 @@ static void space133_draw(void){
 }
 static void space133_mouse(int x,int y){
  for(unsigned i=0;i<4;i++)if(contains(space133_button(i),x,y)){space133_action(i);return;}
- if(space133_result)return;
+ if(space133_result||space133_waiting)return;
  if(space133_catalog){if(contains(space133_background_button(),x,y)){space133_background();return;}if(contains(space133_save_button(),x,y)){space133_save_current(false);return;}if(contains(space133_close_button(),x,y)){space133_save_current(true);return;}for(unsigned i=0;i<space133_saved_count;i++)if(contains(space133_row(i),x,y)){space133_saved_choice=i;space133_presented=false;shell_refreshed=true;return;}return;}
  for(unsigned i=0;i<5&&space133_first+i<space133_total;i++)if(contains(space133_row(i),x,y)){space133_status=s133_space_toggle(space133_first+i);space133_refresh();return;}
 }
@@ -167,6 +181,7 @@ static bool space133_key(unsigned key,unsigned mods){
  if(!space133_visible){if(space133_quick&&key==1&&!mods){space133_quick_reset();return true;}return false;}
  if(mods==(DESK_CTRL|DESK_ALT)&&(key==0x26||key==0x10||key==0x1f)){space133_close();return false;}
  if(!mods&&key==1){space133_close();return true;}
+ if(space133_waiting)return true;
  if(space133_result){if(!mods&&(key==0x1c||key==0x11c))space133_close();return true;}
  if(!mods&&(key==0x1c||key==0x11c)){if(space133_catalog)space133_restore();else space133_save();return true;}
  if(!mods&&key==0x149){space133_action(1);return true;}if(!mods&&key==0x151){space133_action(2);return true;}
