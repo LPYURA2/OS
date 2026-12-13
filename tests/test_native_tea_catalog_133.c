@@ -2,6 +2,8 @@
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
 #include <styleos/style_space_wire_133.h>
+#include <styleos/style_space_batch_133.h>
+#include <styleos/style_space_restore_133.h>
 #include <styleos/style_capsule_session_133.h>
 #include <styleos/style_capsule_fs_133.h>
 #include <styleos/profile_session_132.h>
@@ -238,6 +240,83 @@ static void queued_data_test(struct usr_runtime *u,struct nas133_live_call *call
  assert(nas133_job_next_review(&q,&other,&info)==PO64_END);
  puts("CAPSULE133 deferred private IO: exact copied request/review, no submit/take disk IO, busy gate, cancellation, FIFO, stale read, dependency denial, rebind refusal, durable uncertain receipt, 9001-byte read, 65 requests and epoch retirement PASS");
 }
+static struct nwc_service batch_channel;
+struct batch_snapshot {struct po64_row row;struct sp133_restore_bytes bytes;};
+static enum po64_status batch_read(struct po64_service *v,const struct usr_runtime *u,const struct sp133_catalog_binding *b,struct po64_snapshot s,void *ctx){
+ struct batch_snapshot *r=ctx;return sp133_catalog_read(v,u,b,s,&r->row,sp133_restore_sink,&r->bytes);
+}
+static enum po64_status batch_delete(struct po64_service *v,const struct usr_runtime *u,const struct sp133_catalog_binding *b,struct po64_snapshot s,void *ctx){
+ return sp133_catalog_change(v,u,b,s,ctx,0,0,true);
+}
+static void batch_roundtrip(struct nwc_service *channel,struct usr_runtime *u,struct sp133_exchanges *x,const struct nas133_live_call *a,const struct nas133_live_call *d){
+ struct sp133_batch b={0};struct sp133_batch_spec spec[2]={{.owner=*a},{.owner=*d}};
+ struct sp133_exchange_info info;struct sp133_live_state state={0};uint64_t unrelated=0;
+ assert(sp133_exchange_begin(x,&fs,u,d,SP133_CAPTURE,0,0,0,0,&unrelated)==PO64_OK);
+ assert(sp133_batch_begin(&b,x,&fs,u,SP133_CAPTURE,spec,2,100,10)==PO64_BUSY&&!b.members&&x->head&&x->head->id==unrelated&&!x->head->next);
+ assert(sp133_exchange_cancel(x,unrelated));
+ assert(sp133_batch_begin(&b,x,&fs,u,SP133_CAPTURE,spec,2,100,10)==PO64_OK);
+ assert(sp133_batch_poll(&b,&fs,u,109)==PO64_BUSY&&sp133_batch_state(&b,&fs,u,0,&state)==PO64_BUSY&&!state.identity);
+ assert(sp133_batch_poll(&b,&fs,u,110)==PO64_CANCELLED&&!b.members&&!x->head);
+ assert(sp133_batch_begin(&b,x,&fs,u,SP133_CAPTURE,spec,2,200,10)==PO64_OK);
+ assert(sp133_exchange_query(x,&fs,u,a,&info)==PO64_OK&&sp133_exchange_submit(x,&fs,u,a,info.id,1,(const uint8_t *)"draft",5)==PO64_OK);
+ assert(sp133_exchange_query(x,&fs,u,d,&info)==PO64_OK&&sp133_exchange_reply(x,&fs,u,d,info.id,false)==PO64_OK);
+ unsigned before=writes;assert(sp133_batch_poll(&b,&fs,u,201)==PO64_CANCELLED&&!x->head&&!b.members&&writes==before);
+ /* Real window registry and protected Space catalog, not a byte-only mock. */
+ struct nwc_service *ipc=channel;
+ uint32_t first=0,second=0;
+ assert(ws_open_app(u->windows,u->processes,a->pid,"Draft",(struct ws_bounds){10,20,400,300},&first)==WS_OK&&nwc_claim(ipc,a->pid,a->handle,a->root,first)==NWC_OK);
+ assert(ws_open_app(u->windows,u->processes,d->pid,"Project",(struct ws_bounds){450,40,420,320},&second)==WS_OK&&nwc_claim(ipc,d->pid,d->handle,d->root,second)==NWC_OK);
+ assert(ws_set_minimized(u->windows,d->pid,second,true)==WS_OK);
+ struct nwc_task tasks[2];assert(nwc_task_lookup(ipc,first,&tasks[0])&&nwc_task_lookup(ipc,second,&tasks[1]));
+ struct sp133_selection selection={u->selected_session,u->selection_epoch,tasks,2,2};uint32_t order[2]={first,second};
+ struct sp133_capture_window windows[2];struct sp133_create_request req={0};
+ struct sp133_batch_provider provider={&b,&fs,u,0,0};
+ static const uint8_t name[]="batch-test",one[]={0,7,0xff,19,0,42},two[]={5,4,3,2,1};
+ assert(sp133_batch_begin(&b,x,&fs,u,SP133_CAPTURE,spec,2,300,10)==PO64_OK);
+ assert(sp133_exchange_query(x,&fs,u,a,&info)==PO64_OK&&sp133_exchange_submit(x,&fs,u,a,info.id,3,one,sizeof one)==PO64_OK);
+ assert(sp133_batch_poll(&b,&fs,u,301)==PO64_BUSY);
+ assert(sp133_batch_prepare_create(&provider,&fs,ipc,&selection,order,2,first,windows,2,name,sizeof name-1,&req)==PO64_BUSY&&!req.ready&&writes==before);
+ assert(sp133_exchange_query(x,&fs,u,d,&info)==PO64_OK&&sp133_exchange_submit(x,&fs,u,d,info.id,7,two,sizeof two)==PO64_OK);
+ assert(sp133_batch_poll(&b,&fs,u,302)==PO64_OK);
+ selection.count=1;assert(sp133_batch_prepare_create(&provider,&fs,ipc,&selection,order,1,first,windows,2,name,sizeof name-1,&req)==PO64_STALE&&!req.ready);selection.count=2;
+ assert(sp133_batch_prepare_create(&provider,&fs,ipc,&selection,order,2,first,windows,2,name,sizeof name-1,&req)==PO64_OK&&req.ready);
+ assert(windows[0].flags==SP133_FOCUSED&&windows[1].flags==SP133_MINIMIZED&&writes==before);
+ struct po64_row receipt={0};assert(sp133_create_scoped_commit_row(&fs,u,&req,true,&receipt)==PO64_OK&&receipt.entry.target&&!req.ready);
+ sp133_batch_cancel(&b);assert(!b.members&&!x->head);
+ assert(ws_close_app(u->windows,a->pid,first)==WS_OK&&ws_close_app(u->windows,d->pid,second)==WS_OK);(void)nwc_reconcile(ipc);
+ /* Reload the actual durable disk and re-restrict the authenticated profile. */
+ uint64_t parent=fs.namespace_parent,profile=fs.namespace_root,account=fs.namespace_account;uint32_t sid=u->selected_session;
+ cold();assert(po132_restrict_profile(&fs,profile,parent,account,sid)==PO64_OK);
+ struct sp133_catalog_binding binding;assert(sp133_catalog_bind(&fs,u,&binding)==PO64_OK);
+ uint8_t envelope[1024];struct batch_snapshot read={.row=receipt,.bytes={envelope,(size_t)receipt.bytes,0}};assert(receipt.bytes<=sizeof envelope);
+ assert(sp133_catalog_scoped_query(&fs,u,&binding,snap().sequence,batch_read,&read)==PO64_OK&&read.bytes.received==read.bytes.bytes);
+ struct sp133_manifest manifest;assert(sp133_verify(sp133_restore_reader,&read.bytes,read.bytes.bytes,&manifest)==PO64_OK&&manifest.count==2);
+ struct sp133_batch_spec apply[2]={0};struct sp133_package_id identity[2];uint32_t newpid[2];
+ for(size_t i=0;i<2;i++){
+  struct sp133_window w;assert(sp133_window_at(sp133_restore_reader,&read.bytes,read.bytes.bytes,i,&w)==PO64_OK&&w.id_bytes==sizeof identity[i].bytes);
+  memcpy(identity[i].bytes,envelope+w.id_at,sizeof identity[i].bytes);
+  struct nas133_binding actor={account,profile,u->selection_epoch,sid};struct nas133_entry e;struct nta133_review review;size_t n=0;
+  assert(sp133_package_decode(identity[i].bytes,sizeof identity[i].bytes,actor,&e));
+  assert(sp133_package_review(&fs,u,actor,identity[i].bytes,sizeof identity[i].bytes,scratch,sizeof scratch,&review,&n)==PO64_OK&&n==e.bytes);
+  struct pr_admission admission={PR_NATIVE_USER,0,500+i,0x60000+4096*i,4096,"Restored batch member"};
+  assert(pr_admit(u->processes,&admission,&newpid[i])==PR_OK&&usr_bind(u,sid,newpid[i],admission.scheduler_handle)==USR_OK&&usr_record_package(u,newpid[i],admission.scheduler_handle,admission.page_root,e.sha,e.bytes)==USR_OK);
+  apply[i]=(struct sp133_batch_spec){.owner={newpid[i],admission.scheduler_handle,admission.page_root,u->selection_epoch},.package=&identity[i],.schema=w.schema,.state=envelope+w.state_at,.bytes=(size_t)w.state_bytes};
+  assert(w.flags==(i?SP133_MINIMIZED:SP133_FOCUSED)&&w.x==(i?450:10)&&w.schema==(i?7u:3u));
+ }
+ assert(sp133_batch_begin(&b,x,&fs,u,SP133_APPLY,apply,2,400,10)==PO64_OK);
+ for(size_t i=0;i<2;i++){
+  uint8_t restored[16];const struct nas133_live_call *c=&apply[i].owner;
+  assert(sp133_exchange_query(x,&fs,u,c,&info)==PO64_OK&&info.schema==apply[i].schema);
+  assert(sp133_exchange_read(x,&fs,u,c,info.id,0,restored,info.bytes)==PO64_OK&&info.bytes==(i?sizeof two:sizeof one)&&!memcmp(restored,i?two:one,info.bytes));
+  assert(sp133_exchange_reply(x,&fs,u,c,info.id,true)==PO64_OK);
+  assert(sp133_batch_poll(&b,&fs,u,401+i)==(i?PO64_OK:PO64_BUSY));
+ }
+ sp133_batch_cancel(&b);assert(!x->head);
+ for(size_t i=0;i<2;i++)assert(pr_transition(u->processes,newpid[i],apply[i].owner.handle,PR_EXITED)==PR_OK);
+ (void)usr_reconcile(u);for(size_t i=0;i<2;i++)assert(pr_reap(u->processes,newpid[i],apply[i].owner.handle)==PR_OK);
+ assert(sp133_catalog_scoped_query(&fs,u,&binding,snap().sequence,batch_delete,&receipt)==PO64_OK);
+ puts("SPACE133 batch: whole group, timeout/refusal/partial-start rollback, protected catalog cold read and fresh package apply PASS");
+}
 static void live_data_test(struct usr_runtime *u,const struct nas133_entry *ae,const struct nas133_entry *de){
  uint32_t sid=u->selected_session,app=0,dep=0,child=0;uint64_t epoch=u->selection_epoch;
  struct pr_admission spec={PR_NATIVE_USER,0,410,0x51000,4096,"Unknown external"};
@@ -366,6 +445,7 @@ static void live_data_test(struct usr_runtime *u,const struct nas133_entry *ae,c
  assert(usr_lock(u)==USR_OK&&sp133_exchange_reconcile(&x,&fs,u)==1&&!x.head&&!xm.active&&xm.allocations==xm.releases);
  assert(usr_select(u,sid)==USR_OK);call.epoch=d.epoch=u->selection_epoch;
  assert(!job_bank.capacity&&cap133_pool_audit(&job_bank)&&writes==exchange_writes&&reads==exchange_reads);
+ batch_roundtrip(&batch_channel,u,&x,&call,&d);assert(!x.head&&!xm.active&&xm.allocations==xm.releases&&!job_bank.capacity&&cap133_pool_audit(&job_bank));
  puts("SPACE133 logical state exchange: exact owner, private 131073-byte capture and apply, refusal, replay, stale epoch, retirement, allocation failure and cleanup PASS");
  assert(pr_transition(u->processes,child,412,PR_EXITED)==PR_OK&&pr_transition(u->processes,dep,411,PR_EXITED)==PR_OK&&pr_transition(u->processes,app,410,PR_EXITED)==PR_OK);
  assert(LR(&call,true)==PO64_DENIED);
@@ -1471,6 +1551,7 @@ int main(int argc,char **argv){
  /* Exercise the same protected catalog through the authenticated scoped session. */
  static struct pr_table processes;static struct ws_service windows;static struct usr_runtime u;
  pr_init(&processes);ws_init(&windows);assert(usr_init(&u,&processes,&windows)==USR_OK);
+ assert(nwc_start(&batch_channel,&processes,&u,&windows)==NWC_OK);
  assert(po64_create_file(&fs,snap(),&src,bytes,read_pkg,0,&row)==PO64_OK);
  uint32_t sid=0;assert(ac132_enter_session(&fs,&u,&gate,4,0,&alice,&sid)==PO64_OK);
  row=find(&src);struct nas133_ticket ticket={0};
