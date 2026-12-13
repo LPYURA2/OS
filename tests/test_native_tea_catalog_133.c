@@ -345,7 +345,16 @@ static void portable_catalog_export_test(struct usr_runtime *u,const struct sp13
  assert(PCE_DISK(true)==PO64_CANCELLED&&!published.entry.target&&!mem.active);
  assert(po159_lookup(&fs,snap(),&dest,&absent)==PO64_END);
  control.stop_after=0;buf->local.received=0;
- assert(PCE_DISK(true)==PO64_OK&&published.bytes==t.size&&published.revision==1);
+ /* The managed route needs no caller-built manifest or review scratch.
+  * Keep the existing raw exporter refusal tests above unchanged. */
+ #define PCE_MANAGED(allow) sp133_pce_export_managed(&fs,u,snap(),&dest,actor,receipt,g,pc_convert,&f,pce_test_provider,0,memory,pce_disk_entropy,&control,pce_disk_cancel,&control,allow,&published)
+ unsigned managed_before=writes,entropy_before=control.entropy_calls;
+ assert(PCE_MANAGED(false)==PO64_DENIED&&!mem.active&&writes==managed_before&&control.entropy_calls==entropy_before);
+ mem.refuse=true;
+ assert(PCE_MANAGED(true)==PO64_FULL&&!mem.active&&writes==managed_before&&control.entropy_calls==entropy_before);
+ mem.refuse=false;
+ assert(PCE_MANAGED(true)==PO64_OK&&published.bytes==t.size&&published.revision==1&&!mem.active&&mem.allocations==mem.releases);
+ #undef PCE_MANAGED
  before=writes;
  assert(PCE_DISK(true)==PO64_DENIED&&writes==before&&!mem.active&&mem.allocations==mem.releases);
  #undef PCE_DISK

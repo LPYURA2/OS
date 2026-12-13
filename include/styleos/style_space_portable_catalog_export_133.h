@@ -109,4 +109,93 @@ enum po64_status sp133_pce_export_disk(struct po64_service *,const struct usr_ru
  struct sp133_pc_buffers *,sp133_ps_convert_review,void *,sp133_pm_provider,void *,
  uint8_t *,size_t,const struct sp133_pw_buffers *,struct nas133_job_memory,
  bool (*)(void *,uint8_t *,size_t),void *,bool (*)(void *),void *,bool,struct po64_row *);
+
+/* Allocate only exact metadata, a single package scratch, and the saved
+ * source envelope. File contents stay streamed by the existing disk
+ * exporter. Caller owns the frozen group, providers and explicit consent;
+ * caller still quiesces/rebinds brokers across catalog remounts. */
+struct sp133_pce_memory {
+ struct nas133_job_memory memory;
+ struct sp133_pc_buffers catalog;
+ struct sp133_pw_buffers review;
+ uint8_t *manifest;
+};
+static inline void sp133_pce_free_span(struct nas133_job_memory m,void *p,size_t n){
+ if(p){sp133_pc_wipe(p,n);m.release(m.ctx,p,n);}
+}
+static inline void sp133_pce_memory_release(struct sp133_pce_memory *v){
+ struct nas133_job_memory m=v->memory;
+ sp133_pce_free_span(m,v->catalog.local.data,v->catalog.local.bytes);
+ sp133_pce_free_span(m,v->catalog.package,v->catalog.package_cap);
+ sp133_pce_free_span(m,v->catalog.rows,v->catalog.row_count*sizeof *v->catalog.rows);
+ sp133_pce_free_span(m,v->catalog.path,v->catalog.path_cap);
+ sp133_pce_free_span(m,v->manifest,v->review.manifest_bytes);
+ sp133_pce_free_span(m,v->review.manifest,v->review.manifest_bytes);
+ sp133_pce_free_span(m,v->review.packages,v->review.package_count*sizeof *v->review.packages);
+ sp133_pce_free_span(m,v->review.data,v->review.data_count*sizeof *v->review.data);
+ sp133_pce_free_span(m,v->review.windows,v->review.window_count*sizeof *v->review.windows);
+ *v=(struct sp133_pce_memory){0};
+}
+static inline enum po64_status sp133_pce_export_managed(struct po64_service *fs,const struct usr_runtime *u,
+ struct po64_snapshot snapshot,const struct sd64_key *dest,const struct sp133_catalog_binding *actor,
+ const struct po64_row *source,const struct sp133_pm_group *g,
+ sp133_ps_convert_review conversion,void *conversion_ctx,sp133_pm_provider provider,void *provider_ctx,
+ struct nas133_job_memory memory,bool (*entropy)(void *,uint8_t *,size_t),void *entropy_ctx,
+ bool (*cancel)(void *),void *authority,bool consent,struct po64_row *out){
+ if(!fs||!u||!dest||!actor||!source||!g||!out||!memory.allocate||!memory.release||!entropy||
+    source->bytes<SP133_HEADER||source->bytes>SIZE_MAX)return PO64_INVALID;
+ if(!consent)return PO64_DENIED;
+ if(cancel&&cancel(authority))return PO64_CANCELLED;
+ if(!po64_snapshot_available(fs,snapshot))return PO64_STALE;
+ struct sp133_catalog_binding now;
+ enum po64_status rc=sp133_catalog_bind(fs,u,&now);if(rc!=PO64_OK)return rc;
+ if(now.account!=actor->account||now.profile!=actor->profile||now.epoch!=actor->epoch||now.session!=actor->session)
+  return PO64_STALE;
+ struct sd64_key name=source->entry.key;name.parent=1;
+ struct sp133_px_sizes sizes;
+ rc=sp133_px_measure(g,&name,provider,provider_ctx,&sizes);if(rc!=PO64_OK)return rc;
+ if(g->data_count>SIZE_MAX/sizeof(struct po64_row))return PO64_FULL;
+ struct sp133_pce_memory v={.memory=memory};
+ v.catalog.local.bytes=(size_t)source->bytes;
+ v.catalog.row_count=g->data_count;
+ v.review.manifest_bytes=sizes.manifest;
+ v.review.package_count=g->package_count;v.review.data_count=g->data_count;v.review.window_count=g->window_count;
+ for(size_t i=0;i<g->package_count;i++){
+  if(g->packages[i].bytes>SIZE_MAX)return PO64_FULL;
+  if(g->packages[i].bytes>v.catalog.package_cap)v.catalog.package_cap=(size_t)g->packages[i].bytes;
+ }
+ /* Maximum full protected path, not total file size. All parent ordinals
+  * were checked by measure. Explorer portable state also uses this scratch. */
+ for(size_t i=0;i<g->data_count;i++){
+  if(!g->data[i].owner)continue;
+  size_t need=0;
+  for(size_t j=i;;){
+   size_t n=(size_t)g->data[j].name_bytes+(j==i?0u:1u);
+   if(n>SIZE_MAX-need)return PO64_FULL;
+   need+=n;
+   if(!g->data[j].parent)break;
+   j=(size_t)g->data[j].parent-1;
+  }
+  if(need>v.catalog.path_cap)v.catalog.path_cap=need;
+ }
+ for(size_t i=0;i<g->window_count;i++)
+  if(g->windows[i].kind==SP133_PM_EXPLORER&&g->windows[i].state_bytes>v.catalog.path_cap)
+   v.catalog.path_cap=g->windows[i].state_bytes;
+ rc=PO64_FULL;
+ #define SP133_PCE_ALLOC(field,n) do {size_t amount=(n);if(amount){v.field=memory.allocate(memory.ctx,amount);if(!v.field)goto done;}if(cancel&&cancel(authority)){rc=PO64_CANCELLED;goto done;}} while(0)
+ SP133_PCE_ALLOC(catalog.local.data,v.catalog.local.bytes);
+ SP133_PCE_ALLOC(catalog.package,v.catalog.package_cap);
+ SP133_PCE_ALLOC(catalog.rows,v.catalog.row_count*sizeof *v.catalog.rows);
+ SP133_PCE_ALLOC(catalog.path,v.catalog.path_cap);
+ SP133_PCE_ALLOC(manifest,sizes.manifest);
+ SP133_PCE_ALLOC(review.manifest,sizes.manifest);
+ SP133_PCE_ALLOC(review.packages,v.review.package_count*sizeof *v.review.packages);
+ SP133_PCE_ALLOC(review.data,v.review.data_count*sizeof *v.review.data);
+ SP133_PCE_ALLOC(review.windows,v.review.window_count*sizeof *v.review.windows);
+ #undef SP133_PCE_ALLOC
+ rc=sp133_pce_export_disk(fs,u,snapshot,dest,actor,source,g,&v.catalog,conversion,conversion_ctx,
+  provider,provider_ctx,v.manifest,sizes.manifest,&v.review,memory,entropy,entropy_ctx,cancel,authority,true,out);
+done:
+ sp133_pce_memory_release(&v);return rc;
+}
 #endif
