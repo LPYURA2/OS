@@ -224,6 +224,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/test_workspace_capsule_guest_133.py --with-dependency --efi build/workspace-capsule-system/x86_64/BOOTX64.EFI --output build/workspace-dependency-guest | tee build/workspace-dependency-guest.log
+      - name: Independent installed Space Capsule with protected settings and data
+        run: |
+          set -euo pipefail
+          python3 tools/test_workspace_capsule_guest_133.py --with-protected --efi build/workspace-capsule-system/x86_64/BOOTX64.EFI --output build/workspace-protected-guest | tee build/workspace-protected-guest.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -243,3 +247,10 @@ jobs:
             build/workspace-dependency-guest/destination-import/*.ppm
             build/workspace-dependency-guest/destination-restore/*.ppm
             build/workspace-dependency-guest/000-0.capsule
+            build/workspace-protected-guest.log
+            build/workspace-protected-guest/**/*.log
+            build/workspace-protected-guest/**/command.json
+            build/workspace-protected-guest/source-export/*.ppm
+            build/workspace-protected-guest/destination-import/*.ppm
+            build/workspace-protected-guest/destination-restore/*.ppm
+            build/workspace-protected-guest/000-0.capsule

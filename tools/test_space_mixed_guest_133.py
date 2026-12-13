@@ -19,13 +19,16 @@ from test_space_lifecycle_guest_133 import (LAUNCH, lines, field_hex, owner, exp
     poweroff_desktop, close_evidence, RESOURCES, layout_rows)
 
 
-def build(out, required_project=False, dependency=None):
+def build(out, required_project=False, dependency=None, protected=False):
     out.mkdir(parents=True,exist_ok=False)
     sdk=ROOT/'sdk/native';limits=native_policy();objects=[]
     flags=['gcc','-std=c11','-Oz','-Wall','-Wextra','-Werror','-ffreestanding','-fno-builtin',
            '-fno-pie','-fno-pic','-fno-stack-protector','-fno-asynchronous-unwind-tables',
            '-ffunction-sections','-fdata-sections','-mno-red-zone','-mgeneral-regs-only','-I'+str(sdk/'include')]
     if required_project:flags.append('-DSPACE133_REQUIRED_PROJECT')
+    if protected:
+        require(required_project and dependency is None,'protected variant requires scoped references')
+        flags.append('-DSPACE133_REQUIRED_PROTECTED')
     if dependency is not None:
         require(required_project,'dependency requires portable references')
         raw=dependency.read_bytes()
@@ -92,7 +95,7 @@ def launch_draft(d,f,ordinal=None):
         require(ordinal==1,'unexpected dependency fixture ordinal')
         keys(d,'up','ret')
         expect(d,start,b'STYLEOS TEA133 CATALOG ENTRY ordinal='+field_hex(1)+b' ')
-        keys(d,'ret')  # first selected row on page 2
+        keys(d,'down','ret')  # page navigation resets selection
     o=owner(expect(d,start,LAUNCH))
     expect(d,start,b'STYLEOS TEA133 PACKAGE OWNER pid='+o[0]+b' gen='+o[1]+b' root='+o[2]);draft_frame(d,start,o,0x2579a1)
     return o

@@ -478,7 +478,7 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
        control.hold.state.phase!=UR130_FREE||!host_scratch(&control.geometry))return false;
     const struct installed_part *part=&control.layout.part[IP130_POOL];
     struct image image={disk.fd,part->first,part->sectors};
-    bool write=mode==0||mode==3||mode==9;
+    bool write=mode==0||mode==3||mode==9||mode==10;
     const struct bs_backend be={&image,1,image.sectors,write,false,read_sector,
                                  write?write_sector:NULL,write?flush:NULL};
     uint64_t gen=0;struct pv64_volume v={0};
@@ -521,6 +521,36 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
                check_entry(&v.objects,system,"InstalledApps.v1",NULL,false,&catalog)&&
                check_entry(&v.objects,catalog,account,NULL,false,&owner)&&
                check_entry(&v.objects,owner,filename+34,package,mode==6,NULL);}
+    }
+    /* Disposable offline acceptance fixture: exact installed flat identity,
+     * lifetime row/revision and one fixed portable test file. Never used
+     * by production or to seed the receiving installation. */
+    if(ok&&(mode==10||mode==11)){
+        uint64_t system=0,catalog=0,owner=0,state_root=0,state_owner=0,state=0,area=0;
+        char account[34],name[69],identity[34];struct po64_snapshot snap;struct po64_row row;
+        const char *leaf=NULL,*area_name=NULL;
+        if(strlen(filename)<104||filename[33]!='/'||filename[102]!='/')ok=false;
+        if(ok){
+            memcpy(account,filename,33);account[33]=0;
+            memcpy(name,filename+34,68);name[68]=0;
+            const char *suffix=filename+103;
+            if(!strcmp(suffix,"settings/prefs")){area_name="settings";leaf="prefs";}
+            else if(!strcmp(suffix,"data/active")){area_name="data";leaf="active";}
+            else if(!strcmp(suffix,"data/unselected")){area_name="data";leaf="unselected";}
+            else ok=false;
+        }
+        if(ok)ok=check_entry(&v.objects,1,"System",NULL,false,&system)&&
+           check_entry(&v.objects,system,"InstalledApps.v1",NULL,false,&catalog)&&
+           check_entry(&v.objects,catalog,account,NULL,false,&owner)&&
+           po64_snapshot(&v.objects,&snap)==PO64_OK&&child(&v.objects,snap,owner,name,&row)==PO64_OK&&row.entry.kind==SD64_FILE;
+        if(ok){
+            snprintf(identity,sizeof identity,"%016llx-%016llx",(unsigned long long)row.entry.target,(unsigned long long)row.revision);
+            ok=check_entry(&v.objects,system,"PortableState.v1",NULL,false,&state_root)||(mode==10&&create_folder(&v.objects,system,"PortableState.v1",&state_root));
+        }
+        if(ok)ok=check_entry(&v.objects,state_root,account,NULL,false,&state_owner)||(mode==10&&create_folder(&v.objects,state_root,account,&state_owner));
+        if(ok)ok=check_entry(&v.objects,state_owner,identity,NULL,false,&state)||(mode==10&&create_folder(&v.objects,state_owner,identity,&state));
+        if(ok)ok=check_entry(&v.objects,state,area_name,NULL,false,&area)||(mode==10&&create_folder(&v.objects,state,area_name,&area));
+        if(ok)ok=mode==10?import_file(&v.objects,area,leaf,package):check_entry(&v.objects,area,leaf,package,!strcmp(package,"-"),NULL);
     }
     if(ok&&mode==4){uint64_t a=0,b=0;
         ok=profile&&check_entry(&v.objects,folder,filename,package,false,&a)&&
@@ -631,6 +661,8 @@ int main(int argc,char **argv){
         !strcmp(argv[1],"write-pool-context")||!strcmp(argv[1],"verify-pool-context-file"));
     bool catalog_absent=argc==7&&!strcmp(argv[1],"absent-pool-installed-app");
     bool catalog_check=catalog_absent||(argc==7&&!strcmp(argv[1],"check-pool-installed-app"));
+    bool protected_put=argc==7&&!strcmp(argv[1],"put-pool-protected-space-fixture");
+    bool protected_check=argc==7&&!strcmp(argv[1],"check-pool-protected-space-fixture");
     bool profile_copy=argc==7&&!strcmp(argv[1],"check-pool-profile-copy");
     bool profile_extract=argc==7&&!strcmp(argv[1],"extract-pool-profile-root-file");
     bool profile_absent=argc==7&&!strcmp(argv[1],"absent-pool-profile-root-file");
@@ -648,7 +680,7 @@ int main(int argc,char **argv){
         bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
         if(!known)return 2;
     }
-    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify&&!shared&&!profile_copy&&!profile_fixture&&!catalog_check&&!profile_extract&&!profile_absent)return 2;
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify&&!shared&&!profile_copy&&!profile_fixture&&!catalog_check&&!profile_extract&&!profile_absent&&!protected_put&&!protected_check)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -664,10 +696,10 @@ int main(int argc,char **argv){
                      !strcmp(argv[1],"verify-shared-empty"),NULL,NULL,shared_check?&q:NULL)?0:1;
     }
     if(prefs_create||prefs_verify)return initial_preferences(disk,prefs_create,argv+3)?0:1;
-    if(profile_copy||profile_fixture||catalog_check||profile_extract||profile_absent){
+    if(profile_copy||profile_fixture||catalog_check||profile_extract||profile_absent||protected_put||protected_check){
         char *end=NULL;errno=0;uint64_t profile=strtoull(argv[5],&end,10);
         if(errno||!profile||*end||*argv[5]<'0'||*argv[5]>'9')return 2;
-        unsigned mode=root_fixture?9u:profile_extract?7u:profile_absent?8u:catalog_absent?6u:catalog_check?5u:profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
+        unsigned mode=protected_put?10u:protected_check?11u:root_fixture?9u:profile_extract?7u:profile_absent?8u:catalog_absent?6u:catalog_check?5u:profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
         return pool_user_package(disk,argv[3],argv[4],mode,argv[6],profile)?0:1;
     }
     if(pool_user){

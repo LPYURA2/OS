@@ -14,6 +14,11 @@ static uint32_t draft,received;
 static uint8_t portable_state[]={'S','T','Y','R','E','F','0','3',1,0,0,0,1,0,0,0,
  SPACE133_DEPENDENCY_BYTES,0,0,0,0,17,0,0,0,15,0,
  '0','0','0','-','p','r','o','j','e','c','t','.','t','x','t',0,0,0,0};
+#elif defined(SPACE133_REQUIRED_PROTECTED)
+static uint8_t portable_state[]={'S','T','Y','R','E','F','0','2',3,0,0,0,
+ 0,0,0,0,17,0,0,0,15,0,'0','0','0','-','p','r','o','j','e','c','t','.','t','x','t',
+ 1,0,0,0,7,0,0,0,5,0,'p','r','e','f','s',
+ 2,0,0,0,8,0,0,0,6,0,'a','c','t','i','v','e',0,0,0,0};
 #else
 static uint8_t portable_state[]={'S','T','Y','R','E','F','0','1',1,0,0,0,17,0,0,0,15,0,
  '0','0','0','-','p','r','o','j','e','c','t','.','t','x','t',0,0,0,0};
