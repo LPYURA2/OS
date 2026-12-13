@@ -782,6 +782,14 @@ enum po64_status s120_explorer_allow_edit(uint32_t pid,uint64_t handle,uint64_t 
  struct ex112_queue *q=ex133_context_find(&s133_contexts,pid,handle,root);
  return q?ex119_allow_edit(&q->scope,pid,handle,root):PO64_DENIED;
 }
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+bool s133_space_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
+ const struct usr_runtime *u=usr_global();if(!u||!space133_exchanges.head)return false;
+ struct nas133_live_call owner={pid,handle,root,u->selection_epoch};
+ struct sp133_exchange *r=sp133_exchange_find(&space133_exchanges,&s34_work.volume.objects,u,&owner,0);
+ return r&&r->phase==SP133_PENDING;
+}
+#endif
 bool s131_explorer_poll_input(uint32_t pid,uint64_t handle,uint64_t root){
  return ex131_poll_input(ex133_context_find(&s133_contexts,pid,handle,root),pid,handle,root);
 }
@@ -2619,6 +2627,16 @@ static struct sp133_member_group *space133_groups;
 static struct {struct sp133_member_group *group;struct sp133_batch batch;
  struct sp133_catalog_binding binding;uint64_t object;uint32_t focus;
 } space133_restore_pending;
+static struct {struct sp133_batch batch;struct nwc_task *members;size_t count;
+ struct sp133_catalog_binding binding;struct po64_row row;uint64_t sequence;
+ uint32_t raised,focus;size_t name_bytes;uint8_t name[SD64_NAME];bool update,close;
+} space133_capture_pending;
+bool s133_space_capture_pending(void){return space133_capture_pending.members!=0;}
+static void space133_capture_cancel(void){
+ sp133_batch_cancel(&space133_capture_pending.batch);
+ if(space133_capture_pending.members)s132_pool_capsule_release(0,space133_capture_pending.members,space133_capture_pending.count*sizeof(struct nwc_task));
+ space133_capture_pending.members=0;space133_capture_pending.count=0;
+}
 static enum po64_status space133_package_preflight(void *,const struct nas133_entry *);
 static enum po64_status space133_launch_package(const struct nas133_entry *,struct ws_bounds,struct s865_window_launch *);
 extern uint64_t s863_pointer_read(void);
@@ -2683,6 +2701,7 @@ enum po64_status s133_space_restore_poll(uint32_t *focus){
  arch_puts("STYLEOS SPACE133 RESTORE");field("status",rc);field("windows",count);arch_putc('\n');return rc;
 }
 void s133_space_cancel(void){
+ space133_capture_cancel();
  if(s133_space_restore_pending()){
   enum po64_status rc=space133_restore_abort(PO64_CANCELLED);arch_puts("STYLEOS SPACE133 RESTORE CANCEL");field("status",rc);arch_putc('\n');}
  space133_saved.count=0;
@@ -2693,6 +2712,13 @@ void s133_space_cancel(void){
 static struct ex112_queue *space133_queue(const struct nwc_task *t){
  return t&&s865_system_explorer_owner(t->pid,t->session_id)?ex133_context_find(&s133_contexts,t->pid,t->generation,t->root):0;
 }
+static bool space133_package_owner(const struct nwc_task *t){
+ struct nas133_entry e;const struct usr_runtime *u=usr_global();
+ if(!t||!u)return false;
+ const struct nas133_live_call c={t->pid,t->generation,t->root,u->selection_epoch};
+ return nas133_live_entry(&s34_work.volume.objects,u,&c,&e);
+}
+static bool space133_supported(const struct nwc_task *t){return space133_queue(t)||space133_package_owner(t);}
 bool s133_space_begin(void){
  s133_space_cancel();s133_space_members_tick();const struct nwc_service *n=nwc_global();
  if(!s132_authenticated_session()||!s865_executor_idle())return false;
@@ -2711,12 +2737,12 @@ bool s133_space_page(size_t first,struct s133_space_row *rows,size_t cap,size_t 
   if(!nwc_task_lookup(n,t->window_id,&live)||!sp133_same_owner(t,&live))continue;
   const struct ws_window *w=ws_find(n->windows,t->window_id);if(!w)continue;
   for(size_t j=0;j<sizeof rows[i].title-1&&w->title[j];j++)rows[i].title[j]=w->title[j];
-  rows[i].supported=space133_queue(t)!=0&&!space133_member(t);rows[i].minimized=live.minimized;
+  rows[i].cooperative=space133_package_owner(t);rows[i].supported=space133_supported(t)&&!space133_member(t);rows[i].minimized=live.minimized;
   for(size_t j=0;j<space133.selection.count;j++)if(sp133_same_owner(t,&space133.chosen[j]))rows[i].selected=true;
  }return true;
 }
 enum po64_status s133_space_toggle(size_t index){
- if(index>=space133.count||!space133_queue(&space133.tasks[index])||space133_member(&space133.tasks[index]))return PO64_DENIED;
+ if(index>=space133.count||!space133_supported(&space133.tasks[index])||space133_member(&space133.tasks[index]))return PO64_DENIED;
  return sp133_selection_toggle(nwc_global(),&space133.selection,&space133.tasks[index]);
 }
 bool s133_space_quick_live(void){
@@ -2724,7 +2750,7 @@ bool s133_space_quick_live(void){
  if(!space133.selection.count||!sp133_selection_current(n,&space133.selection))return false;
  for(size_t i=0;i<space133.selection.count;i++){
   const struct nwc_task *t=&space133.chosen[i];struct nwc_task live;
-  if(!nwc_task_lookup(n,t->window_id,&live)||!sp133_same_owner(t,&live)||!space133_queue(t)||space133_member(t))return false;
+  if(!nwc_task_lookup(n,t->window_id,&live)||!sp133_same_owner(t,&live)||!space133_supported(t)||space133_member(t))return false;
  }return true;
 }
 bool s133_space_task_selected(const struct nwc_task *t){
@@ -2745,7 +2771,7 @@ static enum po64_status space133_capture(void *ctx,const struct nwc_task *t,stru
  if(!q||p->used>=p->count||(p->group?!sp133_member_contains(p->group,t):space133_member(t)))return PO64_DENIED;
  return sp133_explorer_capture(q,t,&p->states[p->used++],out);
 }
-enum po64_status s133_space_save(const uint8_t *name,size_t bytes,uint32_t raised,uint32_t focus){
+static enum po64_status space133_save_now(const uint8_t *name,size_t bytes,uint32_t raised,uint32_t focus,const struct sp133_batch *batch){
  const struct nwc_service *n=nwc_global();size_t count=space133.selection.count;
  if(!count||!sp133_selection_current(n,&space133.selection))return PO64_STALE;
  if(count>SIZE_MAX/sizeof(struct sp133_capture_window)||count>SIZE_MAX/sizeof(struct sp133_explorer_state)||count>SIZE_MAX/sizeof(uint32_t))return PO64_FULL;
@@ -2763,7 +2789,9 @@ enum po64_status s133_space_save(const uint8_t *name,size_t bytes,uint32_t raise
   struct po64_snapshot old;struct sp133_create_request request={0};struct space133_provider provider={states,0,count,0};
   if(used!=count)rc=PO64_STALE;
   else if(!tea133_prepare(&old))rc=PO64_BUSY;
-  else{rc=sp133_create_prepare(&s34_work.volume.objects,n,&space133.selection,order,count,focus,space133_capture,&provider,windows,count,name,bytes,&request);
+  else{struct sp133_batch_provider mixed={batch,&s34_work.volume.objects,usr_global(),space133_capture,&provider};
+   rc=batch?sp133_batch_prepare_create(&mixed,&s34_work.volume.objects,n,&space133.selection,order,count,focus,windows,count,name,bytes,&request):
+    sp133_create_prepare(&s34_work.volume.objects,n,&space133.selection,order,count,focus,space133_capture,&provider,windows,count,name,bytes,&request);
    if(rc==PO64_OK){uint32_t sid=space133.selection.session;struct sp133_catalog_binding binding=request.binding;struct po64_row saved={0};
     for(size_t i=0;i<count;i++)for(size_t j=0;j<count;j++)if(order[i]==space133.chosen[j].window_id){group->items[i]=space133.chosen[j];break;}
     rc=sp133_create_scoped_commit_row(&s34_work.volume.objects,usr_global(),&request,true,&saved);
@@ -2771,7 +2799,7 @@ enum po64_status s133_space_save(const uint8_t *name,size_t bytes,uint32_t raise
     if(rc==PO64_OK){space133_group_publish(group,&binding,saved.entry.target,count);group=0;}}}
  }
  space133_group_free(group);if(order)s132_pool_capsule_release(0,order,ob);if(states)s132_pool_capsule_release(0,states,sb);if(windows)s132_pool_capsule_release(0,windows,wb);
- s133_space_cancel();arch_puts("STYLEOS SPACE133 CREATE");field("status",rc);arch_putc('\n');return rc;
+ arch_puts("STYLEOS SPACE133 CREATE");field("status",rc);arch_putc('\n');return rc;
 }
 /* Reviewed catalog row; visibility only, no disk write and no app dispatch. */
 enum po64_status s133_space_background(size_t index,uint32_t *focus,uint32_t *raised){
@@ -2799,10 +2827,7 @@ enum po64_status s133_space_background(size_t index,uint32_t *focus,uint32_t *ra
 /* Save the current exact live members; optionally submit normal Alt-F4.
  * No untrusted app executes during capture/remount/rebind. Save-only never
  * submits close requests. Save-and-close OK means queued, not exited. */
-static enum po64_status space133_save_current(size_t index,uint32_t raised,uint32_t focus,bool close){
- if(index>=space133_saved.count)return PO64_STALE;
- struct po64_row row=space133_saved.rows[index];struct sp133_catalog_binding b=space133_saved.binding;uint64_t sequence=space133_saved.sequence;
- space133_saved.count=0;
+static enum po64_status space133_save_current_now(struct po64_row row,struct sp133_catalog_binding b,uint64_t sequence,uint32_t raised,uint32_t focus,bool close,const struct sp133_batch *batch){
  struct po64_snapshot old;if(!tea133_prepare(&old))return PO64_BUSY;
  if(old.sequence!=sequence)return PO64_STALE;
  struct po64_service *fs=&s34_work.volume.objects;const struct usr_runtime *u=usr_global();struct sp133_catalog_binding current;
@@ -2822,13 +2847,83 @@ static enum po64_status space133_save_current(size_t index,uint32_t raised,uint3
   if(top&&used<count)order[used++]=raised;
   struct sp133_selection selection={.session=b.session,.epoch=b.epoch,.items=g->items,.count=count,.capacity=g->capacity};
   struct space133_provider provider={states,0,count,g};
-  rc=used==count?sp133_live_collect(n,&selection,order,count,g->visibility.count?0:focus,space133_capture,&provider,windows,count):PO64_STALE;
+  struct sp133_batch_provider mixed={batch,fs,u,space133_capture,&provider};
+  rc=used==count?sp133_live_collect(n,&selection,order,count,g->visibility.count?0:focus,batch?sp133_batch_capture_provider:space133_capture,batch?(void *)&mixed:(void *)&provider,windows,count):PO64_STALE;
   if(rc==PO64_OK&&!sp133_background_capture_flags(g,order,windows,count))rc=PO64_STALE;
   if(rc==PO64_OK){rc=sp133_catalog_scoped_update(fs,u,&b,sequence,&row,windows,count);rc=tea133_rebound(old,b.session,rc);}
   if(rc==PO64_OK&&close){rc=sp133_member_request_close(n,g,&b,row.entry.target);if(g->closing)g->visibility.count=0;}
  }
  if(order)s132_pool_capsule_release(0,order,ob);if(states)s132_pool_capsule_release(0,states,sb);if(windows)s132_pool_capsule_release(0,windows,wb);
  arch_puts(close?"STYLEOS SPACE133 SAVE CLOSE REQUEST":"STYLEOS SPACE133 SAVE CURRENT");field("status",rc);field("windows",count);arch_putc('\n');return rc;
+}
+/* Keep only exact lifetimes during the cooperative wait. No filesystem
+ * transaction is held open while an application prepares its response. */
+static enum po64_status space133_capture_start(const struct nwc_task *items,size_t count,
+ struct sp133_catalog_binding binding,uint64_t sequence,const struct po64_row *row,
+ const uint8_t *name,size_t bytes,uint32_t raised,uint32_t focus,bool close){
+ if(!items||!count||s133_space_capture_pending()||s133_space_restore_pending()||count>SIZE_MAX/sizeof(struct sp133_batch_spec)||count>SIZE_MAX/sizeof(struct nwc_task))return PO64_INVALID;
+ if(!row&&(!name||!bytes||bytes>SD64_NAME))return PO64_INVALID;
+ const struct nwc_service *n=nwc_global();size_t external=0;
+ for(size_t i=0;i<count;i++){
+  struct nwc_task live;if(!nwc_task_lookup(n,items[i].window_id,&live)||!sp133_same_owner(&items[i],&live))return PO64_STALE;
+  if(space133_package_owner(&live))external++;else if(!space133_queue(&live))return PO64_DENIED;
+ }
+ if(!external)return PO64_END;
+ size_t sb=external*sizeof(struct sp133_batch_spec),mb=count*sizeof(struct nwc_task);
+ struct sp133_batch_spec *spec=s132_pool_capsule_allocate(0,sb);struct nwc_task *members=s132_pool_capsule_allocate(0,mb);
+ enum po64_status rc=PO64_FULL;
+ if(spec&&members){size_t used=0;
+  for(size_t i=0;i<count;i++){members[i]=items[i];if(space133_package_owner(&items[i]))spec[used++]=(struct sp133_batch_spec){.owner={items[i].pid,items[i].generation,items[i].root,binding.epoch}};}
+  uint64_t now=s863_pointer_read();
+  rc=now&&used==external?sp133_batch_begin(&space133_capture_pending.batch,&space133_exchanges,&s34_work.volume.objects,usr_global(),SP133_CAPTURE,spec,used,now,UINT64_C(30000000000)):PO64_BUSY;
+  if(rc==PO64_OK){space133_capture_pending.members=members;members=0;space133_capture_pending.count=count;
+   space133_capture_pending.binding=binding;space133_capture_pending.sequence=sequence;space133_capture_pending.update=row!=0;
+   if(row)space133_capture_pending.row=*row;else for(size_t i=0;i<bytes;i++)space133_capture_pending.name[i]=name[i];
+   space133_capture_pending.name_bytes=bytes;space133_capture_pending.raised=raised;space133_capture_pending.focus=focus;space133_capture_pending.close=close;rc=PO64_BUSY;}
+ }
+ if(spec)s132_pool_capsule_release(0,spec,sb);if(members)s132_pool_capsule_release(0,members,mb);return rc;
+}
+static bool space133_capture_same(const struct nwc_task *items,size_t count){
+ if(count!=space133_capture_pending.count||!items)return false;
+ for(size_t i=0;i<count;i++)if(!sp133_same_owner(&items[i],&space133_capture_pending.members[i]))return false;
+ return true;
+}
+enum po64_status s133_space_capture_poll(void){
+ if(!s133_space_capture_pending())return PO64_STALE;
+ struct po64_service *fs=&s34_work.volume.objects;const struct usr_runtime *u=usr_global();
+ struct sp133_catalog_binding b=space133_capture_pending.binding,current;
+ enum po64_status rc=PO64_STALE;uint64_t now=s863_pointer_read();
+ if(now&&sp133_catalog_bind(fs,u,&current)==PO64_OK&&current.account==b.account&&current.profile==b.profile&&current.session==b.session&&current.epoch==b.epoch)
+  rc=sp133_batch_poll(&space133_capture_pending.batch,fs,u,now);
+ if(rc==PO64_BUSY)return rc;
+ if(rc==PO64_OK){
+  if(space133_capture_pending.update){
+   s133_space_members_tick();struct sp133_member_group *g=space133_groups;
+   while(g&&!sp133_member_bound(g,&b,space133_capture_pending.row.entry.target))g=g->next;
+   rc=g&&!g->closing&&space133_capture_same(g->items,g->count)?space133_save_current_now(space133_capture_pending.row,b,space133_capture_pending.sequence,space133_capture_pending.raised,space133_capture_pending.focus,space133_capture_pending.close,&space133_capture_pending.batch):PO64_STALE;
+  }else rc=sp133_selection_current(nwc_global(),&space133.selection)&&space133_capture_same(space133.selection.items,space133.selection.count)?space133_save_now(space133_capture_pending.name,space133_capture_pending.name_bytes,space133_capture_pending.raised,space133_capture_pending.focus,&space133_capture_pending.batch):PO64_STALE;
+ }
+ space133_capture_cancel();arch_puts("STYLEOS SPACE133 CAPTURE RESULT");field("status",rc);arch_putc('\n');return rc;
+}
+enum po64_status s133_space_save(const uint8_t *name,size_t bytes,uint32_t raised,uint32_t focus){
+ if(!space133.selection.count||!sp133_selection_current(nwc_global(),&space133.selection))return PO64_STALE;
+ struct po64_snapshot old;if(!tea133_prepare(&old))return PO64_BUSY;
+ struct sp133_catalog_binding b;enum po64_status rc=sp133_catalog_bind(&s34_work.volume.objects,usr_global(),&b);if(rc!=PO64_OK)return rc;
+ rc=space133_capture_start(space133.selection.items,space133.selection.count,b,old.sequence,0,name,bytes,raised,focus,false);
+ if(rc==PO64_END)rc=space133_save_now(name,bytes,raised,focus,0);
+ if(!s133_space_capture_pending())s133_space_cancel();return rc;
+}
+static enum po64_status space133_save_current(size_t index,uint32_t raised,uint32_t focus,bool close){
+ if(index>=space133_saved.count)return PO64_STALE;
+ struct po64_row row=space133_saved.rows[index];struct sp133_catalog_binding b=space133_saved.binding;uint64_t sequence=space133_saved.sequence;space133_saved.count=0;
+ struct po64_snapshot old;if(!tea133_prepare(&old))return PO64_BUSY;
+ if(old.sequence!=sequence)return PO64_STALE;
+ struct sp133_catalog_binding current;if(sp133_catalog_bind(&s34_work.volume.objects,usr_global(),&current)!=PO64_OK||current.account!=b.account||current.profile!=b.profile||current.session!=b.session||current.epoch!=b.epoch)return PO64_STALE;
+ s133_space_members_tick();struct sp133_member_group *g=space133_groups;
+ while(g&&!sp133_member_bound(g,&b,row.entry.target))g=g->next;
+ if(!g||g->closing||!g->count)return PO64_BUSY;
+ enum po64_status rc=space133_capture_start(g->items,g->count,b,sequence,&row,0,0,raised,focus,close);
+ return rc==PO64_END?space133_save_current_now(row,b,sequence,raised,focus,close,0):rc;
 }
 enum po64_status s133_space_save_current(size_t index,uint32_t raised,uint32_t focus){return space133_save_current(index,raised,focus,false);}
 enum po64_status s133_space_save_close(size_t index,uint32_t raised,uint32_t focus){return space133_save_current(index,raised,focus,true);}

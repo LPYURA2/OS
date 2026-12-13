@@ -19,9 +19,9 @@ static uint32_t character(unsigned key,bool shift){(void)shift;return key==0x1e?
 static void toggle_language(void){russian=!russian;}
 enum { CE133_SURFACE=0x242321,CE133_ROW=0x33312f,CE133_ACCENT=0xdcad72,CE133_TEXT=0xefece6,CE133_MUTED=0xb9b5ad,CE133_ON_ACCENT=0x171716 };
 static void ce133_button_draw(struct desk_box b,const char *label,bool primary){desk_round(b,primary?CE133_ACCENT:CE133_ROW);desk_text_scaled(b.x+12,b.y+11,b.w-24,label,primary?CE133_ON_ACCENT:CE133_TEXT,15,false,false);}
-static bool backend,picks[8],pending_restore;static unsigned saves,cancels;
+static bool backend,picks[8],pending_restore,pending_capture,async_capture;static enum po64_status capture_result;static unsigned saves,cancels;
 bool s133_space_begin(void){backend=true;memset(picks,0,sizeof picks);return true;}
-void s133_space_cancel(void){backend=false;pending_restore=false;cancels++;}
+void s133_space_cancel(void){backend=false;pending_restore=pending_capture=false;cancels++;}
 bool s133_space_page(size_t first,struct s133_space_row *rows,size_t cap,size_t *total,size_t *selected){
  if(!backend)return false;
  *total=8;*selected=0;for(size_t i=0;i<8;i++)*selected+=picks[i];
@@ -30,7 +30,7 @@ bool s133_space_page(size_t first,struct s133_space_row *rows,size_t cap,size_t 
 }
 enum po64_status s133_space_toggle(size_t n){if(n>=8||n==2)return PO64_DENIED;picks[n]=!picks[n];return PO64_OK;}
 enum po64_status s133_space_save(const uint8_t *name,size_t n,uint32_t raised,uint32_t focus){
- assert(backend&&picks[0]&&picks[5]&&!picks[2]&&n==2&&!memcmp(name,"ab",2)&&raised==6&&focus==1);saves++;return PO64_OK;
+ assert(backend&&picks[0]&&picks[5]&&!picks[2]&&n==2&&!memcmp(name,"ab",2)&&raised==6&&focus==1);saves++;if(async_capture){pending_capture=true;return PO64_BUSY;}return PO64_OK;
 }
 enum po64_status s133_space_task_toggle(const struct nwc_task *t){return t&&t->generation==17&&t->window_id?s133_space_toggle(t->window_id-1):PO64_STALE;}
 bool s133_space_task_selected(const struct nwc_task *t){return backend&&t&&t->generation==17&&t->window_id&&t->window_id<=8&&picks[t->window_id-1];}
@@ -42,11 +42,13 @@ enum po64_status s133_space_saved_page(size_t first,struct s133_space_saved *row
  return PO64_OK;
 }
 enum po64_status s133_space_restore(size_t index,uint32_t *focus){assert(index==1);restores++;hidden=false;if(async_restore){pending_restore=true;return PO64_BUSY;}*focus=77;return PO64_OK;}
+bool s133_space_capture_pending(void){return pending_capture;}
+enum po64_status s133_space_capture_poll(void){assert(pending_capture);if(capture_result!=PO64_BUSY)pending_capture=false;return capture_result;}
 bool s133_space_restore_pending(void){return pending_restore;}
 enum po64_status s133_space_restore_poll(uint32_t *focus){assert(pending_restore);if(poll_result!=PO64_BUSY)pending_restore=false;if(poll_result==PO64_OK)*focus=77;return poll_result;}
 enum po64_status s133_space_background(size_t index,uint32_t *focus,uint32_t *raised){assert(index==1&&!hidden&&*focus==77&&*raised==77);*focus=*raised=0;backgrounds++;hidden=true;return PO64_OK;}
-enum po64_status s133_space_save_current(size_t index,uint32_t raised,uint32_t focus){assert(index==1&&raised==77&&focus==77);updates++;return PO64_OK;}
-enum po64_status s133_space_save_close(size_t index,uint32_t raised,uint32_t focus){assert(index==1&&raised==77&&focus==77);closes++;return PO64_OK;}
+enum po64_status s133_space_save_current(size_t index,uint32_t raised,uint32_t focus){assert(index==1&&raised==77&&focus==77);updates++;if(async_capture){pending_capture=true;return PO64_BUSY;}return PO64_OK;}
+enum po64_status s133_space_save_close(size_t index,uint32_t raised,uint32_t focus){assert(index==1&&raised==77&&focus==77);closes++;if(async_capture){pending_capture=true;return PO64_BUSY;}return PO64_OK;}
 #include "../kernel/desktop_space_133.inc"
 static void hit(struct desk_box b){space133_mouse(b.x+b.w/2,b.y+b.h/2);}
 static void render(uint32_t *raw,size_t n){
@@ -98,10 +100,16 @@ static void run(int w,int h){
  assert(!space133_quick_context(&stale,400)&&!space133_context);
  assert(space133_quick_context(&u,w-4)&&space133_context&&!space133_context_presented);
  assert(space133_quick_click(space133_context_box.x+2,space133_context_box.y+2)&&!backend&&!space133_visible);
+ async_capture=true;assert(space133_open());hit(space133_row(0));hit(space133_button(2));hit(space133_row(0));assert(space133_key(0x1e,0)&&space133_key(0x30,0));render(raw,n);
+ hit(space133_button(3));assert(pending_capture&&space133_waiting&&!space133_result&&saves==2);render(raw,n);hit(space133_button(3));assert(saves==2);
+ capture_result=PO64_BUSY;space133_tick();assert(space133_waiting);capture_result=PO64_OK;space133_tick();assert(!space133_waiting&&space133_result&&!pending_capture&&!backend);hit(space133_button(0));
+ native_input.focus=native_input.raised=77;assert(space133_open_saved());hit(space133_row(1));render(raw,n);hit(space133_save_button());assert(space133_waiting&&space133_saving_result&&!space133_result);assert(space133_key(1,0)&&!pending_capture&&!space133_visible);
+ assert(space133_open_saved());hit(space133_row(1));render(raw,n);hit(space133_close_button());assert(space133_waiting&&space133_closing_result);capture_result=PO64_CANCELLED;space133_tick();assert(space133_result&&space133_status==PO64_CANCELLED&&!space133_waiting);hit(space133_button(0));
+ async_capture=false;native_input=(struct ndb_input){.raised=6,.focus=1};
  assert(space133_quick_toggle(&t)&&space133_quick_toggle(&u)&&space133_quick_context(&t,10));
  render(raw,n);assert(space133_quick_click(space133_context_box.x+2,space133_context_box.y+2));
  assert(space133_visible&&space133_selected==2&&picks[0]&&picks[5]&&!space133_quick&&!space133_context);
- assert(space133_key(0x1e,0)&&space133_key(0x30,0));render(raw,n);hit(space133_button(3));assert(saves==2);hit(space133_button(0));
+ assert(space133_key(0x1e,0)&&space133_key(0x30,0));render(raw,n);hit(space133_button(3));assert(saves==3);hit(space133_button(0));
  assert(space133_quick_toggle(&t)&&space133_quick_toggle(&t)&&!space133_quick&&!backend);
  assert(space133_quick_toggle(&t)&&space133_key(1,0)&&!backend&&!space133_quick);
  free(raw);printf("SPACE133 wizard %dx%d: paged selection, unsupported window, RU/EN name, pre-presentation refusal, one-shot save, saved catalog pagination, presented open, cancellation, modal exclusion, exact taskbar preselection and shared wizard PASS\n",w,h);

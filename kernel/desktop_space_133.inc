@@ -84,8 +84,8 @@ static void space133_restore(void){
 }
 static void space133_tick(void){
  if(!space133_waiting)return;
- uint32_t focus=0;enum po64_status rc=s133_space_restore_poll(&focus);
- if(rc==PO64_BUSY&&s133_space_restore_pending())return;
+ uint32_t focus=0;enum po64_status rc=s133_space_capture_pending()?s133_space_capture_poll():s133_space_restore_poll(&focus);
+ if(rc==PO64_BUSY&&(s133_space_restore_pending()||s133_space_capture_pending()))return;
  space133_waiting=false;space133_status=rc;
  if(rc==PO64_OK&&focus)native_input.focus=native_input.raised=focus;
  s133_space_cancel();space133_result=true;space133_presented=false;shell_refreshed=true;
@@ -93,13 +93,16 @@ static void space133_tick(void){
 static void space133_save(void){
  if(!space133_visible||space133_result||!space133_presented||!space133_name_bytes||!space133_selected)return;
  space133_status=s133_space_save((const uint8_t *)space133_name,space133_name_bytes,native_input.raised,native_input.focus);
+ if(s133_space_capture_pending()){space133_waiting=true;space133_presented=false;shell_refreshed=true;return;}
  s133_space_cancel();space133_result=true;space133_presented=false;shell_refreshed=true;
 }
 static void space133_save_current(bool close){
  if(!space133_visible||!space133_catalog||space133_result||!space133_presented||space133_saved_choice>=space133_saved_count)return;
  const struct s133_space_saved *v=&space133_saved_rows[space133_saved_choice];if(!v->active||v->closing)return;
  space133_status=close?s133_space_save_close(space133_saved_choice,native_input.raised,native_input.focus):s133_space_save_current(space133_saved_choice,native_input.raised,native_input.focus);
- s133_space_cancel();space133_closing_result=close;space133_saving_result=!close;space133_result=true;space133_presented=false;shell_refreshed=true;
+ space133_closing_result=close;space133_saving_result=!close;
+ if(s133_space_capture_pending()){space133_waiting=true;space133_presented=false;shell_refreshed=true;return;}
+ s133_space_cancel();space133_result=true;space133_presented=false;shell_refreshed=true;
 }
 static void space133_background(void){
  if(!space133_visible||!space133_catalog||space133_result||!space133_presented||space133_saved_choice>=space133_saved_count)return;
@@ -129,7 +132,7 @@ static void space133_draw(void){
  int x=b.x+20,w=b.w-40;
  desk_text_scaled(x,b.y+16,w,"Рабочие пространства",CE133_ACCENT,16,true,false);
  if(space133_waiting){
-  desk_text_scaled(x,b.y+82,w,"Восстановление пространства",CE133_TEXT,20,true,false);
+  desk_text_scaled(x,b.y+82,w,s133_space_capture_pending()?"Сохранение пространства":"Восстановление пространства",CE133_TEXT,20,true,false);
   desk_text_scaled(x,b.y+126,w,"Ожидание ответа приложений",CE133_MUTED,16,false,false);
   ce133_button_draw(space133_button(0),"Отмена",true);return;
  }
@@ -163,7 +166,7 @@ static void space133_draw(void){
   desk_text_scaled(r.x+8,r.y+9,24,v->selected?"+":"-",color,16,true,false);
   desk_text_scaled(r.x+35,r.y+9,r.w-178,v->title[0]?v->title:"Окно закрыто",color,16,false,false);
   char id[24];process_decimal(id,v->window);desk_text_scaled(r.x+r.w-138,r.y+9,54,id,color,12,false,false);
-  desk_text_scaled(r.x+r.w-82,r.y+10,76,!v->supported?"Нет поддержки":v->minimized?"Свёрнуто":"Открыто",color,11,false,false);
+  desk_text_scaled(r.x+r.w-82,r.y+10,76,!v->supported?"Нет поддержки":v->cooperative?"По запросу":v->minimized?"Свёрнуто":"Открыто",color,11,false,false);
  }
  desk_text_scaled(x,b.y+287,w,"Название пространства (RU / EN)",CE133_MUTED,14,false,false);
  struct desk_box name={x,b.y+310,w,38};desk_round(name,CE133_ROW);desk_outline(name,CE133_ACCENT);

@@ -162,6 +162,10 @@ jobs:
           set -euo pipefail
           python3 tools/test_space_lifecycle_guest_133.py --contract | tee build/space-lifecycle-contract.log
           python3 tools/test_space_lifecycle_guest_133.py --efi build/space-lifecycle-system/x86_64/BOOTX64.EFI --output build/space-lifecycle-guest | tee build/space-lifecycle-guest.log
+      - name: Independent installed application and Explorer mixed Space
+        run: |
+          set -euo pipefail
+          python3 tools/test_space_mixed_guest_133.py --efi build/space-lifecycle-system/x86_64/BOOTX64.EFI --output build/space-mixed-guest | tee build/space-mixed-guest.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -173,3 +177,8 @@ jobs:
             build/space-lifecycle-guest/create-close/*.ppm
             build/space-lifecycle-guest/cold-restore/*.ppm
             build/space-lifecycle-guest/cold-after-save/*.ppm
+            build/space-mixed-guest.log
+            build/space-mixed-guest/**/*.log
+            build/space-mixed-guest/**/command.json
+            build/space-mixed-guest/mixed-live/*.ppm
+            build/space-mixed-guest/mixed-cold/*.ppm

@@ -158,7 +158,7 @@ void s133_export_ui_presented(uint64_t,uint64_t);
 /* Cancel callback is supervisor-only, synchronous, must not reenter runtime/storage. */
 void s133_export_ui_action(uint64_t,uint64_t,unsigned,unsigned,bool (*cancel)(void *),void *authority);
 /* Supervisor-only Style Space create wizard. Viewports are not selection quotas. */
-struct s133_space_row {char title[WS_TITLE_BYTES];uint32_t window;bool selected,supported,minimized;};
+struct s133_space_row {char title[WS_TITLE_BYTES];uint32_t window;bool selected,supported,minimized,cooperative;};
 bool s133_space_begin(void);
 void s133_space_cancel(void);
 bool s133_space_page(size_t,struct s133_space_row *,size_t,size_t *,size_t *);
@@ -174,6 +174,8 @@ struct s133_space_saved {char name[SD64_NAME+1];bool active,closing,background;}
 /* Page and confirmation refer to the exact same catalog rows and epoch. */
 enum po64_status s133_space_saved_page(size_t,struct s133_space_saved *,size_t,size_t *,bool *);
 enum po64_status s133_space_restore(size_t,uint32_t *focus);
+bool s133_space_capture_pending(void);
+enum po64_status s133_space_capture_poll(void);
 bool s133_space_restore_pending(void);
 enum po64_status s133_space_restore_poll(uint32_t *focus);
 enum po64_status s133_space_background(size_t,uint32_t *focus,uint32_t *raised);

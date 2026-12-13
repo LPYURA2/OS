@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Independent installed .tea plus Explorer, actual UI and cold boot."""
+import argparse
+from pathlib import Path
+import re
+import struct
+import subprocess
+import tempfile
+from build_explorer_123 import native_policy, ROOT
+from tea_package import pack, inspect
+from install_stylefs import helper, install_signed_pool, run_image
+from sign_installed_generation import sign
+from system_update import raw_public
+from test_users_guest_132 import (DISK_BYTES, VIEW, catalog_exit_ready, catalog_wait_until,
+    guest, fresh, guest_catalog_install, keys, require, verify, view)
+from test_space_lifecycle_guest_133 import (LAUNCH, lines, field_hex, owner, expect, park_after,
+    explorer, login, create, select_saved, open_wizard, result_page, save_current, save_close,
+    poweroff_desktop)
+
+
+def build(out):
+    out.mkdir(parents=True,exist_ok=False)
+    sdk=ROOT/'sdk/native';limits=native_policy();objects=[]
+    flags=['gcc','-std=c11','-Oz','-Wall','-Wextra','-Werror','-ffreestanding','-fno-builtin',
+           '-fno-pie','-fno-pic','-fno-stack-protector','-fno-asynchronous-unwind-tables',
+           '-ffunction-sections','-fdata-sections','-mno-red-zone','-mgeneral-regs-only','-I'+str(sdk/'include')]
+    for i,source in enumerate((ROOT/'tests/guest/space_state_133_client.c',sdk/'x86_64/syscall.c')):
+        obj=out/f'{i}.o';subprocess.run([*flags,'-c',source,'-o',obj],check=True);objects.append(obj)
+    entry=out/'entry.o';subprocess.run(['gcc','-c',ROOT/'apps/explorer/entry.S','-o',entry],check=True)
+    linked=out/'linked.elf'
+    subprocess.run(['ld','--gc-sections',f"--defsym=native_code_limit={limits['code']}",
+        f"--defsym=native_data_limit={limits['data']}",'-T',ROOT/'apps/explorer/explorer.ld','-o',linked,entry,*objects],check=True)
+    for section in ('text','data'):
+        subprocess.run(['objcopy','-O','binary','--only-section=.'+section,linked,out/(section+'.bin')],check=True)
+    code=(out/'text.bin').read_bytes();data=(out/'data.bin').read_bytes();align=lambda n:(n+4095)&~4095
+    require(0<len(code)<=limits['code'] and 0<len(data)<=limits['data'],'fixture extent')
+    off=align(4096+len(code));stored=data.rstrip(b'\0');blob=bytearray(off+len(stored));blob[:7]=b'\x7fELF\x02\x01\x01'
+    struct.pack_into('<HHIQQQIHHHHHH',blob,16,2,62,1,0x10000000,64,0,0,64,56,2,0,0,0)
+    struct.pack_into('<IIQQQQQQ',blob,64,1,5,4096,0x10000000,0,len(code),align(len(code)),4096)
+    struct.pack_into('<IIQQQQQQ',blob,120,1,6,off,0x12000000,0,len(stored),align(len(data)),4096)
+    blob[4096:4096+len(code)]=code;blob[off:]=stored
+    elf=out/'draft.elf';elf.write_bytes(blob);tea=out/'000-space.tea'
+    manifest=pack(tea,elf,'local.space133','Space draft fixture','1.0.0','x86_64')
+    require(inspect(tea)==manifest and tea.stat().st_size<=limits['package'],'fixture package')
+    print('SPACE133 independent state fixture build PASS',len(code),len(data),flush=True)
+    return tea
+
+
+def frame_matches(log,o,colour):
+    pid,gen,root,window=o
+    prefix=b'STYLEOS NATIVE FRAME pid='+pid+b' gen='+gen+b' root='+root+b' window='+window+b' '
+    return any(l.startswith(prefix) and b' status='+field_hex(0)+b' ' in l and l.endswith(b' first='+field_hex(colour)) for l in log)
+
+
+def draft_frame(d,start,o,colour):
+    catalog_wait_until(d,start,lambda log:frame_matches(log,o,colour),'draft did not render expected logical state')
+
+
+def launch_draft(d,f):
+    start=len(lines(d));d.click(60,f.h-28);expect(d,start,VIEW+b'START');d.click(100,f.h-138)
+    expect(d,start,b'STYLEOS START132 APPS');expect(d,start,b'STYLEOS TEA133 CATALOG ENTRY ordinal='+field_hex(0)+b' ')
+    keys(d,'up','ret');o=owner(expect(d,start,LAUNCH))
+    expect(d,start,b'STYLEOS TEA133 PACKAGE OWNER pid='+o[0]+b' gen='+o[1]+b' root='+o[2]);draft_frame(d,start,o,0x2579a1)
+    return o
+
+
+def edit(d,o,key,colour):
+    # The independent app was launched last and has standard bounds (100,80).
+    # An explicit click restores focus after the system modal is dismissed.
+    start=len(lines(d));d.click(150,145);keys(d,key);draft_frame(d,start,o,colour)
+
+
+def no_retirement(log,selected):
+    for pid,gen,root,window in selected:
+        require(not any(l.startswith(b'STYLEOS NATIVE TERMINAL pid='+pid+b' gen='+gen+b' root='+root+b' ') or l==b'STYLEOS TEA69 RETIRED pid='+pid+b' window='+window for l in log),'live member retired')
+
+
+def rejected_save(d,f,selected):
+    select_saved(d,f,True);start=len(lines(d));w=620 if f.w>650 else f.w-24
+    d.click((f.w-w)//2+20+(w-48)//4,(f.h-54-438)//2+357)
+    expect(d,start,b'STYLEOS SPACE133 CAPTURE RESULT status='+field_hex(8));p,_=result_page(d,start)
+    require(p[:3]==(1,1,8),'refusal not presented');log=lines(d)[start:]
+    require(not any(l.startswith(b'STYLEOS SPACE133 SAVE CURRENT status='+field_hex(0)) for l in log),'refused save reported success')
+    no_retirement(log,selected);keys(d,'esc');select_saved(d,f,True);keys(d,'esc')
+
+
+def background_save(d,f,selected):
+    select_saved(d,f,True);start=len(lines(d));d.click(f.w//2,(f.h-54-438)//2+318)
+    expect(d,start,b'STYLEOS SPACE133 BACKGROUND status='+field_hex(0)+b' windows='+field_hex(len(selected)))
+    p,_=result_page(d,start);require(p[:3]==(1,1,0),'mixed background failed');keys(d,'esc')
+    save_current(d,f,selected,background=True)
+    select_saved(d,f,True,True);restore=len(lines(d));keys(d,'ret')
+    expect(d,restore,b'STYLEOS SPACE133 FOREGROUND status='+field_hex(0)+b' windows='+field_hex(len(selected)))
+    p,_=result_page(d,restore);require(p[:3]==(1,1,0),'mixed foreground failed');keys(d,'esc')
+    log=lines(d)[start:];no_retirement(log,selected);require(not any(l.startswith(LAUNCH) for l in log),'background restarted a member')
+
+
+def poweroff_mixed(d,f,app):
+    start=len(lines(d));d.click(60,f.h-28);expect(d,start,VIEW+b'START')
+    power=len(lines(d));keys(d,'up','ret');expect(d,power,b'STYLEOS START132 POWER')
+    confirm=len(lines(d));keys(d,'down','ret');expect(d,confirm,VIEW+b'CLOSE_APPS');no_retirement(lines(d)[start:],(app,))
+    keys(d,'ret');catalog_wait_until(d,confirm,lambda log:catalog_exit_ready(log,app[0],app[1],app[2],0x3e,require_ack=True),'normal application close missing')
+    expect(d,confirm,VIEW+b'POWEROFF');keys(d,'ret')
+    require(d.proc.wait(timeout=120)==0 and b'STYLEOS S863 POWEROFF REQUEST Q35' in lines(d)[confirm:],'real mixed guest poweroff missing')
+
+
+def main(efi,out):
+    out.mkdir(parents=True,exist_ok=False)
+    version=subprocess.check_output(['qemu-system-x86_64','--version'],text=True);require(re.search(r'\bversion 8\.2\.2\b',version),'QEMU 8.2.2 required')
+    (out/'qemu-version.log').write_text(version);app=build(out/'fixture');program=helper(out)
+    public=out/'public.bin';pkg=out/'system.supdate';disk=out/'installed.raw'
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        key=Path(tmp)/'key.pem';subprocess.run(['openssl','genpkey','-algorithm','ED25519','-out',key],check=True)
+        public.write_bytes(raw_public(key));sign(efi,pkg,13226,key)
+    install_signed_pool(pkg,public,disk,DISK_BYTES)
+    with guest(out/'fresh',disk,True) as d:_,b=fresh(d,True)
+    with disk.open('r+b') as f:run_image(program,'put-pool-profile-fixture',f,public,str(app),str(b[1]),app.name)
+    with guest(out/'install',disk,True) as d:guest_catalog_install(d,b,True,expected_signed=False)
+    verify(program,disk,public,pkg)
+    with guest(out/'mixed-live',disk,True) as d:
+        f=login(d,b);one=explorer(d,b[1]);other=explorer(d,b[1],True);draft=launch_draft(d,f)
+        selected=(one,draft);edit(d,draft,'a',0x426e31);create(d,f,selected)
+        edit(d,draft,'b',0x5d359a);edit(d,draft,'d',0x5d359a);rejected_save(d,f,selected)
+        edit(d,draft,'r',0x5d359a);save_current(d,f,selected);background_save(d,f,selected)
+        no_retirement(lines(d),(other,));d.screen('mixed-before-poweroff');poweroff_mixed(d,f,draft)
+    verify(program,disk,public,pkg)
+    with guest(out/'mixed-cold',disk,True) as d:
+        f=login(d,b);select_saved(d,f,False);start=len(lines(d));keys(d,'ret')
+        expect(d,start,b'STYLEOS SPACE133 RESTORE status='+field_hex(0)+b' windows='+field_hex(2));p,_=result_page(d,start);require(p[:3]==(1,1,0),'mixed cold restore failed')
+        restored=[owner(l) for l in lines(d)[start:] if l.startswith(LAUNCH)];require(len(restored)==2,'mixed restore count')
+        packages=[o for o in restored if b'STYLEOS TEA133 PACKAGE OWNER pid='+o[0]+b' gen='+o[1]+b' root='+o[2] in lines(d)[start:]]
+        require(len(packages)==1,'mixed restore package identity');draft=packages[0];one=next(o for o in restored if o!=draft)
+        draft_frame(d,start,draft,0x5d359a)
+        marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+one[0]+b' op='+field_hex(14)+b' status='+field_hex(0)+b' directory='
+        require(park_after(d,start,one[0],marker)==marker+field_hex(b[1]),'Explorer restored wrong directory')
+        d.screen('mixed-restored');keys(d,'esc');save_close(d,f,restored);poweroff_desktop(d)
+    verify(program,disk,public,pkg)
+    print('SPACE133 mixed installed independent application + Explorer, changed unsaved state, refusal, background save, poweroff, cold restore and retirement PASS',flush=True)
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('--efi',type=Path);p.add_argument('--output',type=Path,required=True);p.add_argument('--build-only',action='store_true');a=p.parse_args()
+    if a.build_only:build(a.output.resolve())
+    else:require(a.efi,'--efi required');main(a.efi.resolve(),a.output.resolve())

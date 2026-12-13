@@ -64,6 +64,11 @@ def presented(d,start):
     return page_after(lines(d)[start:])
 
 
+def result_page(d,start):
+    catalog_wait_until(d,start,lambda log:bool(page_after(log) and page_after(log)[0][1]),'missing final Space result page')
+    return page_after(lines(d)[start:])
+
+
 def field_hex(x):
     return f'0x{x:016x}'.encode()
 
@@ -150,7 +155,7 @@ def create(d,f,selected):
     catalog_wait_until(d,start,lambda log:bool(page_after(log) and page_after(log)[0][-1]==len('workspace')),'complete name not presented')
     p,rows=page_after(lines(d)[start:])
     require({r[1] for r in rows if r[3]}==target and p[-2]==len(target),'unexpected selected windows')
-    start=len(lines(d));keys(d,'ret');expect(d,start,b'STYLEOS SPACE133 CREATE status='+field_hex(0));p,_=presented(d,start)
+    start=len(lines(d));keys(d,'ret');expect(d,start,b'STYLEOS SPACE133 CREATE status='+field_hex(0));p,_=result_page(d,start)
     require(p[:3]==(0,1,0),'create not successful');d.screen('created');keys(d,'esc')
 
 
@@ -175,13 +180,13 @@ def background_roundtrip(d,f,selected):
     print('SPACE133 background and foreground without process restart PASS',flush=True)
 
 
-def save_current(d,f,selected):
-    select_saved(d,f,True);start=len(lines(d))
+def save_current(d,f,selected,background=False):
+    select_saved(d,f,True,background);start=len(lines(d))
     w=620 if f.w>650 else f.w-24
     d.click((f.w-w)//2+20+(w-48)//4,(f.h-54-438)//2+357)
     expect(d,start,b'STYLEOS SPACE133 SAVE CURRENT status='+field_hex(0)+b' windows='+field_hex(len(selected)))
-    p,_=presented(d,start);require(p[:3]==(1,1,0),'save-only failed');keys(d,'esc')
-    p,rows=open_wizard(d,f,True);require(rows==[(0,1,0,0)],'save-only closed workspace');keys(d,'esc')
+    p,_=result_page(d,start);require(p[:3]==(1,1,0),'save-only failed');keys(d,'esc')
+    p,rows=open_wizard(d,f,True);require(rows==[(0,1,0,int(background))],'save-only changed workspace activity');keys(d,'esc')
     log=lines(d)[start:]
     require(not any(l.startswith(LAUNCH) for l in log),'save-only duplicated processes')
     for pid,gen,root,window in selected:
@@ -194,7 +199,7 @@ def save_close(d,f,selected,untouched=None):
     w=620 if f.w>650 else f.w-24
     d.click((f.w-w)//2+28+3*(w-48)//4,(f.h-54-438)//2+357)
     expect(d,start,b'STYLEOS SPACE133 SAVE CLOSE REQUEST status='+field_hex(0)+b' windows='+field_hex(len(selected)))
-    p,_=presented(d,start);require(p[:3]==(1,1,0),'close request failed')
+    p,_=result_page(d,start);require(p[:3]==(1,1,0),'close request failed')
     catalog_wait_until(d,start,lambda log:close_evidence(log,selected,untouched,before),'normal retirement/root release/image-page reduction missing')
     d.screen('close-complete');keys(d,'esc')
     p,rows=open_wizard(d,f,True);require(rows==[(0,0,0,0)],'workspace is not closed');keys(d,'esc')

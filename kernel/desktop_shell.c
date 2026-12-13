@@ -2848,7 +2848,7 @@ static void desktop_shell_step(void *opaque)
             space133_presented=true;
             /* Evidence is emitted only after the actual complete modal frame.
              * No names, paths, input text or saved application data. */
-            size_t rows=space133_result?0:space133_catalog?space133_saved_count:
+            size_t rows=(space133_result||space133_waiting)?0:space133_catalog?space133_saved_count:
                 space133_first>=space133_total?0:space133_total-space133_first>5?5:space133_total-space133_first;
             arch_puts("STYLEOS SPACE133 PAGE");process_field(" catalog=",space133_catalog);
             process_field(" result=",space133_result);process_field(" status=",space133_status);

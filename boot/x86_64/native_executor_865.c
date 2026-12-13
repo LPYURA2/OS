@@ -27,6 +27,9 @@ bool s865_sample_wait_allowed(uint32_t,uint64_t,uint64_t);
 static uint8_t native_text_stage124[NWC_TEXT_WIRE_MAX];
 #ifdef STYLEOS_LIVE_VOLUME_39
 bool s131_explorer_poll_input(uint32_t,uint64_t,uint64_t);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+bool s133_space_poll_input(uint32_t,uint64_t,uint64_t);
+#endif
 #endif
 #endif
 #define V 0x50u
@@ -575,6 +578,9 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
 #ifdef STYLEOS_LIVE_VOLUME_39
     if(pixel==NWC_EMPTY)transfer_poll=s131_explorer_poll_input(ticket->pid,ticket->handle,ticket->child_root);
 #endif
+#if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_CLEAN_INSTALLED_130)
+    if(s133_space_poll_input(ticket->pid,ticket->handle,ticket->child_root))transfer_poll=true;
+#endif
     if(pixel==NWC_EMPTY&&operation==NWC_CALL_INPUT_POLL)transfer_poll=true;
     if(!transfer_poll&&s865_sample_wait_allowed(ticket->pid,ticket->handle,ticket->child_root)){
 #ifdef STYLEOS_PM132_NATIVE_EXECUTOR
@@ -1057,6 +1063,9 @@ static bool thread_event132(struct th132_owner o,struct rt865_wait w){
 #endif
  if(w.kind==RT865_WAIT_INPUT){
   enum nwc_wait_condition c=nwc_wait_condition((struct nwc_service *)nwc_global(),o.pid,o.generation,o.root,w.token);
+#if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_CLEAN_INSTALLED_130)
+  if(s133_space_poll_input(o.pid,o.generation,o.root))return true;
+#endif
   if(c==NWC_WAIT_BLOCKED)return false;
   if(c!=NWC_WAIT_EMPTY)return true;
 #ifdef STYLEOS_LIVE_VOLUME_39
@@ -1142,8 +1151,12 @@ void s865_executor_poll(bool (*audit)(void *),bool (*retire)(void *,unsigned,uin
   const uint64_t window=s->wait.token;
   const enum nwc_wait_condition condition=nwc_wait_condition((struct nwc_service *)nwc_global(),
                                          s->pid,s->handle,s->root,window);
-  if(condition==NWC_WAIT_BLOCKED)continue;
-  if(condition==NWC_WAIT_EMPTY){
+  bool space_request=false;
+#if defined(STYLEOS_LIVE_VOLUME_39) && defined(STYLEOS_CLEAN_INSTALLED_130)
+  space_request=s133_space_poll_input(s->pid,s->handle,s->root);
+#endif
+  if(condition==NWC_WAIT_BLOCKED&&!space_request)continue;
+  if(condition==NWC_WAIT_EMPTY&&!space_request){
 #ifdef STYLEOS_LIVE_VOLUME_39
    /* A paused Explorer may park after observing the boundary. Wake it if
     * its exact outstanding receipt becomes terminal without new input. */
