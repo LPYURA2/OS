@@ -198,10 +198,12 @@ def main(efi,out):
         # Both later windows overlap at (240,160); the compositor prefers
         # the raised window. Keep exact PID evidence for navigation below.
         d.click(300,175)
-        # Change the selected window AFTER creation. Known Documents
-        # navigation uses the same ordinary keys as the existing guest test.
+        # Change the selected window AFTER creation. Ctrl+J is confirmed
+        # by an exact receipt and park; select Documents by its visible row
+        # rather than relying on numeric keyboard dispatch.
         start=len(lines(d));keys(d,'ctrl-j');park_after(d,start,two[0],b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+two[0]+b' op='+field_hex(12)+b' status='+field_hex(0))
-        start=len(lines(d));keys(d,'1');marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+two[0]+b' op='+field_hex(2)+b' status='+field_hex(0)+b' directory='
+        # Raised Explorer origin (240,160); first known row local (220,156).
+        start=len(lines(d));d.click(460,316);marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+two[0]+b' op='+field_hex(2)+b' status='+field_hex(0)+b' directory='
         target=int(park_after(d,start,two[0],marker)[len(marker):],16);require(target and target!=b[1],'did not change directory')
         save_close(d,f,(one,two),other)
         start=len(lines(d));keys(d,'f7','f5');catalog_wait_until(d,start,lambda log:catalog_refresh_ready(log,other[0]),'unrelated Explorer no longer responsive')
