@@ -1,4 +1,5 @@
 #include <styleos/capsule_v1.h>
+#include <styleos/space_v1.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -35,5 +36,19 @@ int main(void){
  assert(sty_capsule_take(91,output,sizeof output).value==91&&args[0]==STY_CAPSULE_TAKE&&args[1]==91&&args[2]==(uintptr_t)output&&args[3]==sizeof output);
  assert(sty_capsule_cancel(91).status==STY_CAP_OK&&args[0]==STY_CAPSULE_CANCEL&&args[1]==91&&!args[2]&&!args[3]);
  assert(!sty_capsule_span(UINT64_MAX,1)&&!sty_capsule_span(1,0)&&sty_capsule_span(0,0));
+ struct sty_space_info info={STY_SPACE_VERSION,91,STY_SPACE_CAPTURE,0,0};
+ assert(sty_space_info_valid(&info));info.mode=STY_SPACE_APPLY;assert(!sty_space_info_valid(&info));info.schema=3;info.bytes=9001;assert(sty_space_info_valid(&info));
+ struct sty_space_transfer t={STY_SPACE_VERSION,3,(uintptr_t)input,sizeof input};
+ before=calls;assert(sty_space_query(0).status==STY_SPACE_INVALID&&calls==before);
+ assert(sty_space_query(&info).value==91&&args[0]==STY_SPACE_QUERY&&!args[1]&&args[2]==(uintptr_t)&info&&args[3]==40);
+ assert(sty_space_transfer(STY_SPACE_SUBMIT,91,&t).value==91&&args[0]==STY_SPACE_SUBMIT&&args[1]==91&&args[2]==(uintptr_t)&t&&args[3]==32);
+ before=calls;t.position=0;assert(sty_space_transfer(STY_SPACE_SUBMIT,91,&t).status==STY_SPACE_INVALID&&calls==before);
+ assert(sty_space_transfer(STY_SPACE_READ,91,&t).value==91&&args[0]==STY_SPACE_READ);
+ before=calls;t.position=UINT64_MAX;assert(sty_space_transfer(STY_SPACE_READ,91,&t).status==STY_SPACE_INVALID&&calls==before);
+ t.position=1;t.bytes=t.address=0;assert(sty_space_transfer(STY_SPACE_SUBMIT,91,&t).value==91);
+ before=calls;assert(sty_space_transfer(STY_SPACE_READ,91,&t).status==STY_SPACE_INVALID&&sty_space_reply(0,true).status==STY_SPACE_INVALID&&calls==before);
+ assert(sty_space_reply(91,false).value==91&&args[0]==STY_SPACE_REPLY&&args[1]==91&&!args[2]&&!args[3]);
+ assert(sty_space_reply(91,true).value==91&&args[2]==1);
+ puts("SPACE133 SDK wire: query, submit, read, reply, empty and malformed spans PASS");
  puts("CAPSULE133 SDK wire: exact 72/40-byte descriptors, read/write/collect/cancel, overflow/shape refusal before trap, no client authority PASS");
 }

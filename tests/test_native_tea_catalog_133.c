@@ -1,7 +1,7 @@
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
-#include <styleos/style_space_exchange_133.h>
+#include <styleos/style_space_wire_133.h>
 #include <styleos/style_capsule_session_133.h>
 #include <styleos/style_capsule_fs_133.h>
 #include <styleos/profile_session_132.h>
@@ -15,6 +15,13 @@
 #include <string.h>
 enum {D=2+16*8,I=2+16*8,F=4096,N=2+D+I+F};
 static uint8_t disk[N][512],durable[N][512];
+struct space_wire_fixture {uint8_t bytes[131256];bool reject_write;};
+static bool space_wire_access(void *ctx,uint64_t at,void *buffer,size_t n,bool write){
+ struct space_wire_fixture *v=ctx;
+ if(!at||at>sizeof v->bytes||n>sizeof v->bytes-at)return false;
+ if(buffer){if(write&&v->reject_write)return false;if(write)memcpy(v->bytes+at,buffer,n);else memcpy(buffer,v->bytes+at,n);}
+ return true;
+}
 static struct bs_service b;static struct pp64_layout l;
 static struct pp64_stream_workspace w;
 static struct dc64_node nodes[128];
@@ -324,6 +331,33 @@ static void live_data_test(struct usr_runtime *u,const struct nas133_entry *ae,c
  for(size_t i=0;i<sizeof payload;i++)assert(payload[i]==(uint8_t)(i*13u+5u));
  assert(sp133_exchange_reply(&x,&fs,u,&fresh_call,restore,true)==PO64_OK&&sp133_exchange_result(&x,&fs,u,&fresh_call,restore,&result)==PO64_OK);
  assert(sp133_exchange_cancel(&x,restore)&&!sp133_exchange_cancel(&x,restore));
+ /* Exercise the same wire adapter used by the installed continuation, with
+  * a bounded mock private buffer and the real catalog/owner registry. */
+ static struct space_wire_fixture wire;struct sp133_wire_memory wm={&wire,space_wire_access};
+ uint64_t wire_id=0,value=0;struct sty_space_info wi;struct sty_space_transfer wt={STY_SPACE_VERSION,7,128,sizeof payload};
+ assert(sp133_wire_call(&x,&fs,u,&call,wm,STY_SPACE_QUERY,0,1,sizeof wi,&value)==PO64_STALE&&!value);
+ assert(sp133_exchange_begin(&x,&fs,u,&call,SP133_CAPTURE,0,0,0,0,&wire_id)==PO64_OK);
+ memcpy(wire.bytes+64,&wt,sizeof wt);memcpy(wire.bytes+128,payload,sizeof payload);
+ assert(sp133_wire_call(&x,&fs,u,&call,wm,STY_SPACE_SUBMIT,wire_id,64,sizeof wt,&value)==PO64_STALE&&!value);
+ wire.reject_write=true;assert(sp133_wire_call(&x,&fs,u,&call,wm,STY_SPACE_QUERY,0,1,sizeof wi,&value)==PO64_INVALID&&!value);wire.reject_write=false;
+ assert(sp133_wire_call(&x,&fs,u,&call,wm,STY_SPACE_SUBMIT,wire_id,64,sizeof wt,&value)==PO64_STALE);
+ assert(sp133_wire_call(&x,&fs,u,&call,wm,STY_SPACE_QUERY,0,1,sizeof wi,&value)==PO64_OK&&value==wire_id);
+ memcpy(&wi,wire.bytes+1,sizeof wi);assert(sty_space_info_valid(&wi)&&wi.request==wire_id&&wi.mode==STY_SPACE_CAPTURE);
+ assert(sp133_wire_call(&x,&fs,u,&d,wm,STY_SPACE_SUBMIT,wire_id,64,sizeof wt,&value)==PO64_STALE);
+ wt.address=UINT64_MAX;memcpy(wire.bytes+64,&wt,sizeof wt);assert(sp133_wire_call(&x,&fs,u,&call,wm,STY_SPACE_SUBMIT,wire_id,64,sizeof wt,&value)==PO64_INVALID);
+ wt.address=128;memcpy(wire.bytes+64,&wt,sizeof wt);assert(sp133_wire_call(&x,&fs,u,&call,wm,STY_SPACE_SUBMIT,wire_id,64,sizeof wt,&value)==PO64_OK&&value==sizeof payload);
+ assert(sp133_exchange_result(&x,&fs,u,&call,wire_id,&result)==PO64_OK&&result.schema==7&&!memcmp(result.state,payload,sizeof payload));
+ assert(sp133_exchange_begin(&x,&fs,u,&fresh_call,SP133_APPLY,&exact,7,result.state,result.state_bytes,&restore)==PO64_OK);
+ assert(sp133_exchange_cancel(&x,wire_id));
+ assert(sp133_wire_call(&x,&fs,u,&fresh_call,wm,STY_SPACE_QUERY,0,1,sizeof wi,&value)==PO64_OK&&value==restore);
+ memcpy(&wi,wire.bytes+1,sizeof wi);assert(sty_space_info_valid(&wi)&&wi.mode==STY_SPACE_APPLY&&wi.schema==7&&wi.bytes==sizeof payload);
+ assert(sp133_wire_call(&x,&fs,u,&fresh_call,wm,STY_SPACE_REPLY,restore,1,0,&value)==PO64_INVALID);
+ memset(wire.bytes+128,0,sizeof payload);wt.position=0;memcpy(wire.bytes+64,&wt,sizeof wt);
+ wire.reject_write=true;assert(sp133_wire_call(&x,&fs,u,&fresh_call,wm,STY_SPACE_READ,restore,64,sizeof wt,&value)==PO64_INVALID&&!value);wire.reject_write=false;
+ assert(sp133_wire_call(&x,&fs,u,&fresh_call,wm,STY_SPACE_READ,restore,64,sizeof wt,&value)==PO64_OK&&value==sizeof payload&&!memcmp(wire.bytes+128,payload,sizeof payload));
+ assert(sp133_wire_call(&x,&fs,u,&fresh_call,wm,STY_SPACE_REPLY,restore,1,0,&value)==PO64_OK&&sp133_exchange_result(&x,&fs,u,&fresh_call,restore,&result)==PO64_OK);
+ assert(sp133_exchange_cancel(&x,restore));
+ puts("SPACE133 wire adapter: exact request, real catalog owners, private copy, retry after copy refusal and complete apply PASS");
  assert(sp133_exchange_begin(&x,&fs,u,&fresh_call,SP133_CAPTURE,0,0,0,0,&restore)==PO64_OK);
  assert(sp133_exchange_query(&x,&fs,u,&fresh_call,&info)==PO64_OK&&sp133_exchange_submit(&x,&fs,u,&fresh_call,restore,1,0,0)==PO64_OK);
  assert(pr_transition(u->processes,next,419,PR_EXITED)==PR_OK&&sp133_exchange_reconcile(&x,&fs,u)==1);

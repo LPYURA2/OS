@@ -14,6 +14,7 @@
 #include <styleos/style_capsule_session_133.h>
 #include <styleos/style_space_create_133.h>
 #include <styleos/style_space_explorer_133.h>
+#include <styleos/style_space_wire_133.h>
 #endif
 enum { S34_OBJECTS=PG130_NODES,S34_RUNS=PG130_RUNS };
 #else
@@ -556,12 +557,19 @@ rollback:
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 static struct kr132_allocator s132_file_allocator(unsigned);
 static struct nas133_jobs capsule133_jobs;
+static struct sp133_exchanges space133_exchanges;
 static void capsule133_pump(void);
 static void capsule133_import_reconcile(void);
 #endif
 void s88_native_file_reconcile(void){
 #ifdef STYLEOS_CLEAN_INSTALLED_130
  (void)nas133_jobs_reconcile(&capsule133_jobs);
+ if(space133_exchanges.head){
+  const struct usr_runtime *users=usr_global();const struct usr_session *session=users&&users->ready?usr_find(users,users->selected_session):0;
+  const struct po64_service *fs=&s34_work.volume.objects;
+  if(!session||session->state!=USR_ACTIVE||(fs->active&&fs->namespace_root&&fs->namespace_account&&fs->namespace_session))
+   (void)sp133_exchange_reconcile(&space133_exchanges,fs,users);
+ }
  capsule133_import_reconcile();
 #endif
  ex133_context_reconcile(&s133_contexts,usr_global());
@@ -596,6 +604,7 @@ void s88_native_file_reconcile(void){
  if(!capsule133_jobs.fs){
   if(nas133_jobs_start(&capsule133_jobs,&s34_work.volume.objects,usr_global(),
      (struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release})!=PO64_OK)fail("133-capsule-queue-start");
+  space133_exchanges.memory=(struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release};
   arch_puts("STYLEOS CAPSULE133 QUEUE-READY\n");
  }
 #endif
@@ -2955,6 +2964,22 @@ uint64_t s133_capsule_wire_call(unsigned slot,uint32_t pid,uint64_t handle,uint6
   if(scratch)s132_pool_capsule_release(0,scratch,cap);return rc;
  }
  return PO64_INVALID;
+}
+/* Application-facing continuation; only the trusted Space coordinator can
+ * begin a request. Reuse the native private-buffer service for every copy. */
+struct space133_wire_actor {unsigned slot;struct nas133_live_call owner;};
+static bool space133_wire_access(void *context,uint64_t address,void *buffer,size_t bytes,bool write){
+ const struct space133_wire_actor *a=context;
+ return s865_native_buffer(a->slot,a->owner.pid,a->owner.handle,a->owner.root,address,buffer,bytes,write);
+}
+uint64_t s133_space_wire_call(unsigned slot,uint32_t pid,uint64_t handle,uint64_t root,
+ uint64_t op,uint64_t token,uint64_t address,uint64_t size,uint64_t *value){
+ *value=0;const struct usr_runtime *u=usr_global();
+ if(!capsule133_jobs.fs||!space133_exchanges.memory.allocate)return STY_SPACE_UNAVAILABLE;
+ if(!u||!u->ready)return PO64_DENIED;
+ struct space133_wire_actor a={slot,{pid,handle,root,u->selection_epoch}};
+ return sp133_wire_call(&space133_exchanges,&s34_work.volume.objects,u,&a.owner,
+  (struct sp133_wire_memory){&a,space133_wire_access},op,token,address,size,value);
 }
 void s133_tea_decide(bool accept){
  if(tea133.state==5){

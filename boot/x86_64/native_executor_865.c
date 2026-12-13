@@ -386,6 +386,17 @@ static enum pr_state commit_brokers865(const struct rt862_selection *ticket,enum
    pending860.gpr[1],pending860.gpr[2],pending860.gpr[3],&value);
   slot->context.gpr[0]=status;slot->context.gpr[3]=value;
  }
+ if(kind==RT865_SYSCALL&&operation>=0x17au&&operation<=0x17du){
+  extern uint64_t s133_space_wire_call(unsigned,uint32_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t *);
+  struct rt862_bank_slot *slot=&rt862_records(&bank862)[id];
+  S865_PROCESS_READ(caller,runtime860->dispatcher.registry,ticket->pid);
+  if(!caller||caller->state!=PR_READY||caller->scheduler_handle!=ticket->handle||caller->page_root!=ticket->child_root||
+     slot->pid!=ticket->pid||slot->handle!=ticket->handle||slot->root!=ticket->child_root||
+     runtime860->dispatcher.current!=-1||root848()!=safe||(flags848()&0x200))fail848("133-space-wire-owner");
+  uint64_t value=0,status=s133_space_wire_call(id,ticket->pid,ticket->handle,ticket->child_root,operation,
+   pending860.gpr[1],pending860.gpr[2],pending860.gpr[3],&value);
+  slot->context.gpr[0]=status;slot->context.gpr[3]=value;
+ }
  if(kind==RT865_SYSCALL&&operation==0x175u){
   extern unsigned s133_close_call(uint32_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t *);
   struct rt862_bank_slot *slot=&rt862_records(&bank862)[id];
