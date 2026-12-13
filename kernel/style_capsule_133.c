@@ -361,3 +361,71 @@ enum sc133_status sc133_state_export_stream(const struct sc133_export_ops *o,sc1
     if(!stream||!out||!state_target_valid(target))return SC133_INVALID;
     struct sc133_manifest m;return export_impl(o,stream,count,key,&m,true,target,out);
 }
+
+/* Separate workspace envelope, sharing the capsule primitives and trust
+ * boundary without admitting new magic through the old installer. */
+static bool workspace_header(const uint8_t h[SC133_HEADER],uint64_t total){
+    if(total<SC133_HEADER+SC133_PUBLIC_KEY||!same(h,(const uint8_t *)"STYCAP04",8)||
+       le32(h+8)!=4||le32(h+12)!=0x8664)return false;
+    uint64_t manifest=le64(h+16),body=le64(h+24);
+    return manifest&&manifest<=body&&body==total-SC133_HEADER-SC133_PUBLIC_KEY;
+}
+enum sc133_status sc133_workspace_candidate_key(sc133_read read,void *ctx,uint64_t total,uint8_t out[32]){
+    uint8_t h[SC133_HEADER],key[32],zero[32]={0};
+    if(!read||!out||total<SC133_HEADER+SC133_PUBLIC_KEY)return SC133_INVALID;
+    if(!read(ctx,0,h,sizeof h))return SC133_IO;
+    if(!workspace_header(h,total))return SC133_INVALID;
+    if(!read(ctx,total-SC133_PUBLIC_KEY,key,sizeof key))return SC133_IO;
+    if(same(key,zero,32))return SC133_INVALID;
+    if(!signer_key(key))return SC133_AUTH;
+    for(unsigned i=0;i<32;i++)out[i]=key[i];
+    return SC133_OK;
+}
+enum sc133_status sc133_workspace_verify(sc133_read read,void *ctx,uint64_t total,const uint8_t key[32],struct sc133_workspace_manifest *out){
+    uint8_t h[SC133_HEADER],buf[1024],digest[64],zero[32]={0};
+    if(!read||!key||!out||total<SC133_HEADER+SC133_PUBLIC_KEY||same(key,zero,32))return SC133_INVALID;
+    if(!read(ctx,0,h,sizeof h))return SC133_IO;
+    if(!workspace_header(h,total))return SC133_INVALID;
+    if(!read(ctx,total-SC133_PUBLIC_KEY,buf,SC133_PUBLIC_KEY))return SC133_IO;
+    if(!same(buf,key,32)||!signer_key(key)||crypto_ed25519_check(h+SC133_SIGNED,key,h,SC133_SIGNED))return SC133_AUTH;
+    struct cursor cur={.read=read,.ctx=ctx,.at=SC133_HEADER,.total=total-SC133_PUBLIC_KEY};
+    crypto_sha512_init(&cur.sha);
+    while(cur.at<cur.total){
+        size_t n=cur.total-cur.at>sizeof buf?sizeof buf:(size_t)(cur.total-cur.at);
+        enum sc133_status rc=take(&cur,buf,n);if(rc!=SC133_OK)return rc;
+    }
+    crypto_sha512_final(&cur.sha,digest);
+    if(!same(digest,h+32,64))return SC133_AUTH;
+    struct sc133_workspace_manifest m={.manifest_bytes=le64(h+16),.body_bytes=le64(h+24)};
+    for(unsigned i=0;i<64;i++)m.digest[i]=digest[i];
+    *out=m;return SC133_OK;
+}
+static bool workspace_stopped(const struct sc133_workspace_ops *o){return o->cancelled&&o->cancelled(o->authority);}
+enum sc133_status sc133_workspace_export(const struct sc133_workspace_ops *o,uint64_t manifest,uint64_t body,
+ const uint8_t key[32],struct sc133_workspace_manifest *out){
+    uint8_t h[SC133_HEADER]={0},buf[1024],zero[32]={0};
+    if(!o||!o->body||!o->write||!o->readback||!o->sign||!key||!out||
+       !manifest||manifest>body||body>UINT64_MAX-SC133_HEADER-SC133_PUBLIC_KEY||same(key,zero,32))return SC133_INVALID;
+    if(!signer_key(key))return SC133_AUTH;
+    if(workspace_stopped(o))return SC133_CANCELLED;
+    crypto_sha512_ctx sha;crypto_sha512_init(&sha);
+    for(uint64_t at=0;at<body;){
+        if(workspace_stopped(o))return SC133_CANCELLED;
+        size_t n=body-at>sizeof buf?sizeof buf:(size_t)(body-at);
+        if(!o->body(o->source,at,buf,n)||!o->write(o->stage,SC133_HEADER+at,buf,n))return SC133_IO;
+        crypto_sha512_update(&sha,buf,n);at+=n;
+    }
+    if(workspace_stopped(o))return SC133_CANCELLED;
+    for(unsigned i=0;i<8;i++)h[i]=(uint8_t)"STYCAP04"[i];
+    put_le(h+8,4,4);put_le(h+12,0x8664,4);put_le(h+16,manifest,8);put_le(h+24,body,8);
+    crypto_sha512_final(&sha,h+32);
+    if(!o->sign(o->authority,h,h+SC133_SIGNED))return SC133_AUTH;
+    if(workspace_stopped(o))return SC133_CANCELLED;
+    if(!o->write(o->stage,SC133_HEADER+body,key,SC133_PUBLIC_KEY)||!o->write(o->stage,0,h,sizeof h))return SC133_IO;
+    struct sc133_workspace_manifest m;
+    enum sc133_status rc=sc133_workspace_verify(o->readback,o->stage,SC133_HEADER+body+SC133_PUBLIC_KEY,key,&m);
+    if(rc!=SC133_OK)return rc;
+    if(workspace_stopped(o))return SC133_CANCELLED;
+    if(m.manifest_bytes!=manifest||m.body_bytes!=body||!same(m.digest,h+32,64))return SC133_AUTH;
+    *out=m;return SC133_OK;
+}

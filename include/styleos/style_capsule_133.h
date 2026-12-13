@@ -101,4 +101,28 @@ struct sc133_state_apply_ops {
 enum sc133_status sc133_state_apply_reviewed(sc133_read,void *,uint64_t,const uint8_t[32],
  const struct sc133_state_target *,const struct sc133_state_manifest *,
  const struct sc133_record_review *,size_t,const uint8_t *,size_t,bool,const struct sc133_state_apply_ops *);
+/* Workspace capsule v4 (STYCAP04). Separate authenticated envelope; the
+ * v1/v2 installer and v3 provider reject it. Header field at 16 is the
+ * nonempty portable manifest byte length, at 24 the entire body length
+ * (manifest followed by payload); SHA-512 covers both, Ed25519 signs
+ * the header, public key footer is only a candidate, not publisher trust.
+ * This layer does NOT decode or admit manifest records, check individual
+ * payload identities, approve import or publish a file. Reader must remain
+ * an immutable snapshot across verification and subsequent review. */
+struct sc133_workspace_manifest {uint64_t manifest_bytes,body_bytes;uint8_t digest[64];};
+enum sc133_status sc133_workspace_candidate_key(sc133_read,void *,uint64_t,uint8_t[32]);
+enum sc133_status sc133_workspace_verify(sc133_read,void *,uint64_t,const uint8_t[32],struct sc133_workspace_manifest *);
+struct sc133_workspace_ops {
+ void *source,*stage,*authority;
+ sc133_read body;
+ bool (*write)(void *,uint64_t,const uint8_t *,size_t);
+ sc133_read readback;
+ bool (*sign)(void *,const uint8_t[SC133_SIGNED],uint8_t[64]);
+ bool (*cancelled)(void *);
+};
+/* Fresh private staging object only. Source is a frozen complete body;
+ * output assigned only after complete signed readback. Caller discards
+ * stage on every failure, including cancellation after header write. */
+enum sc133_status sc133_workspace_export(const struct sc133_workspace_ops *,uint64_t manifest_bytes,
+ uint64_t body_bytes,const uint8_t[32],struct sc133_workspace_manifest *);
 #endif
