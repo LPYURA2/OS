@@ -163,8 +163,12 @@ def main(efi,out):
     with source.open('r+b') as f:run_image(program,'put-pool-profile-fixture',f,public,str(app),str(sb[1]),app.name)
     with guest(out/'source-install',source,True) as d:guest_catalog_install(d,sb,True,expected_signed=False)
     project=out/PROJECT;project.write_bytes(PAYLOAD)
-    with source.open('r+b') as f:run_image(program,'put-pool-profile-fixture',f,public,str(project),str(sb[1]),PROJECT)
-    with source.open('rb') as f:run_image(program,'check-pool-profile-fixture',f,public,str(project),str(sb[1]),PROJECT)
+    # STYREF01 names the profile root, not the Downloads folder used by the
+    # ordinary package-install fixture. Verify the precise root path and bytes.
+    with source.open('r+b') as f:run_image(program,'put-pool-profile-root-fixture',f,public,str(project),str(sb[1]),PROJECT)
+    root_check=out/'source-project-before.txt'
+    with source.open('rb') as f:run_image(program,'extract-pool-profile-root-file',f,public,str(root_check),str(sb[1]),PROJECT)
+    require(root_check.read_bytes()==PAYLOAD,'source profile root project differs')
     with guest(out/'source-export',source,True) as d:
         f=login(d,sb);one=explorer(d,sb[1]);other=explorer(d,sb[1],True);draft=launch_draft(d,f)
         edit(d,draft,'a',0x426e31);create(d,f,(one,draft))
@@ -174,6 +178,9 @@ def main(efi,out):
         start=len(lines(d));export(d,f);no_retirement(lines(d)[start:],(other,))
         poweroff_live_desktop(d,f,(other,))
     verify(program,source,public,pkg)
+    source_after=out/'source-project-after.txt'
+    with source.open('rb') as f:run_image(program,'extract-pool-profile-root-file',f,public,str(source_after),str(sb[1]),PROJECT)
+    require(source_after.read_bytes()==PAYLOAD,'export changed original project')
     capsule=out/'000-0.capsule'
     with source.open('rb') as f:run_image(program,'extract-pool-profile-root-file',f,public,str(capsule),str(sb[1]),'workspace.capsule')
     pages=verify_capsule(capsule,app,saved_layout)

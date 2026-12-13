@@ -472,7 +472,7 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
        control.hold.state.phase!=UR130_FREE||!host_scratch(&control.geometry))return false;
     const struct installed_part *part=&control.layout.part[IP130_POOL];
     struct image image={disk.fd,part->first,part->sectors};
-    bool write=mode==0||mode==3;
+    bool write=mode==0||mode==3||mode==9;
     const struct bs_backend be={&image,1,image.sectors,write,false,read_sector,
                                  write?write_sector:NULL,write?flush:NULL};
     uint64_t gen=0;struct pv64_volume v={0};
@@ -485,10 +485,10 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
         ok=check_entry(&v.objects,3,"Users",NULL,false,&users)&&
            po64_snapshot(&v.objects,&snap)==PO64_OK&&
            po132_directory_parent(&v.objects,snap,profile,&parent)==PO64_OK&&parent==users;
-        if(ok){if(mode==7||mode==8)folder=profile;
+        if(ok){if(mode==7||mode==8||mode==9)folder=profile;
             else ok=check_entry(&v.objects,profile,mode==4?"Документы":"Загрузки",NULL,false,&folder);}
     }else if(ok)ok=check_entry(&v.objects,3,"Обновления",NULL,false,&folder);
-    if(ok&&mode==0)ok=import_file(&v.objects,folder,filename,package);
+    if(ok&&(mode==0||mode==9))ok=import_file(&v.objects,folder,filename,package);
     if(ok&&mode==7)ok=profile&&export_entry(&v.objects,folder,filename,package);
     if(ok&&mode==8)ok=profile&&check_entry(&v.objects,folder,filename,NULL,true,NULL);
     if(ok&&mode==3){
@@ -629,7 +629,8 @@ int main(int argc,char **argv){
     bool profile_extract=argc==7&&!strcmp(argv[1],"extract-pool-profile-root-file");
     bool profile_absent=argc==7&&!strcmp(argv[1],"absent-pool-profile-root-file");
     /* Offline fixture import/verification, never an installed runtime path. */
-    bool profile_fixture=argc==7&&(!strcmp(argv[1],"put-pool-profile-fixture")||!strcmp(argv[1],"check-pool-profile-fixture"));
+    bool root_fixture=argc==7&&!strcmp(argv[1],"put-pool-profile-root-fixture");
+    bool profile_fixture=root_fixture||(argc==7&&(!strcmp(argv[1],"put-pool-profile-fixture")||!strcmp(argv[1],"check-pool-profile-fixture")));
     bool pool_bad=(argc==5||argc==6)&&(!strcmp(argv[1],"put-pool-bad-package")||!strcmp(argv[1],"verify-pool-bad-package"));
     bool pool_user=pool_bad||((argc==5||argc==6)&&(!strcmp(argv[1],"put-pool-user-package")||
         !strcmp(argv[1],"verify-pool-user-package")||!strcmp(argv[1],"rewrite-pool-user-package")))||
@@ -660,7 +661,7 @@ int main(int argc,char **argv){
     if(profile_copy||profile_fixture||catalog_check||profile_extract||profile_absent){
         char *end=NULL;errno=0;uint64_t profile=strtoull(argv[5],&end,10);
         if(errno||!profile||*end||*argv[5]<'0'||*argv[5]>'9')return 2;
-        unsigned mode=profile_extract?7u:profile_absent?8u:catalog_absent?6u:catalog_check?5u:profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
+        unsigned mode=root_fixture?9u:profile_extract?7u:profile_absent?8u:catalog_absent?6u:catalog_check?5u:profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
         return pool_user_package(disk,argv[3],argv[4],mode,argv[6],profile)?0:1;
     }
     if(pool_user){
