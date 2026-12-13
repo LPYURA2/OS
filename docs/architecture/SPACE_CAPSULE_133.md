@@ -1,5 +1,15 @@
 # Style Space + Style Capsule — совместный блок (133.127)
 
+## 133.132 — каноническая запись общей капсулы (кандидат)
+
+Уточнение владельца 13.12.2026: Capsule + Space — глобальная системная функция для всех приложений. Одна UX-модель и системный контракт независимо от источника (встроенные, сторонние .tea, интернет, будущий App World и WinStyle). Без whitelist. Наличие переносимого provider/schema, доступность пакета и допустимость данных проверяются по техническим свойствам, не по списку одобренных имён. Непереносимое состояние нельзя тихо исключать. Текущий код поддерживает native package adapter и Explorer; дополнительные runtime/providers должны иметь реальные реализации, не считать WinStyle/произвольную память готовыми. 
+
+База `caa27114168ba1a028f23df88326effeb68c5c0f`, дерево `6b9f6165f7cb4b889c5159649872f933f1bfbb7f`. 133.129 broker-host и capsule-roundtrip PASS; остальные задания 133.129, CI 133.130 и 133.131 ещё выполнялись при сверке. Последняя полностью принятая 133.128. Добавлен include/styleos/style_space_portable_export_133.h: sizing, canonical STYPGM01 encode, один последовательный cursor через manifest, отдельные immutable package/file readers, STYCAP04 signed staging и полная проверка собственного результата прежним decoder/review, сверка точного manifest и реальных digest. В памяти только metadata/state и bounded chunks, не полный архив. Отказ без выдачи результата при нехватке буфера, несовместимом provider, отмене, неверных bytes. Caller обязан discard private stage при любой ошибке; запись в окончательный файл, source catalog bridge, реальные provider/data selection, dependency closure и group import остаются следующими задачами. Никаких изменений существующих Capsule/Space алгоритмов, публичного ABI, ядра, UI или workflow.
+
+Расширен test_style_space_133.c: независимый fixture 133.131, его typed decode → encoder с раздельными readers → полное побайтовое сравнение подписанного файла, несовпадение источника, cancellation, отказ provider до записи, exact buffer. Это пока синтетические bytes, не сквозной guest export. Новые тесты локально не запускались, требуется CI.
+
+Точка 133.133: сверить CI 133.129–133.132; подключить реальный сохранённый Space, scoped catalog и package/data inventory к общей капсуле, конкретный переносимый provider fixture через штатные пути; затем transactional publication/import и ПКМ → Капсула. Не расширять фундамент. Main, Alpha, Setup, Figma не менять; GitHub-only, без force-push.
+
 ## 133.131 — декодирование и проверка реального содержимого капсулы среды (кандидат)
 
 База `7ef66c792a583a39dc52cd9a6087dd4478bb7c6c`, дерево `2323953e688b604b76b14aecd5d59ca33e2af701`. CI 133.129 [49147207287](https://github.com/LPYURA2/OS/actions/runs/49147207287) и CI 133.130 [49147598129](https://github.com/LPYURA2/OS/actions/runs/49147598129) ещё выполнялись на момент проверки; последняя принятая 133.128 4/4 PASS. Решение владельца неизменно: ПКМ по пространству → Капсула → привычный мастер, один файл всей среды.

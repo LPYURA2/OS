@@ -2,6 +2,7 @@
 #include <styleos/style_space_portable_path_133.h>
 #include <styleos/style_space_portable_manifest_133.h>
 #include <styleos/style_space_portable_wire_133.h>
+#include <styleos/style_space_portable_export_133.h>
 #include "monocypher-ed25519.h"
 #include <assert.h>
 #include <stdio.h>
@@ -285,6 +286,66 @@ static void portable_wire_test(void){
  assert(sp133_pw_review(pw_read,&f,f.size,pk,&s,&b,pw_provider,&f,&out)==PO64_OK&&f.calls==1&&writes==before);
  puts("SPACE133 portable wire: signed group, bounded payload SHA256/SHA512, exact name/window/path, stale review, signed mismatched payload, malformed reference/length PASS");
 }
+static uint8_t px_stage[140000],px_expected[140000],px_manifest[2048],px_review_manifest[2048];
+struct px_fixture {size_t total;unsigned calls,writes;uint8_t sk[64];bool bad,cancel;};
+static bool px_readback(void *ctx,uint64_t at,uint8_t *p,size_t n){
+ struct px_fixture *f=ctx;if(at>f->total||n>f->total-at||n>1024)return false;
+ memcpy(p,px_stage+(size_t)at,n);return true;
+}
+static bool px_write(void *ctx,uint64_t at,const uint8_t *p,size_t n){
+ struct px_fixture *f=ctx;if(at>f->total||n>f->total-at||n>1024)return false;
+ memcpy(px_stage+(size_t)at,p,n);f->writes++;return true;
+}
+static bool px_sign(void *ctx,const uint8_t h[SC133_SIGNED],uint8_t sig[64]){
+ struct px_fixture *f=ctx;crypto_ed25519_sign(sig,f->sk,h,SC133_SIGNED);return true;
+}
+static bool px_cancel(void *ctx){struct px_fixture *f=ctx;return f->cancel&&f->writes>2;}
+static bool px_package(void *ctx,size_t i,uint64_t at,uint8_t *p,size_t n){
+ struct px_fixture *f=ctx;if(i||at>4097||n>4097-at)return false;
+ for(size_t j=0;j<n;j++)p[j]=(uint8_t)((at+j)*19u+((at+j)>>7));
+ if(f->bad&&!at&&n)p[0]^=1;
+ return true;
+}
+static bool px_file(void *ctx,size_t i,uint64_t at,uint8_t *p,size_t n){
+ (void)ctx;if(i!=1||at>131073||n>131073-at)return false;
+ for(size_t j=0;j<n;j++){uint64_t k=4097+at+j;p[j]=(uint8_t)(k*19u+(k>>7));}
+ return true;
+}
+static enum po64_status px_provider(void *ctx,const struct sp133_pm_group *g,const struct sp133_pm_package *p,const struct sp133_pm_window *w){
+ struct px_fixture *f=ctx;f->calls++;
+ return g->package_count==1&&p==g->packages&&w->schema==7&&w->state_bytes==1&&w->state[0]==42?PO64_OK:PO64_DENIED;
+}
+static void portable_export_test(void){
+ /* Reuse the independently encoded signed fixture from portable_wire_test.
+  * Decode its metadata; then serialize from typed records and separate
+  * package/file readers and compare every byte with that independent oracle. */
+ uint8_t seed[32]={3},pk[32];struct px_fixture f={0};crypto_ed25519_key_pair(f.sk,pk,seed);
+ size_t m=(size_t)sp133_pw_le(pw_image+16,8),body=(size_t)sp133_pw_le(pw_image+24,8);
+ f.total=SC133_HEADER+body+SC133_PUBLIC_KEY;assert(f.total<=sizeof px_stage);
+ memcpy(px_expected,pw_image,f.total);
+ struct pw_fixture source={f.total,0};struct sp133_pw_shape shape;
+ struct sp133_pm_package packages[1],rp[1];struct sp133_pm_data data[2],rd[2];struct sp133_pm_window windows[2],rw[2];
+ struct sp133_pw_buffers b={pw_manifest,m,packages,1,data,2,windows,2},r={px_review_manifest,m,rp,1,rd,2,rw,2};
+ struct sp133_pw_reviewed decoded;
+ assert(sp133_pw_inspect(pw_read,&source,f.total,pk,&shape)==PO64_OK);
+ assert(sp133_pw_review(pw_read,&source,f.total,pk,&shape,&b,pw_provider,&source,&decoded)==PO64_OK);
+ struct sp133_px_sizes size;
+ assert(sp133_px_measure(&decoded.group,&decoded.name,px_provider,&f,&size)==PO64_OK&&size.manifest==m&&size.body==body);
+ struct sp133_px_ops o={.source=&f,.stage=&f,.authority=&f,.package=px_package,.file=px_file,
+    .write=px_write,.readback=px_readback,.sign=px_sign,.cancelled=px_cancel};
+ struct sc133_workspace_manifest out={0};unsigned disk_before=writes;
+ assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,m-1,&r,&out)==PO64_FULL&&!f.writes);
+ assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,m,&r,&out)==PO64_OK);
+ assert(!memcmp(px_stage,px_expected,f.total)&&writes==disk_before);
+ struct sc133_workspace_manifest saved=out;f.bad=true;f.writes=0;
+ assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,m,&r,&out)==PO64_CORRUPT&&!memcmp(&saved,&out,sizeof out));f.bad=false;
+ f.cancel=true;f.writes=0;memset(px_stage,0,f.total);
+ assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,m,&r,&out)==PO64_CANCELLED&&!px_stage[0]&&!memcmp(&saved,&out,sizeof out));
+ f.cancel=false;f.writes=0;windows[1].schema=99;
+ assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,m,&r,&out)==PO64_DENIED&&!f.writes);windows[1].schema=7;
+ assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,m,&r,&out)==PO64_OK&&!memcmp(px_stage,px_expected,f.total));
+ puts("SPACE133 portable export: canonical byte-for-byte signed group, separate streamed package/file sources, exact readback, mismatched source/cancel/provider refusal PASS");
+}
 int main(void){
  used=SP133_HEADER;header(0);struct sp133_manifest m;assert(sp133_verify(reader,0,used,&m)==PO64_OK&&!m.count);
  for(unsigned i=0;i<40;i++){record(SP133_NATIVE,0,10,20,"styleos.explorer",0,0,i);}
@@ -324,5 +385,6 @@ int main(void){
  portable_path_test();
  portable_manifest_test();
  portable_wire_test();
+ portable_export_test();
  puts("SPACE133 scoped durable snapshot: empty/40 windows, two named spaces, stable IDs, 131073 state bytes, cold read, atomic update, corruption/cancellation/write failure, stale and cross-profile refusal PASS");
 }
