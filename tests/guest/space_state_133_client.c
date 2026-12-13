@@ -14,10 +14,10 @@ static void service_state(void){
  if(r.status!=STY_SPACE_OK||!sty_space_info_valid(&info))return;
  if(info.mode==STY_SPACE_CAPTURE){
   if(decline){(void)sty_space_reply(info.request,false);return;}
-  transfer=(struct sty_space_transfer){STY_SPACE_VERSION,1,(uintptr_t)&draft,sizeof draft};
+  transfer=(struct sty_space_transfer){STY_SPACE_VERSION,sty_space_portable_schema(1),(uintptr_t)&draft,sizeof draft};
   (void)sty_space_transfer(STY_SPACE_SUBMIT,info.request,&transfer);return;
  }
- if(info.schema!=1||info.bytes!=sizeof received){(void)sty_space_reply(info.request,false);return;}
+ if(info.schema!=sty_space_portable_schema(1)||info.bytes!=sizeof received){(void)sty_space_reply(info.request,false);return;}
  transfer=(struct sty_space_transfer){STY_SPACE_VERSION,0,(uintptr_t)&received,sizeof received};
  r=sty_space_transfer(STY_SPACE_READ,info.request,&transfer);
  if(r.status!=STY_SPACE_OK||r.value!=sizeof received||received>2){(void)sty_space_reply(info.request,false);return;}

@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Production UI workspace Capsule crossing two independent installed disks.
+Only the user-produced capsule crosses installations; no test kernel mode.
+"""
+import argparse
+import hashlib
+import re
+import struct
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from install_stylefs import helper, install_signed_pool, run_image
+from sign_installed_generation import sign
+from system_update import raw_public
+from test_users_guest_132 import (DISK_BYTES, fresh, guest, guest_catalog_install,
+    guest_capsule_import, keys, require, verify)
+from test_space_lifecycle_guest_133 import (LAUNCH, lines, field_hex, owner,
+    expect, park_after, explorer, login, create, select_saved, presented, result_page)
+from test_space_mixed_guest_133 import (build, launch_draft, edit, draft_frame,
+    no_retirement, poweroff_mixed)
+
+PAGE=b'STYLEOS CAPSULE133 EXPORT PAGE token='
+COMMIT=b'STYLEOS CAPSULE133 USER EXPORT status='
+PROJECT='000-project.txt'
+PAYLOAD=b'Workspace project data, exact cold transfer.\n'
+
+
+def export(d,f):
+    select_saved(d,f,True)
+    y=(f.h-54-438)//2+82+18
+    x=f.w//2-100
+    d.move(x,y)
+    before=len(lines(d))
+    for down in (True,False):
+        d.call('input-send-event',events=[{'type':'btn','data':{'button':'right','down':down}}])
+        time.sleep(.1)
+    presented(d,before)
+    d.screen('space-context')
+    d.click(x+30,y+20)
+    d.screen('space-capsule-summary')
+    # Select first visible profile file (named to sort before the .tea).
+    keys(d,'down','down','ret','space','ctrl-ret')
+    keys(d,'f2','ctrl-a',*'workspace','ret','ctrl-ret')
+    first=expect(d,before,PAGE)
+    m=re.fullmatch(re.escape(PAGE)+rb'(0x[0-9a-f]{16}) record=0x0000000000000000 offset=0x0000000000000000',first)
+    require(m,'missing first workspace export page')
+    token=m[1]
+    # destination filename, folder, two windows (root + exact .tea identity),
+    # one package, one data file. The order of the two windows is not assumed.
+    pages=[first]
+    for _ in range(9):
+        start=len(lines(d));keys(d,'ctrl-ret')
+        require(not any(l.startswith(COMMIT) for l in lines(d)),'premature approval')
+        keys(d,'right')
+        next_page=expect(d,start,PAGE+token)
+        require(next_page not in pages,'duplicate review page')
+        pages.append(next_page)
+    d.screen('space-export-final')
+    keys(d,'ctrl-ret');expect(d,before,COMMIT+field_hex(0))
+    d.screen('space-export-success');keys(d,'esc')
+
+
+def verify_capsule(path,app):
+    blob=path.read_bytes()
+    package=app.read_bytes()
+    require(len(blob)>192 and blob[:8]==b'STYCAP04','wrong workspace envelope')
+    version,arch,manifest,body=struct.unpack_from('<IIQQ',blob,8)
+    require((version,arch,body)==(4,0x8664,len(blob)-192),'wrong envelope size/version')
+    require(hashlib.sha512(blob[160:-32]).digest()==blob[32:96],'wrong payload digest')
+    with tempfile.TemporaryDirectory() as tmp:
+        p=Path(tmp)
+        (p/'key.der').write_bytes(bytes.fromhex('302a300506032b6570032100')+blob[-32:])
+        (p/'message').write_bytes(blob[:96]);(p/'sig').write_bytes(blob[96:160])
+        subprocess.run(['openssl','pkeyutl','-verify','-pubin','-keyform','DER','-inkey',p/'key.der','-rawin','-in',p/'message','-sigfile',p/'sig'],check=True)
+    m=blob[160:160+manifest]
+    require(m[:8]==b'STYPGM02','wrong group version')
+    n,p,d,w=struct.unpack_from('<QQQQ',m,8)
+    require((n,p,d,w)==(9,1,1,2) and m[40:49]==b'workspace','wrong group inventory')
+    at=49
+    require(m[at:at+32]==hashlib.sha256(package).digest() and struct.unpack_from('<Q',m,at+32)[0]==len(package),'wrong installed package')
+    at+=40
+    parent,kind,n,sz=struct.unpack_from('<QIIQ',m,at)
+    require(parent==0 and kind!=0 and sz==len(PAYLOAD) and m[at+24:at+88]==hashlib.sha512(PAYLOAD).digest(),'wrong file record')
+    require(struct.unpack_from('<QI',m,at+88)==(0,0) and m[at+100:at+100+n]==PROJECT.encode(),'wrong selected profile path')
+    at+=100+n
+    window_pages=[]
+    seen=set()
+    for index in range(w):
+        kind,flags,x,y,width,height,pkg,schema,sz=struct.unpack_from('<IIiiiiQQQ',m,at)
+        state=m[at+48:at+48+sz];at+=48+sz
+        require(width>0 and height>0 and kind not in seen,'wrong window inventory')
+        seen.add(kind)
+        if kind==1:
+            require(pkg==0 and schema==1 and not state,'wrong Explorer root state')
+            window_pages.append((index+1,0))
+        else:
+            require(kind==2 and pkg==1 and schema==(1<<63)|1 and state==struct.pack('<I',2),'wrong unsaved draft')
+            window_pages.extend((index+1,offset) for offset in (0,32,64))
+    require(seen=={1,2} and at==len(m),'wrong manifest boundaries')
+    require(blob[160+manifest:-32]==package+PAYLOAD,'wrong exact payload bytes')
+    print('SPACE133 capsule independent exact package, draft, file, manifest and signature PASS',flush=True)
+    return tuple(window_pages+[(3,0),(3,32),(3,64),(4,0)])
+
+
+def main(efi,out):
+    out.mkdir(parents=True,exist_ok=False)
+    version=subprocess.check_output(['qemu-system-x86_64','--version'],text=True)
+    require(re.search(r'\bversion 8\.2\.2\b',version),'QEMU 8.2.2 required')
+    (out/'qemu-version.log').write_text(version)
+    app=build(out/'fixture');program=helper(out)
+    public=out/'public.bin';pkg=out/'system.supdate'
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        key=Path(tmp)/'key.pem';subprocess.run(['openssl','genpkey','-algorithm','ED25519','-out',key],check=True)
+        public.write_bytes(raw_public(key));sign(efi,pkg,13226,key)
+    source=out/'source.raw';dest=out/'destination.raw'
+    install_signed_pool(pkg,public,source,DISK_BYTES);install_signed_pool(pkg,public,dest,DISK_BYTES)
+    require(not source.samefile(dest),'independent installations required')
+    with guest(out/'source-fresh',source,True) as d:_,sb=fresh(d,True)
+    with guest(out/'destination-fresh',dest,True) as d:_,db=fresh(d,True)
+    with source.open('r+b') as f:run_image(program,'put-pool-profile-fixture',f,public,str(app),str(sb[1]),app.name)
+    with guest(out/'source-install',source,True) as d:guest_catalog_install(d,sb,True,expected_signed=False)
+    project=out/PROJECT;project.write_bytes(PAYLOAD)
+    with source.open('r+b') as f:run_image(program,'put-pool-profile-fixture',f,public,str(project),str(sb[1]),PROJECT)
+    with guest(out/'source-export',source,True) as d:
+        f=login(d,sb);one=explorer(d,sb[1]);other=explorer(d,sb[1],True);draft=launch_draft(d,f)
+        edit(d,draft,'b',0x5d359a);create(d,f,(one,draft))
+        start=len(lines(d));export(d,f);no_retirement(lines(d)[start:],(one,other,draft))
+        poweroff_mixed(d,f,draft)
+    verify(program,source,public,pkg)
+    capsule=out/'000-0.capsule'
+    with source.open('rb') as f:run_image(program,'extract-pool-profile-root-file',f,public,str(capsule),str(sb[1]),'workspace.capsule')
+    pages=verify_capsule(capsule,app)
+    with dest.open('r+b') as f:
+        run_image(program,'absent-pool-profile-root-file',f,public,'-',str(db[1]),PROJECT)
+        run_image(program,'absent-pool-profile-root-file',f,public,'-',str(db[1]),app.name)
+        run_image(program,'put-pool-profile-fixture',f,public,str(capsule),str(db[1]),capsule.name)
+    with guest(out/'destination-import',dest,True) as d:
+        guest_capsule_import(d,db,True,review_pages=pages)
+        expect(d,0,b'STYLEOS SPACE133 CAPSULE IMPORT status='+field_hex(0)+b' created='+field_hex(1)+b' installed='+field_hex(1)+b' published='+field_hex(1))
+    verify(program,dest,public,pkg)
+    received=out/'received.txt'
+    with dest.open('rb') as f:run_image(program,'extract-pool-profile-root-file',f,public,str(received),str(db[1]),PROJECT)
+    require(received.read_bytes()==PAYLOAD,'destination project differs')
+    with guest(out/'destination-restore',dest,True) as d:
+        f=login(d,db);select_saved(d,f,False);start=len(lines(d));keys(d,'ret')
+        expect(d,start,b'STYLEOS SPACE133 RESTORE status='+field_hex(0)+b' windows='+field_hex(2))
+        p,_=result_page(d,start);require(p[:3]==(1,1,0),'cold restore failed')
+        restored=[owner(l) for l in lines(d)[start:] if l.startswith(LAUNCH)]
+        require(len(restored)==2,'wrong restored window count')
+        packages=[o for o in restored if b'STYLEOS TEA133 PACKAGE OWNER pid='+o[0]+b' gen='+o[1]+b' root='+o[2] in lines(d)[start:]]
+        require(len(packages)==1,'missing exact installed package owner')
+        draft=packages[0];one=next(o for o in restored if o!=draft)
+        draft_frame(d,start,draft,0x5d359a)
+        marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+one[0]+b' op='+field_hex(14)+b' status='+field_hex(0)+b' directory='
+        require(park_after(d,start,one[0],marker)==marker+field_hex(db[1]),'wrong restored destination directory')
+        d.screen('destination-restored');keys(d,'esc');poweroff_mixed(d,f,draft)
+    verify(program,dest,public,pkg)
+    print('SPACE133 independent installed workspace capsule: actual export, file-only transfer, import, cold draft restore PASS',flush=True)
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('--efi',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
+    a=p.parse_args();main(a.efi.resolve(),a.output.resolve())
