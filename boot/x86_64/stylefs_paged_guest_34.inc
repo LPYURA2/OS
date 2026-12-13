@@ -2595,6 +2595,8 @@ static enum po64_status tea133_rebound(struct po64_snapshot old,uint32_t sid,enu
 #include <styleos/style_space_mixed_restore_133.h>
 #include <styleos/style_space_batch_133.h>
 #include <styleos/style_space_membership_133.h>
+#include <styleos/style_space_portable_build_133.h>
+#include <styleos/style_space_portable_catalog_export_133.h>
 /* Catalog page authority is separate from the create selection. A read-only
  * page holds exact rows and sequence, never a caller-controlled path. */
 static struct {struct sp133_catalog_binding binding;uint64_t sequence;struct po64_row rows[PO64_PAGE_MAX];size_t count;} space133_saved;
@@ -3240,7 +3242,9 @@ struct ce133_app {struct ce133_app *next;struct nas133_entry entry;char title[64
 struct ce133_file {struct ce133_file *next;struct po64_row row;enum nac133_area area;size_t n;uint8_t path[];};
 struct ce133_dir {struct ce133_dir *up;struct po64_row row;size_t n;uint8_t path[];};
 static struct {
- uint64_t token,revision,first,review,offset;unsigned screen;bool shown,state_only,builtin_explorer;
+ uint64_t token,revision,first,review,offset;unsigned screen;bool shown,state_only,builtin_explorer,workspace;
+ struct sp133_pb space;struct sp133_pb_inventory space_inventory;struct sp133_pm_group space_group;
+ uint8_t *space_path;size_t space_path_cap;
  struct nas133_binding actor;struct po64_snapshot snapshot;
  struct ce133_app *apps;struct ce133_file *files;struct ce133_dir *dir;
  struct sd64_key dest,name_draft;struct ce133_dir *destdir;
@@ -3250,7 +3254,7 @@ static uint64_t ce133_serial;
 static struct po64_service *ce133_fs(void){return &s34_work.volume.objects;}
 static void ce133_free_dir(struct ce133_dir **root){while(*root){struct ce133_dir *p=*root;*root=p->up;s132_pool_capsule_release(0,p,sizeof *p+p->n);}}
 static void ce133_free_files(struct ce133_file **head){while(*head){struct ce133_file *p=*head;*head=p->next;s132_pool_capsule_release(0,p,sizeof *p+p->n);}}
-static void ce133_reset(void){while(ce133.apps){struct ce133_app *p=ce133.apps;ce133.apps=p->next;s132_pool_capsule_release(0,p,sizeof *p);}ce133_free_files(&ce133.files);ce133_free_dir(&ce133.dir);ce133_free_dir(&ce133.destdir);for(size_t i=0;i<sizeof ce133;i++)((uint8_t*)&ce133)[i]=0;}
+static void ce133_reset(void){sp133_pb_inventory_cancel(&ce133.space_inventory);sp133_pb_cancel(&ce133.space);if(ce133.space_path)s132_pool_capsule_release(0,ce133.space_path,ce133.space_path_cap);while(ce133.apps){struct ce133_app *p=ce133.apps;ce133.apps=p->next;s132_pool_capsule_release(0,p,sizeof *p);}ce133_free_files(&ce133.files);ce133_free_dir(&ce133.dir);ce133_free_dir(&ce133.destdir);for(size_t i=0;i<sizeof ce133;i++)((uint8_t*)&ce133)[i]=0;}
 static bool ce133_session(void){const struct usr_runtime *u=usr_global();const struct usr_session *s=u?usr_find(u,u->selected_session):0;
  return s&&s->state==USR_ACTIVE&&s->account_id==ce133.actor.account&&s->id==ce133.actor.session&&u->selection_epoch==ce133.actor.epoch;}
 static bool ce133_actor(void){struct po64_service *fs=ce133_fs();return ce133_session()&&fs->namespace_root==ce133.actor.profile&&fs->namespace_account==ce133.actor.account&&fs->namespace_session==ce133.actor.session;}
@@ -3276,7 +3280,7 @@ static bool ce133_toggle_file(enum nac133_area area,const struct po64_row *r){st
  struct ce133_file **tail=&ce133.files;while(*tail)tail=&(*tail)->next;*tail=new;return true;}
 static bool ce133_enter(const struct po64_row *r){if(r->entry.kind!=SD64_DIRECTORY)return false;size_t n=ce133_path_size(ce133.dir,r);if(!n||n>SIZE_MAX-sizeof(struct ce133_dir))return false;struct ce133_dir *p=s132_pool_capsule_allocate(0,sizeof *p+n);if(!p)return false;*p=(struct ce133_dir){.up=ce133.dir,.row=*r,.n=n};ce133_path(p->path,ce133.dir,r);if(!nac133_data_path_valid(p->path,n)){s132_pool_capsule_release(0,p,sizeof *p+n);return false;}ce133.dir=p;ce133.first=0;return true;}
 static void ce133_pop(void){if(ce133.dir){struct ce133_dir *p=ce133.dir;ce133.dir=p->up;s132_pool_capsule_release(0,p,sizeof *p+p->n);}ce133.first=0;}
-static void ce133_counts(struct s133_export_view *v){if(ce133.builtin_explorer){v->apps=1;v->settings=1;return;}for(struct ce133_app *p=ce133.apps;p;p=p->next)v->apps++;for(struct ce133_file *p=ce133.files;p;p=p->next){if(p->area==NAC133_SETTINGS)v->settings++;else v->data++;}}
+static void ce133_counts(struct s133_export_view *v){if(ce133.workspace){v->apps=ce133.space.group.window_count;for(struct ce133_file *p=ce133.files;p;p=p->next)if(p->row.entry.kind==SD64_FILE)v->data++;return;}if(ce133.builtin_explorer){v->apps=1;v->settings=1;return;}for(struct ce133_app *p=ce133.apps;p;p=p->next)v->apps++;for(struct ce133_file *p=ce133.files;p;p=p->next){if(p->area==NAC133_SETTINGS)v->settings++;else v->data++;}}
 static struct po64_row ce133_rows[6];static struct start132_app ce133_catalog[5];
 static enum po64_status ce133_listing(struct s133_export_view *v){
  size_t n=0;if(ce133.screen==CE133_DEPS){bool more=false;enum po64_status rc=s133_catalog_page(ce133.first,ce133_catalog,5,&n,&more);struct po64_snapshot now;
@@ -3295,9 +3299,84 @@ static enum po64_status ce133_listing(struct s133_export_view *v){
    if(ce133.screen!=CE133_DEST)v->rows[i].selected=ce133_find_file(ce133.screen==CE133_SETTINGS?NAC133_SETTINGS:NAC133_DATA,r)!=0;}
  }v->count=(unsigned)n;v->previous=ce133.first!=0;return PO64_OK;
 }
+
+/* Production provider for Explorer's saved logical directory state. Other
+ * package windows still require an explicit portable provider and refuse
+ * during prepare; there is no fallback which drops unsupported windows. */
+static enum po64_status ce133_workspace_review(void){
+ struct nas133_job_memory m={0,s132_pool_capsule_allocate,s132_pool_capsule_release};
+ size_t count=0,cap=0;
+ for(struct ce133_file *p=ce133.files;p;p=p->next)if(p->row.entry.kind==SD64_FILE){
+  if(count==SIZE_MAX||p->n>(SIZE_MAX-2)/2||p->n*2+2>SIZE_MAX-cap)return PO64_FULL;
+  count++;cap+=p->n*2+2;
+ }
+ if(count>SIZE_MAX/sizeof(struct sp133_pb_file_ref))return PO64_FULL;
+ size_t rb=count*sizeof(struct sp133_pb_file_ref);
+ struct sp133_pb_file_ref *refs=rb?m.allocate(m.ctx,rb):0;
+ uint8_t *bytes=cap?m.allocate(m.ctx,cap):0;
+ enum po64_status rc=PO64_FULL;
+ if((rb&&!refs)||(cap&&!bytes))goto done;
+ size_t i=0,at=0;
+ for(struct ce133_file *p=ce133.files;p;p=p->next)if(p->row.entry.kind==SD64_FILE){
+  size_t begin=at;
+  for(size_t j=0;j<p->n;){
+   size_t end=j;while(end<p->n&&p->path[end]!='/')end++;
+   size_t n=end-j;if(!n||n>SD64_NAME){rc=PO64_INVALID;goto done;}
+   bytes[at++]=(uint8_t)n;bytes[at++]=(uint8_t)(n>>8);
+   for(size_t k=j;k<end;k++)bytes[at++]=p->path[k];
+   j=end+1;
+  }
+  refs[i++]=(struct sp133_pb_file_ref){bytes+begin,at-begin};
+ }
+ sp133_pb_inventory_cancel(&ce133.space_inventory);
+ ce133.space_group=(struct sp133_pm_group){0};
+ if(ce133.space_path){m.release(m.ctx,ce133.space_path,ce133.space_path_cap);ce133.space_path=0;ce133.space_path_cap=0;}
+ rc=sp133_pb_group_refs(ce133_fs(),usr_global(),&ce133.space,0,0,refs,count,0,0,0,0,&ce133.space_inventory,&ce133.space_group);
+ if(rc!=PO64_OK)goto done;
+ size_t max=1;
+ for(size_t j=0;j<ce133.space_group.window_count;j++)if(ce133.space_group.windows[j].state_bytes>max)max=ce133.space_group.windows[j].state_bytes;
+ for(size_t j=0;j<ce133.space_group.data_count;j++){
+  size_t need=0;
+  for(size_t k=j;;){
+   const struct sp133_pm_data *row=&ce133.space_group.data[k];size_t n=(size_t)row->name_bytes+(k==j?0u:1u);
+   if(n>SIZE_MAX-need){rc=PO64_FULL;goto done;}
+   need+=n;if(!row->parent)break;k=(size_t)row->parent-1;
+  }
+  if(need>max)max=need;
+ }
+ ce133.space_path=m.allocate(m.ctx,max);
+ if(!ce133.space_path){rc=PO64_FULL;goto done;}
+ ce133.space_path_cap=max;
+done:
+ if(refs)m.release(m.ctx,refs,rb);if(bytes)m.release(m.ctx,bytes,cap);
+ if(rc!=PO64_OK){sp133_pb_inventory_cancel(&ce133.space_inventory);ce133.space_group=(struct sp133_pm_group){0};}
+ return rc;
+}
+static bool ce133_workspace_record(uint64_t index,struct s133_export_view *v,const uint8_t **name,size_t *n){
+ const struct sp133_pm_group *g=&ce133.space_group;
+ if(index<g->window_count){
+  const struct sp133_pm_window *w=&g->windows[index];
+  if(w->kind!=SP133_PM_EXPLORER||!ce133.space_path)return false;
+  size_t out=0;
+  for(size_t at=0;at<w->state_bytes;){
+   size_t len=(size_t)w->state[at]|((size_t)w->state[at+1]<<8);at+=2;
+   if(out)ce133.space_path[out++]='/';
+   for(size_t j=0;j<len;j++)ce133.space_path[out++]=w->state[at+j];at+=len;
+  }
+  if(!out)ce133.space_path[out++]='/';
+  *name=ce133.space_path;*n=out;v->kind=SC133_DATA;v->directory=true;v->bytes=w->state_bytes;
+  ce133_name(v->record_title,sizeof v->record_title,(const uint8_t*)"Окно Проводника",sizeof("Окно Проводника")-1);return true;
+ }
+ index-=g->window_count;
+ if(index>=g->data_count)return false;
+ const struct sp133_pm_data *row=&g->data[index];
+ if(sp133_pc_state_path(g,(size_t)index,ce133.space_path,ce133.space_path_cap,n)!=PO64_OK)return false;
+ *name=ce133.space_path;v->kind=SC133_DATA;v->directory=row->kind==SD64_DIRECTORY;v->bytes=row->bytes;return true;
+}
 static bool ce133_review_row(struct s133_export_view *v){uint64_t i=ce133.review;const uint8_t *name=0;size_t n=0;struct sd64_key k;
  if(!i){v->kind=0;name=ce133.dest.name;n=ce133.dest.length;/* Destination directory path precedes filename, as separate exact record. */}
  else if(i==1){v->kind=0;static const uint8_t root[]="/";name=ce133.destdir?ce133.destdir->path:root;n=ce133.destdir?ce133.destdir->n:1;}
+ else if(ce133.workspace){if(!ce133_workspace_record(i-2,v,&name,&n))return false;}
  else if(ce133.builtin_explorer){
   static const uint8_t pref[]="appearance.flags";
   if(i==2){v->kind=SC133_STATE_TARGET;name=sc133_explorer_target.identity;n=sizeof("org.styleos.explorer")-1;ce133_name(v->record_title,sizeof v->record_title,(const uint8_t*)"Проводник",sizeof("Проводник")-1);}
@@ -3306,15 +3385,16 @@ static bool ce133_review_row(struct s133_export_view *v){uint64_t i=ce133.review
  else{uint64_t j=i-2;for(struct ce133_app *a=ce133.apps;a;a=a->next){if(!j){v->kind=ce133.state_only?SC133_STATE_TARGET:a==ce133.apps?SC133_APP:SC133_DEPENDENCY;ce133_name(v->record_title,sizeof v->record_title,(const uint8_t*)a->title,sizeof a->title);k=nac133_package_key(1,a->entry.sha);name=k.name;n=ce133.state_only?64:k.length;v->bytes=ce133.state_only?0:a->entry.bytes;break;}j--;}
   if(!name)for(int area=NAC133_SETTINGS;area<=NAC133_DATA&&!name;area++)for(struct ce133_file *f=ce133.files;f;f=f->next)if(f->area==area){if(!j){v->kind=area==NAC133_SETTINGS?SC133_SETTINGS:SC133_DATA;v->directory=f->row.entry.kind==SD64_DIRECTORY;name=f->path;n=f->n;v->bytes=f->row.bytes;break;}j--;}}
  if(!name||ce133.offset>=n)return false;v->review_index=i;v->offset=ce133.offset;v->path_bytes=n;v->copied=(unsigned)(n-ce133.offset>32?32:n-ce133.offset);for(unsigned j=0;j<v->copied;j++)v->path[j]=name[ce133.offset+j];
- v->review_count=2+v->apps+v->settings+v->data;v->last=i+1==v->review_count&&v->offset+v->copied==n;return true;}
-static void ce133_build_view(void){struct s133_export_view *v=&ce133.view;for(size_t i=0;i<sizeof *v;i++)((uint8_t*)v)[i]=0;v->token=ce133.token;v->revision=ce133.revision;v->screen=ce133.screen;v->state_only=ce133.state_only;v->builtin_explorer=ce133.builtin_explorer;if(!ce133.token)return;
- if(ce133.builtin_explorer)ce133_name(v->title,sizeof v->title,(const uint8_t*)"Проводник",sizeof("Проводник")-1);
+ v->review_count=ce133.workspace?2+ce133.space_group.window_count+ce133.space_group.data_count:2+v->apps+v->settings+v->data;v->last=i+1==v->review_count&&v->offset+v->copied==n;return true;}
+static void ce133_build_view(void){struct s133_export_view *v=&ce133.view;for(size_t i=0;i<sizeof *v;i++)((uint8_t*)v)[i]=0;v->token=ce133.token;v->revision=ce133.revision;v->screen=ce133.screen;v->state_only=ce133.state_only;v->builtin_explorer=ce133.builtin_explorer;v->workspace=ce133.workspace;if(!ce133.token)return;
+ if(ce133.workspace)ce133_name(v->title,sizeof v->title,ce133.space.source.entry.key.name,ce133.space.source.entry.key.length);
+ else if(ce133.builtin_explorer)ce133_name(v->title,sizeof v->title,(const uint8_t*)"Проводник",sizeof("Проводник")-1);
  else if(ce133.apps)ce133_name(v->title,sizeof v->title,(const uint8_t*)ce133.apps->title,sizeof ce133.apps->title);
  ce133_counts(v);ce133_name(v->filename,sizeof v->filename,ce133.dest.name,ce133.dest.length);if(ce133.screen==CE133_NAME)ce133_name(v->name_edit,sizeof v->name_edit,ce133.name_draft.name,ce133.name_draft.length);if(ce133.destdir)ce133_name(v->destination,sizeof v->destination,ce133.destdir->path,ce133.destdir->n);
  if(ce133.screen>=CE133_SETTINGS&&ce133.screen<=CE133_DEST){enum po64_status rc=ce133_listing(v);if(rc!=PO64_OK){v->status=rc;v->count=0;v->previous=v->more=v->up=false;}}
  else if(ce133.screen==CE133_REVIEW&&!ce133_review_row(v))v->status=PO64_INVALID;
 }
-static void ce133_default_dest(void){const char prefix[]="Capsule-",suffix[]=".capsule",hex[]="0123456789abcdef";ce133.dest=(struct sd64_key){.parent=ce133.actor.profile};for(unsigned i=0;i<sizeof prefix-1;i++)ce133.dest.name[ce133.dest.length++]=(uint8_t)prefix[i];for(unsigned i=0;i<8;i++){unsigned c=ce133.builtin_explorer?sc133_explorer_target.identity[i]:ce133.apps->entry.sha[i];ce133.dest.name[ce133.dest.length++]=(uint8_t)hex[c>>4];ce133.dest.name[ce133.dest.length++]=(uint8_t)hex[c&15];}ce133.dest.name[ce133.dest.length++]='-';uint64_t id=ce133.token;char digits[20];unsigned count=0;do{digits[count++]=(char)('0'+id%10);id/=10;}while(id);while(count)ce133.dest.name[ce133.dest.length++]=(uint8_t)digits[--count];for(unsigned i=0;i<sizeof suffix-1;i++)ce133.dest.name[ce133.dest.length++]=(uint8_t)suffix[i];}
+static void ce133_default_dest(void){const char prefix[]="Capsule-",suffix[]=".capsule",hex[]="0123456789abcdef";ce133.dest=(struct sd64_key){.parent=ce133.actor.profile};for(unsigned i=0;i<sizeof prefix-1;i++)ce133.dest.name[ce133.dest.length++]=(uint8_t)prefix[i];for(unsigned i=0;!ce133.workspace&&i<8;i++){unsigned c=ce133.builtin_explorer?sc133_explorer_target.identity[i]:ce133.apps->entry.sha[i];ce133.dest.name[ce133.dest.length++]=(uint8_t)hex[c>>4];ce133.dest.name[ce133.dest.length++]=(uint8_t)hex[c&15];}ce133.dest.name[ce133.dest.length++]='-';uint64_t id=ce133.token;char digits[20];unsigned count=0;do{digits[count++]=(char)('0'+id%10);id/=10;}while(id);while(count)ce133.dest.name[ce133.dest.length++]=(uint8_t)digits[--count];for(unsigned i=0;i<sizeof suffix-1;i++)ce133.dest.name[ce133.dest.length++]=(uint8_t)suffix[i];}
 bool s133_export_ui_begin(const struct start132_app *app){if(!app||!app->local||ce133.token||ce133_serial==UINT64_MAX||!s865_executor_idle())return false;
  ce133.actor=(struct nas133_binding){app->account,app->profile,app->epoch,app->session};if(!ce133_actor()||po64_snapshot(ce133_fs(),&ce133.snapshot)!=PO64_OK||!ce133_add_app(app)){ce133_reset();return false;}
  ce133.token=++ce133_serial;ce133.revision=1;ce133.screen=CE133_SUMMARY;ce133_default_dest();ce133_build_view();return true;}
@@ -3345,11 +3425,36 @@ enum s133_capsule_begin_result s133_export_ui_begin_target(const struct s133_cap
  }
  return S133_CAPSULE_REJECTED;
 }
+
+/* Selection is a displayed saved-catalog row, not a caller-supplied path.
+ * Capture the exact row before closing the Space dialog. */
+enum po64_status s133_export_ui_begin_space(size_t index){
+ if(ce133.token||ce133_serial==UINT64_MAX||index>=space133_saved.count||!s865_executor_idle())return PO64_BUSY;
+ struct po64_row row=space133_saved.rows[index];struct sp133_catalog_binding actor=space133_saved.binding;
+ struct po64_snapshot old;if(!tea133_prepare(&old))return PO64_BUSY;
+ if(old.sequence!=space133_saved.sequence)return PO64_STALE;
+ struct nas133_job_memory m={0,s132_pool_capsule_allocate,s132_pool_capsule_release};
+ enum po64_status rc=sp133_pb_prepare(ce133_fs(),usr_global(),&actor,old.sequence,&row,0,0,m,0,0,0,0,&ce133.space);
+ rc=tea133_rebound(old,actor.session,rc);
+ if(rc!=PO64_OK){ce133_reset();return rc;}
+ ce133.actor=(struct nas133_binding){actor.account,actor.profile,actor.epoch,actor.session};
+ if(!ce133_actor()||po64_snapshot(ce133_fs(),&ce133.snapshot)!=PO64_OK||!sp133_pb_live(ce133_fs(),usr_global(),&ce133.space)){ce133_reset();return PO64_STALE;}
+ ce133.workspace=true;ce133.token=++ce133_serial;ce133.revision=1;ce133.screen=CE133_SUMMARY;
+ ce133_default_dest();ce133_build_view();return PO64_OK;
+}
 bool s133_export_ui_view(struct s133_export_view *out){if(!out||!ce133.token)return false;if(!ce133_session()||(ce133.screen!=CE133_RESULT&&!ce133_live())){ce133_reset();return false;}*out=ce133.view;return true;}
 void s133_export_ui_cancel(void){ce133_reset();}
 void s133_export_ui_presented(uint64_t token,uint64_t revision){if(ce133_live()&&ce133.token==token&&ce133.revision==revision&&ce133.screen==CE133_REVIEW&&ce133.view.status==PO64_OK&&!ce133.shown){
  ce133.shown=true;arch_puts("STYLEOS CAPSULE133 EXPORT PAGE");field("token",token);field("record",ce133.view.review_index);field("offset",ce133.view.offset);arch_putc('\n');}}
 static enum po64_status ce133_commit(bool (*cancel)(void *),void *authority){struct s133_export_view *v=&ce133.view;if(!ce133.shown||!v->last||v->status!=PO64_OK||!ce133_live())return PO64_DENIED;
+ if(ce133.workspace){
+  struct capsule133_gate g={0};if(!capsule133_gate_begin(&g))return PO64_BUSY;
+  if(g.old.mount!=ce133.snapshot.mount||g.old.sequence!=ce133.snapshot.sequence||!sp133_pb_live(ce133_fs(),usr_global(),&ce133.space))return PO64_STALE;
+  struct po64_row published;
+  enum po64_status rc=sp133_pce_export_managed(ce133_fs(),usr_global(),g.old,&ce133.dest,&ce133.space.actor,&ce133.space.source,
+   &ce133.space_group,0,0,0,0,(struct nas133_job_memory){0,s132_pool_capsule_allocate,s132_pool_capsule_release},s132_random,0,cancel,authority,true,&published);
+  return capsule133_gate_finish(&g,rc);
+ }
  if(ce133.builtin_explorer){struct capsule133_gate g={0};if(!capsule133_gate_begin(&g))return PO64_BUSY;
   if(g.old.mount!=ce133.snapshot.mount||g.old.sequence!=ce133.snapshot.sequence)return PO64_STALE;
   struct po64_row published;enum po64_status rc=sc133_export_explorer_disk(ce133_fs(),usr_global(),g.old,&ce133.dest,
@@ -3388,13 +3493,13 @@ static enum po64_status ce133_destination_available(const struct sd64_key *key){
 void s133_export_ui_action(uint64_t token,uint64_t revision,unsigned action,unsigned index,bool (*cancel)(void *),void *authority){if(!ce133.token||token!=ce133.token||revision!=ce133.revision)return;
  if(action==CE133_CANCEL){ce133_reset();return;}if(ce133.screen==CE133_RESULT)return;if(!ce133_live()){ce133_reset();return;}
  bool changed=false;enum po64_status error=PO64_OK;
- if(ce133.screen==CE133_SUMMARY){if(action==CE133_TOGGLE&&index==0&&!ce133.builtin_explorer){
+ if(ce133.screen==CE133_SUMMARY){if(action==CE133_TOGGLE&&index==0&&!ce133.builtin_explorer&&!ce133.workspace){
    /* The two sources have different authority and path roots. Never carry
     * a previous mode's selections into the new mode. */
    ce133.state_only=!ce133.state_only;while(ce133.apps->next){struct ce133_app *p=ce133.apps->next;ce133.apps->next=p->next;s132_pool_capsule_release(0,p,sizeof *p);}
    ce133_free_files(&ce133.files);changed=true;
-  }else if(action==CE133_OPEN&&index==CE133_NAME){ce133.name_draft=ce133.dest;for(unsigned i=0;i<sizeof ce133_suffix-1;i++)ce133.name_draft.name[--ce133.name_draft.length]=0;ce133.screen=CE133_NAME;changed=true;}else if(action==CE133_OPEN&&index>=CE133_SETTINGS&&index<=CE133_DEST&&(!ce133.state_only||index!=CE133_DEPS)&&(!ce133.builtin_explorer||index==CE133_DEST)){ce133.screen=index;ce133.first=0;ce133_free_dir(&ce133.dir);changed=true;}
-  else if(action==CE133_ADVANCE){if(ce133.state_only&&!ce133.files&&!ce133.builtin_explorer)error=PO64_INVALID;else if((error=ce133_destination_available(&ce133.dest))==PO64_OK){ce133.screen=CE133_REVIEW;ce133.review=ce133.offset=0;changed=true;}}}
+  }else if(action==CE133_OPEN&&index==CE133_NAME){ce133.name_draft=ce133.dest;for(unsigned i=0;i<sizeof ce133_suffix-1;i++)ce133.name_draft.name[--ce133.name_draft.length]=0;ce133.screen=CE133_NAME;changed=true;}else if(action==CE133_OPEN&&index>=CE133_SETTINGS&&index<=CE133_DEST&&(!ce133.state_only||index!=CE133_DEPS)&&(!ce133.builtin_explorer||index==CE133_DEST)&&(!ce133.workspace||index==CE133_DATA||index==CE133_DEST)){ce133.screen=index;ce133.first=0;ce133_free_dir(&ce133.dir);changed=true;}
+  else if(action==CE133_ADVANCE){if(ce133.state_only&&!ce133.files&&!ce133.builtin_explorer)error=PO64_INVALID;else if((error=ce133_destination_available(&ce133.dest))==PO64_OK&&(!ce133.workspace||(error=ce133_workspace_review())==PO64_OK)){ce133.screen=CE133_REVIEW;ce133.review=ce133.offset=0;changed=true;}}}
  else if(ce133.screen==CE133_NAME){
   if(action==CE133_BACK){ce133.screen=CE133_SUMMARY;changed=true;}
   else if(action==CE133_NAME_INPUT){changed=ce133_name_append(&ce133.name_draft,index);if(!changed)error=PO64_INVALID;}
@@ -3412,7 +3517,7 @@ void s133_export_ui_action(uint64_t token,uint64_t revision,unsigned action,unsi
   else if(action==CE133_UP&&ce133.view.up){ce133_pop();changed=true;}
   else if(index<ce133.view.count){if(ce133.screen==CE133_DEPS&&action==CE133_TOGGLE){struct ce133_app *p=ce133_find_app(ce133_catalog[index].digest);if(p&&p!=ce133.apps){struct ce133_app **q=&ce133.apps;while(*q!=p)q=&(*q)->next;*q=p->next;s132_pool_capsule_release(0,p,sizeof *p);changed=true;}else if(!p){changed=ce133_add_app(&ce133_catalog[index]);if(!changed)error=PO64_FULL;}}
    else if(ce133.screen!=CE133_DEPS&&action==CE133_OPEN&&ce133_rows[index].entry.kind==SD64_DIRECTORY){changed=ce133_enter(&ce133_rows[index]);if(!changed)error=PO64_FULL;}
-   else if((ce133.screen==CE133_SETTINGS||ce133.screen==CE133_DATA)&&action==CE133_TOGGLE){changed=ce133_toggle_file(ce133.screen==CE133_SETTINGS?NAC133_SETTINGS:NAC133_DATA,&ce133_rows[index]);if(!changed)error=PO64_FULL;}}}
+   else if((ce133.screen==CE133_SETTINGS||ce133.screen==CE133_DATA)&&action==CE133_TOGGLE&&(!ce133.workspace||ce133_rows[index].entry.kind==SD64_FILE)){changed=ce133_toggle_file(ce133.screen==CE133_SETTINGS?NAC133_SETTINGS:NAC133_DATA,&ce133_rows[index]);if(!changed)error=PO64_FULL;}}}
  if(changed||error!=PO64_OK){ce133_bump();ce133_build_view();if(error!=PO64_OK)ce133.view.status=error;}
 }
 

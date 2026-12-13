@@ -1,7 +1,8 @@
 /* Style Space uses the same modal presentation and input ownership as
  * Capsule. The first provider covers live native Explorer windows. */
 static bool space133_catalog,space133_more,space133_closing_result,space133_saving_result,space133_background_result;
-static bool space133_quick,space133_context,space133_context_presented;
+static bool space133_quick,space133_context,space133_context_presented,space133_saved_menu;
+static struct desk_box space133_saved_menu_box;
 static struct desk_box space133_context_box;
 static size_t space133_saved_count,space133_saved_choice;
 static struct s133_space_saved space133_saved_rows[5];
@@ -18,7 +19,7 @@ static void space133_quick_reset(void){
  if(space133_quick){s133_space_cancel();shell_refreshed=true;}
  space133_quick=space133_context=space133_context_presented=false;
 }
-static void space133_close(void){space133_quick_reset();if(space133_visible){s133_space_cancel();space133_visible=false;space133_waiting=false;space133_presented=false;space133_name_bytes=0;space133_name[0]=0;shell_refreshed=true;}}
+static void space133_close(void){space133_saved_menu=false;space133_quick_reset();if(space133_visible){s133_space_cancel();space133_visible=false;space133_waiting=false;space133_presented=false;space133_name_bytes=0;space133_name[0]=0;shell_refreshed=true;}}
 static void space133_refresh(void){
  if(!space133_visible||space133_result)return;
  if(!s133_space_page(space133_first,space133_rows,5,&space133_total,&space133_selected)){space133_close();return;}
@@ -65,7 +66,7 @@ static void space133_quick_draw(void){
  desk_text_scaled(space133_context_box.x+12,space133_context_box.y+10,space133_context_box.w-24,"Создать рабочее пространство",CE133_TEXT,15,false,false);}
 }
 static void space133_saved_refresh(void){
- space133_saved_choice=SIZE_MAX;space133_presented=false;space133_saved_count=0;space133_more=false;
+ space133_saved_menu=false;space133_saved_choice=SIZE_MAX;space133_presented=false;space133_saved_count=0;space133_more=false;
  space133_status=s133_space_saved_page(space133_first,space133_saved_rows,5,&space133_saved_count,&space133_more);
  if(space133_status!=PO64_OK)space133_result=true;
  shell_refreshed=true;
@@ -126,6 +127,25 @@ static void space133_action(unsigned i){
  else if(i==2&&space133_first<space133_total&&space133_total-space133_first>5){space133_first+=5;space133_refresh();}
  else if(i==3)space133_save();
 }
+static void space133_capsule(void){
+ if(!space133_visible||!space133_catalog||space133_result||!space133_presented||space133_saved_choice>=space133_saved_count)return;
+ space133_status=ce133_fits()?s133_export_ui_begin_space(space133_saved_choice):PO64_DENIED;
+ space133_saved_menu=false;
+ if(space133_status==PO64_OK){space133_close();ce133_sync();return;}
+ /* No empty or partial capsule is offered if any provider is unsupported. */
+ space133_presented=false;shell_refreshed=true;
+}
+static void space133_secondary(int x,int y){
+ if(!space133_visible||!space133_catalog||space133_result||space133_waiting||!space133_presented)return;
+ space133_saved_menu=false;
+ for(unsigned i=0;i<space133_saved_count;i++)if(contains(space133_row(i),x,y)){
+  space133_saved_choice=i;struct desk_box b=space133_box();int w=220;
+  if(x>b.x+b.w-w-8)x=b.x+b.w-w-8;if(y>b.y+b.h-48)y=b.y+b.h-48;
+  space133_saved_menu_box=(struct desk_box){x,y,w,40};
+  space133_saved_menu=true;space133_status=PO64_OK;break;
+ }
+ space133_presented=false;shell_refreshed=true;
+}
 static void space133_draw(void){
  if(!space133_visible)return;
  struct desk_box b=space133_box();desk_round(b,CE133_SURFACE);desk_outline(b,CE133_ACCENT);
@@ -154,7 +174,10 @@ static void space133_draw(void){
   if(space133_saved_choice<space133_saved_count&&space133_saved_rows[space133_saved_choice].active&&!space133_saved_rows[space133_saved_choice].closing&&!space133_saved_rows[space133_saved_choice].background)ce133_button_draw(space133_background_button(),"Свернуть пространство",false);
   else desk_text_scaled(x,b.y+310,w,"Открытое пространство активируется без дублирования.",CE133_MUTED,14,false,false);
   if(space133_saved_choice<space133_saved_count&&space133_saved_rows[space133_saved_choice].active&&!space133_saved_rows[space133_saved_choice].closing){ce133_button_draw(space133_save_button(),"Сохранить",true);ce133_button_draw(space133_close_button(),"Сохранить и закрыть",true);}
-  ce133_button_draw(space133_button(0),"Закрыть",false);ce133_button_draw(space133_button(1),"Назад",false);ce133_button_draw(space133_button(2),"Далее",false);ce133_button_draw(space133_button(3),"Открыть",space133_saved_choice<space133_saved_count);return;
+  ce133_button_draw(space133_button(0),"Закрыть",false);ce133_button_draw(space133_button(1),"Назад",false);ce133_button_draw(space133_button(2),"Далее",false);ce133_button_draw(space133_button(3),"Открыть",space133_saved_choice<space133_saved_count);
+  if(space133_status!=PO64_OK)desk_text_scaled(x,b.y+64,w,"Экспорт недоступен: сохраните пространство или проверьте поддержку приложений.",CE133_ACCENT,12,false,false);
+  if(space133_saved_menu){desk_round(space133_saved_menu_box,CE133_SURFACE);desk_outline(space133_saved_menu_box,CE133_ACCENT);desk_text_scaled(space133_saved_menu_box.x+12,space133_saved_menu_box.y+10,space133_saved_menu_box.w-24,"Капсула",CE133_TEXT,15,false,false);}
+  return;
  }
  char num[24];process_decimal(num,space133_selected);
  desk_text_scaled(x,b.y+45,w-100,"Выберите окна",CE133_TEXT,18,true,false);
@@ -175,6 +198,7 @@ static void space133_draw(void){
  ce133_button_draw(space133_button(0),"Отмена",false);ce133_button_draw(space133_button(1),"Назад",false);ce133_button_draw(space133_button(2),"Далее",false);ce133_button_draw(space133_button(3),"Создать",space133_name_bytes&&space133_selected);
 }
 static void space133_mouse(int x,int y){
+ if(space133_saved_menu){if(contains(space133_saved_menu_box,x,y)&&space133_presented)space133_capsule();else{space133_saved_menu=false;space133_presented=false;shell_refreshed=true;}return;}
  for(unsigned i=0;i<4;i++)if(contains(space133_button(i),x,y)){space133_action(i);return;}
  if(space133_result||space133_waiting)return;
  if(space133_catalog){if(contains(space133_background_button(),x,y)){space133_background();return;}if(contains(space133_save_button(),x,y)){space133_save_current(false);return;}if(contains(space133_close_button(),x,y)){space133_save_current(true);return;}for(unsigned i=0;i<space133_saved_count;i++)if(contains(space133_row(i),x,y)){space133_saved_choice=i;space133_presented=false;shell_refreshed=true;return;}return;}
@@ -183,7 +207,8 @@ static void space133_mouse(int x,int y){
 static bool space133_key(unsigned key,unsigned mods){
  if(!space133_visible){if(space133_quick&&key==1&&!mods){space133_quick_reset();return true;}return false;}
  if(mods==(DESK_CTRL|DESK_ALT)&&(key==0x26||key==0x10||key==0x1f)){space133_close();return false;}
- if(!mods&&key==1){space133_close();return true;}
+ if(!mods&&key==1){if(space133_saved_menu){space133_saved_menu=false;space133_presented=false;shell_refreshed=true;}else space133_close();return true;}
+ if(space133_saved_menu)return true;
  if(space133_waiting)return true;
  if(space133_result){if(!mods&&(key==0x1c||key==0x11c))space133_close();return true;}
  if(!mods&&(key==0x1c||key==0x11c)){if(space133_catalog)space133_restore();else space133_save();return true;}
