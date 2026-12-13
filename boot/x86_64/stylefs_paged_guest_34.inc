@@ -2532,6 +2532,11 @@ static bool workspace133_page(struct s133_import_page *out){
   const struct sp133_pm_data *v=&g->data[index];
   p.kind=v->area==NAC133_SETTINGS?SC133_SETTINGS:SC133_DATA;p.flags=v->kind==SD64_DIRECTORY;p.bytes=v->bytes;
   p.workspace_target=t->targets[index].kind;
+  p.workspace_owner=v->owner;p.workspace_area=v->area;
+  if(v->owner){
+   if(v->owner>g->package_count)return false;
+   for(unsigned j=0;j<32;j++)p.sha[j]=g->packages[v->owner-1].digest[j];
+  }
   if(sp133_pc_state_path(g,(size_t)index,workspace133_path,workspace133_path_cap,&n)!=PO64_OK)return false;
   name=workspace133_path;
  }
@@ -2573,6 +2578,14 @@ bool s133_capsule_import_page(struct s133_import_page *out){
 }
 void s133_capsule_import_presented(uint64_t token,uint64_t index,uint64_t offset,uint64_t choice_revision){
  if(capsule133_import_live()&&token==tea133.token&&index==tea133.index&&offset==tea133.offset&&choice_revision==tea133.choice_revision&&!tea133.shown){
+  if(tea133.workspace){
+   struct s133_import_page p;if(!workspace133_page(&p))return;
+   if(p.kind==SC133_SETTINGS||p.kind==SC133_DATA){
+    static const char hex[]="0123456789abcdef";
+    arch_puts("STYLEOS SPACE133 IMPORT SCOPE");field("token",token);field("record",index);field("offset",offset);field("owner",p.workspace_owner);field("area",p.workspace_area);arch_puts(" sha256=");
+    for(unsigned i=0;i<32;i++){arch_putc(hex[p.sha[i]>>4]);arch_putc(hex[p.sha[i]&15]);}arch_putc('\n');
+   }
+  }
   tea133.shown=true;arch_puts("STYLEOS CAPSULE133 IMPORT PAGE");field("token",token);field("record",index);field("offset",offset);arch_putc('\n');}
 }
 /* Mode selection is allowed only after the final inventory page was shown.
@@ -3339,6 +3352,9 @@ static enum po64_status space133_launch_package(const struct nas133_entry *e,str
      if(s865_native_stop(out.pid,gen,true)!=PS_OK)fail("133-catalog-package-rollback");rc=PO64_DENIED;
     }else{
      arch_puts("STYLEOS TEA133 PACKAGE OWNER");field("pid",out.pid);field("gen",gen);field("root",root);arch_putc('\n');
+     static const char hex[]="0123456789abcdef";
+     arch_puts("STYLEOS TEA133 PACKAGE IDENTITY");field("pid",out.pid);field("gen",gen);field("root",root);field("bytes",e->bytes);arch_puts(" sha256=");
+     for(unsigned i=0;i<32;i++){arch_putc(hex[e->sha[i]>>4]);arch_putc(hex[e->sha[i]&15]);}arch_putc('\n');
      if(!sample69_publish_receipt(out))fail("133-catalog-launch-receipt");
      *receipt=out;
      arch_puts("STYLEOS TEA133 CATALOG LAUNCH");field("pid",out.pid);field("session",sid);arch_putc('\n');

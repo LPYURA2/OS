@@ -202,6 +202,12 @@ def verify_capsule(path,app,saved_layout,dependency=None,protected=False):
     return tuple(window_pages+[(i,offset) for i in range(3,3+p) for offset in (0,32,64)]+[(3+p+i,0) for i in range(len(files))])
 
 
+def assert_package_identity(d,start,o,app):
+    raw=app.read_bytes()
+    marker=b'STYLEOS TEA133 PACKAGE IDENTITY pid='+o[0]+b' gen='+o[1]+b' root='+o[2]+b' bytes='+field_hex(len(raw))+b' sha256='+hashlib.sha256(raw).hexdigest().encode()
+    require(expect(d,start,marker)==marker,'wrong exact running package identity')
+
+
 def read_restored_protected(d,o):
     # Ordinary SDK calls by the actual restored package. Cancel one request,
     # approve fresh requests for settings and data, verify exact owner receipts
@@ -276,6 +282,7 @@ def main(efi,out,with_dependency=False,protected=False):
     require(root_check.read_bytes()==PAYLOAD,'source profile root project differs')
     with guest(out/'source-export',source,True) as d:
         f=login(d,sb);one=explorer(d,sb[1]);other=explorer(d,sb[1],True);draft=launch_draft(d,f,None if dependency is None else sorted(packages,key=lambda x:hashlib.sha256(x.read_bytes()).digest()).index(app))
+        assert_package_identity(d,0,draft,app)
         edit(d,draft,'a',0x426e31);create(d,f,(one,draft))
         edit(d,draft,'b',0x5d359a);start=len(lines(d))
         save_close(d,f,(one,draft),other,evidence=lambda log,selected,untouched,before:mixed_close_evidence(log,selected,untouched,before,draft))
@@ -297,6 +304,15 @@ def main(efi,out,with_dependency=False,protected=False):
         run_image(program,'put-pool-profile-fixture',f,public,str(capsule),str(db[1]),capsule.name)
     with guest(out/'destination-import',dest,True) as d:
         guest_capsule_import(d,db,True,review_pages=pages)
+        if protected:
+            log=lines(d)
+            prefix=b'STYLEOS SPACE133 IMPORT SCOPE token='
+            scope=[re.fullmatch(re.escape(prefix)+rb'(0x[0-9a-f]{16}) record=(0x[0-9a-f]{16}) offset=(0x[0-9a-f]{16}) owner=(0x[0-9a-f]{16}) area=(0x[0-9a-f]{16}) sha256=([0-9a-f]{64})',l) for l in log if l.startswith(prefix)]
+            require(len(scope)==3 and all(scope),'wrong rendered data scope inventory')
+            require(len({m[1] for m in scope})==1,'mixed import scope tokens')
+            digest=hashlib.sha256(app.read_bytes()).hexdigest().encode()
+            require([(int(m[2],16),int(m[3],16),int(m[4],16),int(m[5],16),m[6]) for m in scope]==[(4,0,0,0,b'0'*64),(5,0,1,1,digest),(6,0,1,2,digest)],'wrong rendered data owner or area')
+            print('SPACE133 actual rendered import scope and exact owner identity PASS',flush=True)
         expect(d,0,b'STYLEOS SPACE133 CAPSULE IMPORT status='+field_hex(0)+b' created='+field_hex(3 if protected else 1)+b' installed='+field_hex(len(packages))+b' published='+field_hex(1))
     verify(program,dest,public,pkg)
     verify_installed(dest,db)
@@ -314,6 +330,7 @@ def main(efi,out,with_dependency=False,protected=False):
         package_windows=[o for o in restored if b'STYLEOS TEA133 PACKAGE OWNER pid='+o[0]+b' gen='+o[1]+b' root='+o[2] in lines(d)[start:]]
         require(len(package_windows)==1,'missing exact installed package owner')
         draft=package_windows[0];one=next(o for o in restored if o!=draft)
+        assert_package_identity(d,start,draft,app)
         draft_frame(d,start,draft,0x5d359a)
         marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+one[0]+b' op='+field_hex(14)+b' status='+field_hex(0)+b' directory='
         require(park_after(d,start,one[0],marker)==marker+field_hex(db[1]),'wrong restored destination directory')

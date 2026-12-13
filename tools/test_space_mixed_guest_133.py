@@ -95,7 +95,7 @@ def launch_draft(d,f,ordinal=None):
         require(ordinal==1,'unexpected dependency fixture ordinal')
         keys(d,'up','ret')
         expect(d,start,b'STYLEOS TEA133 CATALOG ENTRY ordinal='+field_hex(1)+b' ')
-        keys(d,'down','ret')  # page navigation resets selection
+        keys(d,'ret')  # start132_key selects row zero after Next
     o=owner(expect(d,start,LAUNCH))
     expect(d,start,b'STYLEOS TEA133 PACKAGE OWNER pid='+o[0]+b' gen='+o[1]+b' root='+o[2]);draft_frame(d,start,o,0x2579a1)
     return o

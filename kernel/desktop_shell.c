@@ -1043,9 +1043,11 @@ static void tea133_import_draw(struct desk_box b){
  desk_text_scaled(x,b.y+58,r-x,kind,LIGHT,16,false,false);
  process_decimal(num,p->index+1);int end=desk_text(x,b.y+82,r,"Запись: ",MUTED);end=desk_text(end,b.y+82,r,num,LIGHT);end=desk_text(end,b.y+82,r," / ",MUTED);process_decimal(num,p->count);desk_text(end,b.y+82,r,num,LIGHT);
  process_decimal(num,p->bytes);end=desk_text(x,b.y+104,r,"Байт: ",MUTED);desk_text(end,b.y+104,r,num,LIGHT);
- if(!p->explorer_preview&&(p->state_only||(p->kind&&p->kind<=SC133_DEPENDENCY))){desk_text_scaled(x,b.y+128,r-x,p->builtin_explorer?"Штатный Проводник · схема 1":p->state_only?"Цель SHA-256, схема 1":p->signed_package?"Подпись пакета верна; издатель неизвестен":"Пакет без подписи; издатель неизвестен",MUTED,14,false,false);
+ if(!p->explorer_preview&&(p->workspace_owner||p->state_only||(p->kind&&p->kind<=SC133_DEPENDENCY))){desk_text_scaled(x,b.y+128,r-x,p->workspace_owner?"Владелец данных · SHA-256":p->builtin_explorer?"Штатный Проводник · схема 1":p->state_only?"Цель SHA-256, схема 1":p->signed_package?"Подпись пакета верна; издатель неизвестен":"Пакет без подписи; издатель неизвестен",MUTED,14,false,false);
   for(unsigned k=0;k<2;k++){for(unsigned i=0;i<16;i++){line[2*i]=hex[p->sha[k*16+i]>>4];line[2*i+1]=hex[p->sha[k*16+i]&15];}line[32]=0;desk_text_scaled(x,b.y+148+17*k,r-x,line,MUTED,14,false,false);}
  }
+ if(p->workspace&&!p->workspace_owner&&(p->kind==SC133_SETTINGS||p->kind==SC133_DATA))
+  desk_text_scaled(x,b.y+128,r-x,"Личные файлы профиля",MUTED,14,false,false);
  if(p->workspace){
   const char *review=p->workspace_target==3?"Конфликт: импорт будет отклонён":p->workspace_target==2?(p->kind==0?"Имя занято: импорт будет отклонён":"Существующие данные: только точное совпадение"):p->workspace_target==1?"Новая запись":p->workspace_package==1?"Пакет будет установлен":p->workspace_package==2?"Точный пакет уже установлен":"Восстановление логического состояния";
   desk_text_scaled(x,b.y+181,r-x,review,GOLD,13,false,false);
