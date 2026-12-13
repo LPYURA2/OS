@@ -49,8 +49,7 @@ def workspace_page(d,start,prefix):
     return next(line for line in lines(d)[start:] if line.startswith(prefix))
 
 
-def exact_destination(d,start,marker,profile):
-    name=b'workspace.capsule'
+def exact_destination(d,start,marker,profile,name=b'workspace.capsule'):
     expected=marker+b' parent='+field_hex(profile)+b' length='+field_hex(len(name))+b' sha512='+hashlib.sha512(name).hexdigest().encode()
     actual=expect(d,start,marker)
     require(actual==expected,'wrong exact capsule destination: '+repr(actual))
@@ -74,10 +73,20 @@ def export(d,f,profile):
     # profile document via the public SDK. Verify exact bytes after export.
     # Acknowledge each actual name-editor operation before sending the
     # next key. A dropped event must fail at the editor, not at disk extraction.
-    for key,action,screen in [('f2',2,8),('ctrl-a',10,8)]+[(ch,9,8) for ch in 'workspace']+[('ret',8,1)]:
+    draft=b''
+    # Exercise clear, append, erase and retype. Prove every accepted prefix
+    # rather than inferring the name from a count of successful commands.
+    inputs=[('f2',2,8),('ctrl-a',10,8)]+[(ch,9,8) for ch in 'workx']+[('backspace',11,8)]+[(ch,9,8) for ch in 'space']+[('ret',8,1)]
+    for key,action,screen in inputs:
         start=len(lines(d));keys(d,key)
         receipt=workspace_page(d,start,ACTION+b'action='+field_hex(action)+b' screen='+field_hex(screen))
         require(b' status='+field_hex(0)+b' ' in receipt,'name editor rejected input')
+        if action==10: draft=b''
+        elif action==9: draft+=key.encode('ascii')
+        elif action==11: draft=draft[:-1]
+        if action in (9,10,11):
+            exact_destination(d,start,b'STYLEOS SPACE133 CAPSULE NAME DRAFT',profile,draft)
+    require(draft==b'workspace','incorrect test name')
     exact_destination(d,before,b'STYLEOS SPACE133 CAPSULE NAME ACCEPTED',profile)
     start=len(lines(d));keys(d,'ctrl-ret')
     first=workspace_page(d,start,PAGE)

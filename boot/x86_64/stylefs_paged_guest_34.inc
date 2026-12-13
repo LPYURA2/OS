@@ -3727,6 +3727,8 @@ void s133_export_ui_action(uint64_t token,uint64_t revision,unsigned action,unsi
   else if(action==CE133_NAME_INPUT){changed=ce133_name_append(&ce133.name_draft,index);if(!changed)error=PO64_INVALID;}
   else if(action==CE133_NAME_ERASE){changed=ce133_name_erase(&ce133.name_draft);}
   else if(action==CE133_NAME_CLEAR){while(ce133.name_draft.length)ce133.name_draft.name[--ce133.name_draft.length]=0;changed=true;}
+  if(ce133.workspace&&changed&&(action==CE133_NAME_INPUT||action==CE133_NAME_ERASE||action==CE133_NAME_CLEAR))
+   ce133_destination_receipt("STYLEOS SPACE133 CAPSULE NAME DRAFT",&ce133.name_draft);
   else if(action==CE133_ADVANCE){struct sd64_key candidate;if(!ce133_name_finish(&ce133.name_draft,&candidate))error=PO64_INVALID;
    else if((error=ce133_destination_available(&candidate))==PO64_OK){ce133.dest=candidate;ce133.screen=CE133_SUMMARY;changed=true;
     if(ce133.workspace)ce133_destination_receipt("STYLEOS SPACE133 CAPSULE NAME ACCEPTED",&ce133.dest);}}

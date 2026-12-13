@@ -137,11 +137,17 @@ static bool copy_out(void *opaque,uint64_t at,const uint8_t *bytes,size_t n){
 }
 static bool export_entry(struct po64_service *fs,uint64_t parent,const char *name,const char *path){
     struct po64_snapshot snap;struct po64_row row;
-    if(po64_snapshot(fs,&snap)!=PO64_OK||child(fs,snap,parent,name,&row)!=PO64_OK||row.entry.kind!=SD64_FILE||row.bytes>INT64_MAX)return false;
+    enum po64_status rc=po64_snapshot(fs,&snap);
+    if(rc!=PO64_OK){fprintf(stderr,"extract: snapshot status=%u\n",(unsigned)rc);return false;}
+    rc=child(fs,snap,parent,name,&row);
+    if(rc!=PO64_OK){fprintf(stderr,"extract: exact file lookup status=%u\n",(unsigned)rc);return false;}
+    if(row.entry.kind!=SD64_FILE||row.bytes>INT64_MAX){fprintf(stderr,"extract: invalid file kind or size\n");return false;}
     int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
-    if(fd<0)return false;
+    if(fd<0){perror("extract: create output");return false;}
     struct source dst={fd,row.bytes};
-    bool ok=po132_read_record(fs,snap,&row,copy_out,&dst)==PO64_OK&&fsync(fd)==0;
+    rc=po132_read_record(fs,snap,&row,copy_out,&dst);
+    if(rc!=PO64_OK)fprintf(stderr,"extract: file read status=%u\n",(unsigned)rc);
+    bool ok=rc==PO64_OK&&fsync(fd)==0;
     struct stat st;
     if(ok)ok=fstat(fd,&st)==0&&st.st_size>=0&&(uint64_t)st.st_size==row.bytes;
     if(close(fd))ok=false;
