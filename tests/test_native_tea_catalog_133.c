@@ -485,7 +485,24 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  }
  assert(sp133_pm_review(&portable,sp133_pp_provider,0)==PO64_OK);
  assert(!sty_space_portable_schema(0)&&!sty_space_portable_schema(STY_SPACE_PORTABLE_FLAG)&&!sty_space_portable_schema_valid(STY_SPACE_PORTABLE_FLAG));
- puts("SPACE133 shared portable SDK schema: independent package identities, local-only refusal, exact conversion and restore contract PASS");
+ /* A declared profile reference is required in the actual group, not
+  * merely in app bytes. Unknown path, malformed record and missing row
+  * must refuse before any import or publication. */
+ uint8_t ref_state[]={ 'S','T','Y','R','E','F','0','1',1,0,0,0,20,0,0,0,18,0,
+  'W','o','r','k','s','p','a','c','e','-','t','e','s','t','.','t','x','t',0x42 };
+ struct sp133_pm_window ref_window=declared[0];
+ ref_window.schema=sty_space_portable_refs_schema(1);ref_window.state=ref_state;ref_window.state_bytes=sizeof ref_state;
+ struct sp133_pm_group refs_group=portable;refs_group.windows=&ref_window;refs_group.window_count=1;
+ assert(sp133_pm_review(&refs_group,sp133_pp_provider,0)==PO64_OK);
+ struct sty_space_refs ref_cursor;const uint8_t *ref_path,*ref_payload;size_t ref_bytes,payload_bytes;
+ assert(sty_space_refs_begin(ref_state,sizeof ref_state,&ref_cursor));
+ assert(sty_space_refs_next(&ref_cursor,&ref_path,&ref_bytes)&&ref_bytes==20);
+ assert(sty_space_refs_payload(&ref_cursor,&ref_payload,&payload_bytes)&&payload_bytes==1&&*ref_payload==0x42);
+ refs_group.data_count=0;assert(sp133_pm_review(&refs_group,sp133_pp_provider,0)==PO64_DENIED);refs_group.data_count=1;
+ ref_state[18]='X';assert(sp133_pm_review(&refs_group,sp133_pp_provider,0)==PO64_DENIED);ref_state[18]='W';
+ ref_state[12]=255;assert(sp133_pm_review(&refs_group,sp133_pp_provider,0)==PO64_INVALID);ref_state[12]=20;
+ assert(sp133_pm_review(&refs_group,sp133_pp_provider,0)==PO64_OK);
+ puts("SPACE133 shared portable SDK schema and required profile file envelope: exact inventory, malformed and missing reference refusal PASS");
  uint8_t saved[1024];struct po64_row actual[1];struct sp133_pc_buffers buf={.local={saved,local->bytes,0},
    .package=scratch,.package_cap=sizeof scratch,.rows=actual,.row_count=1};
  struct sp133_pc_reviewed result={0};struct pc_fixture f={0};uint64_t sequence=snap().sequence;unsigned before=writes;

@@ -3392,6 +3392,21 @@ static enum po64_status ce133_listing(struct s133_export_view *v){
 
 /* Production route for Explorer and any package declaring portable logical
  * state through the shared SDK. No fallback drops unsupported windows. */
+struct ce133_required_refs {struct sp133_pb_file_ref *rows;size_t count,capacity;};
+static enum po64_status ce133_required_ref(void *ctx,const uint8_t *path,size_t bytes){
+ struct ce133_required_refs *r=ctx;
+ if(r->count==SIZE_MAX||(r->rows&&r->count>=r->capacity))return PO64_FULL;
+ if(r->rows)r->rows[r->count]=(struct sp133_pb_file_ref){path,bytes};
+ r->count++;return PO64_OK;
+}
+static enum po64_status ce133_required_windows(struct ce133_required_refs *r){
+ for(size_t i=0;i<ce133.space.group.window_count;i++){
+  const struct sp133_pm_window *w=&ce133.space.group.windows[i];if(w->kind!=SP133_PM_PACKAGE)continue;
+  enum po64_status rc=sp133_pp_refs(w->schema,w->state,w->state_bytes,ce133_required_ref,r);
+  if(rc!=PO64_OK)return rc;
+ }
+ return PO64_OK;
+}
 static enum po64_status ce133_workspace_review(void){
  struct nas133_job_memory m={0,s132_pool_capsule_allocate,s132_pool_capsule_release};
  size_t count=0,cap=0;
@@ -3399,6 +3414,9 @@ static enum po64_status ce133_workspace_review(void){
   if(count==SIZE_MAX||p->n>(SIZE_MAX-2)/2||p->n*2+2>SIZE_MAX-cap)return PO64_FULL;
   count++;cap+=p->n*2+2;
  }
+ struct ce133_required_refs required={.count=count};
+ enum po64_status measured=ce133_required_windows(&required);if(measured!=PO64_OK)return measured;
+ count=required.count;
  if(count>SIZE_MAX/sizeof(struct sp133_pb_file_ref))return PO64_FULL;
  size_t rb=count*sizeof(struct sp133_pb_file_ref);
  struct sp133_pb_file_ref *refs=rb?m.allocate(m.ctx,rb):0;
@@ -3417,6 +3435,9 @@ static enum po64_status ce133_workspace_review(void){
   }
   refs[i++]=(struct sp133_pb_file_ref){bytes+begin,at-begin};
  }
+ required=(struct ce133_required_refs){refs,i,count};
+ rc=ce133_required_windows(&required);if(rc!=PO64_OK)goto done;
+ if(required.count!=count){rc=PO64_STALE;goto done;}
  sp133_pb_inventory_cancel(&ce133.space_inventory);
  ce133.space_group=(struct sp133_pm_group){0};
  if(ce133.space_path){m.release(m.ctx,ce133.space_path,ce133.space_path_cap);ce133.space_path=0;ce133.space_path_cap=0;}
