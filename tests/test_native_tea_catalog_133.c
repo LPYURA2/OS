@@ -356,6 +356,23 @@ static void portable_catalog_export_test(struct usr_runtime *u,const struct sp13
  assert(incoming.decoded.group.window_count==2&&incoming.decoded.group.package_count==g->package_count);
  assert(incoming.targets[0].kind==SP133_PI_EXISTING&&incoming.targets[1].kind==SP133_PI_PROTECTED_PENDING&&incoming.targets[2].kind==SP133_PI_PROTECTED_PENDING);
  for(size_t i=0;i<g->package_count;i++)assert(!memcmp(incoming.packages[i].tea.package_sha,g->packages[i].digest,32)&&incoming.packages[i].tea.title[0]);
+ /* Protected destination review on the same saved workspace: exact
+  * installed packages, actual settings and existing Space name. */
+ assert(sp133_pi_review_destination(&fs,u,&incoming,0,0)==PO64_OK);
+ assert(incoming.destination_reviewed&&sp133_pi_live(&fs,u,&incoming)&&writes==review_before);
+ assert(incoming.space.kind==SP133_PI_EXISTING&&incoming.space.existing.entry.target==receipt->entry.target);
+ for(size_t i=0;i<g->package_count;i++)assert(incoming.packages[i].installed==SP133_PI_PACKAGE_EXACT);
+ assert(incoming.targets[0].kind==SP133_PI_EXISTING&&incoming.targets[1].kind==SP133_PI_EXISTING&&incoming.targets[2].kind==SP133_PI_EXISTING);
+ assert(incoming.targets[2].existing.bytes==7&&incoming.targets[2].existing.entry.key.parent==incoming.targets[1].existing.entry.target);
+ assert(sp133_pi_review_destination(&fs,u,&incoming,0,0)==PO64_BUSY&&writes==review_before);
+ sp133_pi_cancel(&incoming);assert(!mem.active);
+ assert(sp133_pi_prepare(&fs,u,&actual,&cursor,memory,pce_test_provider,0,0,0,&incoming)==PO64_OK);
+ mem.refuse=true;
+ assert(sp133_pi_review_destination(&fs,u,&incoming,0,0)==PO64_FULL&&!incoming.pending&&!mem.active&&writes==review_before);
+ mem.refuse=false;
+ assert(sp133_pi_prepare(&fs,u,&actual,&cursor,memory,pce_test_provider,0,0,0,&incoming)==PO64_OK);
+ assert(sp133_pi_review_destination(&fs,u,&incoming,0,0)==PO64_OK);
+ puts("SPACE133 destination review: exact installed packages, protected settings, Space name conflict, read-only and resource refusal PASS");
  assert(po64_change_file(&fs,snap(),&actual,0)==PO64_OK&&!sp133_pi_live(&fs,u,&incoming));
  sp133_pi_cancel(&incoming);assert(!incoming.pending&&!mem.active&&mem.allocations==mem.releases);
  puts("SPACE133 import review: ordinary disk capsule, actual native package admission review, profile conflict, protected pending, resource/cancel/stale retirement PASS");

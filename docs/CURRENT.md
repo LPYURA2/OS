@@ -1,5 +1,15 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.139 — проверка назначения: приложения, настройки и имя пространства (кандидат)
+
+База `85c0f0a50a7b626051bdbfef47a7f2a204123d70`, дерево `c3a434199ee5e89b2b65df46a347d6bfdcd3ae6f`. 133.136 [49151111397](https://github.com/LPYURA2/OS/actions/runs/49151111397) и 133.137 [49151602197](https://github.com/LPYURA2/OS/actions/runs/49151602197) на момент сверки: broker-host, capsule-roundtrip, space-lifecycle PASS; installed-regression ещё выполнялся. 133.138 [49152050689](https://github.com/LPYURA2/OS/actions/runs/49152050689) выполнялся. Последняя полная подтверждённая 133.135.
+
+Добавлен sp133_pi_review_destination, read-only protected catalog gate, точная классификация MISSING/EXACT для каждого пакета по его SHA256 и фактическому повторному nac133_load; не считать совпадающий title эквивалентом пакета. Для package-owned settings/data — NEW/EXISTING/BLOCKED с проверкой текущего provider root, relative path и parent; отсутствие установленного пакета означает planned NEW, не разрешение на запись. Существующие файлы/каталоги всегда требуют решения пользователя, даже при совпадающем размере. Отдельный sp133_catalog_find — exact name lookup без создания каталога; existing Space остаётся конфликтом. После read-only remount ticket обновляет snapshot только при неизменных sequence, actor, file map; при отказе освобождает память и отменяет ticket. Нет установки, перезаписи, запуска или изменения файлов. Caller обязан quiesce/rebind contexts. EXACT — проверенный пакет, не разрешение reuse; план зависимостей, несовпадающие версии, полные требования к месту и ресурсов, безопасная групповая публикация ещё не реализованы. Не заявлять, что все конфликты решены.
+
+Тест host fixture: действительные уже установленные пакеты, protected nested settings и существующий Space, все read-only; повторная проверка отказывает BUSY, allocation failure освобождает ticket, удаление источника инвалидирует ticket. Локально тесты не запускались, требуется CI.
+
+Точка 133.140: сверить CI 133.138/139, создать явный неизменяемый план импортируемой группы с выбором конфликтов и проверкой зависимостей/ресурсов. Начать фактическое восстановление с безопасного сценария новых объектов и exact-package reuse по consent, затем отдельная атомарная публикация Space после успешной подготовки всех компонентов; без ложного обещания group atomicity. Далее UI и два независимых гостя. Не менять main, Alpha, Setup, Figma, принятый фундамент. GitHub-only, без force-push.
+
 ## 133.138 — read-only приёмка обычного файла капсулы среды (кандидат)
 
 База `404e4b77aca677382433aff51f74ff30336d6979`, дерево `2dd065b628a0a5a5536d18e95e681c6f6bb07987`. 133.135 [49150111171](https://github.com/LPYURA2/OS/actions/runs/49150111171) окончательно 4/4 PASS. Состояние CI при текущей сверке: 49151111397: installed-regression=in_progress, capsule-roundtrip=success, broker-host=success, space-lifecycle=success; 49151602197: space-lifecycle=in_progress, capsule-roundtrip=in_progress, installed-regression=in_progress, broker-host=in_progress. Не присваивать PASS новым тестам до завершения CI.

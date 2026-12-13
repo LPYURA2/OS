@@ -1,5 +1,6 @@
 #include <styleos/style_capsule_session_133.h>
 #include <styleos/style_space_portable_import_133.h>
+#include <styleos/style_space_portable_catalog_133.h>
 #include <styleos/explorer_queue_112.h>
 
 static bool bound(const struct po64_service *fs,const struct usr_runtime *u,struct nas133_binding *out){
@@ -454,6 +455,97 @@ enum po64_status sp133_pi_prepare(struct po64_service *fs,const struct usr_runti
 fail_workspace:
  if(reader.stopped)rc=PO64_CANCELLED;
  sp133_pi_cancel(t);return rc;
+}
+
+/* Protected destination review only. Missing roots and absent packages
+ * are distinguished from inaccessible providers. Existing settings are
+ * conflicts even when their lengths agree; no automatic overwrite. */
+struct pi_destination {struct sp133_pi_review *ticket;uint8_t *scratch,*path;size_t cap,path_cap;
+ bool (*cancel)(void *);void *authority;};
+static bool pi_destination_stopped(const struct pi_destination *q){
+ return q->cancel&&q->cancel(q->authority);
+}
+static enum po64_status pi_destination_query(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sp133_catalog_binding *binding,struct po64_snapshot s,void *ctx){
+ struct pi_destination *q=ctx;struct sp133_pi_review *t=q->ticket;
+ const struct sp133_pm_group *g=&t->decoded.group;
+ struct sp133_pc_actor a={.binding=binding};
+ enum po64_status rc=ac132_scan(fs,s,sp133_pc_visit,&a);if(rc!=PO64_OK)return rc;
+ if(!a.found)return PO64_DENIED;
+ for(size_t i=0;i<g->package_count;i++){
+  if(pi_destination_stopped(q))return PO64_CANCELLED;
+  const struct sp133_pm_package *p=&g->packages[i];
+  rc=nac133_package_absent(fs,&a.identity,p->digest);
+  if(rc==PO64_OK){t->packages[i].installed=SP133_PI_PACKAGE_MISSING;continue;}
+  if(rc!=PO64_DENIED)return rc;
+  struct nta133_review actual;size_t bytes=0;
+  rc=nac133_load(fs,&a.identity,p->digest,q->scratch,(size_t)p->bytes,&actual,&bytes);
+  sp133_pc_wipe(q->scratch,(size_t)p->bytes);
+  if(rc!=PO64_OK)return rc;
+  if(bytes!=p->bytes||sp133_pm_cmp(actual.package_sha,32,p->digest,32))return PO64_STALE;
+  t->packages[i].installed=SP133_PI_PACKAGE_EXACT;
+ }
+ for(size_t i=0;i<g->data_count;i++){
+  if(pi_destination_stopped(q))return PO64_CANCELLED;
+  const struct sp133_pm_data *d=&g->data[i];if(!d->owner)continue;
+  struct sp133_pi_target target={0};
+  if(t->packages[d->owner-1].installed==SP133_PI_PACKAGE_MISSING)target.kind=SP133_PI_NEW;
+  else if(d->parent&&t->targets[d->parent-1].kind!=SP133_PI_EXISTING){
+   target.kind=t->targets[d->parent-1].kind==SP133_PI_NEW?SP133_PI_NEW:SP133_PI_BLOCKED;
+  }else{
+   const uint8_t *sha=g->packages[d->owner-1].digest;
+   struct sd64_key root;rc=nac133_state_destination(fs,&a.identity,sha,false,&root);
+   if(rc==PO64_OK){struct po64_row r;rc=po159_lookup(fs,s,&root,&r);
+    if(rc==PO64_OK&&r.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;}
+   if(rc==PO64_END)target.kind=SP133_PI_NEW;
+   else if(rc==PO64_DENIED)target.kind=SP133_PI_BLOCKED;
+   else if(rc==PO64_OK){
+    size_t n=0;rc=sp133_pc_state_path(g,i,q->path,q->path_cap,&n);if(rc!=PO64_OK)return rc;
+    rc=nac133_state_export_row(fs,&a.identity,sha,(enum nac133_area)d->area,q->path,n,&target.existing);
+    if(rc==PO64_END)target.kind=SP133_PI_NEW;
+    else if(rc==PO64_DENIED)target.kind=SP133_PI_BLOCKED;
+    else if(rc==PO64_OK)target.kind=target.existing.entry.kind==d->kind?SP133_PI_EXISTING:SP133_PI_BLOCKED;
+    else return rc;
+   }else return rc;
+  }
+  t->targets[i]=target;
+ }
+ struct sp133_pi_target space={0};
+ rc=sp133_catalog_find(fs,u,binding,s,t->decoded.name.name,t->decoded.name.length,&space.existing);
+ if(rc==PO64_END)space.kind=SP133_PI_NEW;
+ else if(rc==PO64_OK)space.kind=SP133_PI_EXISTING;
+ else return rc;
+ t->space=space;
+ return pi_destination_stopped(q)?PO64_CANCELLED:PO64_OK;
+}
+enum po64_status sp133_pi_review_destination(struct po64_service *fs,const struct usr_runtime *u,
+ struct sp133_pi_review *t,bool (*cancel)(void *),void *authority){
+ if(!t)return PO64_INVALID;
+ if(!sp133_pi_live(fs,u,t)){sp133_pi_cancel(t);return PO64_STALE;}
+ if(t->destination_reviewed)return PO64_BUSY;
+ const struct sp133_pm_group *g=&t->decoded.group;
+ struct pi_destination q={.ticket=t,.cancel=cancel,.authority=authority};
+ for(size_t i=0;i<g->package_count;i++)if(g->packages[i].bytes>q.cap)q.cap=(size_t)g->packages[i].bytes;
+ /* Manifest includes every component, so its byte length bounds any
+  * relative protected path including its separators. */
+ q.path_cap=t->buffers.manifest_bytes;
+ enum po64_status rc=PO64_FULL;
+ if(q.cap){q.scratch=t->memory.allocate(t->memory.ctx,q.cap);if(!q.scratch)goto done_destination;}
+ q.path=t->memory.allocate(t->memory.ctx,q.path_cap);if(!q.path)goto done_destination;
+ if(pi_destination_stopped(&q)){rc=PO64_CANCELLED;goto done_destination;}
+ struct sp133_catalog_binding binding={t->actor.account,t->actor.profile,t->actor.epoch,t->actor.session};
+ uint64_t sequence=t->snapshot.sequence;
+ rc=sp133_catalog_scoped_query(fs,u,&binding,sequence,pi_destination_query,&q);
+ if(rc==PO64_OK){
+  struct po64_snapshot fresh;struct nas133_binding now;
+  if(!bound(fs,u,&now)||!same(now,t->actor)||!disk_source_live(&t->disk)||
+     po64_snapshot(fs,&fresh)!=PO64_OK||fresh.sequence!=sequence)rc=PO64_STALE;
+  else{t->snapshot=fresh;t->destination_reviewed=true;}
+ }
+ done_destination:
+ managed_release(t->memory,q.scratch,q.cap);managed_release(t->memory,q.path,q.path_cap);
+ if(rc!=PO64_OK)sp133_pi_cancel(t);
+ return rc;
 }
 
 /* Exact state-only review, no disk writes or data-sized allocation. */

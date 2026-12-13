@@ -14,6 +14,9 @@ enum po64_status sp133_catalog_bind(struct po64_service *,const struct usr_runti
  * lookup never creates directories. Exact snapshot for all page/read calls. */
 enum po64_status sp133_catalog_list(struct po64_service *,const struct usr_runtime *,const struct sp133_catalog_binding *,
  struct po64_snapshot,uint64_t,struct po64_row *,size_t,size_t *);
+/* Exact name lookup, same account and snapshot, never creates roots. */
+enum po64_status sp133_catalog_find(struct po64_service *,const struct usr_runtime *,const struct sp133_catalog_binding *,
+ struct po64_snapshot,const uint8_t *,size_t,struct po64_row *);
 /* Explicit create or replace exact reviewed row (same snapshot). Names are
  * canonical StyleFS UTF-8 bytes. First save may create empty catalog dirs;
  * cancellation/failure never publishes partial snapshot or replaces old one.

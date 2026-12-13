@@ -8,7 +8,8 @@
  * serialized supervisor. Cancel on mount, sequence or session change. */
 enum sp133_pi_target_kind {SP133_PI_NEW=1,SP133_PI_EXISTING,SP133_PI_BLOCKED,SP133_PI_PROTECTED_PENDING};
 struct sp133_pi_target {enum sp133_pi_target_kind kind;struct po64_row existing;};
-struct sp133_pi_package {uint64_t offset;struct nta133_review tea;};
+enum sp133_pi_package_kind {SP133_PI_PACKAGE_MISSING=1,SP133_PI_PACKAGE_EXACT};
+struct sp133_pi_package {uint64_t offset;struct nta133_review tea;enum sp133_pi_package_kind installed;};
 struct sp133_pi_review {
  struct sc133_disk_ticket disk;
  struct nas133_job_memory memory;
@@ -16,7 +17,8 @@ struct sp133_pi_review {
  uint8_t key[32];struct sp133_pw_shape shape;
  struct sp133_pw_buffers buffers;struct sp133_pw_reviewed decoded;
  struct sp133_pi_package *packages;struct sp133_pi_target *targets;
- bool pending;
+ struct sp133_pi_target space;
+ bool pending,destination_reviewed;
 };
 /* Existing profile entries require explicit conflict review even if the
  * type matches. Protected application state and installed package conflicts
@@ -25,6 +27,12 @@ struct sp133_pi_review {
 enum po64_status sp133_pi_prepare(struct po64_service *,const struct usr_runtime *,
  const struct po64_row *,struct pp96_reader *,struct nas133_job_memory,
  sp133_pm_provider,void *,bool (*)(void *),void *,struct sp133_pi_review *);
+/* Resolves protected destinations in a serialized read-only excursion.
+ * Caller quiesces/rebinds normal storage contexts even on refusal. On
+ * failure the ticket is retired. No implicit reuse/overwrite consent;
+ * even EXACT packages need a reviewed group publication policy. */
+enum po64_status sp133_pi_review_destination(struct po64_service *,const struct usr_runtime *,
+ struct sp133_pi_review *,bool (*)(void *),void *);
 bool sp133_pi_live(struct po64_service *,const struct usr_runtime *,const struct sp133_pi_review *);
 void sp133_pi_cancel(struct sp133_pi_review *);
 #endif

@@ -69,6 +69,19 @@ enum po64_status sp133_catalog_list(struct po64_service *fs,const struct usr_run
  for(size_t i=0;i<n;i++)out[i]=rows[i];
  *count=n;return PO64_OK;
 }
+enum po64_status sp133_catalog_find(struct po64_service *fs,const struct usr_runtime *u,const struct sp133_catalog_binding *b,
+ struct po64_snapshot s,const uint8_t *name,size_t n,struct po64_row *out){
+ if(!name||!n||n>SD64_NAME||!out)return PO64_INVALID;
+ struct sd64_key k={.parent=1,.length=(uint16_t)n};
+ for(size_t i=0;i<n;i++)k.name[i]=name[i];
+ if(!valid_name(&k))return PO64_INVALID;
+ enum po64_status rc=authorize(fs,u,b,s);if(rc!=PO64_OK)return rc;
+ rc=root(fs,&s,b,false,&k.parent);if(rc!=PO64_OK)return rc;
+ struct po64_row row;rc=po159_lookup(fs,s,&k,&row);
+ if(rc!=PO64_OK)return rc;
+ if(row.entry.kind!=SD64_FILE||row.bytes<SP133_HEADER)return PO64_CORRUPT;
+ *out=row;return PO64_OK;
+}
 enum po64_status sp133_catalog_save(struct po64_service *fs,const struct usr_runtime *u,const struct sp133_catalog_binding *b,
  struct po64_snapshot s,const uint8_t *name,size_t n,const struct po64_row *old,const struct sp133_capture_window *windows,size_t count,bool (*cancel)(void *),void *ctx){
  if(!name||!n||n>SD64_NAME||(!windows&&count))return PO64_INVALID;
