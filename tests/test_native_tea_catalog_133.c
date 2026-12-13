@@ -290,6 +290,17 @@ static bool pce_disk_entropy(void *ctx,uint8_t *p,size_t n){
 static bool pce_disk_cancel(void *ctx){
  struct pce_disk_control *c=ctx;return c->stop_after&&writes>=c->stop_after;
 }
+static enum po64_status pi_test_closure(void *ctx,const struct sp133_pi_review *t){
+ (void)ctx;
+ /* Fixture contains only its known independent package identities;
+  * production dependency discovery is not exercised by this callback. */
+ return t->decoded.group.package_count&&t->decoded.group.window_count==2?PO64_OK:PO64_DENIED;
+}
+static enum po64_status pi_test_localize(void *ctx,const struct sp133_pm_group *g,
+ const struct sp133_pm_package *p,const struct sp133_pm_window *w,uint64_t *schema,const uint8_t **state,size_t *bytes){
+ if(pce_test_provider(ctx,g,p,w)!=PO64_OK)return PO64_DENIED;
+ *schema=w->schema;*state=w->state;*bytes=w->state_bytes;return PO64_OK;
+}
 static void portable_catalog_export_test(struct usr_runtime *u,const struct sp133_catalog_binding *actor,
  uint64_t sequence,const struct po64_row *receipt,const struct sp133_pm_group *g,struct sp133_pc_buffers *buf){
  struct sd64_key name=receipt->entry.key;name.parent=1;
@@ -373,7 +384,38 @@ static void portable_catalog_export_test(struct usr_runtime *u,const struct sp13
  assert(sp133_pi_prepare(&fs,u,&actual,&cursor,memory,pce_test_provider,0,0,0,&incoming)==PO64_OK);
  assert(sp133_pi_review_destination(&fs,u,&incoming,0,0)==PO64_OK);
  puts("SPACE133 destination review: exact installed packages, protected settings, Space name conflict, read-only and resource refusal PASS");
+ struct sp133_pi_result imported={0};struct sd64_key imported_name=key(1,"Imported-workspace");
+ assert(sp133_pi_restore_exact(&fs,u,&incoming,&imported_name,pi_test_closure,pi_test_localize,0,false,0,0,&imported)==PO64_DENIED);
+ assert(!imported.published&&!imported.created&&!mem.active&&writes==review_before);
+ assert(sp133_pi_prepare(&fs,u,&actual,&cursor,memory,pce_test_provider,0,0,0,&incoming)==PO64_OK);
+ assert(sp133_pi_review_destination(&fs,u,&incoming,0,0)==PO64_OK);
+ assert(sp133_pi_restore_exact(&fs,u,&incoming,&name,pi_test_closure,pi_test_localize,0,true,0,0,&imported)==PO64_DENIED);
+ assert(!imported.published&&!imported.created&&!mem.active&&writes==review_before);
+ /* Remove only our test profile file, then restore it from the real
+  * capsule and save a new independent Space under explicit new name. */
+ struct sd64_key restored_key=key(actor->profile,"Workspace-test.txt");struct po64_row original=find(&restored_key);
+ assert(po64_change_file(&fs,snap(),&original,0)==PO64_OK);
+ assert(sp133_pi_prepare(&fs,u,&actual,&cursor,memory,pce_test_provider,0,0,0,&incoming)==PO64_OK);
+ assert(sp133_pi_review_destination(&fs,u,&incoming,0,0)==PO64_OK&&incoming.targets[0].kind==SP133_PI_NEW);
+ assert(sp133_pi_restore_exact(&fs,u,&incoming,&imported_name,pi_test_closure,pi_test_localize,0,true,0,0,&imported)==PO64_OK);
+ assert(imported.published&&imported.created==1&&imported.reused==2&&!mem.active);
+ struct po64_row recreated=find(&restored_key);assert(recreated.entry.target!=original.entry.target&&recreated.bytes==5);
+ struct batch_snapshot restored={.row=imported.space,.bytes={manifest,size.manifest,0}};
+ /* Local envelope is smaller than the portable manifest in this fixture. */
+ assert(imported.space.bytes<=size.manifest);restored.bytes.bytes=(size_t)imported.space.bytes;
+ assert(sp133_catalog_scoped_query(&fs,u,actor,snap().sequence,batch_read,&restored)==PO64_OK);
+ struct sp133_manifest local_manifest;
+ assert(sp133_verify(sp133_restore_reader,&restored.bytes,restored.bytes.bytes,&local_manifest)==PO64_OK&&local_manifest.count==2);
+ for(size_t i=0;i<2;i++){
+  struct sp133_window w;
+  assert(sp133_window_at(sp133_restore_reader,&restored.bytes,restored.bytes.bytes,i,&w)==PO64_OK);
+  assert(w.flags==g->windows[i].flags&&w.x==g->windows[i].x&&w.schema==g->windows[i].schema&&w.state_bytes==g->windows[i].state_bytes);
+  assert(!memcmp(restored.bytes.data+w.state_at,g->windows[i].state,(size_t)w.state_bytes));
+ }
+ assert(sp133_catalog_scoped_query(&fs,u,actor,snap().sequence,batch_delete,&imported.space)==PO64_OK);
+ assert(sp133_pi_prepare(&fs,u,&actual,&cursor,memory,pce_test_provider,0,0,0,&incoming)==PO64_OK);
  assert(po64_change_file(&fs,snap(),&actual,0)==PO64_OK&&!sp133_pi_live(&fs,u,&incoming));
+ puts("SPACE133 exact reuse import: consent/name conflict refusal, new profile file and independent saved Space, exact package/settings reuse PASS");
  sp133_pi_cancel(&incoming);assert(!incoming.pending&&!mem.active&&mem.allocations==mem.releases);
  puts("SPACE133 import review: ordinary disk capsule, actual native package admission review, profile conflict, protected pending, resource/cancel/stale retirement PASS");
  free(disk_bytes);
