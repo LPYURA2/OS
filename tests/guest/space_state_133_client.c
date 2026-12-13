@@ -1,6 +1,9 @@
 /* Independent, disposable acceptance app. Its unsaved draft is represented
  * by a visible colour; no filesystem saves or privileged code. */
 #include <styleos/space_v1.h>
+#ifdef SPACE133_REQUIRED_PROTECTED
+#include <styleos/capsule_v1.h>
+#endif
 static uint8_t input[STY_INPUT_BYTES];
 static struct sty_space_info info;
 static struct sty_space_transfer transfer;
@@ -28,6 +31,46 @@ static uint8_t portable_received[sizeof portable_state];
 static bool decline;
 static uint32_t colour(uint32_t state){return state==1?0x426e31:state==2?0x5d359a:0x2579a1;}
 static bool render(void){frame.rgb=colour(draft);return sty_window_frame(0,&frame,1)==STY_OK;}
+#ifdef SPACE133_REQUIRED_PROTECTED
+/* Exercise the real asynchronous protected-file ABI from the restored owner.
+ * All spans are private static DATA; approval belongs to the system UI. */
+static char prefs_path[]="prefs",active_path[]="active";
+static const char prefs_expected[]="Portable preferences: emerald\n",active_expected[]="Portable active document\n";
+static struct sty_capsule_request cap_request;
+static struct {struct sty_capsule_receipt receipt;uint8_t data[64];} cap_output;
+static uint64_t cap_pending;
+static bool cap_settings;
+static void cap_frame(uint32_t rgb){frame.rgb=rgb;(void)sty_window_frame(0,&frame,1);}
+static void cap_start(bool settings){
+ if(cap_pending)return;
+ cap_settings=settings;
+ char *path=settings?prefs_path:active_path;
+ cap_request=(struct sty_capsule_request){.version=STY_CAPSULE_VERSION,
+  .area=settings?STY_CAPSULE_SETTINGS:STY_CAPSULE_DATA,.path=(uintptr_t)path,
+  .path_bytes=settings?sizeof prefs_path-1:sizeof active_path-1,.bytes=sizeof cap_output.data};
+ for(size_t i=0;i<sizeof cap_output;i++)((uint8_t*)&cap_output)[i]=0xa5;
+ struct sty_reply r=sty_capsule_submit(STY_CAPSULE_READ,&cap_request);
+ if(r.status==STY_CAP_OK&&r.value)cap_pending=r.value;
+ else cap_frame(0xbb2222);
+}
+static void cap_service(void){
+ if(!cap_pending)return;
+ struct sty_reply r=sty_capsule_take(cap_pending,&cap_output,sizeof cap_output);
+ if(r.status==STY_CAP_BUSY)return;
+ cap_pending=0;
+ if(r.status!=STY_CAP_OK){cap_frame(0xbb2222);return;}
+ const struct sty_capsule_receipt *p=&cap_output.receipt;
+ const char *expected=cap_settings?prefs_expected:active_expected;
+ size_t n=cap_settings?sizeof prefs_expected-1:sizeof active_expected-1;
+ bool cancelled=p->status==STY_CAP_CANCELLED;
+ size_t copied=cancelled?0:n;
+ bool ok=(cancelled||p->status==STY_CAP_OK)&&p->copied==copied&&r.value==sizeof *p+copied;
+ if(!cancelled)ok=ok&&p->id&&p->revision&&p->bytes==n;
+ for(size_t i=0;i<copied;i++)if(cap_output.data[i]!=(uint8_t)expected[i])ok=false;
+ for(size_t i=copied;i<sizeof cap_output.data;i++)if(cap_output.data[i]!=0xa5)ok=false;
+ cap_frame(!ok?0xbb2222:cancelled?0x367aa2:cap_settings?0x57b675:0x75b675);
+}
+#endif
 static void service_state(void){
  struct sty_reply r=sty_space_query(&info);
  if(r.status!=STY_SPACE_OK||!sty_space_info_valid(&info))return;
@@ -61,6 +104,9 @@ void explorer_main(void){
  (void)render();
  for(;;){
   service_state();
+#ifdef SPACE133_REQUIRED_PROTECTED
+  cap_service();
+#endif
   struct sty_event e;
   if(sty_window_input(0,input,sizeof input)==STY_OK&&sty_decode_event(input,sizeof input,&e)&&e.kind==STY_KEY&&e.down){
    if(e.code==0x3e&&e.modifiers==STY_MOD_ALT){
@@ -69,6 +115,9 @@ void explorer_main(void){
     return;
    }
    if(!e.modifiers){
+#ifdef SPACE133_REQUIRED_PROTECTED
+    if(e.code==0x2e||e.code==0x2f){cap_start(e.code==0x2e);continue;}
+#endif
     if(e.code==0x1e)draft=1;else if(e.code==0x30)draft=2;
     else if(e.code==0x20)decline=true;else if(e.code==0x13)decline=false;else continue;
     (void)render();

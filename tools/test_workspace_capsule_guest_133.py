@@ -202,6 +202,30 @@ def verify_capsule(path,app,saved_layout,dependency=None,protected=False):
     return tuple(window_pages+[(i,offset) for i in range(3,3+p) for offset in (0,32,64)]+[(3+p+i,0) for i in range(len(files))])
 
 
+def read_restored_protected(d,o):
+    # Ordinary SDK calls by the actual restored package. Cancel one request,
+    # approve fresh requests for settings and data, verify exact owner receipts
+    # and frames produced only after the app compares bytes and untouched tail.
+    identity=b' pid='+o[0]+b' gen='+o[1]+b' root='+o[2]
+    shown=b'STYLEOS CAPSULE133 REVIEW SHOWN id='
+    for key,approve,raw,colour in [('c',False,b'',0x367aa2),
+                                  ('c',True,PROTECTED[0][2],0x57b675),
+                                  ('v',True,PROTECTED[1][2],0x75b675)]:
+        start=len(lines(d));d.click(150,145);keys(d,key)
+        line=expect(d,start,shown)
+        match=re.fullmatch(re.escape(shown)+rb'([0-9]+) page=0 last=1',line)
+        require(match,'protected read review not rendered')
+        token=match[1]
+        keys(d,'ret')
+        require(not any(l.startswith(b'STYLEOS CAPSULE133 DECISION id='+token+b' ') for l in lines(d)[start:]),'plain Enter approved protected read')
+        keys(d,'ctrl-ret' if approve else 'esc')
+        expect(d,start,b'STYLEOS CAPSULE133 DECISION id='+token+f' approve={int(approve)} status=0'.encode())
+        marker=b'STYLEOS CAPSULE133 WIRE TAKE'+identity+b' request='+field_hex(int(token))+b' status='+field_hex(0 if approve else 8)+b' bytes='+field_hex(len(raw))
+        require(expect(d,start,marker)==marker,'wrong protected read receipt')
+        draft_frame(d,start,o,colour)
+    print('SPACE133 restored exact owner SDK settings/data read, refusal and output tail PASS',flush=True)
+
+
 def main(efi,out,with_dependency=False,protected=False):
     out.mkdir(parents=True,exist_ok=False)
     version=subprocess.check_output(['qemu-system-x86_64','--version'],text=True)
@@ -293,7 +317,9 @@ def main(efi,out,with_dependency=False,protected=False):
         draft_frame(d,start,draft,0x5d359a)
         marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+one[0]+b' op='+field_hex(14)+b' status='+field_hex(0)+b' directory='
         require(park_after(d,start,one[0],marker)==marker+field_hex(db[1]),'wrong restored destination directory')
-        d.screen('destination-restored');keys(d,'esc');poweroff_mixed(d,f,draft)
+        d.screen('destination-restored');keys(d,'esc')
+        if protected:read_restored_protected(d,draft)
+        poweroff_mixed(d,f,draft)
     verify(program,dest,public,pkg)
     verify_installed(dest,db)
     protected_fixture(dest,db,received=True)
