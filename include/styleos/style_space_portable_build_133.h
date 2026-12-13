@@ -184,8 +184,8 @@ static inline enum po64_status sp133_pb_inventory_dir(struct sp133_pb_inventory 
   if(j!=at&&v->rows[j].parent>(uint64_t)at)v->rows[j].parent++;
  *ordinal=(uint64_t)at+1;return PO64_OK;
 }
-static inline enum po64_status sp133_pb_inventory_build(const struct sp133_pm_group *source,
- const struct sp133_pm_data *selected,size_t count,struct nas133_job_memory memory,
+static inline enum po64_status sp133_pb_inventory_build_extra(const struct sp133_pm_group *source,
+ const struct sp133_pm_data *selected,size_t count,size_t extra,struct nas133_job_memory memory,
  bool (*cancel)(void *),void *authority,struct sp133_pb_inventory *v){
  if(!source||!v||!memory.allocate||!memory.release||(!selected&&count)||
     !source->windows||!source->window_count||source->window_count>SIZE_MAX/sizeof *source->windows)
@@ -197,7 +197,8 @@ static inline enum po64_status sp133_pb_inventory_build(const struct sp133_pm_gr
  struct sp133_pm_group shape=*source;
  shape.data=selected;shape.data_count=count;shape.windows=&root;shape.window_count=1;
  enum po64_status rc=sp133_pm_review(&shape,0,0);if(rc!=PO64_OK)return rc;
- size_t capacity=count;
+ if(extra>SIZE_MAX-count)return PO64_FULL;
+ size_t capacity=count+extra;
  for(size_t i=0;i<source->window_count;i++){
   if(cancel&&cancel(authority))return PO64_CANCELLED;
   const struct sp133_pm_window *w=&source->windows[i];
@@ -233,6 +234,11 @@ static inline enum po64_status sp133_pb_inventory_build(const struct sp133_pm_gr
 fail:
  sp133_pb_inventory_cancel(v);return rc;
 }
+static inline enum po64_status sp133_pb_inventory_build(const struct sp133_pm_group *source,
+ const struct sp133_pm_data *selected,size_t count,struct nas133_job_memory memory,
+ bool (*cancel)(void *),void *authority,struct sp133_pb_inventory *v){
+ return sp133_pb_inventory_build_extra(source,selected,count,0,memory,cancel,authority,v);
+}
 static inline enum po64_status sp133_pb_group_auto(struct po64_service *fs,const struct usr_runtime *u,
  const struct sp133_pb *b,const struct sp133_pm_data *selected,size_t count,
  sp133_pm_provider provider,void *ctx,bool (*cancel)(void *),void *authority,
@@ -247,5 +253,95 @@ static inline enum po64_status sp133_pb_group_auto(struct po64_service *fs,const
  if(rc==PO64_OK&&cancel&&cancel(authority))rc=PO64_CANCELLED;
  if(rc!=PO64_OK){sp133_pb_inventory_cancel(v);return rc;}
  *out=g;return PO64_OK;
+}
+
+/* Provider-declared required profile files. Paths are root-relative canonical
+ * components, never machine-local object IDs. Supervisor must authorize
+ * each reference for export before calling; a provider declaration alone
+ * is not a permission or user consent. No recursive directory collection.
+ * The current scoped snapshot supplies actual size and digest. */
+struct sp133_pb_file_ref {const uint8_t *path;size_t bytes;};
+static inline enum po64_status sp133_pb_inventory_file(struct sp133_pb_inventory *v,
+ const struct sp133_pm_data *d){
+ size_t at=0;
+ while(at<v->count&&sp133_pm_scoped_cmp(&v->rows[at],d)<0)at++;
+ if(at<v->count&&!sp133_pm_scoped_cmp(&v->rows[at],d)){
+  const struct sp133_pm_data *old=&v->rows[at];
+  if(old->kind!=SD64_FILE)return PO64_DENIED;
+  return old->bytes==d->bytes&&!sp133_pm_cmp(old->digest,64,d->digest,64)?PO64_OK:PO64_STALE;
+ }
+ if(v->count==v->capacity)return PO64_FULL;
+ if(d->parent>at)return PO64_INVALID;
+ for(size_t j=v->count;j>at;j--)v->rows[j]=v->rows[j-1];
+ v->rows[at]=*d;v->count++;
+ for(size_t j=0;j<v->count;j++)
+  if(j!=at&&v->rows[j].parent>(uint64_t)at)v->rows[j].parent++;
+ return PO64_OK;
+}
+static inline enum po64_status sp133_pb_profile_ref(struct po64_service *fs,struct po64_snapshot s,
+ const struct sp133_pb_file_ref *ref,struct sp133_pb_inventory *v,
+ bool (*cancel)(void *),void *authority){
+ if(!fs->namespace_root||!fs->namespace_account||!fs->namespace_session||!ref->bytes)return PO64_DENIED;
+ enum po64_status rc=sp133_portable_path_check(ref->path,ref->bytes);if(rc!=PO64_OK)return rc;
+ uint64_t parent=0,local=fs->namespace_root;
+ for(size_t at=0;at<ref->bytes;){
+  if(cancel&&cancel(authority))return PO64_CANCELLED;
+  size_t n=(size_t)ref->path[at]|((size_t)ref->path[at+1]<<8);at+=2;
+  const uint8_t *name=ref->path+at;at+=n;
+  struct sd64_key key={.parent=local,.length=(uint16_t)n};
+  for(size_t j=0;j<n;j++)key.name[j]=name[j];
+  struct po64_row row;
+  rc=po159_lookup(fs,s,&key,&row);if(rc!=PO64_OK)return rc;
+  if(at<ref->bytes){
+   if(row.entry.kind!=SD64_DIRECTORY||!row.entry.target)return PO64_DENIED;
+   rc=sp133_pb_inventory_dir(v,parent,name,n,&parent);if(rc!=PO64_OK)return rc;
+   local=row.entry.target;continue;
+  }
+  if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
+  struct sp133_pm_data d={.parent=parent,.kind=SD64_FILE,.name_bytes=(uint16_t)n,.bytes=row.bytes};
+  for(size_t j=0;j<n;j++)d.name[j]=name[j];
+  struct sp133_pc_hash hash={.total=row.bytes};crypto_sha512_init(&hash.sha);
+  rc=po132_read_record(fs,s,&row,sp133_pc_sink,&hash);
+  if(rc!=PO64_OK)return rc;
+  if(hash.seen!=row.bytes)return PO64_STALE;
+  crypto_sha512_final(&hash.sha,d.digest);
+  if(cancel&&cancel(authority))return PO64_CANCELLED;
+  return sp133_pb_inventory_file(v,&d);
+ }
+ return PO64_INVALID;
+}
+static inline enum po64_status sp133_pb_group_refs(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sp133_pb *b,const struct sp133_pm_data *selected,size_t count,
+ const struct sp133_pb_file_ref *refs,size_t ref_count,sp133_pm_provider provider,void *ctx,
+ bool (*cancel)(void *),void *authority,struct sp133_pb_inventory *v,struct sp133_pm_group *out){
+ if(!v||!out||(!refs&&ref_count)||ref_count>SIZE_MAX/sizeof *refs)return PO64_INVALID;
+ if(!sp133_pb_live(fs,u,b))return PO64_STALE;
+ size_t extra=0;
+ for(size_t i=0;i<ref_count;i++){
+  if(cancel&&cancel(authority))return PO64_CANCELLED;
+  if(!refs[i].bytes)return PO64_INVALID;
+  enum po64_status rc=sp133_portable_path_check(refs[i].path,refs[i].bytes);if(rc!=PO64_OK)return rc;
+  for(size_t at=0;at<refs[i].bytes;){
+   size_t n=(size_t)refs[i].path[at]|((size_t)refs[i].path[at+1]<<8);at+=2+n;
+   if(extra==SIZE_MAX)return PO64_FULL;
+   extra++;
+  }
+ }
+ enum po64_status rc=sp133_pb_inventory_build_extra(&b->group,selected,count,extra,b->memory,cancel,authority,v);
+ if(rc!=PO64_OK)return rc;
+ struct po64_snapshot s;
+ rc=po64_snapshot(fs,&s);if(rc!=PO64_OK)goto fail;
+ if(s.sequence!=b->sequence||fs->namespace_root!=b->actor.profile){rc=PO64_STALE;goto fail;}
+ for(size_t i=0;i<ref_count;i++){
+  rc=sp133_pb_profile_ref(fs,s,&refs[i],v,cancel,authority);if(rc!=PO64_OK)goto fail;
+ }
+ if(!sp133_pb_live(fs,u,b)){rc=PO64_STALE;goto fail;}
+ struct sp133_pm_group g;
+ rc=sp133_pb_group(fs,u,b,v->rows,v->count,provider,ctx,&g);if(rc!=PO64_OK)goto fail;
+ if(!sp133_pb_live(fs,u,b)){rc=PO64_STALE;goto fail;}
+ if(cancel&&cancel(authority)){rc=PO64_CANCELLED;goto fail;}
+ *out=g;return PO64_OK;
+fail:
+ sp133_pb_inventory_cancel(v);return rc;
 }
 #endif

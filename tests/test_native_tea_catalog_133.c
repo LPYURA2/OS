@@ -526,8 +526,22 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  build_mem.refuse=true;
  assert(sp133_pb_inventory_build(&synthetic,scoped,3,build_memory,0,0,&inventory)==PO64_FULL&&!inventory.rows&&!inventory.memory.allocate);
  build_mem.refuse=false;
- assert(sp133_pb_group_auto(&fs,u,&builder,scoped,3,pce_test_provider,0,0,0,&inventory,&automatic)==PO64_OK);
- assert(automatic.data_count==3);
+ /* Build the actual profile file row from the provider's portable path,
+  * not from precomputed fixture metadata. Repeated references deduplicate. */
+ const uint8_t file_path[]={18,0,'W','o','r','k','s','p','a','c','e','-','t','e','s','t','.','t','x','t'};
+ const uint8_t absent[]={1,0,'Z'};
+ const struct sp133_pb_file_ref refs[2]={{file_path,sizeof file_path},{file_path,sizeof file_path}};
+ const struct sp133_pb_file_ref missing={absent,sizeof absent};
+ struct sp133_pm_data protected_only[2]={scoped[1],scoped[2]};
+ protected_only[1].parent=1;
+ assert(sp133_pb_group_refs(&fs,u,&builder,protected_only,2,&missing,1,pce_test_provider,0,0,0,&inventory,&automatic)!=PO64_OK);
+ assert(!inventory.rows&&!inventory.memory.allocate&&writes==before);
+ assert(sp133_pb_group_refs(&fs,u,&builder,scoped,3,refs,2,pce_test_provider,0,0,0,&inventory,&automatic)==PO64_OK);
+ assert(automatic.data_count==3&&writes==before);
+ sp133_pb_inventory_cancel(&inventory);
+ assert(sp133_pb_group_refs(&fs,u,&builder,protected_only,2,refs,2,pce_test_provider,0,0,0,&inventory,&automatic)==PO64_OK);
+ assert(automatic.data_count==3&&automatic.data[0].bytes==5&&automatic.data[2].parent==2);
+ assert(!memcmp(automatic.data[0].digest,data.digest,64)&&writes==before);
 
  for(size_t i=0;i<count;i++)assert(!memcmp(automatic.packages[i].digest,packages[i].digest,32)&&automatic.packages[i].bytes==packages[i].bytes);
  for(size_t i=0;i<2;i++){
