@@ -1,4 +1,5 @@
 #include <styleos/style_capsule_session_133.h>
+#include <styleos/style_space_portable_import_133.h>
 #include <styleos/explorer_queue_112.h>
 
 static bool bound(const struct po64_service *fs,const struct usr_runtime *u,struct nas133_binding *out){
@@ -345,6 +346,114 @@ enum po64_status sc133_commit_managed_install(struct po64_service *fs,const stru
   }
  }
  sc133_cancel_managed_install(t);return rc;
+}
+
+/* Workspace review shares the ordinary-file map and allocation lifecycle.
+ * No callbacks enter the protected catalog or modify storage. */
+void sp133_pi_cancel(struct sp133_pi_review *t){
+ if(!t)return;
+ struct nas133_job_memory m=t->memory;
+ managed_release(m,t->buffers.manifest,t->buffers.manifest_bytes);
+ managed_release(m,t->buffers.packages,t->buffers.package_count*sizeof *t->buffers.packages);
+ managed_release(m,t->buffers.data,t->buffers.data_count*sizeof *t->buffers.data);
+ managed_release(m,t->buffers.windows,t->buffers.window_count*sizeof *t->buffers.windows);
+ managed_release(m,t->packages,t->buffers.package_count*sizeof *t->packages);
+ managed_release(m,t->targets,t->buffers.data_count*sizeof *t->targets);
+ sc133_cancel_disk_install(&t->disk);*t=(struct sp133_pi_review){0};
+}
+bool sp133_pi_live(struct po64_service *fs,const struct usr_runtime *u,const struct sp133_pi_review *t){
+ struct nas133_binding now;
+ return t&&t->pending&&t->disk.service==fs&&disk_source_live(&t->disk)&&
+    bound(fs,u,&now)&&same(now,t->actor)&&po64_snapshot_available(fs,t->snapshot);
+}
+static enum po64_status pi_targets(struct po64_service *fs,struct sp133_pi_review *t,
+ bool (*cancel)(void *),void *authority){
+ const struct sp133_pm_group *g=&t->decoded.group;
+ for(size_t i=0;i<g->data_count;i++){
+  if(cancel&&cancel(authority))return PO64_CANCELLED;
+  const struct sp133_pm_data *d=&g->data[i];struct sp133_pi_target target={0};
+  if(d->owner){target.kind=SP133_PI_PROTECTED_PENDING;t->targets[i]=target;continue;}
+  uint64_t parent=t->actor.profile;
+  if(d->parent){
+   const struct sp133_pi_target *p=&t->targets[d->parent-1];
+   if(p->kind!=SP133_PI_EXISTING){
+    target.kind=p->kind==SP133_PI_NEW?SP133_PI_NEW:SP133_PI_BLOCKED;t->targets[i]=target;continue;
+   }
+   if(p->existing.entry.kind!=SD64_DIRECTORY){target.kind=SP133_PI_BLOCKED;t->targets[i]=target;continue;}
+   parent=p->existing.entry.target;
+  }
+  struct sd64_key k={.parent=parent,.length=d->name_bytes};
+  for(size_t j=0;j<d->name_bytes;j++)k.name[j]=d->name[j];
+  enum po64_status rc=po159_lookup(fs,t->snapshot,&k,&target.existing);
+  if(rc==PO64_END)target.kind=SP133_PI_NEW;
+  else if(rc==PO64_OK)target.kind=target.existing.entry.kind==d->kind?SP133_PI_EXISTING:SP133_PI_BLOCKED;
+  else return rc;
+  t->targets[i]=target;
+ }
+ return PO64_OK;
+}
+enum po64_status sp133_pi_prepare(struct po64_service *fs,const struct usr_runtime *u,
+ const struct po64_row *row,struct pp96_reader *cursor,struct nas133_job_memory memory,
+ sp133_pm_provider provider,void *provider_ctx,bool (*cancel)(void *),void *authority,struct sp133_pi_review *t){
+ if(!t||!memory.allocate||!memory.release)return PO64_INVALID;
+ if(t->pending||t->disk.service||t->memory.allocate)return PO64_BUSY;
+ if(!bound(fs,u,&t->actor))return PO64_DENIED;
+ enum po64_status rc=po64_snapshot(fs,&t->snapshot);if(rc!=PO64_OK)return rc;
+ rc=capture_disk(fs,u,row,cursor,cancel,authority,&t->disk);
+ if(rc!=PO64_OK){sp133_pi_cancel(t);return rc;}
+ t->memory=memory;
+ struct managed_read reader={&t->disk,cancel,authority,false};
+ enum sc133_status v=sc133_workspace_candidate_key(managed_read_check,&reader,t->disk.source.bytes,t->key);
+ rc=sp133_pw_status(v);if(rc!=PO64_OK)goto fail_workspace;
+ rc=sp133_pw_inspect(managed_read_check,&reader,t->disk.source.bytes,t->key,&t->shape);
+ if(rc!=PO64_OK)goto fail_workspace;
+ if(t->shape.packages>SIZE_MAX/sizeof *t->packages||t->shape.data>SIZE_MAX/sizeof *t->targets){rc=PO64_FULL;goto fail_workspace;}
+ struct sp133_pw_buffers *b=&t->buffers;
+ b->manifest_bytes=(size_t)t->shape.envelope.manifest_bytes;b->package_count=t->shape.packages;
+ b->data_count=t->shape.data;b->window_count=t->shape.windows;
+ rc=PO64_FULL;
+ b->manifest=memory.allocate(memory.ctx,b->manifest_bytes);if(!b->manifest)goto fail_workspace;
+ b->windows=memory.allocate(memory.ctx,b->window_count*sizeof *b->windows);if(!b->windows)goto fail_workspace;
+ if(b->package_count){
+  b->packages=memory.allocate(memory.ctx,b->package_count*sizeof *b->packages);if(!b->packages)goto fail_workspace;
+  t->packages=memory.allocate(memory.ctx,b->package_count*sizeof *t->packages);if(!t->packages)goto fail_workspace;
+ }
+ if(b->data_count){
+  b->data=memory.allocate(memory.ctx,b->data_count*sizeof *b->data);if(!b->data)goto fail_workspace;
+  t->targets=memory.allocate(memory.ctx,b->data_count*sizeof *t->targets);if(!t->targets)goto fail_workspace;
+ }
+ rc=sp133_pw_review(managed_read_check,&reader,t->disk.source.bytes,t->key,&t->shape,b,provider,provider_ctx,&t->decoded);
+ if(rc!=PO64_OK)goto fail_workspace;
+ /* Review actual executable package format with the existing normal .tea
+  * reviewer, not just digest or filename. Only one package in scratch. */
+ size_t max=0;for(size_t i=0;i<b->package_count;i++)if(b->packages[i].bytes>max)max=(size_t)b->packages[i].bytes;
+ if(max){
+  uint8_t *scratch=memory.allocate(memory.ctx,max);if(!scratch){rc=PO64_FULL;goto fail_workspace;}
+  uint64_t at=SC133_HEADER+t->shape.envelope.manifest_bytes;
+  for(size_t i=0;i<b->package_count;i++){
+   size_t n=(size_t)b->packages[i].bytes;
+   for(size_t pos=0;pos<n;){
+    size_t take=n-pos>1024?1024:n-pos;
+    if(!managed_read_check(&reader,at+pos,scratch+pos,take)){rc=PO64_IO;break;}
+    pos+=take;
+   }
+   if(rc!=PO64_OK)break;
+   struct sp133_pi_package p={.offset=at};
+   if(nta133_review_package(scratch,n,&p.tea)!=NTA133_OK||
+      sp133_pm_cmp(p.tea.package_sha,32,b->packages[i].digest,32)){rc=PO64_DENIED;break;}
+   t->packages[i]=p;at+=n;
+  }
+  managed_release(memory,scratch,max);
+  if(rc!=PO64_OK)goto fail_workspace;
+ }
+ rc=pi_targets(fs,t,cancel,authority);if(rc!=PO64_OK)goto fail_workspace;
+ if(cancel&&cancel(authority)){rc=PO64_CANCELLED;goto fail_workspace;}
+ t->pending=true;
+ if(!sp133_pi_live(fs,u,t)){rc=PO64_STALE;goto fail_workspace;}
+ return PO64_OK;
+fail_workspace:
+ if(reader.stopped)rc=PO64_CANCELLED;
+ sp133_pi_cancel(t);return rc;
 }
 
 /* Exact state-only review, no disk writes or data-sized allocation. */

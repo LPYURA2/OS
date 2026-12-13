@@ -3,6 +3,7 @@
 #include <styleos/style_space_package_133.h>
 #include <styleos/style_space_portable_catalog_133.h>
 #include <styleos/style_space_portable_catalog_export_133.h>
+#include <styleos/style_space_portable_import_133.h>
 #include <styleos/style_space_wire_133.h>
 #include <styleos/style_space_batch_133.h>
 #include <styleos/style_space_mixed_restore_133.h>
@@ -340,7 +341,24 @@ static void portable_catalog_export_test(struct usr_runtime *u,const struct sp13
  struct sc133_workspace_manifest verified;uint8_t candidate[32];
  assert(sc133_workspace_candidate_key(sp133_restore_reader,&disk_copy,t.size,candidate)==SC133_OK&&!memcmp(candidate,pk,32));
  assert(sc133_workspace_verify(sp133_restore_reader,&disk_copy,t.size,candidate,&verified)==SC133_OK&&!memcmp(&saved,&verified,sizeof verified));
- assert(po64_change_file(&fs,snap(),&actual,0)==PO64_OK);
+ /* Ordinary-file read-only review: actual native package metadata,
+  * existing profile file and unresolved protected state destinations. */
+ struct sp133_pi_review incoming={0};struct pp96_reader cursor={0};
+ unsigned review_before=writes;struct po64_row stale=actual;stale.revision++;
+ assert(sp133_pi_prepare(&fs,u,&stale,&cursor,memory,pce_test_provider,0,0,0,&incoming)==PO64_STALE&&!mem.active&&!incoming.pending);
+ mem.refuse=true;
+ assert(sp133_pi_prepare(&fs,u,&actual,&cursor,memory,pce_test_provider,0,0,0,&incoming)==PO64_FULL&&!mem.active&&!incoming.pending);
+ mem.refuse=false;t.cancel=true;
+ assert(sp133_pi_prepare(&fs,u,&actual,&cursor,memory,pce_test_provider,0,pce_test_cancel,&t,&incoming)==PO64_CANCELLED&&!mem.active&&!incoming.pending);
+ t.cancel=false;
+ assert(sp133_pi_prepare(&fs,u,&actual,&cursor,memory,pce_test_provider,0,0,0,&incoming)==PO64_OK);
+ assert(sp133_pi_live(&fs,u,&incoming)&&incoming.pending&&!memcmp(incoming.key,pk,32)&&writes==review_before);
+ assert(incoming.decoded.group.window_count==2&&incoming.decoded.group.package_count==g->package_count);
+ assert(incoming.targets[0].kind==SP133_PI_EXISTING&&incoming.targets[1].kind==SP133_PI_PROTECTED_PENDING&&incoming.targets[2].kind==SP133_PI_PROTECTED_PENDING);
+ for(size_t i=0;i<g->package_count;i++)assert(!memcmp(incoming.packages[i].tea.package_sha,g->packages[i].digest,32)&&incoming.packages[i].tea.title[0]);
+ assert(po64_change_file(&fs,snap(),&actual,0)==PO64_OK&&!sp133_pi_live(&fs,u,&incoming));
+ sp133_pi_cancel(&incoming);assert(!incoming.pending&&!mem.active&&mem.allocations==mem.releases);
+ puts("SPACE133 import review: ordinary disk capsule, actual native package admission review, profile conflict, protected pending, resource/cancel/stale retirement PASS");
  free(disk_bytes);
  puts("SPACE133 disk capsule: actual installed packages/settings/profile file, exact ordinary file after cold remount, consent/allocation/cancel/no overwrite PASS");
  free(manifest);free(review_bytes);free(t.bytes);
