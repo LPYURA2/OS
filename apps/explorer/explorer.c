@@ -320,6 +320,26 @@ static bool known_match(const struct sty_explorer_row *row,unsigned i){
  for(unsigned j=0;j<n;++j)if(s[j]!=row->name[j])return false;
  return true;
 }
+/* A scoped catalog transaction can replace the primary mount while the
+ * same authenticated process stays alive. Reconcile only the exact current
+ * directory, using fresh broker receipts; cached locators are not grants. */
+static bool profile_places_rebind(const struct sty_ex_places *places){
+ if(v.computer||v.active_volume||v.scope_uncertain||clipboard.op||transfer_id||
+    v.root_id!=state_root||v.location.mount!=state_mount||places->sequence<v.location.sequence)return false;
+ struct sty_ex_receipt at;unsigned count;struct sty_ex_path path;
+ if(request(STY_EX_PAGE,v.first,STY_EX_PAGE_BYTES)!=STY_F_OK||
+    !sty_ex_page_decode(wire,sizeof wire,&at,search_page,STY_EX_PAGE_ROWS,&count)||
+    at.mount!=places->mount||at.sequence!=places->sequence||at.directory!=v.location.directory||
+    path_request_at(4,0,&path,state_root,at)!=STY_F_OK||
+    path.current!=at.directory||path.depth!=(uint64_t)v.depth+1)return false;
+ const uint64_t old=state_mount,selected=v.selected<v.count?v.rows[v.selected].id:0;
+ for(unsigned i=0;i<PIN_MAX;++i)if(pins[i].depth&&!pins[i].slot&&pins[i].root==state_root&&pins[i].mount==old)pins[i].mount=at.mount;
+ for(unsigned i=0;i<recent_count;++i)if(!recent[i].slot&&recent[i].root==state_root&&recent[i].mount==old)recent[i].mount=at.mount;
+ state_mount=at.mount;v.location=at;v.count=count>ROWS?ROWS:count;v.more=count>ROWS;v.selected=0;
+ for(unsigned i=0;i<count;++i){v.rows[i]=search_page[i];if(i<v.count&&v.rows[i].id==selected)v.selected=i;}
+ if(v.graph)v.deep=path;
+ thumbnails_reset();return true;
+}
 static bool known_show(void){
  if(v.scope_uncertain||v.properties||edit.op||search.active||v.status!=STY_F_OK)return false;
  if(v.computer&&!state_profile)return false;
@@ -329,7 +349,10 @@ static bool known_show(void){
  if(state_profile){
   known_status=state_take(sty_ex_places_submit(),STY_EXPLORER_ROW_BYTES);
   if(known_status==STY_F_OK){
-   if(!sty_ex_places_decode(packets.snapshot,STY_EXPLORER_ROW_BYTES,&profile_places)||profile_places.mount!=state_mount||profile_places.root!=state_root){known_status=STY_F_CORRUPT;return true;}
+   struct sty_ex_places places;
+   if(!sty_ex_places_decode(packets.snapshot,STY_EXPLORER_ROW_BYTES,&places)||places.root!=state_root){known_status=STY_F_CORRUPT;return true;}
+   if(places.mount!=state_mount&&!profile_places_rebind(&places)){known_status=STY_F_STALE;return true;}
+   profile_places=places;known_at=v.location;
    known_profile=true;for(unsigned i=0;i<KNOWN_COUNT;++i)known[i].id=profile_places.ids[i];return true;
   }
   /* Never fall back to another profile by guessing a name. */

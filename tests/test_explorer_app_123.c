@@ -7,6 +7,8 @@ static uint64_t ordinal;
 static unsigned catalog_mock;
 static bool shift_folder,child_file,multi_mock,detached_mock,select_fail_mock,tree_mock,poll_mock,known_mock;
 static unsigned places_calls,mock_slot;
+static bool rebind_mock;
+static uint64_t rebind_page_mount=2,rebind_places_mount=2,rebind_path_root=28;
 /* Separate long-chain transport fixture; the real broker is tested against
  * actual StyleFS media in test_stylefs_paged_volume64.c. */
 static bool deep_mock,deep_stale_once;
@@ -127,6 +129,11 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
    if(preview_bad_late&&count<STY_EX_SNAPSHOT_PREFIX)p[length-1]=1;
    return (struct sty_reply){0,0};
   }
+  if(rebind_mock&&op==0x161){
+   assert(length==STY_EX_PATH_BYTES&&path_mode==4&&!dir);
+   memset(p,0,length);p[0]=1;sty_ex_put64(p+8,rebind_path_root);sty_ex_put64(p+16,rebind_path_root);sty_ex_put64(p+24,1);
+   return (struct sty_reply){0,0};
+  }
   if(op==0x161){
    assert(length==STY_EX_PATH_BYTES);
    if(path_mode!=4){
@@ -140,6 +147,12 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
    memset(p,0,length);p[0]=1;sty_ex_put64(p+8,1);sty_ex_put64(p+16,mock_current());sty_ex_put64(p+24,dir+1);mock_proof(p+32,dir);
    if(dir){p[4]=common_names&&!deep_mock?2:1;p[64]=deep_mock?'n':common_names?'x':'a';if(p[4]==2)p[65]='a';
     sty_ex_put64(p+320,dir);sty_ex_put64(p+328,shift_folder&&!deep_mock?8:0);}
+   return (struct sty_reply){0,0};
+  }
+  if(rebind_mock&&op==0x154){
+   assert(length==296);memset(p,0,length);sty_put32(p,2);
+   sty_ex_put64(p+8,rebind_places_mount);sty_ex_put64(p+16,2);
+   sty_ex_put64(p+24,28);sty_ex_put64(p+40,28);sty_ex_put64(p+48,29);
    return (struct sty_reply){0,0};
   }
   if(op==0x154){
@@ -174,6 +187,12 @@ struct sty_reply sty_call(uint64_t operation,uint64_t arg,uint64_t address,uint6
    if(total>1){p[0]=2;sty_put32(p+56,total);sty_put32(p+60,(unsigned)ordinal);}
    if(tree_mock)p[8]=(uint8_t)(1+ordinal);
    sty_ex_put64(p+24,UINT64_C(1099511627776));sty_ex_put64(p+32,UINT64_C(1099511627776));sty_ex_put64(p+40,512);sty_ex_put64(p+48,512);return (struct sty_reply){0,0};}
+  if(rebind_mock&&op==0x147){
+   assert(length==STY_EX_PAGE_BYTES);memset(p,0,length);p[0]=1;
+   p[4]=!dir&&!ordinal;sty_ex_put64(p+8,rebind_page_mount);sty_ex_put64(p+16,2);sty_ex_put64(p+24,dir?29:28);
+   if(p[4]){put_row(p+32,0);sty_ex_put64(p+48,29);}
+   return (struct sty_reply){0,0};
+  }
   if(op==0x147){
    assert(length==STY_EX_PAGE_BYTES);
    if(deep_stale_once){deep_stale_once=false;return (struct sty_reply){STY_F_STALE,0};}
@@ -935,6 +954,19 @@ int main(void){
  change_directory(true);assert(v.status==STY_F_OK&&v.depth==2&&v.location.directory==3);
  change_directory(true);change_directory(true);assert(v.status==STY_F_OK&&!v.depth&&v.root_id==1&&v.location.directory==1);
  v=(struct view){0};initial_load();assert(v.status==STY_F_OK&&!v.depth&&!v.graph&&v.root_id==1);
+ /* Scoped catalog remount: authenticated places and page/path receipts
+  * must agree before old primary locators follow the new mount. */
+ rebind_mock=known_mock=true;deep_mock=false;dir=0;
+ v=(struct view){.root_id=28,.location={1,1,28}};state_profile=true;state_mount=1;state_root=28;
+ quick=quick_known=quick_recent=false;clipboard=(struct edit_dialog){0};
+ pins[0]=(struct pin){.mount=1,.root=28,.depth=1,.ids={29}};
+ pins[1]=(struct pin){.mount=1,.root=28,.depth=1,.slot=1,.ids={29}};
+ recent_count=1;recent[0]=(struct recent_file){.mount=1,.root=28,.id=30,.depth=1};
+ rebind_page_mount=3;assert(known_show()&&!known_profile&&state_mount==1&&v.location.mount==1);
+ rebind_page_mount=2;rebind_path_root=31;assert(known_show()&&!known_profile&&state_mount==1&&v.location.mount==1);
+ rebind_path_root=28;assert(known_show()&&known_profile&&known[0].id==29&&state_mount==2&&v.location.mount==2);
+ assert(pins[0].mount==2&&pins[1].mount==1&&recent[0].mount==2);
+ assert(known_open(0)&&v.status==STY_F_OK&&v.depth==1&&v.location.directory==29);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;
