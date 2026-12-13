@@ -1,3 +1,4 @@
+#include <styleos/style_reverse_133.h>
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
@@ -1460,6 +1461,41 @@ static void independent_installation_test(void){
  puts("CAPSULE133 transient disk write failure: no publication and cold original data recovery PASS");
  puts("CAPSULE133 independent installation: different blank StyleFS, new user/runtime, transport file only, signed/unsigned exact packages, settings/nested data/empty files, no unselected data, cold write/read PASS");
 }
+static void *reverse_test_alloc(void *ctx,size_t n){return *(bool*)ctx?0:malloc(n);}
+static void reverse_test_release(void *ctx,void *p,size_t n){(void)ctx;(void)n;free(p);}
+static void reverse_file_test(struct usr_runtime *u,uint64_t profile){
+ bool deny=false;struct rev133_service reverse={.memory={&deny,reverse_test_alloc,reverse_test_release}};
+ struct sd64_key a=key(profile,"Reverse-original.txt"),b=key(profile,"Reverse-renamed.txt");
+ struct rev133_view v;struct po64_row original,occupied;
+ assert(rev133_view_latest(&reverse,&fs,u,&v)==PO64_END);
+ assert(po64_create_file(&fs,snap(),&a,5,read_pkg,0,&original)==PO64_OK);
+ deny=true;assert(rev133_move(&reverse,&fs,u,&original,&b)==PO64_FULL);
+ assert(find(&a).entry.target==original.entry.target);
+ deny=false;assert(rev133_move(&reverse,&fs,u,&original,&b)==PO64_OK);
+ assert(rev133_view_latest(&reverse,&fs,u,&v)==PO64_OK&&v.id&&v.state==REV133_READY);
+ assert(!sd64_compare(&v.before,&a)&&!sd64_compare(&v.after,&b));
+ assert(rev133_undo(&reverse,&fs,u,v.id+1)==PO64_STALE);
+ assert(po64_create_empty(&fs,snap(),&a,0)==PO64_OK);
+ assert(rev133_undo(&reverse,&fs,u,v.id)==PO64_DENIED);
+ occupied=find(&a);assert(occupied.entry.target!=original.entry.target);
+ assert(find(&b).entry.target==original.entry.target);
+ assert(po64_change_file(&fs,snap(),&occupied,0)==PO64_OK);
+ assert(rev133_undo(&reverse,&fs,u,v.id)==PO64_OK);
+ assert(find(&a).entry.target==original.entry.target&&find(&a).bytes==5);
+ assert(rev133_view_latest(&reverse,&fs,u,&v)==PO64_END);
+ struct po64_row r=find(&a);
+ assert(rev133_move(&reverse,&fs,u,&r,&b)==PO64_OK);
+ assert(rev133_view_latest(&reverse,&fs,u,&v)==PO64_OK);
+ r=find(&b);assert(po64_change_file(&fs,snap(),&r,0)==PO64_OK);
+ assert(po64_create_empty(&fs,snap(),&b,0)==PO64_OK);
+ assert(rev133_undo(&reverse,&fs,u,v.id)==PO64_STALE);
+ assert(find(&b).entry.target!=original.entry.target);
+ assert(usr_lock(u)==USR_OK);
+ assert(rev133_view_latest(&reverse,&fs,u,&v)==PO64_DENIED);
+ rev133_dispose(&reverse);assert(!reverse.head);
+ puts("REVERSE133 same-volume file move: real StyleFS, allocation refusal, exact identity, conflict, stale replacement, lock refusal PASS");
+}
+
 static void workspace_independent_import_test(void){
  assert(workspace_carrier&&workspace_carrier_bytes&&fs.active&&po64_unmount(&fs)==PO64_OK);
  memset(&volume,0,sizeof volume);memset(disk,0,sizeof disk);memset(durable,0,sizeof durable);
@@ -1516,6 +1552,7 @@ static void workspace_independent_import_test(void){
   assert(sp133_window_at(sp133_restore_reader,&restored.bytes,restored.bytes.bytes,i,&window)==PO64_OK&&window.schema==expected_schema[i]);
  }
  puts("SPACE133 independent workspace import: blank StyleFS, new user/runtime, carrier only, missing packages and protected settings, file and saved space after cold restart PASS");
+ reverse_file_test(u,identity.profile_id);
 }
 static uint8_t explorer_packet[EX153_STATE_BYTES],explorer_scratch[EX153_STATE_BYTES];
 static bool explorer_packet_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
