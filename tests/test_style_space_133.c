@@ -3,6 +3,7 @@
 #include <styleos/style_space_portable_manifest_133.h>
 #include <styleos/style_space_portable_wire_133.h>
 #include <styleos/style_space_portable_export_133.h>
+#include <styleos/style_space_portable_source_133.h>
 #include "monocypher-ed25519.h"
 #include <assert.h>
 #include <stdio.h>
@@ -346,6 +347,57 @@ static void portable_export_test(void){
  assert(sp133_px_export(&decoded.group,&decoded.name,px_provider,&f,&o,pk,px_manifest,m,&r,&out)==PO64_OK&&!memcmp(px_stage,px_expected,f.total));
  puts("SPACE133 portable export: canonical byte-for-byte signed group, separate streamed package/file sources, exact readback, mismatched source/cancel/provider refusal PASS");
 }
+struct ps_fixture {unsigned calls;};
+static enum po64_status ps_review(void *ctx,const struct sp133_pm_group *g,const struct sp133_pm_package *p,
+ const struct sp133_pm_window *w,uint64_t schema,const uint8_t *local,size_t bytes){
+ struct ps_fixture *f=ctx;f->calls++;
+ return p==g->packages&&schema==7&&bytes==1&&w->schema==8&&w->state_bytes==1&&w->state[0]==local[0]+1?PO64_OK:PO64_DENIED;
+}
+static void portable_source_test(void){
+ cold(alice);struct po64_row project=find(&(struct sd64_key){.parent=alice,.length=7,.name="Project"});
+ struct po64_snapshot s=snap();struct po132_route route;
+ assert(po132_directory_route(&fs,s,alice,project.entry.target,0,&route)==PO64_OK);
+ struct sp133_explorer_state ex={0};
+ memcpy(ex.bytes,"STYEXSP1",8);sp133_explorer_put(ex.bytes+8,1);sp133_explorer_put(ex.bytes+16,alice);
+ sp133_explorer_put(ex.bytes+24,alice);sp133_explorer_put(ex.bytes+32,project.entry.target);sp133_explorer_put(ex.bytes+40,route.depth);
+ memcpy(ex.bytes+48,route.proof,32);
+ struct nas133_entry entry={.sha={5},.bytes=4097};struct sp133_package_id id;
+ assert(sp133_package_encode(&entry,&id));
+ const uint8_t states[]={10,20},portable[]={11,21},path[]={7,0,'P','r','o','j','e','c','t'};
+ struct sp133_capture_window local[3]={
+  {.runtime=SP133_NATIVE,.width=640,.height=480,.identity=(const uint8_t *)"org.styleos.explorer",.identity_bytes=20,.schema=1,.state=ex.bytes,.state_bytes=sizeof ex.bytes},
+  {.runtime=SP133_NATIVE,.width=640,.height=480,.identity=id.bytes,.identity_bytes=sizeof id.bytes,.schema=7,.state=states,.state_bytes=1},
+  {.runtime=SP133_NATIVE,.flags=SP133_FOCUSED,.x=-5,.width=640,.height=480,.identity=id.bytes,.identity_bytes=sizeof id.bytes,.schema=7,.state=states+1,.state_bytes=1}};
+ struct sd64_key k=key(alice,"Portable-source");
+ assert(sp133_capture_save(&fs,s,&k,0,local,3,0,0)==PO64_OK);
+ cold(alice);s=snap();struct po64_row row=find(&k);uint64_t token;seen=0;
+ assert(po64_grant(&fs,17,&k,row.entry.target,row.revision,&token)==PO64_OK);
+ assert(po64_read(&fs,17,token,collect,0)==PO64_OK&&po64_revoke(&fs,17,token)==PO64_OK);
+ struct sp133_restore_bytes snapshot={restored,seen,seen};
+ struct sp133_pm_package packages[1]={{.digest={5},.bytes=4097}};
+ struct sp133_pm_data data[1]={{.kind=SD64_DIRECTORY,.name_bytes=7,.name="Project"}};
+ struct sp133_pm_window windows[3]={
+  {.kind=SP133_PM_EXPLORER,.width=640,.height=480,.schema=1,.state=path,.state_bytes=sizeof path},
+  {.kind=SP133_PM_PACKAGE,.width=640,.height=480,.package=1,.schema=8,.state=portable,.state_bytes=1},
+  {.kind=SP133_PM_PACKAGE,.flags=SP133_FOCUSED,.x=-5,.width=640,.height=480,.package=1,.schema=8,.state=portable+1,.state_bytes=1}};
+ struct sp133_pm_group g={SP133_PM_VERSION,packages,1,data,1,windows,3};
+ struct ps_fixture f={0};struct sp133_manifest m={0};uint8_t scratch[32];unsigned before=writes;
+ assert(sp133_ps_bind(&fs,s,&snapshot,&g,scratch,sizeof scratch,ps_review,&f,&m)==PO64_OK&&m.count==3&&f.calls==2&&writes==before);
+ struct sp133_manifest saved=m;f.calls=0;
+ assert(sp133_ps_bind(&fs,s,&snapshot,&g,scratch,1,ps_review,&f,&m)==PO64_FULL&&!f.calls);
+ windows[2].x=-6;assert(sp133_ps_bind(&fs,s,&snapshot,&g,scratch,sizeof scratch,ps_review,&f,&m)==PO64_DENIED&&!f.calls);windows[2].x=-5;
+ packages[0].digest[0]=6;assert(sp133_ps_bind(&fs,s,&snapshot,&g,scratch,sizeof scratch,ps_review,&f,&m)==PO64_STALE&&!f.calls);packages[0].digest[0]=5;
+ windows[0].state=0;windows[0].state_bytes=0;assert(sp133_ps_bind(&fs,s,&snapshot,&g,scratch,sizeof scratch,ps_review,&f,&m)==PO64_STALE&&!f.calls);
+ windows[0].state=path;windows[0].state_bytes=sizeof path;
+ assert(sp133_ps_bind(&fs,s,&snapshot,&g,scratch,sizeof scratch,0,0,&m)==PO64_DENIED);
+ windows[2].state=portable;assert(sp133_ps_bind(&fs,s,&snapshot,&g,scratch,sizeof scratch,ps_review,&f,&m)==PO64_DENIED&&f.calls==2);
+ windows[2].state=portable+1;f.calls=0;
+ restored[seen-1]^=1;assert(sp133_ps_bind(&fs,s,&snapshot,&g,scratch,sizeof scratch,ps_review,&f,&m)==PO64_CORRUPT&&!f.calls);restored[seen-1]^=1;
+ assert(!memcmp(&saved,&m,sizeof m)&&writes==before);
+ cold(bob);s=snap();assert(sp133_ps_bind(&fs,s,&snapshot,&g,scratch,sizeof scratch,ps_review,&f,&m)==PO64_DENIED&&!f.calls);
+ cold(alice);
+ puts("SPACE133 portable source: real cold StyleFS saved group, exact window/package/path, explicit state conversion, mismatch/foreign refusal PASS");
+}
 int main(void){
  used=SP133_HEADER;header(0);struct sp133_manifest m;assert(sp133_verify(reader,0,used,&m)==PO64_OK&&!m.count);
  for(unsigned i=0;i<40;i++){record(SP133_NATIVE,0,10,20,"styleos.explorer",0,0,i);}
@@ -386,5 +438,6 @@ int main(void){
  portable_manifest_test();
  portable_wire_test();
  portable_export_test();
+ portable_source_test();
  puts("SPACE133 scoped durable snapshot: empty/40 windows, two named spaces, stable IDs, 131073 state bytes, cold read, atomic update, corruption/cancellation/write failure, stale and cross-profile refusal PASS");
 }
