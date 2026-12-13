@@ -1,5 +1,13 @@
 # Style Space + Style Capsule — совместный блок (133.127)
 
+## 133.145 — исправление scoped чтения необходимых файлов (кандидат)
+
+База `1d204071fb202302b6b1c30b1652d436aa798b3b`. 133.144 [49160244319](https://github.com/LPYURA2/OS/actions/runs/49160244319) broker-host FAIL: GCC catalog assertion tests/test_native_tea_catalog_133.c:539, sp133_pb_group_refs с повторными ссылками. Причина по исходнику kernel/stylefs_paged_object64.c: po132_read_record намеренно отказывает при scoped namespace. Не ослаблять защиту, не менять ядро/StyleFS.
+
+В sp133_pb_profile_ref заменён raw read на штатный exact scoped grant/read/revoke с существующим private supervisor principal Capsule 406; сохраняется проверка digest, длины и актуального snapshot, grant освобождается при активной службе, отказ не объявляется успехом. Добавлена проверка, что после сбора работает обычный protected catalog gate (не остался временный grant), без записи и смены профиля. Прежняя проверка повторной ссылки и фактического export/import сохранена. Локальная сборка/тест не выполнены, нужен CI; причина исправлена по коду, результат новой ревизии ещё не подтверждён.
+
+При сверке 133.141 — 3/4 PASS, 133.142 — 3/4 PASS, 133.143 — 2/4 PASS; последняя полная принятая 133.140. Точка 133.146: сверить CI 133.141–145, устранить реальные failures, подключить production provider declarations и штатный saved Space context menu → существующий Capsule workflow, ordinary file import route; затем полноценная приёмка двух независимых installed QEMU гостей. Не добавлять заглушку интерфейса. Main, Alpha, Setup, Figma и принятый фундамент не менять. GitHub-only, без force-push.
+
 ## 133.144 — получение обязательных файлов профиля по ссылкам провайдера (кандидат)
 
 База `fd4c77be1711adccd9b4adff57a901272a04964a`. Перечитан оригинал «StyleOS функционал.docx» от 11.12.2026 (11 страниц), сверены PROJECT, CURRENT, NEXT_CHAT, AGENTS, требования владельца, решения, roadmap, архитектуры, регламент и реестр макетов. Актуальный приоритет: глобальные службы и общие контракты SDK, не отдельные реализации в приложениях; после совместной приёмки Capsule+Space — Reverse, Link, Shield, самовосстановление, сеть и звук. Оригинальные макеты не менялись.

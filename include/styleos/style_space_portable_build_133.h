@@ -301,9 +301,19 @@ static inline enum po64_status sp133_pb_profile_ref(struct po64_service *fs,stru
   struct sp133_pm_data d={.parent=parent,.kind=SD64_FILE,.name_bytes=(uint16_t)n,.bytes=row.bytes};
   for(size_t j=0;j<n;j++)d.name[j]=name[j];
   struct sp133_pc_hash hash={.total=row.bytes};crypto_sha512_init(&hash.sha);
-  rc=po132_read_record(fs,s,&row,sp133_pc_sink,&hash);
+  /* This is an ordinary profile mount. The protected raw-record reader
+   * intentionally refuses here. Reuse Capsule's private supervisor read
+   * principal and exact scoped grant; release the token before returning. */
+  uint64_t token=0;
+  rc=po64_grant(fs,406,&row.entry.key,row.entry.target,row.revision,&token);
   if(rc!=PO64_OK)return rc;
-  if(hash.seen!=row.bytes)return PO64_STALE;
+  rc=po64_read(fs,406,token,sp133_pc_sink,&hash);
+  if(fs->active){
+   enum po64_status revoked=po64_revoke(fs,406,token);
+   if(revoked!=PO64_OK)rc=revoked;
+  }
+  if(rc!=PO64_OK)return rc;
+  if(hash.seen!=row.bytes||!po64_snapshot_available(fs,s))return PO64_STALE;
   crypto_sha512_final(&hash.sha,d.digest);
   if(cancel&&cancel(authority))return PO64_CANCELLED;
   return sp133_pb_inventory_file(v,&d);

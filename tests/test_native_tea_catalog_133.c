@@ -539,6 +539,12 @@ static void portable_catalog_review_test(struct usr_runtime *u,const struct sp13
  assert(sp133_pb_group_refs(&fs,u,&builder,scoped,3,refs,2,pce_test_provider,0,0,0,&inventory,&automatic)==PO64_OK);
  assert(automatic.data_count==3&&writes==before);
  sp133_pb_inventory_cancel(&inventory);
+ /* The scoped mount must remain intact and the temporary grant must be
+  * retired: the next ordinary protected catalog gate must succeed. */
+ struct sp133_pc_reviewed after_refs={0};
+ buf.local.received=0;f.calls=0;
+ assert(sp133_pc_review(&fs,u,binding,sequence,receipt,&g,&buf,pc_convert,&f,&after_refs)==PO64_OK);
+ assert(f.calls==2&&writes==before&&fs.namespace_root==binding->profile);
  assert(sp133_pb_group_refs(&fs,u,&builder,protected_only,2,refs,2,pce_test_provider,0,0,0,&inventory,&automatic)==PO64_OK);
  assert(automatic.data_count==3&&automatic.data[0].bytes==5&&automatic.data[2].parent==2);
  assert(!memcmp(automatic.data[0].digest,data.digest,64)&&writes==before);
