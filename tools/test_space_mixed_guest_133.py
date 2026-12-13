@@ -15,7 +15,7 @@ from test_users_guest_132 import (DISK_BYTES, VIEW, catalog_exit_ready, catalog_
     guest, fresh, guest_catalog_install, keys, require, verify, view)
 from test_space_lifecycle_guest_133 import (LAUNCH, lines, field_hex, owner, expect, park_after,
     explorer, login, create, select_saved, open_wizard, result_page, save_current, save_close,
-    poweroff_desktop)
+    poweroff_desktop, close_evidence, RESOURCES)
 
 
 def build(out):
@@ -114,6 +114,60 @@ def background_save(d,f,selected):
     log=lines(d)[start:];no_retirement(log,selected);require(not any(l.startswith(LAUNCH) for l in log),'background restarted a member')
 
 
+def image_release(log,o):
+    _,gen,root,_=o
+    prefix=b'STYLEOS PM132 IMAGE RELEASE root='+root+b' gen='+gen+b' '
+    pattern=re.escape(prefix)+rb'pages=(0x[0-9a-f]{16}) before=(0x[0-9a-f]{16}) after=(0x[0-9a-f]{16})'
+    hits=[(i,re.fullmatch(pattern,l)) for i,l in enumerate(log) if l.startswith(prefix)]
+    if len(hits)!=1 or not hits[0][1]:return None
+    i,m=hits[0];pages,before,after=map(lambda x:int(x,16),m.groups())
+    pid,gen,root,_=o
+    terminal=b'STYLEOS NATIVE TERMINAL pid='+pid+b' gen='+gen+b' root='+root+b' state='+field_hex(4)
+    if not pages or before<after or before-after!=pages or terminal not in log[i+1:]:return None
+    return i,before,after
+
+
+def mixed_close_evidence(log,selected,untouched,previous_pages,package):
+    # The legacy TEA69/TEA70 reconciliation ledger covers Explorer, not
+    # ordinary installed packages. Keep that proof for Explorer, and
+    # require the new audited image release for BOTH exact live owners.
+    if len(selected)!=2 or package not in selected or selected[0]==selected[1]:return False
+    explorer=next(o for o in selected if o!=package)
+    if not close_evidence(log,(explorer,),untouched,previous_pages):return False
+    if not all(catalog_exit_ready(log,o[0],o[1],o[2],0x3e) for o in selected):return False
+    receipts=[image_release(log,o) for o in selected]
+    if any(r is None for r in receipts):return False
+    first,last=sorted(receipts)
+    return first[1]==previous_pages and first[2]==last[1] and last[2]<previous_pages
+
+
+def mixed_close_contract():
+    a=tuple(field_hex(i) for i in (2,22,0xa460000,1))
+    b=tuple(field_hex(i) for i in (3,33,0xa4a8000,2))
+    def release(o,before,after):
+        pid,gen,root,window=o
+        return [
+            b'STYLEOS TEA70 INPUT-COUNTS pid='+pid+b' gen='+gen+b' kind='+field_hex(1)+b' code='+field_hex(0x3e),
+            b'STYLEOS PM132 ROOT RELEASE slot='+field_hex(0)+b' root='+root+b' gen='+field_hex(3)+b' pages='+field_hex(16),
+            b'STYLEOS PM132 IMAGE RELEASE root='+root+b' gen='+gen+b' pages='+field_hex(before-after)+b' before='+field_hex(before)+b' after='+field_hex(after),
+            b'STYLEOS NATIVE TERMINAL pid='+pid+b' gen='+gen+b' root='+root+b' state='+field_hex(4)]
+    def explorer_release(before,after):
+        return release(a,before,after)+[b'STYLEOS TEA69 RETIRED pid='+a[0]+b' window='+a[3],
+            RESOURCES+b'phase='+field_hex(2)+b' pid='+a[0]+b' pages='+field_hex(after)]
+    log=explorer_release(54,18)+release(b,18,0)
+    assert mixed_close_evidence(log,(a,b),None,54,b)
+    assert mixed_close_evidence(release(b,54,36)+explorer_release(36,0),(a,b),None,54,b)
+    for i in range(len(log)):
+        assert not mixed_close_evidence(log[:i]+log[i+1:],(a,b),None,54,b)
+    assert not mixed_close_evidence(log+[log[-2]],(a,b),None,54,b)
+    assert not mixed_close_evidence(log,(a,b),None,55,b)
+    for changed in (log[-2].replace(b' gen='+b[1],b' gen='+a[1]),
+                    log[-2].replace(b' after='+field_hex(0),b' after='+field_hex(1)),
+                    log[-2][:-1]):
+        assert not mixed_close_evidence(log[:-2]+[changed,log[-1]],(a,b),None,54,b)
+    print('SPACE133 mixed close evidence: exact owners, audited image reductions, legacy Explorer reconciliation, negative cases PASS',flush=True)
+
+
 def poweroff_mixed(d,f,app):
     start=len(lines(d));d.click(60,f.h-28);expect(d,start,VIEW+b'START')
     power=len(lines(d));keys(d,'up','ret');expect(d,power,b'STYLEOS START132 POWER')
@@ -124,7 +178,7 @@ def poweroff_mixed(d,f,app):
 
 
 def main(efi,out):
-    frame_contract()
+    frame_contract();mixed_close_contract()
     out.mkdir(parents=True,exist_ok=False)
     version=subprocess.check_output(['qemu-system-x86_64','--version'],text=True);require(re.search(r'\bversion 8\.2\.2\b',version),'QEMU 8.2.2 required')
     (out/'qemu-version.log').write_text(version);app=build(out/'fixture');program=helper(out)
@@ -153,7 +207,9 @@ def main(efi,out):
         draft_frame(d,start,draft,0x5d359a)
         marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+one[0]+b' op='+field_hex(14)+b' status='+field_hex(0)+b' directory='
         require(park_after(d,start,one[0],marker)==marker+field_hex(b[1]),'Explorer restored wrong directory')
-        d.screen('mixed-restored');keys(d,'esc');save_close(d,f,restored);poweroff_desktop(d)
+        d.screen('mixed-restored');keys(d,'esc')
+        save_close(d,f,restored,evidence=lambda log,selected,untouched,before:mixed_close_evidence(log,selected,untouched,before,draft))
+        poweroff_desktop(d)
     verify(program,disk,public,pkg)
     print('SPACE133 mixed installed independent application + Explorer, changed unsaved state, refusal, background save, poweroff, cold restore and retirement PASS',flush=True)
 

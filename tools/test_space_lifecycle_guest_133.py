@@ -194,13 +194,13 @@ def save_current(d,f,selected,background=False):
     print('SPACE133 save current while live PASS',flush=True)
 
 
-def save_close(d,f,selected,untouched=None):
+def save_close(d,f,selected,untouched=None,evidence=close_evidence):
     select_saved(d,f,True);before=latest_pages(lines(d));start=len(lines(d))
     w=620 if f.w>650 else f.w-24
     d.click((f.w-w)//2+28+3*(w-48)//4,(f.h-54-438)//2+357)
     expect(d,start,b'STYLEOS SPACE133 SAVE CLOSE REQUEST status='+field_hex(0)+b' windows='+field_hex(len(selected)))
     p,_=result_page(d,start);require(p[:3]==(1,1,0),'close request failed')
-    catalog_wait_until(d,start,lambda log:close_evidence(log,selected,untouched,before),'normal retirement/root release/image-page reduction missing')
+    catalog_wait_until(d,start,lambda log:evidence(log,selected,untouched,before),'normal retirement/root release/image-page reduction missing')
     d.screen('close-complete');keys(d,'esc')
     p,rows=open_wizard(d,f,True);require(rows==[(0,0,0,0)],'workspace is not closed');keys(d,'esc')
     print('SPACE133 actual cooperative retirement, exact root release and native image-page reduction PASS',flush=True)

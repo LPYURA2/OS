@@ -126,12 +126,20 @@ static void native_pm_receipt(const char *event,unsigned id,struct pm132_lease l
  field("gen",l.generation);field("pages",l.pages);arch_putc('\n');
  arch_puts("STYLEOS PM132 ROOT-RECEIPTS");field("capacity",native_bank132->capacity);arch_putc('\n');
 }
+static uint64_t native_pm_pages(void);
 static bool native_release(void *unused,unsigned id,uint64_t root,uint64_t generation){
  (void)unused;struct nr132_root r;
+ const uint64_t before=native_pm_pages();
  if(!native_audit(0)||!nr132_bank_copy_audited(native_bank132,id,&r)||r.root.built.root!=root||
     r.backing.image.generation!=generation||
     (vm134_present(native_bank132->backing->vm,root,generation)&&vm134_clear(native_bank132->backing->vm,&r.root.plan,generation)!=VM134_OK)||!nr132_bank_retire(native_bank132,base861,&native_cache,id,&native_guard,r.backing,root))return false;
- native_pm_receipt("RELEASE",id,r.backing.tables);return native_audit(0);
+ native_pm_receipt("RELEASE",id,r.backing.tables);
+ if(!native_audit(0))return false;
+ /* Exact image accounting for every native package, not just Explorer. */
+ const uint64_t after=native_pm_pages();
+ arch_puts("STYLEOS PM132 IMAGE RELEASE");field("root",root);field("gen",generation);
+ field("pages",r.backing.image.pages);field("before",before);field("after",after);arch_putc('\n');
+ return true;
 }
 static bool session_alloc_context(void *ctx){return ctx==native_bank132&&native_ready&&runtime860&&runtime860->dispatcher.current==-1&&read_cr3()==composed.built.root&&!(flags()&0x200);}
 static void *session_allocate(void *ctx,size_t n){return session_alloc_context(ctx)?s132_pool_session_allocate(n):0;}
