@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Independent installed .tea plus Explorer, actual UI and cold boot."""
 import argparse
+import hashlib
 from pathlib import Path
 import re
 import struct
@@ -18,13 +19,19 @@ from test_space_lifecycle_guest_133 import (LAUNCH, lines, field_hex, owner, exp
     poweroff_desktop, close_evidence, RESOURCES, layout_rows)
 
 
-def build(out, required_project=False):
+def build(out, required_project=False, dependency=None):
     out.mkdir(parents=True,exist_ok=False)
     sdk=ROOT/'sdk/native';limits=native_policy();objects=[]
     flags=['gcc','-std=c11','-Oz','-Wall','-Wextra','-Werror','-ffreestanding','-fno-builtin',
            '-fno-pie','-fno-pic','-fno-stack-protector','-fno-asynchronous-unwind-tables',
            '-ffunction-sections','-fdata-sections','-mno-red-zone','-mgeneral-regs-only','-I'+str(sdk/'include')]
     if required_project:flags.append('-DSPACE133_REQUIRED_PROJECT')
+    if dependency is not None:
+        require(required_project,'dependency requires portable references')
+        raw=dependency.read_bytes()
+        record=hashlib.sha256(raw).digest()+struct.pack('<Q',len(raw))
+        (out/'space133_dependency.h').write_text('#define SPACE133_DEPENDENCY_BYTES '+','.join(str(x) for x in record)+'\n')
+        flags.extend(['-DSPACE133_REQUIRED_DEPENDENCY','-I'+str(out)])
     for i,source in enumerate((ROOT/'tests/guest/space_state_133_client.c',sdk/'x86_64/syscall.c')):
         obj=out/f'{i}.o';subprocess.run([*flags,'-c',source,'-o',obj],check=True);objects.append(obj)
     entry=out/'entry.o';subprocess.run(['gcc','-c',ROOT/'apps/explorer/entry.S','-o',entry],check=True)
@@ -40,7 +47,7 @@ def build(out, required_project=False):
     struct.pack_into('<IIQQQQQQ',blob,64,1,5,4096,0x10000000,0,len(code),align(len(code)),4096)
     struct.pack_into('<IIQQQQQQ',blob,120,1,6,off,0x12000000,0,len(stored),align(len(data)),4096)
     blob[4096:4096+len(code)]=code;blob[off:]=stored
-    elf=out/'draft.elf';elf.write_bytes(blob);tea=out/'000-space.tea'
+    elf=out/'draft.elf';elf.write_bytes(blob);tea=out/('000-0-space.tea' if dependency is not None else '000-space.tea')
     manifest=pack(tea,elf,'local.space133','Space draft fixture','1.0.0','x86_64')
     require(inspect(tea)==manifest and tea.stat().st_size<=limits['package'],'fixture package')
     print('SPACE133 independent state fixture build PASS',len(code),len(data),flush=True)
@@ -76,10 +83,17 @@ def draft_frame(d,start,o,colour):
     catalog_wait_until(d,start,lambda log:frame_matches(log,o,colour),'draft did not render expected logical state')
 
 
-def launch_draft(d,f):
+def launch_draft(d,f,ordinal=None):
     start=len(lines(d));d.click(60,f.h-28);expect(d,start,VIEW+b'START');d.click(100,f.h-138)
     expect(d,start,b'STYLEOS START132 APPS');expect(d,start,b'STYLEOS TEA133 CATALOG ENTRY ordinal='+field_hex(0)+b' ')
-    keys(d,'up','ret');o=owner(expect(d,start,LAUNCH))
+    if ordinal is None: keys(d,'up','ret')
+    elif ordinal==0: keys(d,'up','up','ret')  # last row is Next, previous is package 0
+    else:
+        require(ordinal==1,'unexpected dependency fixture ordinal')
+        keys(d,'up','ret')
+        expect(d,start,b'STYLEOS TEA133 CATALOG ENTRY ordinal='+field_hex(1)+b' ')
+        keys(d,'ret')  # first selected row on page 2
+    o=owner(expect(d,start,LAUNCH))
     expect(d,start,b'STYLEOS TEA133 PACKAGE OWNER pid='+o[0]+b' gen='+o[1]+b' root='+o[2]);draft_frame(d,start,o,0x2579a1)
     return o
 

@@ -220,6 +220,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/test_workspace_capsule_guest_133.py --efi build/workspace-capsule-system/x86_64/BOOTX64.EFI --output build/workspace-capsule-guest | tee build/workspace-capsule-guest.log
+      - name: Independent installed Space Capsule with declared dependency
+        run: |
+          set -euo pipefail
+          python3 tools/test_workspace_capsule_guest_133.py --with-dependency --efi build/workspace-capsule-system/x86_64/BOOTX64.EFI --output build/workspace-dependency-guest | tee build/workspace-dependency-guest.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -232,3 +236,10 @@ jobs:
             build/workspace-capsule-guest/destination-import/*.ppm
             build/workspace-capsule-guest/destination-restore/*.ppm
             build/workspace-capsule-guest/000-0.capsule
+            build/workspace-dependency-guest.log
+            build/workspace-dependency-guest/**/*.log
+            build/workspace-dependency-guest/**/command.json
+            build/workspace-dependency-guest/source-export/*.ppm
+            build/workspace-dependency-guest/destination-import/*.ppm
+            build/workspace-dependency-guest/destination-restore/*.ppm
+            build/workspace-dependency-guest/000-0.capsule

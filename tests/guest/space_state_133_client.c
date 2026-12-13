@@ -7,9 +7,17 @@ static struct sty_space_transfer transfer;
 static struct sty_rect frame={0,0,640,400,0x2579a1};
 static uint32_t draft,received;
 #ifdef SPACE133_REQUIRED_PROJECT
-/* STYREF01: one mandatory ordinary profile file; then four-byte draft. */
+/* The dependency variant uses STYREF03 with one exact additional
+ * package and a scoped ordinary file; the baseline stays STYREF01. */
+#ifdef SPACE133_REQUIRED_DEPENDENCY
+#include "space133_dependency.h"
+static uint8_t portable_state[]={'S','T','Y','R','E','F','0','3',1,0,0,0,1,0,0,0,
+ SPACE133_DEPENDENCY_BYTES,0,0,0,0,17,0,0,0,15,0,
+ '0','0','0','-','p','r','o','j','e','c','t','.','t','x','t',0,0,0,0};
+#else
 static uint8_t portable_state[]={'S','T','Y','R','E','F','0','1',1,0,0,0,17,0,0,0,15,0,
  '0','0','0','-','p','r','o','j','e','c','t','.','t','x','t',0,0,0,0};
+#endif
 static uint8_t portable_received[sizeof portable_state];
 #endif
 static bool decline;

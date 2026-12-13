@@ -15,7 +15,7 @@ from install_stylefs import helper, install_signed_pool, run_image
 from sign_installed_generation import sign
 from system_update import raw_public
 from test_users_guest_132 import (DISK_BYTES, fresh, guest, guest_catalog_install,
-    guest_capsule_import, keys, require, verify, catalog_wait_until)
+    guest_capsule_import, keys, require, verify, catalog_wait_until, catalog_fixture)
 from test_space_lifecycle_guest_133 import (LAUNCH, lines, field_hex, owner,
     expect, park_after, explorer, login, create, select_saved, presented, result_page,
     save_close, poweroff_live_desktop, layout_rows)
@@ -56,7 +56,7 @@ def exact_destination(d,start,marker,profile,name=b'workspace.capsule'):
     print(actual.decode(),flush=True)
 
 
-def export(d,f,profile):
+def export(d,f,profile,package_count=1):
     select_saved(d,f,False)
     y=(f.h-54-438)//2+82+18
     x=f.w//2-100
@@ -100,11 +100,13 @@ def export(d,f,profile):
     # Window order may differ, so verify the offsets per record separately.
     pages=[first]
     detail=b'STYLEOS SPACE133 CAPSULE EXPORT REVIEW token='+token
-    for page in range(10):
+    count=5+package_count
+    page_count=7+3*package_count
+    for page in range(page_count):
         exact=expect(d,before,detail+b' record='+pages[-1].split(b' record=')[1]+b' ')
-        require(b' count='+field_hex(6)+b' ' in exact,'wrong inventory: '+repr(exact))
+        require(b' count='+field_hex(count)+b' ' in exact,'wrong inventory: '+repr(exact))
         print('workspace export page',page,exact.decode(),flush=True)
-        if page==9:
+        if page==page_count-1:
             require(exact.endswith(b'last='+field_hex(1)),'expected final review')
             break
         require(exact.endswith(b'last='+field_hex(0)),'review ended before all records')
@@ -119,7 +121,9 @@ def export(d,f,profile):
         match=re.fullmatch(re.escape(PAGE+token)+rb' record=(0x[0-9a-f]{16}) offset=(0x[0-9a-f]{16})',line)
         require(match,'malformed exact review receipt')
         record,offset=(int(x,16) for x in match.groups());observed.setdefault(record,[]).append(offset)
-    require(set(observed)==set(range(6)) and observed[0]==observed[1]==observed[5]==[0] and observed[4]==[0,32,64] and sorted((observed[2],observed[3]))==[[0],[0,32,64]],'wrong exact review pagination')
+    require(set(observed)==set(range(count)) and observed[0]==observed[1]==observed[count-1]==[0] and
+            all(observed[i]==[0,32,64] for i in range(4,4+package_count)) and
+            sorted((observed[2],observed[3]))==[[0],[0,32,64]],'wrong exact review pagination')
     d.screen('space-export-final')
     start=len(lines(d));keys(d,'ctrl-ret')
     def committed(log):
@@ -136,7 +140,7 @@ def export(d,f,profile):
     d.screen('space-export-success');keys(d,'esc')
 
 
-def verify_capsule(path,app,saved_layout):
+def verify_capsule(path,app,saved_layout,dependency=None):
     blob=path.read_bytes()
     package=app.read_bytes()
     require(len(blob)>192 and blob[:8]==b'STYCAP04','wrong workspace envelope')
@@ -151,10 +155,14 @@ def verify_capsule(path,app,saved_layout):
     m=blob[160:160+manifest]
     require(m[:8]==b'STYPGM02','wrong group version')
     n,p,d,w=struct.unpack_from('<QQQQ',m,8)
-    require((n,p,d,w)==(9,1,1,2) and m[40:49]==b'workspace','wrong group inventory')
+    packages=[package] if dependency is None else [package,dependency.read_bytes()]
+    packages.sort(key=lambda raw:hashlib.sha256(raw).digest())
+    require((n,p,d,w)==(9,len(packages),1,2) and m[40:49]==b'workspace','wrong group inventory')
     at=49
-    require(m[at:at+32]==hashlib.sha256(package).digest() and struct.unpack_from('<Q',m,at+32)[0]==len(package),'wrong installed package')
-    at+=40
+    for raw in packages:
+        require(m[at:at+32]==hashlib.sha256(raw).digest() and struct.unpack_from('<Q',m,at+32)[0]==len(raw),'wrong installed package')
+        at+=40
+    app_index=packages.index(package)+1
     parent,kind,n,sz=struct.unpack_from('<QIIQ',m,at)
     require(parent==0 and kind!=0 and sz==len(PAYLOAD) and m[at+24:at+88]==hashlib.sha512(PAYLOAD).digest(),'wrong file record')
     require(struct.unpack_from('<QI',m,at+88)==(0,0) and m[at+100:at+100+n]==PROJECT.encode(),'wrong selected profile path')
@@ -170,22 +178,34 @@ def verify_capsule(path,app,saved_layout):
             require(pkg==0 and schema==1 and not state,'wrong Explorer root state')
             window_pages.append((index+1,0))
         else:
-            expected_state=b'STYREF01'+struct.pack('<IIH',1,17,15)+PROJECT.encode()+struct.pack('<I',2)
-            require(kind==2 and pkg==1 and schema==((1<<63)|(1<<62)|1) and state==expected_state,'wrong required-file draft')
+            if dependency is None:
+                expected_state=b'STYREF01'+struct.pack('<IIH',1,17,15)+PROJECT.encode()+struct.pack('<I',2)
+            else:
+                raw=dependency.read_bytes()
+                expected_state=b'STYREF03'+struct.pack('<II',1,1)+hashlib.sha256(raw).digest()+struct.pack('<QIIH',len(raw),0,17,15)+PROJECT.encode()+struct.pack('<I',2)
+            require(kind==2 and pkg==app_index and schema==((1<<63)|(1<<62)|1) and state==expected_state,'wrong required-file/dependency draft')
             window_pages.extend((index+1,offset) for offset in (0,32,64))
     require(seen=={1,2} and at==len(m),'wrong manifest boundaries')
     require(layout==saved_layout,'export lost latest saved geometry/order/flags')
-    require(blob[160+manifest:-32]==package+PAYLOAD,'wrong exact payload bytes')
-    print('SPACE133 capsule independent exact package, draft, file, manifest and signature PASS',flush=True)
-    return tuple(window_pages+[(3,0),(3,32),(3,64),(4,0)])
+    require(blob[160+manifest:-32]==b''.join(packages)+PAYLOAD,'wrong exact payload bytes')
+    print('SPACE133 capsule independent exact package(s), draft, file, manifest and signature PASS',flush=True)
+    return tuple(window_pages+[(i,offset) for i in range(3,3+p) for offset in (0,32,64)]+[(3+p,0)])
 
 
-def main(efi,out):
+def main(efi,out,with_dependency=False):
     out.mkdir(parents=True,exist_ok=False)
     version=subprocess.check_output(['qemu-system-x86_64','--version'],text=True)
     require(re.search(r'\bversion 8\.2\.2\b',version),'QEMU 8.2.2 required')
     (out/'qemu-version.log').write_text(version)
-    app=build(out/'fixture',required_project=True);program=helper(out)
+    dependency=out/'000-dependency.tea' if with_dependency else None
+    if dependency is not None:catalog_fixture(out,dependency)
+    app=build(out/'fixture',required_project=True,dependency=dependency);program=helper(out)
+    packages=[app] if dependency is None else [app,dependency]
+    def verify_installed(disk,user):
+        with disk.open('rb') as f:
+            for item in packages:
+                name=f'{user[0]:016x}-{user[1]:016x}/{hashlib.sha256(item.read_bytes()).hexdigest()}.tea'
+                run_image(program,'check-pool-installed-app',f,public,str(item),str(user[1]),name)
     public=out/'public.bin';pkg=out/'system.supdate'
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         key=Path(tmp)/'key.pem';subprocess.run(['openssl','genpkey','-algorithm','ED25519','-out',key],check=True)
@@ -195,8 +215,12 @@ def main(efi,out):
     require(not source.samefile(dest),'independent installations required')
     with guest(out/'source-fresh',source,True) as d:_,sb=fresh(d,True)
     with guest(out/'destination-fresh',dest,True) as d:_,db=fresh(d,True)
+    if dependency is not None:
+        with source.open('r+b') as f:run_image(program,'put-pool-profile-fixture',f,public,str(dependency),str(sb[1]),dependency.name)
+        with guest(out/'source-dependency-install',source,True) as d:guest_catalog_install(d,sb,True,expected_signed=False)
     with source.open('r+b') as f:run_image(program,'put-pool-profile-fixture',f,public,str(app),str(sb[1]),app.name)
     with guest(out/'source-install',source,True) as d:guest_catalog_install(d,sb,True,expected_signed=False)
+    verify_installed(source,sb)
     project=out/PROJECT;project.write_bytes(PAYLOAD)
     # STYREF01 names the profile root, not the Downloads folder used by the
     # ordinary package-install fixture. Verify the precise root path and bytes.
@@ -205,12 +229,12 @@ def main(efi,out):
     with source.open('rb') as f:run_image(program,'extract-pool-profile-root-file',f,public,str(root_check),str(sb[1]),PROJECT)
     require(root_check.read_bytes()==PAYLOAD,'source profile root project differs')
     with guest(out/'source-export',source,True) as d:
-        f=login(d,sb);one=explorer(d,sb[1]);other=explorer(d,sb[1],True);draft=launch_draft(d,f)
+        f=login(d,sb);one=explorer(d,sb[1]);other=explorer(d,sb[1],True);draft=launch_draft(d,f,None if dependency is None else sorted(packages,key=lambda x:hashlib.sha256(x.read_bytes()).digest()).index(app))
         edit(d,draft,'a',0x426e31);create(d,f,(one,draft))
         edit(d,draft,'b',0x5d359a);start=len(lines(d))
         save_close(d,f,(one,draft),other,evidence=lambda log,selected,untouched,before:mixed_close_evidence(log,selected,untouched,before,draft))
         saved_layout=layout_rows(lines(d)[start:],b'SAVED',2,(one,draft))
-        start=len(lines(d));export(d,f,sb[1]);no_retirement(lines(d)[start:],(other,))
+        start=len(lines(d));export(d,f,sb[1],len(packages));no_retirement(lines(d)[start:],(other,))
         poweroff_live_desktop(d,f,(other,))
     verify(program,source,public,pkg)
     source_after=out/'source-project-after.txt'
@@ -218,15 +242,17 @@ def main(efi,out):
     require(source_after.read_bytes()==PAYLOAD,'export changed original project')
     capsule=out/'000-0.capsule'
     with source.open('rb') as f:run_image(program,'extract-pool-profile-root-file',f,public,str(capsule),str(sb[1]),'workspace.capsule')
-    pages=verify_capsule(capsule,app,saved_layout)
+    pages=verify_capsule(capsule,app,saved_layout,dependency)
     with dest.open('r+b') as f:
         run_image(program,'absent-pool-profile-root-file',f,public,'-',str(db[1]),PROJECT)
-        run_image(program,'absent-pool-profile-root-file',f,public,'-',str(db[1]),app.name)
+        for item in packages:
+            run_image(program,'absent-pool-profile-root-file',f,public,'-',str(db[1]),item.name)
         run_image(program,'put-pool-profile-fixture',f,public,str(capsule),str(db[1]),capsule.name)
     with guest(out/'destination-import',dest,True) as d:
         guest_capsule_import(d,db,True,review_pages=pages)
-        expect(d,0,b'STYLEOS SPACE133 CAPSULE IMPORT status='+field_hex(0)+b' created='+field_hex(1)+b' installed='+field_hex(1)+b' published='+field_hex(1))
+        expect(d,0,b'STYLEOS SPACE133 CAPSULE IMPORT status='+field_hex(0)+b' created='+field_hex(1)+b' installed='+field_hex(len(packages))+b' published='+field_hex(1))
     verify(program,dest,public,pkg)
+    verify_installed(dest,db)
     received=out/'received.txt'
     with dest.open('rb') as f:run_image(program,'extract-pool-profile-root-file',f,public,str(received),str(db[1]),PROJECT)
     require(received.read_bytes()==PAYLOAD,'destination project differs')
@@ -245,9 +271,13 @@ def main(efi,out):
         require(park_after(d,start,one[0],marker)==marker+field_hex(db[1]),'wrong restored destination directory')
         d.screen('destination-restored');keys(d,'esc');poweroff_mixed(d,f,draft)
     verify(program,dest,public,pkg)
+    verify_installed(dest,db)
     print('SPACE133 independent installed workspace capsule: actual export, file-only transfer, import, cold draft restore PASS',flush=True)
+    if dependency is not None:
+        print('SPACE133 declared dependency without a window: exact source/destination package bytes, two restored windows only PASS',flush=True)
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--efi',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
-    a=p.parse_args();main(a.efi.resolve(),a.output.resolve())
+    p.add_argument('--with-dependency',action='store_true')
+    a=p.parse_args();main(a.efi.resolve(),a.output.resolve(),a.with_dependency)
