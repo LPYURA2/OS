@@ -68,7 +68,7 @@ jobs:
             build/drop-133/$cc-capsule-sdk | tee build/drop-133/$cc-capsule-sdk.log
           done
           for cc in gcc clang; do
-            "$cc" -std=c11 -O0 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -fsanitize=address,undefined -fno-pie -no-pie -Iinclude -Ithird_party/monocypher tests/test_style_space_133.c kernel/{style_space_133,stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c third_party/monocypher/{monocypher,monocypher-ed25519}.c -o build/drop-133/$cc-space
+            "$cc" -std=c11 -O0 -g -Wall -Wextra -Werror -DSTYLEFS_HOST_FORMAT -fsanitize=address,undefined -fno-pie -no-pie -Iinclude -Ithird_party/monocypher tests/test_style_space_133.c kernel/{style_space_133,style_capsule_133,stylefs_paged_object64,stylefs_paged_stream64,stylefs_paged_pair64,stylefs_inode_root64,stylefs_inode_pages64,stylefs_namespace64,stylefs_dircommit64,stylefs_directory64,stylefs_alloc64,stylefs_map64,stylefs_extent64,block_service}.c third_party/monocypher/{monocypher,monocypher-ed25519}.c -o build/drop-133/$cc-space
             build/drop-133/$cc-space | tee build/drop-133/$cc-space.log
             "$cc" -std=c11 -O0 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-pie -no-pie -Iinclude -Isdk/native/include tests/test_style_space_live_133.c kernel/{native_window_channel,user_session_runtime,window_service,process_runtime}.c -o build/drop-133/$cc-space-live
             build/drop-133/$cc-space-live | tee build/drop-133/$cc-space-live.log
