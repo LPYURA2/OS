@@ -192,7 +192,13 @@ def main(efi,out):
     with guest(out/'create-close',disk,True) as d:
         f=login(d,b);one=explorer(d,b[1]);other=explorer(d,b[1],True);two=explorer(d,b[1],True)
         create(d,f,(one,two))
-        # Change the active selected window AFTER creation. Known Documents
+        # Start/menu pointer routing clears native keyboard focus. Closing
+        # the wizard does not select an Explorer. Click the last-launched,
+        # raised Explorer in its non-interactive header (local 60,15).
+        # Both later windows overlap at (240,160); the compositor prefers
+        # the raised window. Keep exact PID evidence for navigation below.
+        d.click(300,175)
+        # Change the selected window AFTER creation. Known Documents
         # navigation uses the same ordinary keys as the existing guest test.
         start=len(lines(d));keys(d,'ctrl-j');park_after(d,start,two[0],b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+two[0]+b' op='+field_hex(12)+b' status='+field_hex(0))
         start=len(lines(d));keys(d,'1');marker=b'STYLEOS SYSTEM EXPLORER RECEIPT pid='+two[0]+b' op='+field_hex(2)+b' status='+field_hex(0)+b' directory='
