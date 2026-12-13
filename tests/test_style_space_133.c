@@ -1,5 +1,6 @@
 #include <styleos/style_space_restore_133.h>
 #include <styleos/style_space_portable_path_133.h>
+#include <styleos/style_space_portable_manifest_133.h>
 #include "monocypher-ed25519.h"
 #include <assert.h>
 #include <stdio.h>
@@ -181,6 +182,54 @@ static void portable_path_test(void){
  cold(alice);
  puts("SPACE133 portable Explorer path: exact UTF-8, fresh profile IDs and proof, root, missing/file/malformed/stale/foreign refusal, read-only PASS");
 }
+struct pm_fixture {unsigned calls;bool refuse;};
+static enum po64_status pm_provider(void *ctx,const struct sp133_pm_group *g,const struct sp133_pm_package *p,const struct sp133_pm_window *w){
+ struct pm_fixture *f=ctx;f->calls++;
+ assert(g->package_count==2&&p==g->packages&&p->digest[0]==1);
+ if(f->refuse||w->schema!=7)return PO64_DENIED;
+ return w->state_bytes==1&&w->state[0]>=1&&w->state[0]<=2?PO64_OK:PO64_INVALID;
+}
+static void portable_manifest_test(void){
+ const uint8_t nested[]={7,0,'P','r','o','j','e','c','t',3,0,'S','u','b'};
+ const uint8_t absent[]={7,0,'P','r','o','j','e','c','t',3,0,'B','a','d'};
+ const uint8_t file_path[]={5,0,'z','.','t','x','t'};
+ const uint8_t states[]={1,2};
+ struct sp133_pm_package packages[2]={{.digest={1},.bytes=4096},{.digest={2},.bytes=8192}};
+ struct sp133_pm_data data[4]={
+  {.kind=SD64_DIRECTORY,.name_bytes=7,.name="Project"},
+  {.kind=SD64_FILE,.name_bytes=5,.name="z.txt",.bytes=0,.digest={3}},
+  {.parent=1,.kind=SD64_DIRECTORY,.name_bytes=3,.name="Sub"},
+  {.parent=3,.kind=SD64_FILE,.name_bytes=4,.name="data",.bytes=17,.digest={4}}};
+ struct sp133_pm_window windows[40]={0};
+ for(size_t i=0;i<40;i++)windows[i]=(struct sp133_pm_window){.kind=SP133_PM_EXPLORER,.width=640,.height=480,.schema=1};
+ windows[1].state=nested;windows[1].state_bytes=sizeof nested;
+ windows[2]=(struct sp133_pm_window){.kind=SP133_PM_PACKAGE,.width=640,.height=480,.package=1,.schema=7,.state=states,.state_bytes=1};
+ windows[39]=windows[2];windows[39].state=states+1;windows[39].flags=SP133_FOCUSED;
+ struct sp133_pm_group g={.version=1,.packages=packages,.package_count=2,.data=data,.data_count=4,.windows=windows,.window_count=40};
+ struct pm_fixture f={0};unsigned before=writes;
+ assert(sp133_pm_review(&g,pm_provider,&f)==PO64_OK&&f.calls==2&&writes==before);
+ uint64_t dir=99;assert(sp133_pm_directory(&g,nested,sizeof nested,&dir)==PO64_OK&&dir==3);
+ f.calls=0;assert(sp133_pm_review(&g,0,0)==PO64_DENIED);
+ windows[39].package=3;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);windows[39].package=1;
+ windows[0].flags=SP133_FOCUSED;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);windows[0].flags=0;
+ windows[39].flags=SP133_FOCUSED|SP133_MINIMIZED;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);windows[39].flags=SP133_FOCUSED;
+ windows[38].kind=99;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);windows[38].kind=SP133_PM_EXPLORER;
+ windows[38].state=absent;windows[38].state_bytes=sizeof absent;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_END&&!f.calls);
+ windows[38].state=file_path;windows[38].state_bytes=sizeof file_path;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_DENIED&&!f.calls);
+ windows[38].state=nested;windows[38].state_bytes=sizeof nested-1;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);
+ windows[38].state=0;windows[38].state_bytes=0;
+ packages[1].digest[0]=1;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);packages[1].digest[0]=2;
+ data[3].parent=2;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);data[3].parent=3;
+ data[2].parent=3;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);data[2].parent=1;
+ struct sp133_pm_data old=data[1];data[1]=data[0];assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);data[1]=old;
+ data[2].digest[0]=1;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);data[2].digest[0]=0;
+ data[2].name[0]='/';assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);data[2].name[0]='S';
+ g.version=2;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_INVALID&&!f.calls);g.version=1;
+ f.refuse=true;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_DENIED&&f.calls==1);f.refuse=false;
+ f.calls=0;windows[39].schema=8;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_DENIED&&f.calls==2);windows[39].schema=7;
+ f.calls=0;assert(sp133_pm_review(&g,pm_provider,&f)==PO64_OK&&f.calls==2&&writes==before);
+ puts("SPACE133 portable group review: 40 ordered windows, shared package, data tree, portable directory binding, structural and provider refusal PASS");
+}
 int main(void){
  used=SP133_HEADER;header(0);struct sp133_manifest m;assert(sp133_verify(reader,0,used,&m)==PO64_OK&&!m.count);
  for(unsigned i=0;i<40;i++){record(SP133_NATIVE,0,10,20,"styleos.explorer",0,0,i);}
@@ -218,5 +267,6 @@ int main(void){
  capture_test();
  registered_restore_test();
  portable_path_test();
+ portable_manifest_test();
  puts("SPACE133 scoped durable snapshot: empty/40 windows, two named spaces, stable IDs, 131073 state bytes, cold read, atomic update, corruption/cancellation/write failure, stale and cross-profile refusal PASS");
 }
