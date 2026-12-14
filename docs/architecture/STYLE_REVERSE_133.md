@@ -75,3 +75,15 @@ Supervisor-owned rev133_service, динамические записи чере�
 
 Точка 133.174: сверить CI; stable volume admission + supervisor gate/rebind и write/flush fault tests. Затем штатная интеграция, барьеры прочих действий и Управление/shortcut. Недостающие UI элементы предварительно в существующем Figma. Main, Alpha, Setup не менять. GitHub-only, без force push.
 
+
+
+## 133.174 — матрица реальных отказов записи Reverse (кандидат)
+
+База `231ec2a512947cd93fc7b6e20acd582f61a5be37`. [CI 133.173](https://github.com/LPYURA2/OS/actions/runs/49255626970) выполнялся при сверке, не объявлять PASS. Последняя принятая ревизия [133.172 7/7](https://github.com/LPYURA2/OS/actions/runs/49251968116). Независимые испытания добавлены без изменения production-кода или ослабления предыдущих проверок.
+
+Host fixture реальной StyleFS теперь инъецирует первый отказ write или flush непосредственно в существующем bs_backend. 12 случаев: forward/undo × intent/mutation/result × write/flush. Каждый сценарий использует отдельную исходную копию тестового диска; после отказа cold() читает только фактически подтверждённые durable sectors, без восстановления исходной копии в recovery. Проверяются отсутствие ложного успеха, точная durable фаза/позиция файла, отсутствие replay/записей при инспекции, блокирование pending. Исходная копия восстанавливается лишь между независимыми тестами, не в production. Это моделирование первого отказа каждого этапа, не exhaustive перебор всех секторов, не физический power loss и не гарантия всех устройств. Новый CI не выполнен.
+
+Для stable volume admission использовать уже существующий installed_pool_disk/installed_part GPT identity, pg130_boot_context (disk_id/control_id/pool_id) и pg130_running_match_detail/pg130_mount_data; не считать номер mount, backend.identity=1 или UEFI MediaId долговременной идентичностью. Формат STYREV01 допускает 128-битный ID; привязка к уже проверенному системному разделу и защита от перепутанного тома ещё не реализованы. Файловые операции на независимом носителе требуют отдельного маршрута, текущий store и mutation работают на одном пуле.
+
+Точка 133.175: сверить CI 133.173/174; если fault test выявит дефект, исправить его до штатной активации. Затем stable volume admission и supervisor lifecycle/rebind, маршрутизация и барьеры unsupported действий; затем горячая клавиша и Управление с существующим Figma. Main, Alpha, Setup, дизайн и фундамент не менять. GitHub-only, без force push.
+

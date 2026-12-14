@@ -39,10 +39,10 @@ static struct pp64_stream_workspace w;
 static struct dc64_node nodes[128];
 static struct sfs64_run current[128],previous[128];
 static struct pp64_pair pair;
-static unsigned writes,fail,reads;
+static unsigned writes,fail,reads,flushes,fail_flush;
 static bool rd(void *c,uint64_t n,uint8_t *p){(void)c;if(n>=N)return false;++reads;memcpy(p,disk[n],512);return true;}
 static bool wr(void *c,uint64_t n,const uint8_t *p){(void)c;assert(n<N);if(++writes==fail)return false;memcpy(disk[n],p,512);return true;}
-static bool fl(void *c){(void)c;memcpy(durable,disk,sizeof disk);return true;}
+static bool fl(void *c){(void)c;if(++flushes==fail_flush)return false;memcpy(durable,disk,sizeof disk);return true;}
 static void attach(void){
  memset(&b,0,sizeof b);uint64_t g;
  struct bs_backend be={0,1,N,true,false,rd,wr,fl};assert(bs_attach(&b,&be,&g)==BS_OK);
@@ -53,7 +53,7 @@ static void attach(void){
  assert(bs_grant_range(&b,g,7,2+D+I,F,3,&l.data)==BS_OK);
 }
 static void reopen(void){
- memcpy(disk,durable,sizeof disk);writes=fail=0;attach();
+ memcpy(disk,durable,sizeof disk);writes=fail=flushes=fail_flush=0;attach();
  assert(pp64_mount(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);
 }
 static struct pv64_volume volume;
@@ -1582,6 +1582,66 @@ static void reverse_store_test(struct usr_runtime *u,uint64_t profile){
  row=find(&a);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
  puts("REVERSE170 protected StyleFS journal: phase publication, cold remount, immutable identity, profile refusal PASS");
 }
+/* Faults in the real block-service write/flush path, not synthetic status
+ * injection in Reverse. The saved host fixture is restored ONLY between
+ * independent test cases. The recovery path itself sees the exact durable
+ * sectors at failure and never rolls back the disk or replays operations. */
+static void reverse_fault_matrix(struct usr_runtime *u,struct rev169_record r){
+ uint8_t *baseline=malloc(sizeof durable);assert(baseline);
+ memcpy(baseline,durable,sizeof durable);
+ r.phase=REV169_INTENT;
+ for(unsigned undo=0;undo<2;++undo){
+  for(unsigned stage=0;stage<3;++stage){
+   for(unsigned flush=0;flush<2;++flush){
+    if(fs.active)assert(po64_unmount(&fs)==PO64_OK);
+    memcpy(durable,baseline,sizeof durable);cold();
+    r.phase=REV169_INTENT;
+    if(undo){
+     assert(rev173_move_next(&fs,u,snap(),&r,7,19)==PO64_OK);
+     r.phase=REV169_COMMITTED;
+    }
+    if(stage>=1)assert(rev171_begin(&fs,u,snap(),&r,7,19,undo!=0)==PO64_OK);
+    if(stage>=2)assert(rev171_apply_live(&fs,u,&r,7,19,undo!=0)==PO64_OK);
+    struct po64_snapshot at=snap();
+    if(flush)fail_flush=flushes+1;else fail=writes+1;
+    enum po64_status rc;
+    if(stage==0)rc=rev171_begin(&fs,u,at,&r,7,19,undo!=0);
+    else if(stage==1)rc=rev171_apply_live(&fs,u,&r,7,19,undo!=0);
+    else{
+     struct rev169_record result=r;result.phase=undo?REV169_UNDONE:REV169_COMMITTED;
+     rc=rev170_save(&fs,u,at,&result,undo?REV169_UNDO_INTENT:REV169_INTENT);
+    }
+    assert(rc!=PO64_OK);
+    assert(flush?flushes==fail_flush:writes==fail);
+    cold();
+    unsigned before=writes,fl_before=flushes;
+    enum rev169_phase phase=0;enum rev169_position pos=REV169_CONFLICT;
+    rc=rev171_inspect(&fs,u,snap(),&r,7,19,&phase,&pos);
+    if(stage==0&&!undo){
+     assert(rc==PO64_END);
+     assert(rev171_position(&fs,u,snap(),&r,7,19,&pos)==PO64_OK&&pos==REV169_AT_BEFORE);
+    }else{
+     assert(rc==PO64_OK);
+     enum rev169_phase expected=stage==0?REV169_COMMITTED:undo?REV169_UNDO_INTENT:REV169_INTENT;
+     assert(phase==expected);
+     assert(pos==(stage==2?(undo?REV169_AT_BEFORE:REV169_AT_AFTER):(undo?REV169_AT_AFTER:REV169_AT_BEFORE)));
+    }
+    struct rev173_summary summary;
+    assert(rev173_scan(&fs,u,snap(),r.account,r.profile,&summary)==PO64_OK);
+    if(stage>0){
+     assert(summary.pending.id==r.id);
+     assert(rev173_undo_latest(&fs,u,snap(),r.account,r.profile,r.id,7,19)==PO64_UNCERTAIN);
+     struct rev169_record next=r;next.id++;next.phase=REV169_INTENT;
+     assert(rev173_move_next(&fs,u,snap(),&next,7,19)==PO64_UNCERTAIN);
+    }else assert(!summary.pending.id);
+    assert(writes==before&&flushes==fl_before);
+   }
+  }
+ }
+ if(fs.active)assert(po64_unmount(&fs)==PO64_OK);
+ memcpy(durable,baseline,sizeof durable);free(baseline);cold();
+ puts("REVERSE174 fault matrix: 12 real block write/flush refusals, move/undo intent/mutation/result, cold evidence, no replay PASS");
+}
 static void reverse_transaction_test(struct usr_runtime *u,uint64_t profile){
  const uint64_t parent=fs.namespace_parent,account=fs.namespace_account;const uint32_t sid=u->selected_session;
  struct sd64_key a=key(profile,"Reverse-txn-a.txt"),b=key(profile,"Reverse-txn-b.txt");
@@ -1620,6 +1680,7 @@ static void reverse_transaction_test(struct usr_runtime *u,uint64_t profile){
  /* Two distinct cold interruption boundaries; inspection never replays. */
  assert(rev173_scan(&fs,u,snap(),account,profile,&history)==PO64_OK&&history.last_id==3&&!history.latest.id);
  r.id=4;r.phase=REV169_INTENT;
+ reverse_fault_matrix(u,r);
  assert(rev171_begin(&fs,u,snap(),&r,7,19,false)==PO64_OK);
  cold();before=writes;
  assert(rev171_inspect(&fs,u,snap(),&r,7,19,&phase,&pos)==PO64_OK&&phase==REV169_INTENT&&pos==REV169_AT_BEFORE&&writes==before);
