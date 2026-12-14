@@ -239,3 +239,11 @@ explorer_pump_with_tracking / explorer_context_pump: единый планиро
 
 Точка 133.191: проверить 188–190, особенно совместный 189 и metadata pressure 190, подтвердить либо локализовать причину регрессии. Только после этого продолжить интеграцию Reverse, ordinary operations, QEMU installed и UI. Никакого изменения main, Alpha, прав, форматов, фундамента, дизайна или плана закрытой Beta. GitHub-only, без force push.
 
+## 133.191 — отказ записи Reverse barrier при заполнении метаданных (кандидат)
+
+База `5d2d2395bf8909c7eb19bfae50f90454de0bd02a`. [133.185](https://github.com/LPYURA2/OS/actions/runs/49264997365) теперь 7/7 PASS, в том числе installed-regression. [133.186](https://github.com/LPYURA2/OS/actions/runs/49265643985) 6 PASS, 1 FAIL (broker-host); [133.187](https://github.com/LPYURA2/OS/actions/runs/49266170146) 5 PASS, 1 FAIL, installed pending; [133.188](https://github.com/LPYURA2/OS/actions/runs/49266857626) 6/7 PASS (оба компилятора, Capsule, отдельный Reverse), installed pending. [133.189](https://github.com/LPYURA2/OS/actions/runs/49267669277) и [133.190](https://github.com/LPYURA2/OS/actions/runs/49268301515) ещё выполнялись. Общая регрессия не закрыта.
+
+Дополнение к независимому metadata-pressure test 190: после заполнения directory bank и подтверждённого cold recovery выполнить реальную запись защищённой границы reverse_scoped_record_barrier. Допустим только FULL либо UNCERTAIN при retired mount; при FULL подтвердить restricted profile и неизменный sequence. Затем cold login и сверка selected sequence/id_floor, отсутствия отвергнутой записи, идентичности и содержимого исходного файла, last_id/barrier_id/latest/pending защищённого журнала. Этот тест проверяет отказ публикации границы, не пользовательскую операцию через installed dispatcher. Не объявлять PASS до результата CI. Production и прежние assertions не изменены.
+
+Точка 133.192: сначала результаты 188–191 (совместный 189, metadata 190/191); при отрицательном результате локализовать причину без ослабления проверок. Не добавлять функциональные изменения Reverse до подтверждения регрессии. Затем проверка DIRECTORY и маршрутизация ordinary barrier, installed QEMU и UI. Main, Alpha, фундамент, форматы, дизайн и план закрытой Beta сохранены. GitHub-only, без force push.
+

@@ -1910,6 +1910,53 @@ static void reverse_metadata_pressure_test(
            "sectors, FULL, cold file and protected history preserved PASS\n",
            (unsigned long long)max_entries,
            (unsigned long long)space.free_sectors);
+
+    /* A durable boundary also consumes metadata. A full volume must not
+     * claim that the boundary was recorded or enable an ordinary mutation.
+     * The protected mount gate can translate a failed publication into
+     * UNCERTAIN when the filesystem service has retired its mount. */
+    const struct po64_snapshot before_barrier = snap();
+    const struct rev175_volume_id volume_identity = {7, 19};
+    const enum po64_status barrier_status = reverse_scoped_record_barrier(
+        &fs, users, &binding, before_barrier, volume_identity);
+    assert(barrier_status == PO64_FULL ||
+           barrier_status == PO64_UNCERTAIN);
+    if (barrier_status == PO64_UNCERTAIN) {
+        assert(!fs.active);
+    } else {
+        assert(fs.active && fs.namespace_root == profile &&
+               fs.namespace_session == session &&
+               fs.pair.sequence == before_barrier.sequence);
+    }
+
+    assert(usr_lock(users) == USR_OK);
+    cold();
+    assert(ac132_enter_session(&fs, users, gate, 3, 0, login,
+                               &session) == PO64_OK);
+    assert(fs.pair.sequence == before_barrier.sequence &&
+           fs.pair.id_floor == id_floor);
+    assert(po159_lookup(&fs, snap(), &rejected, &absent) == PO64_END);
+    retained = find(&survivor);
+    assert(retained.entry.target == original.entry.target &&
+           retained.revision == original.revision &&
+           retained.bytes == original.bytes);
+    data_check.seen = 0;
+    assert(po64_grant(&fs, 77, &survivor, retained.entry.target,
+                      retained.revision, &token) == PO64_OK);
+    assert(po64_read(&fs, 77, token, check_data, &data_check) == PO64_OK &&
+           data_check.seen == 5 && po64_revoke(&fs, 77, token) == PO64_OK);
+
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    struct rev173_summary after_failure;
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(),
+                                 &after_failure) == PO64_OK);
+    assert(after_failure.last_id == recovered.last_id &&
+           after_failure.barrier_id == recovered.barrier_id &&
+           after_failure.latest.id == recovered.latest.id &&
+           after_failure.pending.id == recovered.pending.id);
+    printf("REVERSE191 full metadata: barrier status=%d, no new "
+           "publication, cold file and history preserved PASS\n",
+           (int)barrier_status);
 }
 
 /* A separate installation for the extended Reverse workload. Retain all
