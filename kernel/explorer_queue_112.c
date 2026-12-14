@@ -982,6 +982,37 @@ static enum po64_status reverse_copy_destination(
            PO64_OK : PO64_FULL;
 }
 
+/* Validate the immutable packet separately from live transfer controls.
+ * An authenticated owner may pause or resume after submitting the packet. */
+static bool reverse_edit_packet_valid(const struct ex112_queue *queue,
+                                      unsigned operation)
+{
+    const uint8_t *packet = queue->edit;
+    const unsigned version = (unsigned)get(packet, 4);
+    const uint64_t length = get(packet + 12, 4);
+    const uint64_t ordinal = get(packet + 40, 8);
+    const uint64_t object = get(packet + 48, 8);
+    const uint64_t revision = get(packet + 56, 8);
+    const bool copy = operation == EX131_COPY_FILE;
+
+    if (get(packet + 8, 4) || queue->cross_request ||
+        queue->file_request != copy) {
+        return false;
+    }
+    if (copy) {
+        return version >= 1 && version <= 4 &&
+               queue->replace_request == (version >= 3) &&
+               object >= 2 && revision && length && length <= SD64_NAME;
+    }
+    if (version != 1 || queue->replace_request) {
+        return false;
+    }
+    if (operation == EX119_DELETE) {
+        return !length && object >= 2;
+    }
+    return !ordinal && !object && !revision && length && length <= SD64_NAME;
+}
+
 /* Create/delete and the admission of a direct copy share the same history
  * publication. Never remount a live stream or change the submitted packet. */
 static enum po64_status explorer_dispatch_barrier_edit(
@@ -1032,16 +1063,7 @@ static enum po64_status explorer_dispatch_barrier_edit(
     const uint64_t ordinal = get(packet + 40, 8);
     const uint64_t object = get(packet + 48, 8);
     const uint64_t revision = get(packet + 56, 8);
-    const unsigned version = (unsigned)get(packet, 4);
-    if ((copy ? (version < 1 || version > 4 ||
-                 replace != (version >= 3) ||
-                 queue->paused != (version == 2 || version == 4)) : version != 1) ||
-        get(packet + 8, 4) ||
-        (remove ? (length || object < 2) :
-         copy ? (object < 2 || !revision || !length || length > SD64_NAME) :
-                (ordinal || object || revision || !length || length > SD64_NAME)) ||
-        queue->file_request != copy || queue->cross_request ||
-        (!copy && queue->replace_request)) {
+    if (!reverse_edit_packet_valid(queue, operation)) {
         return PO64_INVALID;
     }
     if (get(packet + 16, 8) != before.mount ||
@@ -1071,8 +1093,10 @@ static enum po64_status explorer_dispatch_barrier_edit(
             source.entry.key.parent != directory) {
             return PO64_STALE;
         }
-        if (copy ? source.entry.kind != SD64_FILE :
-            (source.entry.kind != SD64_FILE && source.entry.kind != SD64_DIRECTORY)) {
+        const bool regular_file = source.entry.kind == SD64_FILE;
+        const bool removable_directory = remove &&
+            source.entry.kind == SD64_DIRECTORY;
+        if (!regular_file && !removable_directory) {
             return PO64_DENIED;
         }
         if (copy) {

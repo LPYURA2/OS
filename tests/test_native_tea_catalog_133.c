@@ -1917,13 +1917,23 @@ static void reverse_scheduled_directory_test(
          "ordinary create, exact receipt and no replay PASS");
 
     /* Direct copy and replace share the ordinary stream worker. The
-     * boundary must be published once before any live cursor is admitted. */
+     * boundary must be published once before any live cursor is admitted.
+     * Use different contents and lengths to distinguish a real replacement
+     * from a metadata-only change. */
+    const struct sd64_key replacement_path = key(scope->current, "Reverse-replacement-source.txt");
+    uint8_t replacement_data[] = {0x52, 0x65, 0x76, 0x65, 0x72, 0x73, 0x65};
+    struct po64_row replacement_source;
+    assert(po64_create_file(&fs, snap(), &replacement_path,
+                            sizeof replacement_data, read_selected,
+                            replacement_data, &replacement_source) == PO64_OK);
     const struct sd64_key copy_path = key(scope->current, "Reverse-scheduled-copy.txt");
     struct po64_row previous_copy = {0};
     for (unsigned replace = 0; replace < 2; ++replace) {
         assert(ex119_refresh(scope, owner.pid, owner.handle, owner.root) == PO64_OK);
         assert(ex119_refresh(&second->scope, peer.pid, peer.handle, peer.root) == PO64_OK);
-        const struct po64_row source = find(&deletion_file);
+        const struct sd64_key *source_path =
+            replace ? &replacement_path : &deletion_file;
+        const struct po64_row source = find(source_path);
         memset(packet, 0, sizeof packet);
         put(packet, replace ? 3 : 1, 4);
         put(packet + 4, EX131_COPY_FILE, 4);
@@ -1931,7 +1941,7 @@ static void reverse_scheduled_directory_test(
         put(packet + 16, scope->snapshot.mount, 8);
         put(packet + 24, scope->snapshot.sequence, 8);
         put(packet + 32, scope->current, 8);
-        put(packet + 40, reverse_broker_ordinal(scope, &deletion_file), 8);
+        put(packet + 40, reverse_broker_ordinal(scope, source_path), 8);
         put(packet + 48, source.entry.target, 8);
         put(packet + 56, source.revision, 8);
         memcpy(packet + 64, copy_path.name, copy_path.length);
@@ -1940,11 +1950,14 @@ static void reverse_scheduled_directory_test(
         const unsigned writes_before = writes;
         assert(ex120_submit_edit(first, owner.pid, owner.handle, owner.root,
                                  packet, sizeof packet, &request) == PO64_OK);
+        assert(ex131_pause(first, owner.pid, owner.handle, owner.root,
+                           request, true) == PO64_OK);
         fixture.defer = true;
         assert(!explorer_context_pump_with_history(
             &contexts, false, reverse179_dispatch, reverse_create_barrier, &fixture));
         assert(first->state == 1 && !first->file.writer.active &&
-               writes == writes_before && fixture.calls == calls_before + 1);
+               first->paused && writes == writes_before &&
+               fixture.calls == calls_before + 1);
         fixture.defer = false;
         assert(explorer_context_pump_with_history(
             &contexts, false, reverse179_dispatch, reverse_create_barrier, &fixture));
@@ -1952,6 +1965,12 @@ static void reverse_scheduled_directory_test(
                fixture.calls == calls_before + 2 && !memcmp(first->edit, packet, sizeof packet));
         assert(ex112_take(first, owner.pid, owner.handle, owner.root,
                           request, receipt, sizeof receipt) == PO64_BUSY);
+        assert(first->paused);
+        assert(!explorer_context_pump_with_history(
+            &contexts, true, reverse179_dispatch, reverse_create_barrier, &fixture));
+        assert(first->file.writer.active && fixture.calls == calls_before + 2);
+        assert(ex131_pause(first, owner.pid, owner.handle, owner.root,
+                           request, false) == PO64_OK);
         for (unsigned step = 0; step < 32 && first->state == 1; ++step) {
             assert(explorer_context_pump_with_history(
                 &contexts, true, reverse179_dispatch, reverse_create_barrier, &fixture));
@@ -1963,7 +1982,7 @@ static void reverse_scheduled_directory_test(
         assert(ex112_take(first, owner.pid, owner.handle, owner.root,
                           request, receipt, sizeof receipt) == PO64_DENIED);
         const struct po64_row copied = find(&copy_path);
-        const struct po64_row retained = find(&deletion_file);
+        const struct po64_row retained = find(source_path);
         assert(copied.entry.target != source.entry.target &&
                copied.bytes == source.bytes && retained.entry.target == source.entry.target &&
                retained.revision == source.revision && retained.bytes == source.bytes);
@@ -1971,6 +1990,20 @@ static void reverse_scheduled_directory_test(
                           copied.revision == previous_copy.revision + 1) :
                          copied.revision == 1);
         previous_copy = copied;
+        const uint8_t *expected_data = replace ? replacement_data : pkg;
+        const size_t expected_bytes = replace ? sizeof replacement_data : 5;
+        const struct po64_row rows_to_verify[] = {copied, retained};
+        for (unsigned i = 0; i < sizeof rows_to_verify / sizeof rows_to_verify[0]; ++i) {
+            const struct po64_row *row = &rows_to_verify[i];
+            uint64_t token = 0;
+            struct exact data_check = {expected_data, expected_bytes, 0};
+            assert(row->bytes == expected_bytes);
+            assert(po64_grant(&fs, 77, &row->entry.key, row->entry.target,
+                              row->revision, &token) == PO64_OK);
+            assert(po64_read(&fs, 77, token, check_data, &data_check) == PO64_OK);
+            assert(data_check.seen == expected_bytes);
+            assert(po64_revoke(&fs, 77, token) == PO64_OK);
+        }
 
         old = snap();
         struct rev173_summary copied_history;
@@ -1984,8 +2017,8 @@ static void reverse_scheduled_directory_test(
     }
     puts("REVERSE205 direct copy and replace: boundary before stream, exact receipt and no duplicate publication PASS");
 
-    /* Delete the three objects owned by this fixture. Neither operation is an undo. */
-    const struct sd64_key targets[] = {path, deletion_file, copy_path};
+    /* Delete the objects owned by this fixture. Neither operation is an undo. */
+    const struct sd64_key targets[] = {path, deletion_file, copy_path, replacement_path};
     for (unsigned index = 0; index < sizeof targets / sizeof targets[0]; ++index) {
         assert(ex119_refresh(scope, owner.pid, owner.handle, owner.root) == PO64_OK);
         assert(ex119_refresh(&second->scope, peer.pid, peer.handle, peer.root) == PO64_OK);

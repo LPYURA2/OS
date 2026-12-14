@@ -1,5 +1,13 @@
 # Style Reverse — блок 133
 
+## 133.205.1 — читаемость admission и проверка данных при замене (кандидат)
+
+База `648f1a1674d0eea646dd463438648661e7b2ae2a` (непринятая 205), ветка `feature/styleos-reverse-205-1-review`. [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) ещё выполняется. Новый код не переносится в рабочую ветку до регрессии предыдущих кандидатов.
+
+В kernel/explorer_queue_112.c отделена проверка immutable edit packet в reverse_edit_packet_valid с простыми ветвями create/delete/copy; устранена ошибочная связь текущего pause flag с исходной версией пакета. Существующий ex131_pause допускает authenticated pause/resume после submit, до открытия cursor. Не меняются disk format, ABI, scope validation, защищённый callback, terminal receipt и обычный stream worker. Сохранены предшествующие проверки.
+
+В tests/test_native_tea_catalog_133.c copy/replace используют разные source bytes и длины; точное readback обоих файлов через действующие grant/read/revoke, проверка pause до admission, defer, отсутствие продвижения cursor в паузе, resume и единственного history publication. Локальная сборка/санитайзеры/QEMU не выполнены, новый PASS не заявляется. Требуются отмена потока/ошибки записи, cold guest и оставшиеся маршруты. Не считать boundary обратимой операцией. Следующее: завершить CI 203.1, затем 204, 205/205.1; при FAIL исправить точный источник. Реальная обратимость, UI Управления и глобальная клавиша перед Style Link. Style Kernel Alpha, main, принятая Alpha системы и форматы сохраняются.
+
 ## 133.205 — защищённый запуск прямого копирования и замены (кандидат)
 
 База `0fd4c7b8e4d93a9101dbce56fb4d500dfe8ad96f` (подготовленная 204 поверх исправленной 203.1). [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) ещё выполняется; новая приёмка не объявлена. Ветка `feature/styleos-reverse-205-copy` не продвигается до принятия предыдущих ревизий.
