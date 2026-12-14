@@ -9,7 +9,7 @@
  * the freestanding COFF build. Do not elide compiler stack probes or
  * introduce a process-global scratch buffer. */
 struct rev173_summary {
- uint64_t count,last_id;
+ uint64_t count,last_id,barrier_id;
  struct rev169_record latest,pending;
 };
 static __attribute__((noinline,unused)) enum po64_status rev173_checked_row(struct po64_service *fs,struct po64_snapshot at,
@@ -36,11 +36,15 @@ static __attribute__((noinline,unused)) enum po64_status rev173_scan(struct po64
   if(result.count==UINT64_MAX)return PO64_FULL;
   ++result.count;if(r.id>result.last_id)result.last_id=r.id;
   if(r.phase==REV169_COMMITTED&&r.id>result.latest.id)result.latest=r;
+  if(r.phase==REV169_BARRIER&&r.id>result.barrier_id)result.barrier_id=r.id;
   if((r.phase==REV169_INTENT||r.phase==REV169_UNDO_INTENT||r.phase==REV169_UNCERTAIN)&&r.id>result.pending.id)result.pending=r;
  }
  /* Canonical names guarantee distinct nonzero IDs. Until an explicit
   * retention policy exists, missing history must not be silently skipped. */
  if(result.last_id!=result.count)return PO64_CORRUPT;
+ /* Keep older records visible in history, but never offer an undo across
+  * the latest unsupported-action boundary. Pending records still block. */
+ if(result.latest.id<=result.barrier_id)result.latest=(struct rev169_record){0};
  if(!po64_snapshot_available(fs,at))return PO64_STALE;
  *out=result;return PO64_OK;
 }
@@ -62,7 +66,7 @@ static inline enum po64_status rev173_undo_latest(struct po64_service *fs,const 
  if(!expected)return PO64_INVALID;
  struct rev173_summary s;enum po64_status rc=rev173_scan(fs,u,at,account,profile,&s);if(rc!=PO64_OK)return rc;
  if(s.pending.id)return PO64_UNCERTAIN;
- if(!s.latest.id)return PO64_END;
+ if(!s.latest.id)return s.barrier_id?PO64_DENIED:PO64_END;
  if(s.latest.id!=expected)return PO64_STALE;
  return rev171_execute(fs,u,at,&s.latest,hi,lo,true);
 }

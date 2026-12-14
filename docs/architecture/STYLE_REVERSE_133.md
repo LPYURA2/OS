@@ -159,3 +159,15 @@ explorer_pump_with_tracking / explorer_context_pump: единый планиро
 
 Точка 133.182: проверить CI 178–181, затем завершить durable barrier политики неподдерживаемых изменений и arbitration конкурирующих запросов, активировать handler после проверки; QEMU rename/CUT/undo/multiwindow/cold login, hotkey, Управление и недостающие элементы в существующем Figma. GitHub-only, без force push.
 
+
+
+## 133.182 — долговременная граница неподдерживаемых действий Reverse (кандидат)
+
+База `0da8918a394eef9f6909745d1820cf9d519f480c`. [133.178 CI 7/7 PASS](https://github.com/LPYURA2/OS/actions/runs/49258961160); [133.179](https://github.com/LPYURA2/OS/actions/runs/49259575341), [133.180](https://github.com/LPYURA2/OS/actions/runs/49260608264) 6/7 PASS при сверке, [133.181](https://github.com/LPYURA2/OS/actions/runs/49261897592) make system PASS, CI выполнялся. Новый CI не подтверждён.
+
+Добавлена каноническая терминальная запись REV169_BARRIER в STYREV01: нулевые object/revision/bytes/keys, прежний размер и CRC; старые читатели fail closed на новой фазе, не объявлять обратную совместимость. Она хранится в той же защищённой последовательности, не отменяется, не допускается к файловому transaction provider. rev173_scan возвращает barrier_id и только COMMITTED новее границы; старые записи доступны для истории, pending любого возраста остаётся блокирующим. reverse_scoped_record_barrier через существующий scoped lifecycle записывает границу перед неподдерживаемым изменением; не исполняет его внутри unrestricted mount. После неё новая поддерживаемая операция может отменяться, но не перескакивать за границу. Тесты canonical encode/decode, защищённое перемонтирование, отказ старой отмены, новая отмена и повторная проверка границы. Не заявлять полную guest/physical reboot verification.
+
+Консервативная политика: если обычная операция не состоится после durable barrier, граница остаётся; автоматического удаления нет. Штатный handler пока не включён, ещё требуется упорядочить реальные неподдерживаемые изменения, конкурирующие очереди и invalidation receipts; не выдавать модель за работающую глобальную функцию. Обычные операции пока не изменены. Main, Alpha, Setup, дизайн и фундамент не менять.
+
+Точка 133.183: сверить CI 179–182, устранить ошибки, затем подключить durable boundary к реальным маршрутам и обеспечить отсутствие дедлока конкурирующих запросов, выполнить QEMU rename/CUT/undo/multiwindow/cold login, hotkey, Управление и недостающие элементы в существующем Figma. Следовать CODE_QUALITY и сохранять DEVELOPER_START. GitHub-only, без force push.
+

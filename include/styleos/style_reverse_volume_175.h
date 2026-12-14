@@ -76,6 +76,13 @@ enum po64_status rev177_scoped_move(struct po64_service *,const struct usr_runti
  const struct po64_row *,const struct sd64_key *);
 enum po64_status rev177_scoped_undo(struct po64_service *,const struct usr_runtime *,
  const struct sp133_catalog_binding *,struct po64_snapshot,struct rev175_volume_id,uint64_t expected);
+/* Persist a conservative undo boundary BEFORE an unsupported mutation.
+ * A failed/cancelled mutation may leave the boundary; never remove it
+ * without proof. The caller must order it with actual ordinary actions. */
+enum po64_status reverse_scoped_record_barrier(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);

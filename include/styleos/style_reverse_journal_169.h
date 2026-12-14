@@ -9,7 +9,7 @@
  * publication are separate requirements. No write or recovery replay here. */
 enum { REV169_BYTES=624 };
 enum rev169_phase { REV169_INTENT=1,REV169_COMMITTED,REV169_UNDO_INTENT,
- REV169_UNDONE,REV169_CANCELLED,REV169_UNCERTAIN };
+ REV169_UNDONE,REV169_CANCELLED,REV169_UNCERTAIN,REV169_BARRIER };
 struct rev169_record {
  uint64_t id,account,profile,volume_hi,volume_lo,object,revision,bytes;
  enum rev169_phase phase;
@@ -27,11 +27,37 @@ static inline uint32_t rev169_crc(const uint8_t *p,size_t n){
  for(size_t i=0;i<n;++i){c^=p[i];for(unsigned j=0;j<8;++j)c=(c>>1)^((0u-(c&1u))&UINT32_C(0xedb88320));}
  return ~c;
 }
-static inline bool rev169_valid(const struct rev169_record *r){
- return r&&r->id&&r->account&&r->profile&&(r->volume_hi||r->volume_lo)&&
-  r->object>1&&r->revision&&r->phase>=REV169_INTENT&&r->phase<=REV169_UNCERTAIN&&
-  sd64_key_valid(&r->before)&&sd64_key_valid(&r->after)&&
-  !po134_stage_name(&r->before)&&!po134_stage_name(&r->after)&&sd64_compare(&r->before,&r->after)!=0;
+/* A barrier has no file identity or path. It records a boundary, not a
+ * reversible operation. Its canonical zero fields prevent confusing it
+ * with a damaged file record. Older readers reject this new phase. */
+static inline bool reverse_empty_key(const struct sd64_key *key)
+{
+    if (key->parent || key->length) {
+        return false;
+    }
+    for (unsigned i = 0; i < SD64_NAME; ++i) {
+        if (key->name[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static inline bool rev169_valid(const struct rev169_record *r)
+{
+    if (!r || !r->id || !r->account || !r->profile ||
+        (!r->volume_hi && !r->volume_lo)) {
+        return false;
+    }
+    if (r->phase == REV169_BARRIER) {
+        return !r->object && !r->revision && !r->bytes &&
+               reverse_empty_key(&r->before) && reverse_empty_key(&r->after);
+    }
+    return r->object > 1 && r->revision &&
+           r->phase >= REV169_INTENT && r->phase <= REV169_UNCERTAIN &&
+           sd64_key_valid(&r->before) && sd64_key_valid(&r->after) &&
+           !po134_stage_name(&r->before) && !po134_stage_name(&r->after) &&
+           sd64_compare(&r->before, &r->after) != 0;
 }
 static inline void rev169_key_put(uint8_t *p,const struct sd64_key *k){
  rev169_put(p,k->parent,8);rev169_put(p+8,k->length,2);
@@ -88,7 +114,7 @@ static inline bool rev169_exact(const struct rev169_record *r,const struct po64_
  * No writes, no retry, no grants and no automatic phase transition. */
 static inline enum po64_status rev169_observe(const struct rev169_record *r,struct po64_service *fs,
  const struct usr_runtime *u,uint64_t volume_hi,uint64_t volume_lo,enum rev169_position *out){
- if(!out||!rev169_valid(r))return PO64_INVALID;
+ if(!out||!rev169_valid(r)||r->phase==REV169_BARRIER)return PO64_INVALID;
  if(volume_hi!=r->volume_hi||volume_lo!=r->volume_lo)return PO64_STALE;
  struct sp133_catalog_binding a;enum po64_status rc=sp133_catalog_bind(fs,u,&a);if(rc!=PO64_OK)return rc;
  if(a.account!=r->account||a.profile!=r->profile)return PO64_DENIED;

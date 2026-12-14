@@ -195,7 +195,7 @@ static __attribute__((noinline)) enum po64_status reverse177_commit(struct po64_
   * the user's restricted mount available, but refuse another mutation. */
  if(s.pending.id)return PO64_BUSY;
  if(q->expected){
-  if(!s.latest.id)return PO64_END;
+  if(!s.latest.id)return s.barrier_id?PO64_DENIED:PO64_END;
   if(s.latest.id!=q->expected)return PO64_STALE;
   return rev171_execute(fs,u,at,&s.latest,q->volume.hi,q->volume.lo,true);
  }
@@ -225,4 +225,51 @@ enum po64_status rev177_scoped_undo(struct po64_service *fs,const struct usr_run
  if(!po64_snapshot_available(fs,at))return PO64_STALE;
  struct rev177_request q={.volume=volume,.expected=expected};
  return scoped(fs,u,b,at.sequence,reverse177_commit,&q);
+}
+
+
+/* The barrier is a history-only publication. No callback into an app and no
+ * unsupported mutation is executed while the private namespace is open. */
+static enum po64_status reverse_record_barrier(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    const struct rev175_volume_id *volume = context;
+    struct rev173_summary history;
+    enum po64_status status = rev173_scan(
+        fs, users, at, binding->account, binding->profile, &history);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (history.last_id == UINT64_MAX) {
+        return PO64_FULL;
+    }
+
+    /* Even with an older unresolved intent, an ordinary action boundary
+     * can be recorded. That intent remains visible and blocks tracked undo. */
+    const struct rev169_record barrier = {
+        .id = history.last_id + 1,
+        .account = binding->account,
+        .profile = binding->profile,
+        .volume_hi = volume->hi,
+        .volume_lo = volume->lo,
+        .phase = REV169_BARRIER,
+    };
+    return rev170_save(fs, users, at, &barrier, 0);
+}
+
+enum po64_status reverse_scoped_record_barrier(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume)
+{
+    if (!volume.hi && !volume.lo) {
+        return PO64_INVALID;
+    }
+    if (!po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    return scoped(fs, users, binding, at.sequence,
+                  reverse_record_barrier, &volume);
 }

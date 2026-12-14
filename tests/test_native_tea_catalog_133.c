@@ -1538,7 +1538,39 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  old=snap();assert(rev177_scoped_undo(&fs,s->users,&binding,old,id,summary.latest.id)==PO64_OK);
  assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
  assert(find(&a).entry.target==row.entry.target);
- row=find(&a);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ /* A later unsupported change must not expose an older valid undo. */
+ row=find(&a);old=snap();
+ assert(rev177_scoped_move(&fs,s->users,&binding,old,id,&row,&bkey)==PO64_OK);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ old=snap();
+ assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK&&summary.latest.id);
+ uint64_t older_id=summary.latest.id;
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ old=snap();
+ assert(reverse_scoped_record_barrier(&fs,s->users,&binding,old,id)==PO64_OK);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ old=snap();unsigned barrier_writes=writes;
+ assert(rev177_scoped_undo(&fs,s->users,&binding,old,id,older_id)==PO64_DENIED&&writes==barrier_writes);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ assert(find(&bkey).entry.target==row.entry.target);
+ old=snap();
+ assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK&&summary.barrier_id==older_id+1&&!summary.latest.id);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ /* A newer supported action remains undoable; the older one does not. */
+ row=find(&bkey);old=snap();
+ assert(rev177_scoped_move(&fs,s->users,&binding,old,id,&row,&a)==PO64_OK);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ old=snap();
+ assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK&&summary.latest.id==older_id+2);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ old=snap();
+ assert(rev177_scoped_undo(&fs,s->users,&binding,old,id,summary.latest.id)==PO64_OK);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ old=snap();
+ assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK&&!summary.latest.id&&summary.barrier_id==older_id+1);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ row=find(&bkey);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ puts("REVERSE182 persistent barrier: protected remount, older undo denied, newer undo allowed, boundary retained PASS");
  puts("REVERSE179 outer queue handoff: deferred admission, durable rename/undo, two windows, terminal receipt exactly once PASS");
 }
 static void reverse_broker_test(struct usr_runtime *u,uint64_t profile){
@@ -1615,6 +1647,13 @@ static void reverse_journal_test(struct usr_runtime *u,uint64_t profile){
  wire[40]^=1;assert(!rev169_decode(wire,sizeof wire,&decoded)&&decoded.id==1);wire[40]^=1;
  wire[73]=1;rev169_put(wire+620,rev169_crc(wire,620),4);
  assert(!rev169_decode(wire,sizeof wire,&decoded));assert(rev169_encode(&r,wire,sizeof wire));
+ struct rev169_record barrier={.id=2,.account=actor.account,.profile=actor.profile,
+  .volume_hi=7,.volume_lo=19,.phase=REV169_BARRIER};
+ assert(rev169_encode(&barrier,wire,sizeof wire)&&rev169_decode(wire,sizeof wire,&decoded));
+ assert(decoded.phase==REV169_BARRIER&&!decoded.object&&!decoded.before.parent);
+ barrier.before.name[0]='x';assert(!rev169_encode(&barrier,wire,sizeof wire));
+ barrier.before.name[0]=0;barrier.object=2;assert(!rev169_encode(&barrier,wire,sizeof wire));
+ assert(!rev169_transition(REV169_BARRIER,REV169_UNDO_INTENT));
  assert(rev169_transition(REV169_INTENT,REV169_COMMITTED));
  assert(rev169_transition(REV169_COMMITTED,REV169_UNDO_INTENT));
  assert(rev169_transition(REV169_UNDO_INTENT,REV169_UNDONE));
