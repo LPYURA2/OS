@@ -14,6 +14,9 @@
 #endif
 #include <styleos/desktop_sessions.h>
 #include <styleos/desktop_text_app.h>
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#include <styleos/style_reverse_volume_175.h>
+#endif
 #include <styleos/native_desktop_bridge.h>
 #ifdef STYLEOS_OWNED_SHELL_865
 #include <styleos/native_runtime_865.h>
@@ -31,7 +34,11 @@ static void desktop_kernel_boundary864(void){
 #include <styleos/desktop_interactive_863.h>
 #endif
 
-enum { FILES, NOTES, TASKS, ABOUT, NOTE_WINDOW, WINDOWS };
+enum { FILES, NOTES, TASKS, ABOUT, NOTE_WINDOW,
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+       MANAGEMENT,
+#endif
+       WINDOWS };
 enum { LIGHT = STY_THEME_TEXT, MUTED = STY_THEME_MUTED, GOLD = STY_THEME_ACCENT, FOLDER = 0xe7be80,
        WINDOW = STY_THEME_WINDOW, STROKE = 0x586272, PANEL = STY_THEME_PANEL, CELL = 11,
        LINE = 24, TITLE = 42, ROW = 45, CURSOR_W = 10, CURSOR_H = 17 };
@@ -41,10 +48,18 @@ static const char processes_name[] = "Панель процессов";
 #else
 static const char processes_name[] = "Процессы";
 #endif
-static const char *const names[WINDOWS] = {"Файлы", "Текстовый редактор", processes_name, "О системе", "Заметки"};
+static const char *const names[WINDOWS] = {"Файлы", "Текстовый редактор", processes_name, "О системе", "Заметки"
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    , "Управление"
+#endif
+};
 static const char *const folders[] = {"Файлы", "Документы", "Проекты"};
 static const char *const files[] = {"Заметки.txt", "Заметки 2.txt", "Заметки 3.txt", "Заметки 4.txt"};
-static const uint8_t icons[] = {DESK_FILE_MANAGER, DESK_PAPER, DESK_TASK, DESK_INFO, DESK_APP_NOTES};
+static const uint8_t icons[] = {DESK_FILE_MANAGER, DESK_PAPER, DESK_TASK, DESK_INFO, DESK_APP_NOTES
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    , DESK_APP_SETTINGS
+#endif
+};
 
 static struct window {
     struct desk_box box, previous;
@@ -52,7 +67,11 @@ static struct window {
 } win[WINDOWS];
 static struct desk_store store;
 static struct desk_fs filesystem;
-static int width, height, mx, my, order[WINDOWS] = {ABOUT, TASKS, NOTE_WINDOW, NOTES, FILES};
+static int width, height, mx, my, order[WINDOWS] = {ABOUT, TASKS, NOTE_WINDOW, NOTES, FILES
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    , MANAGEMENT
+#endif
+};
 static int drag = -1, drag_x, drag_y;
 static bool mouse_down, menu, drag_moved;
 static struct file_click {
@@ -238,7 +257,11 @@ static const char *app_name(int id)
 }
 static unsigned app_icon(int id)
 {
-    static const uint8_t new_icons[] = {DESK_APP_EXPLORER, DESK_APP_EDITOR, DESK_APP_PROCESSES, DESK_INFO, DESK_APP_NOTES};
+    static const uint8_t new_icons[] = {DESK_APP_EXPLORER, DESK_APP_EDITOR, DESK_APP_PROCESSES, DESK_INFO, DESK_APP_NOTES
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+        , DESK_APP_SETTINGS
+#endif
+    };
     return modern_shell() ? new_icons[id] : icons[id];
 }
 
@@ -485,6 +508,9 @@ static void print_pid(const char *prefix, uint32_t pid)
     arch_puts("\n");
 }
 
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#include "desktop_management.inc"
+#endif
 static void open_window(int id)
 {
     bool restore = win[id].minimized, opening = !win[id].open;
@@ -496,6 +522,9 @@ static void open_window(int id)
     win[id].open = true;
     win[id].minimized = false;
     front(id);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if (id == MANAGEMENT) management_opened();
+#endif
 #ifdef STYLEOS_OWNED_SHELL_865
     if(id==TASKS)process_refresh=true;
 #endif
@@ -1410,6 +1439,9 @@ static bool keyboard(unsigned key, unsigned mods)
     }
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if (active() == MANAGEMENT && !menu && management_key(key, mods)) return true;
+#endif
     if(active()==TASKS&&!menu&&!mods){
         if(key==0x14b||key==0x14d){
             process_switch_tab((process_tab+PROCESS_TAB_COUNT+(key==0x14b?PROCESS_TAB_COUNT-1:1))%PROCESS_TAB_COUNT);
@@ -1714,6 +1746,9 @@ static void close_legacy_window(int id)
             document = -1; length = caret = 0; scroll = 0; notice = "";
         }
         w->open=false;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+        if (id == MANAGEMENT) management_reset();
+#endif
         if(session_kind_for(id)!=DESK_SESSION_COUNT)
             (void)desk_sessions_stop(desk_sessions_global(),session_kind_for(id));
         arch_puts("STYLEOS DESKTOP WINDOW CLOSE\n");
@@ -1869,6 +1904,10 @@ static void click(int x, int y)
             int items[DESK_DOCS + 2];
             unsigned count = file_rows(items), at = (unsigned)(dy - TITLE - 12) / ROW;
             if (at < count) pick_file(items[at]);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+        } else if (id == MANAGEMENT) {
+            management_click(x, y);
+#endif
         } else if (id == NOTES || id == NOTE_WINDOW) {
             if (dy >= 52 && dy < 83 && dx >= 12 && dx < 88) {
                 if(id==NOTE_WINDOW)new_note();else new_document();
@@ -2122,6 +2161,10 @@ static void draw_window(int id, int top)
             desk_text(b.x + 257, y, r - 15, pid_text, MUTED);
         }
         desk_text(b.x + 18, b.y + b.h - 27, r - 15, "F10: обновить оболочку, сохранить приложения", MUTED);
+#endif
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    } else if (id == MANAGEMENT) {
+        management_draw(b);
 #endif
     } else {
 #ifdef STYLEOS_DESKTOP_UPDATE
@@ -2478,6 +2521,10 @@ static void initial_windows(void)
                                              width * 830 / 1536, h * 445 / 804};
     win[TASKS].box = (struct desk_box){width / 3, h / 6, min(width / 2, 510), min(h * 4 / 5, 316)};
     win[ABOUT].box = (struct desk_box){width / 3, h / 5, min(width / 2, 490), min(h * 4 / 5, 238)};
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    const int mw = min(width - 24, 620), mh = min(h - 24, 430);
+    win[MANAGEMENT].box = (struct desk_box){(width - mw) / 2, (h - mh) / 2, mw, mh};
+#endif
     if (modern_shell()) {
         int x = width * 182 / 1536, y = h * 54 / 804;
         win[FILES].box = (struct desk_box){x, y, width - x - 46, h - y - 49};
@@ -2504,6 +2551,11 @@ static void restart_shell(void)
     }
     order[0] = ABOUT; order[1] = TASKS; order[2] = NOTE_WINDOW;
     order[3] = NOTES; order[4] = FILES;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    order[5] = MANAGEMENT;
+    management_reset();
+    if (opened[MANAGEMENT]) management_opened();
+#endif
     menu = false;
     drag = -1;
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -2640,6 +2692,7 @@ void desk132_end_profile(void){
         if(!desk_sessions_end_profile(desk_sessions_global()))arch_halt();
         for(unsigned i=0;i<WINDOWS;i++)win[i]=(struct window){0};
         order[0]=ABOUT;order[1]=TASKS;order[2]=NOTE_WINDOW;order[3]=NOTES;order[4]=FILES;
+        order[5]=MANAGEMENT;management_reset();
         paged_editor_open=paged_note_open=false;paged_editor_mount=paged_note_mount=0;
         paged_editor_row=(struct po64_row){0};paged_note_row=(struct po64_row){0};
         for(size_t i=0;i<sizeof incoming;i++)incoming[i]=0;
@@ -2653,6 +2706,8 @@ static void session_transition132(void){
     space133_close();space133_mouse_capture=false;ce133_close();capsule133_forget();capsule133_capture=false;
 #endif
     if(close133_waiting)close133_cancel_ui();
+    management_reset();
+    if (win[MANAGEMENT].open) win[MANAGEMENT].open=false;
     unsigned action=session_action132;session_action132=0;
     bool reboot=action==LC133_RESTART,logout=action==LC133_LOGOUT,switching=action==LC133_SWITCH,poweroff=action==LC133_POWEROFF;
     if(update_visible){session_notice132="Закройте окно обновлений";menu=true;shell_refreshed=true;return;}
@@ -2804,6 +2859,7 @@ static void desktop_shell_step(void *opaque)
     }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     if(session_action132){session_transition132();return;}
+    management_tick();
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
     if(reverse_acceptance_requested){
         reverse_acceptance_requested=false;
@@ -2893,6 +2949,9 @@ static void desktop_shell_step(void *opaque)
             cursor_only = false;
         }
         size_t writes = desk_present(&damage, draw);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+        management_presented(writes, damage.all);
+#endif
 #if defined(STYLEOS_CLEAN_INSTALLED_130) && defined(STYLEOS_OWNED_SHELL_865)
         capsule133_presented(writes,damage.all);tea133_presented(writes,damage.all);ce133_presented(writes,damage.all);
         if(space133_visible&&damage.all&&writes==(size_t)width*(size_t)height&&!space133_presented){

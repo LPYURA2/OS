@@ -11,7 +11,7 @@ static void start132_context_close(void){start132_context_index=start132_context
 #endif
 static bool start132_key(unsigned key,unsigned mods);
 enum start132_action { SM_NONE, SM_EXPLORER, SM_TASKS, SM_ABOUT, SM_EDITOR,
- SM_NOTES, SM_LOCK, SM_SWITCH, SM_LOGOUT, SM_RESTART, SM_OFF, SM_LANGUAGE, SM_PERSONAL, SM_APP_NEXT, SM_APP_PREVIOUS, SM_APP_LAUNCH, SM_UNAVAILABLE, SM_APP_REMOVE, SM_APP_CANCEL, SM_SPACE_CREATE, SM_SPACE_OPEN };
+ SM_NOTES, SM_LOCK, SM_SWITCH, SM_LOGOUT, SM_RESTART, SM_OFF, SM_LANGUAGE, SM_PERSONAL, SM_APP_NEXT, SM_APP_PREVIOUS, SM_APP_LAUNCH, SM_UNAVAILABLE, SM_APP_REMOVE, SM_APP_CANCEL, SM_SPACE_CREATE, SM_SPACE_OPEN, SM_MANAGEMENT };
 enum start132_mini { MI_USER=100,MI_FOLDER,MI_GEAR,MI_MONITOR,MI_SLIDERS,MI_GRID,MI_POWER,
  MI_USERS,MI_LOGOUT,MI_LOCK,MI_RESTART,MI_PAPER,MI_NOTE,MI_INFO,MI_ARROW,MI_KEYBOARD };
 struct start132_item { const char *label; unsigned glyph; enum start132_action action; enum start132_page page; };
@@ -21,7 +21,7 @@ static const struct start132_item start132_main[]={
  {"Проводник",MI_FOLDER,SM_EXPLORER,START132_NONE},
  {"Параметры",MI_GEAR,SM_NONE,START132_SETTINGS},
  {"Панель процессов",MI_MONITOR,SM_TASKS,START132_NONE},
- {"Управление",MI_SLIDERS,SM_NONE,START132_MANAGE},
+ {"Управление",MI_SLIDERS,SM_MANAGEMENT,START132_NONE},
  {"Все приложения",MI_GRID,SM_NONE,START132_APPS},
  {"Питание",MI_POWER,SM_NONE,START132_POWER}};
 static const struct start132_item start132_profile[]={
@@ -33,8 +33,7 @@ static const struct start132_item start132_settings[]={
  {"Язык ввода",MI_KEYBOARD,SM_LANGUAGE,START132_NONE},
  {"О системе",MI_INFO,SM_ABOUT,START132_NONE}};
 static const struct start132_item start132_manage[]={
- {"Панель процессов",MI_MONITOR,SM_TASKS,START132_NONE},
- {"О системе",MI_INFO,SM_ABOUT,START132_NONE}};
+ {"Style Reverse",MI_SLIDERS,SM_MANAGEMENT,START132_NONE}};
 static const struct start132_item start132_builtin[]={
  {"Проводник",MI_FOLDER,SM_EXPLORER,START132_NONE},
  {"Текстовый редактор",MI_PAPER,SM_EDITOR,START132_NONE},
@@ -253,6 +252,7 @@ static void start132_activate(const struct start132_item *item){
  menu=false;start132_reset();shell_refreshed=true;
  switch(action){
  case SM_NOTES:open_window(NOTE_WINDOW);break;
+ case SM_MANAGEMENT:open_window(MANAGEMENT);break;
  case SM_LOCK:session_action132=1;break;
  case SM_LOGOUT:session_action132=2;break;
  case SM_RESTART:shell_reboot_request();break;

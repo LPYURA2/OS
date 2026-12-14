@@ -1,0 +1,257 @@
+/* First system Control Panel: one real service, no placeholder categories.
+ * Reuse the desktop's ordinary window, typography and theme. Storage
+ * operations are deferred until after input dispatch, never from drawing. */
+enum management_request {
+    MANAGEMENT_IDLE, MANAGEMENT_REFRESH, MANAGEMENT_ENTRY,
+    MANAGEMENT_CLEAR, MANAGEMENT_RESUME
+};
+struct management_state {
+    struct reverse_management_review review;
+    struct reverse_storage_usage usage;
+    struct reverse_history_display entry;
+    uint64_t offset, cleanup_id;
+    enum management_request request;
+    enum po64_status status;
+    bool valid, has_entry, confirm, presented, cleaning;
+};
+static struct management_state management;
+
+static void management_reset(void)
+{
+    management = (struct management_state){0};
+    shell_refreshed = true;
+}
+
+static void management_opened(void)
+{
+    management_reset();
+    management.request = MANAGEMENT_REFRESH;
+}
+
+static void management_queue(enum management_request request)
+{
+    if (management.request != MANAGEMENT_IDLE || management.cleaning) return;
+    management.request = request;
+    management.confirm = management.presented = false;
+    shell_refreshed = true;
+}
+
+static void management_read_entry(void)
+{
+    management.has_entry = false;
+    if (!management.usage.history_entries) return;
+    if (management.offset >= management.usage.history_entries)
+        management.offset = management.usage.history_entries - 1;
+    management.status = s133_reverse_management_entry(
+        &management.review, management.offset, &management.entry);
+    management.has_entry = management.status == PO64_OK;
+    if (!management.has_entry) management.valid = false;
+}
+
+static void management_refresh(void)
+{
+    management.has_entry = false;
+    management.status = s133_reverse_management_review(
+        &management.review, &management.usage);
+    management.valid = management.status == PO64_OK;
+    if (management.valid) management_read_entry();
+}
+
+static void management_tick(void)
+{
+    if (!win[MANAGEMENT].open || win[MANAGEMENT].minimized ||
+        active() != MANAGEMENT || menu || close133_waiting) {
+        if (management.cleaning || management.confirm || management.request) {
+            management.cleaning = management.confirm = management.presented = false;
+            management.request = MANAGEMENT_IDLE;
+            management.valid = false;
+            management.has_entry = false;
+            shell_refreshed = true;
+        }
+        return;
+    }
+    const enum management_request request = management.request;
+    management.request = MANAGEMENT_IDLE;
+    if (request == MANAGEMENT_REFRESH) {
+        management.offset = 0;
+        management_refresh();
+    } else if (request == MANAGEMENT_ENTRY && management.valid) {
+        management_read_entry();
+    } else if (request == MANAGEMENT_CLEAR && management.valid) {
+        uint64_t id;
+        management.status = s133_reverse_management_clear(&management.review, true, &id);
+        management.valid = management.has_entry = false;
+        if (management.status == PO64_OK) {
+            management.cleanup_id = id;
+            management.cleaning = true;
+            management.offset = 0;
+            management_refresh();
+        }
+    } else if (request == MANAGEMENT_RESUME && management.valid &&
+               management.usage.cleanup_records && management.review.clear_id) {
+        management.cleanup_id = management.review.clear_id;
+        management.cleaning = true;
+    } else if (management.cleaning) {
+        if (!management.valid || management.review.clear_id != management.cleanup_id ||
+            !management.usage.cleanup_records) {
+            management.cleaning = false;
+        } else {
+            uint64_t released;
+            management.status = s133_reverse_management_clear_step(&management.review, &released);
+            management.valid = management.has_entry = false;
+            if (management.status == PO64_OK) {
+                management_refresh();
+                if (!management.valid || !management.usage.cleanup_records)
+                    management.cleaning = false;
+            } else {
+                management.cleaning = false;
+            }
+        }
+    } else {
+        return;
+    }
+    shell_refreshed = true;
+}
+
+static struct desk_box management_button(struct desk_box b, unsigned index)
+{
+    if (index == 3)
+        return (struct desk_box){b.x + 16, b.y + b.h - 49, b.w - 32, 34};
+    const int w = (b.w - 48) / 3;
+    return (struct desk_box){b.x + 16 + (int)index * (w + 8),
+                             b.y + b.h - 90, w, 34};
+}
+
+static const char *management_phase(enum rev169_phase phase)
+{
+    switch (phase) {
+    case REV169_COMMITTED: return "Выполнено";
+    case REV169_UNDONE: return "Отменено";
+    case REV169_CANCELLED: return "Не выполнено";
+    case REV169_BARRIER: case REV169_CLEAR: return "Без отмены";
+    default: return "Требуется проверка";
+    }
+}
+
+static void management_number(int x, int y, int right, const char *label, uint64_t value)
+{
+    char buf[24];
+    unsigned n = 0;
+    do { buf[n++] = (char)('0' + value % 10); value /= 10; } while (value);
+    for (unsigned i = 0; i < n / 2; ++i) {
+        const char a = buf[i]; buf[i] = buf[n - i - 1]; buf[n - i - 1] = a;
+    }
+    buf[n] = 0;
+    const int pos = desk_text(x, y, right, label, MUTED);
+    desk_text(pos, y, right, buf, LIGHT);
+}
+
+static void management_name(int x, int y, int right, const uint8_t *name, uint16_t count)
+{
+    char text[SD64_NAME + 1];
+    if (count > SD64_NAME) return;
+    for (uint16_t i = 0; i < count; ++i) text[i] = (char)name[i];
+    text[count] = 0;
+    desk_text(x, y, right, text, LIGHT);
+}
+
+static void management_draw(struct desk_box b)
+{
+    const int x = b.x + 16, r = b.x + b.w - 16;
+    desk_text(x, b.y + 53, r, "Style Reverse", GOLD);
+    if (management.valid) {
+        management_number(x, b.y + 79, r, "Записей в истории: ", management.usage.history_entries);
+        management_number(x, b.y + 103, r, "Сохранённые данные, байт: ", management.usage.retained_bytes);
+        management_number(x, b.y + 127, r, "Свободные сектора: ", management.usage.free_sectors);
+        management_number(x, b.y + 151, r, "Осталось очистить записей: ", management.usage.cleanup_records);
+        if (management.has_entry) {
+            const struct reverse_history_display *e = &management.entry;
+            const char *kind = e->kind == REVERSE_DISPLAY_DELETE ? "Удаление файла" :
+                e->kind == REVERSE_DISPLAY_MOVE ? "Перемещение / переименование" :
+                e->kind == REVERSE_DISPLAY_BOUNDARY ? "Действие без отмены" : "Файловая операция";
+            management_number(x, b.y + 180, r, "Запись: ", management.offset + 1);
+            desk_text(x, b.y + 204, r, kind, GOLD);
+            management_name(x, b.y + 228, r, e->before_name, e->before_length);
+            management_name(x, b.y + 252, r, e->after_name, e->after_length);
+            desk_text(x, b.y + 276, r, management_phase(e->phase), MUTED);
+        } else {
+            desk_text(x, b.y + 204, r, "История пуста", MUTED);
+        }
+    } else {
+        desk_text(x, b.y + 92, r, management.status == PO64_BUSY ?
+            "Завершите текущие файловые операции" :
+            management.status == PO64_STALE ? "Данные изменились. Обновите историю." :
+            management.status == PO64_UNCERTAIN ? "Состояние не подтверждено" :
+            "Обновите историю", MUTED);
+    }
+    if (management.confirm)
+        desk_text(x, b.y + b.h - 118, r, "Восстановление очищенных данных невозможно", GOLD);
+    else if (management.cleaning)
+        desk_text(x, b.y + b.h - 118, r, "Очистка подтверждённых данных...", GOLD);
+    const char *labels[] = {"Обновить", "Новее", "Старее",
+        management.confirm ? "Подтвердить очистку" :
+        management.cleaning ? "Остановить очистку" :
+        management.usage.cleanup_records ? "Продолжить очистку" : "Очистить историю и данные"};
+    for (unsigned i = 0; i < 4; ++i) {
+        struct desk_box button = management_button(b, i);
+        const bool enabled = i == 0 ? !management.cleaning :
+            i == 1 ? management.valid && management.offset && !management.cleaning :
+            i == 2 ? management.valid && management.offset + 1 < management.usage.history_entries && !management.cleaning :
+            management.cleaning || (management.valid &&
+                (management.usage.history_entries || management.usage.cleanup_records));
+        desk_round(button, PANEL);
+        if (enabled && contains(button, mx, my)) desk_outline(button, GOLD);
+        desk_text(button.x + 8, button.y + 8, button.x + button.w - 8,
+                  labels[i], enabled ? LIGHT : MUTED);
+    }
+}
+
+static void management_click(int x, int y)
+{
+    const struct desk_box b = win[MANAGEMENT].box;
+    for (unsigned i = 0; i < 4; ++i) {
+        if (!contains(management_button(b, i), x, y)) continue;
+        if (i == 0) management_queue(MANAGEMENT_REFRESH);
+        else if (i == 1 && management.valid && management.offset && !management.cleaning) {
+            --management.offset; management_queue(MANAGEMENT_ENTRY);
+        } else if (i == 2 && management.valid && !management.cleaning &&
+                   management.offset + 1 < management.usage.history_entries) {
+            ++management.offset; management_queue(MANAGEMENT_ENTRY);
+        } else if (i == 3) {
+            if (management.cleaning) {
+                management.cleaning = false;
+            } else if (management.valid && management.usage.cleanup_records) {
+                management_queue(MANAGEMENT_RESUME);
+            } else if (management.valid && management.usage.history_entries) {
+                if (management.confirm && management.presented)
+                    management_queue(MANAGEMENT_CLEAR);
+                else { management.confirm = true; management.presented = false; }
+            }
+        }
+        shell_refreshed = true;
+        return;
+    }
+}
+
+static bool management_key(unsigned key, unsigned mods)
+{
+    if (mods) return false;
+    if (key == 1) {
+        management.confirm = management.presented = management.cleaning = false;
+        management.request = MANAGEMENT_IDLE;
+        shell_refreshed = true;
+        return true;
+    }
+    if (key == 0x3f) { management_queue(MANAGEMENT_REFRESH); return true; }
+    if (key == 0x1c && management.confirm && management.presented) {
+        management_queue(MANAGEMENT_CLEAR); return true;
+    }
+    return false;
+}
+
+static void management_presented(size_t writes, bool full)
+{
+    if (management.confirm && active() == MANAGEMENT && !menu &&
+        full && writes == (size_t)width * (size_t)height)
+        management.presented = true;
+}

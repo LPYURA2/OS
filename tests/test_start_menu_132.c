@@ -4,7 +4,7 @@
 #include <string.h>
 #include <styleos/desktop_v0.h>
 #include "../sdk/native/include/styleos/theme_v1.h"
-enum { WINDOW=STY_THEME_WINDOW,LIGHT=STY_THEME_TEXT,MUTED=STY_THEME_MUTED,GOLD=STY_THEME_ACCENT,STROKE=0x586272,PANEL=STY_THEME_PANEL,NOTE_WINDOW=4 };
+enum { WINDOW=STY_THEME_WINDOW,LIGHT=STY_THEME_TEXT,MUTED=STY_THEME_MUTED,GOLD=STY_THEME_ACCENT,STROKE=0x586272,PANEL=STY_THEME_PANEL,NOTE_WINDOW=4, MANAGEMENT=5 };
 static int width,height,mx,my;
 static bool menu,shell_refreshed,russian,power=true,allow=true;
 static unsigned session_action132,command,opened;
@@ -73,6 +73,10 @@ static void run(int w,int h,const char *prefix){width=w;height=h;mx=w-1;my=0;siz
 #endif
  reset();hit(start132_row(2));assert(command==0x301&&!menu);
  reset();hit(start132_row(4));assert(command==0x303&&!menu);
+ reset();hit(start132_row(5));assert(opened==MANAGEMENT&&!command&&!menu);
+ unsigned management_count;const char *management_heading;
+ const struct start132_item *management_items=start132_items(START132_MANAGE,&management_count,&management_heading);
+ assert(management_count==1&&!strcmp(management_items[0].label,"Style Reverse"));
  reset();hit(start132_row(6));hit(start132_side_row(start132_page,1));assert(command==0x305&&!menu);
  reset();hit(start132_row(6));hit(start132_side_row(start132_page,2));assert(opened==NOTE_WINDOW&&!menu);
  reset();hit(start132_row(7));hit(start132_side_row(start132_page,0));assert(session_action132==3&&!menu);
