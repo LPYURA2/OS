@@ -828,6 +828,47 @@ enum po64_status ex178_queue_plan(struct ex112_queue *q,uint64_t expected,struct
  return ex178_plan_move(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
   get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,out);
 }
+enum po64_status ex179_dispatch_move(struct ex112_queue *q,uint64_t expected,ex179_move_dispatch dispatch,void *ctx){
+ if(!dispatch||!ctx)return PO64_INVALID;
+ struct ex178_move_plan plan;enum po64_status rc=ex178_queue_plan(q,expected,&plan);
+ if(rc!=PO64_OK)return rc;
+ struct ex111_scope *s=&q->scope;struct po64_service *fs=s->fs;
+ if(!fs->namespace_root||!fs->namespace_account||!fs->namespace_session)return PO64_DENIED;
+ /* Single synchronous supervisor turn, no process scheduling or queue
+  * pumps inside dispatch. Keep request ID/packet; hide only its busy and
+  * clipboard markers from the existing exclusive mount gate. */
+ const unsigned clip=s->clip_op;const bool cross_clip=q->cross_clip.active;
+ const uint64_t account=fs->namespace_account,profile=fs->namespace_root,current=s->current;
+ q->state=0;s->clip_op=0;q->cross_clip.active=false;
+ rc=dispatch(ctx,&plan);
+ /* Even a failed dispatch may have retired the mount. Never fall back to
+  * the ordinary unjournaled mutation after entering the protected gate. */
+ if(q->id!=expected||q->state||q->op!=5||s->fs!=fs||s->current!=current||
+    s->owner.pid!=plan.owner.pid||s->owner.session!=plan.owner.session||
+    s->owner.handle!=plan.owner.handle||s->owner.root!=plan.owner.root)return PO64_UNCERTAIN;
+ bool unchanged=po64_snapshot_available(fs,plan.at);
+ bool rebound=fs->active&&fs->namespace_root==profile&&fs->namespace_account==account&&
+  fs->namespace_session==plan.owner.session&&
+  authorized(q,plan.owner.pid,plan.owner.handle,plan.owner.root)&&po64_snapshot_available(fs,s->snapshot);
+ if(rc==PO64_BUSY&&unchanged&&rebound){
+  s->clip_op=clip;q->cross_clip.active=cross_clip;q->state=1;return PO64_BUSY;
+ }
+ if(rc==PO64_OK&&(!rebound||fs->mount_id==plan.at.mount||fs->pair.sequence<=plan.at.sequence))rc=PO64_UNCERTAIN;
+ if(rc==PO64_END||rc==PO64_BUSY)rc=PO64_DENIED;
+ if(rc==PO64_OK){
+  put(q->wire,s->snapshot.mount,8);put(q->wire+8,s->snapshot.sequence,8);put(q->wire+16,s->current,8);
+ }
+ if(unchanged&&rebound&&rc!=PO64_OK&&rc!=PO64_UNCERTAIN){
+  s->clip_op=clip;q->cross_clip.active=cross_clip;
+ }else{
+  s->clip_op=0;s->clip=(struct po64_row){0};s->clip_at=(struct po64_snapshot){0};s->clip_ordinal=0;
+  q->cross_clip.active=false;
+ }
+ q->paused=q->pause_seen=false;q->result=rc;q->state=2;
+ /* OK means terminal receipt is ready, not that the mutation succeeded.
+  * The client consumes its exact operation result through ex112_take. */
+ return PO64_OK;
+}
 bool ex112_pump(struct ex112_queue *q){
  if(!q||q->state!=1)return false;
  struct nf85_owner o=q->scope.owner;

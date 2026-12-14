@@ -2698,6 +2698,25 @@ enum po64_status s133_reverse_summary(struct rev175_volume_id *identity,struct r
  rc=tea133_rebound(old,binding.session,rc);if(rc!=PO64_OK)return rc;
  *identity=id;*out=result;return PO64_OK;
 }
+/* Candidate outer supervisor move callback. Not called from the broker
+ * pump or application trap; ex179_dispatch_move first parks the request.
+ * Do not enable routing until the remaining mutation barriers are in place. */
+static __attribute__((unused,noinline)) enum po64_status s179_reverse_move(void *opaque,const struct ex178_move_plan *plan){
+ if(!plan||opaque!=&s34_work.volume)return PO64_INVALID;
+ struct po64_service *fs=&s34_work.volume.objects;const struct usr_runtime *u=usr_global();
+ struct s34_guard *g=&s34_work.guard;struct po64_snapshot old;
+ if(!g->pool_mode||!s132_configured||!tea133_prepare(&old))return PO64_BUSY;
+ if(old.mount!=plan->at.mount||old.sequence!=plan->at.sequence)return PO64_STALE;
+ struct ex112_queue *owner=ex133_context_find(&s133_contexts,plan->owner.pid,plan->owner.handle,plan->owner.root);
+ if(!owner||owner->scope.fs!=fs||owner->scope.owner.session!=plan->owner.session||owner->volume_selected)return PO64_DENIED;
+ struct rev175_volume_id id;enum po64_status rc=rev175_bind_system(fs,old,installed_pool_boot_context(),
+  s130_private.pool.control.layout.id,g->ata.sectors,&g->data,&g->control,&s132_geometry,s132_generation,g,&id);
+ if(rc!=PO64_OK)return rc;
+ struct sp133_catalog_binding binding;rc=sp133_catalog_bind(fs,u,&binding);if(rc!=PO64_OK)return rc;
+ if(binding.session!=plan->owner.session)return PO64_DENIED;
+ rc=rev177_scoped_move(fs,u,&binding,old,id,&plan->source,&plan->destination);
+ return tea133_rebound(old,binding.session,rc);
+}
 /* Trusted shell controller candidate. Exact last reviewed ID only; not
  * invoked by any UI/hotkey until all ordinary file routes are fenced. */
 enum po64_status s133_reverse_undo(uint64_t expected){

@@ -1,5 +1,13 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.179 — внешний handoff очереди Explorer и terminal receipt (кандидат)
+
+База `6687bd3c11248ce4ce0fbd3e71380e9e8c069486`. [133.173](https://github.com/LPYURA2/OS/actions/runs/49255626970) и [133.174](https://github.com/LPYURA2/OS/actions/runs/49256185060) 7/7 PASS. [133.176](https://github.com/LPYURA2/OS/actions/runs/49257402204) 6/7 PASS, installed ещё выполнялся; [133.177](https://github.com/LPYURA2/OS/actions/runs/49258028283) broker-host PASS, guest ещё выполнялись; [133.178](https://github.com/LPYURA2/OS/actions/runs/49258961160) выполнялся. Новый CI не подтверждён.
+
+ex179_dispatch_move извлекает точный pending request через ex178, в одном serialized supervisor turn временно паркует busy/clipboard markers, сохраняет ID/packet, вызывает trusted external dispatch (exclusive admission, protected commit, rebind), возвращает terminal receipt через существующий ex112_take. BUSY без изменения snapshot откладывает запрос; после callback никакого обычного fallback. Старые clipboard receipt очищаются при remount, результат выдаётся только exact request; проверка rebind/actor и seq. s179_reverse_move candidate связывает existing tea133_prepare/rebound, rev175_bind_system, rev177_scoped_move. Не активирован в обычном pump (пока нет общей политики unsupported mutation barriers и live испытаний). Host fixture двух Explorer scopes использует реальный protected move/undo, проверяет defer, stale sibling, terminal receipt once. Никакого изменения пользовательского ABI, main/Alpha/Setup или дизайна. Ограничения: callback synchronous, не допускать process scheduling/reentrancy; другие busy queues/clipboards могут отложить admission; external media и unsupported операции ещё не учтены в глобальной истории. Не считать функцию готовой.
+
+Точка 133.180: сверить CI 133.176–179; подключить внешний маршрут в штатном supervisor pump с контролируемой активацией и определить безопасный barrier для неподдерживаемых изменений (не блокировать обычные операции и не делать ложную глобальную отмену); QEMU multiple windows/rename/CUT/undo/login. Затем Управление и shortcut с существующим Figma. GitHub-only, без force push.
+
 ## 133.178 — read-only подготовка штатного Explorer move (кандидат)
 
 База `78c90adc8f96ae102cc476b461a095a45ae32652`. [133.173 CI 7/7 PASS](https://github.com/LPYURA2/OS/actions/runs/49255626970); [133.174](https://github.com/LPYURA2/OS/actions/runs/49256185060) 6/7 PASS, installed ещё выполнялся; [133.176](https://github.com/LPYURA2/OS/actions/runs/49257402204) EFI build и broker-host PASS, guest ещё выполнялись; [133.177](https://github.com/LPYURA2/OS/actions/runs/49258028283) make system PASS, CI ещё выполнялся. 133.175 прежний EFI failure исправлен 176. Новый CI не подтверждён.

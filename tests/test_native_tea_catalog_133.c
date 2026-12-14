@@ -1475,6 +1475,55 @@ static uint64_t reverse_broker_ordinal(struct ex111_scope *s,const struct sd64_k
   if(!sd64_compare(&row.entry.key,k))return i;
  }
 }
+struct reverse179_fixture {struct ex112_queue *first,*second;unsigned calls;bool defer;};
+static enum po64_status reverse179_dispatch(void *opaque,const struct ex178_move_plan *plan){
+ struct reverse179_fixture *x=opaque;++x->calls;
+ assert(!x->first->state&&!x->first->scope.clip_op&&!x->first->cross_clip.active&&x->first->id);
+ if(x->defer)return PO64_BUSY;
+ struct ex132_park park;
+ assert(ex133_context_capture(x->first,&park)==PO64_OK&&ex133_context_capture(x->second,&park)==PO64_OK);
+ const struct usr_runtime *u=x->first->scope.users;
+ struct sp133_catalog_binding binding;assert(sp133_catalog_bind(&fs,u,&binding)==PO64_OK);
+ struct rev175_volume_id id={7,19};
+ enum po64_status rc=rev177_scoped_move(&fs,u,&binding,plan->at,id,&plan->source,&plan->destination);
+ if(rc!=PO64_OK)return rc;
+ assert(ex133_catalog_rebind(x->first,&volume,plan->at)==PO64_OK);
+ assert(ex133_catalog_rebind(x->second,&volume,plan->at)==PO64_OK);
+ return PO64_OK;
+}
+static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue *second){
+ struct ex111_scope *s=&first->scope;const struct nf85_owner o=s->owner;
+ struct sd64_key a=key(s->directory_root,"Reverse-handoff-a.txt"),bkey=key(s->directory_root,"Reverse-handoff-b.txt");
+ struct po64_row row;assert(po64_create_file(&fs,snap(),&a,5,read_pkg,0,&row)==PO64_OK);
+ assert(ex119_refresh(s,o.pid,o.handle,o.root)==PO64_OK);
+ assert(ex119_allow_edit(s,o.pid,o.handle,o.root)==PO64_OK);
+ const uint64_t ordinal=reverse_broker_ordinal(s,&a);
+ uint8_t packet[EX120_EDIT_BYTES]={0},receipt[EX120_RECEIPT_BYTES];uint64_t request;
+ put(packet,1,4);put(packet+4,EX119_RENAME,4);put(packet+12,bkey.length,4);
+ put(packet+16,s->snapshot.mount,8);put(packet+24,s->snapshot.sequence,8);put(packet+32,s->current,8);
+ put(packet+40,ordinal,8);put(packet+48,row.entry.target,8);put(packet+56,row.revision,8);memcpy(packet+64,bkey.name,bkey.length);
+ assert(ex120_submit_edit(first,o.pid,o.handle,o.root,packet,sizeof packet,&request)==PO64_OK);
+ struct reverse179_fixture x={first,second,0,true};unsigned before=writes;
+ assert(ex179_dispatch_move(first,request+1,reverse179_dispatch,&x)==PO64_STALE&&!x.calls);
+ assert(ex179_dispatch_move(first,request,reverse179_dispatch,&x)==PO64_BUSY&&x.calls==1&&first->state==1&&writes==before);
+ x.defer=false;
+ assert(ex179_dispatch_move(first,request,reverse179_dispatch,&x)==PO64_OK&&x.calls==2&&first->state==2);
+ assert(ex179_dispatch_move(first,request,reverse179_dispatch,&x)==PO64_STALE&&x.calls==2);
+ assert(!ex112_pump(first)&&find(&bkey).entry.target==row.entry.target);
+ assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
+ assert(rev169_get(receipt,8)==s->snapshot.mount&&rev169_get(receipt+8,8)==s->snapshot.sequence);
+ assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_DENIED);
+ assert(second->scope.snapshot.mount==fs.mount_id&&!po64_snapshot_available(&fs,second->scope.snapshot));
+ struct sp133_catalog_binding binding;assert(sp133_catalog_bind(&fs,s->users,&binding)==PO64_OK);
+ struct po64_snapshot old=snap();struct rev175_volume_id id={7,19};struct rev173_summary summary;
+ assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK&&summary.latest.id);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ old=snap();assert(rev177_scoped_undo(&fs,s->users,&binding,old,id,summary.latest.id)==PO64_OK);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ assert(find(&a).entry.target==row.entry.target);
+ row=find(&a);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ puts("REVERSE179 outer queue handoff: deferred admission, durable rename/undo, two windows, terminal receipt exactly once PASS");
+}
 static void reverse_broker_test(struct usr_runtime *u,uint64_t profile){
  bool deny=false;struct rev133_service reverse={.memory={&deny,reverse_test_alloc,reverse_test_release}};
  struct sd64_key a=key(profile,"Reverse-broker-a.txt"),b=key(profile,"Reverse-broker-b.txt"),c=key(profile,"Reverse-broker-c.txt");
@@ -2415,6 +2464,7 @@ int main(int argc,char **argv){
  assert(stale.scope.snapshot.mount==fs.mount_id&&!po64_snapshot_available(&fs,stale.scope.snapshot));
  assert(ex133_context_capture(&explorer,&park)==PO64_OK&&ex133_context_capture(&stale,&park)==PO64_OK);
  assert(ex133_catalog_rebind(&explorer,&volume,prior)==PO64_DENIED);
+ reverse179_handoff_test(&explorer,&stale);
  ex112_discard(&explorer);ex112_discard(&stale);
  assert(pr_transition(&processes,pid,16,PR_EXITED)==PR_OK&&pr_transition(&processes,other_pid,17,PR_EXITED)==PR_OK);(void)usr_reconcile(&u);
  assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_STALE);

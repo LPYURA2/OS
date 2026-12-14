@@ -123,6 +123,13 @@ enum po64_status ex153_submit_state(struct ex112_queue *,uint32_t,uint64_t,uint6
  * Caller must revalidate exact request ID/owner and serialized admission
  * before committing, and must never fall back after an uncertain result. */
 enum po64_status ex178_queue_plan(struct ex112_queue *,uint64_t,struct ex178_move_plan *);
+/* Trusted outer supervisor only, no application entry. The callback
+ * exclusively owns admission, protected commit, profile re-restriction
+ * and rebind of all windows. A successful dispatch must never be followed
+ * by an ordinary pump of that request. END only before invoking callback.
+ * BUSY with an unchanged snapshot means deferred, not a terminal receipt. */
+typedef enum po64_status (*ex179_move_dispatch)(void *,const struct ex178_move_plan *);
+enum po64_status ex179_dispatch_move(struct ex112_queue *,uint64_t,ex179_move_dispatch,void *);
 bool ex112_pump(struct ex112_queue *);
 enum po64_status ex112_take(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
 /* True for the exact live owner of a pending worker or its terminal
