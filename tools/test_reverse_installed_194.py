@@ -71,7 +71,11 @@ def rename_document(desktop, profile):
     wait(desktop, b"SFS129 DOCUMENT SAVE PASS", seconds=180)
     keys(desktop, "alt-f4")
     wait(desktop, close, seconds=120, occurrence=closed + 1)
+    return rename_existing_document(desktop, profile)
 
+
+def rename_existing_document(desktop, profile):
+    """Rename the sole Documents fixture through the ordinary Explorer."""
     pid = open_idle_explorer(desktop, profile)
     prefix = EDIT + b" pid=" + pid
     park = b"STYLEOS TEA70 PARK pid=" + pid + b" "
@@ -145,6 +149,13 @@ def cold_other_profile_refusal(desktop, alice, bob):
             and actual[1] != alice[1], "wrong distinct undo actor")
     wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
     initialize_login_pointer(desktop, "reverse-other-profile-login")
+    refuse_at_boundary(desktop, "reverse-other-profile-refused")
+    print("REVERSE199 distinct cold profile, own boundary and no undo PASS",
+          flush=True)
+
+
+def refuse_at_boundary(desktop, screenshot):
+    """An authenticated profile with a boundary has no undoable latest."""
     keys(desktop, "ctrl-alt-z")
     summary = wait(desktop, b"STYLEOS REVERSE196 SUMMARY ", seconds=120)
     fields = re.fullmatch(
@@ -153,14 +164,14 @@ def cold_other_profile_refusal(desktop, alice, bob):
         rb" profile=0x([0-9a-f]+) object=0x([0-9a-f]+)"
         rb" bytes=0x([0-9a-f]+)", summary,
     )
-    require(fields, "malformed other-profile history summary")
+    require(fields, "malformed boundary history summary")
     latest, barrier, pending, profile, obj, size = (
         int(value, 16) for value in fields.groups()
     )
     require(barrier > 0 and (latest, pending, profile, obj, size) ==
-            (0, 0, 0, 0, 0), "other-profile history exposed a record")
+            (0, 0, 0, 0, 0), "history exposed a record beyond its boundary")
     wait(desktop, b"STYLEOS REVERSE196 NO UNDO", seconds=120)
-    poweroff_live_desktop(desktop, desktop.screen("reverse-other-profile-refused"), ())
+    poweroff_live_desktop(desktop, desktop.screen(screenshot), ())
     lines = complete_serial_lines(desktop.uart.read_bytes())
     require(not any(line.startswith((b"STYLEOS REVERSE196 UNDO ",
                                      b"STYLEOS REVERSE196 AFTER ",
@@ -168,9 +179,7 @@ def cold_other_profile_refusal(desktop, alice, bob):
                                      BARRIER, b"STYLEOS REVERSE195 MOVE"))
                     for line in lines), "unexpected mutation or failed history query")
     require(sum(line == b"STYLEOS REVERSE196 NO UNDO" for line in lines) == 1,
-            "wrong other-profile refusal count")
-    print("REVERSE199 distinct cold profile, own boundary and no undo PASS",
-          flush=True)
+            "wrong boundary refusal count")
 
 
 def cold_undo_document(desktop, alice, object_id):
@@ -212,6 +221,36 @@ def cold_undo_document(desktop, alice, object_id):
     require(sum(line.startswith(b"STYLEOS REVERSE196 UNDO ") for line in lines) == 1,
             "undo unexpectedly replayed")
     desktop.screen("reverse-cold-undo")
+
+
+def cold_create_after_move(desktop, alice, object_id):
+    """A later ordinary create fences a previously undoable rename."""
+    initial_welcome(desktop)
+    keys(desktop, "ret")
+    require(session(wait(desktop, SESSION, seconds=120))[:2] ==
+            alice[:2], "wrong boundary-test owner")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, "reverse-boundary-login")
+    require(rename_existing_document(desktop, alice[1]) == object_id,
+            "boundary test moved the wrong document")
+    start = len(complete_serial_lines(desktop.uart.read_bytes()))
+    private_file(desktop, alice[1], False, "reverse200-create",
+                 name="reverse200.txt")
+    assert_barrier_receipts(
+        complete_serial_lines(desktop.uart.read_bytes())[start:], [alice[1]]
+    )
+    poweroff_live_desktop(desktop, desktop.screen("reverse-boundary-poweroff"), ())
+    print("REVERSE200 later create published a durable boundary PASS", flush=True)
+
+
+def cold_owner_boundary_refusal(desktop, alice):
+    initial_welcome(desktop)
+    keys(desktop, "ret")
+    require(session(wait(desktop, SESSION, seconds=120))[:2] ==
+            alice[:2], "wrong cold boundary-test owner")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, "reverse-cold-boundary-login")
+    refuse_at_boundary(desktop, "reverse-cold-boundary-refused")
 
 
 def check_document(program, disk, public, expected, profile, name, object_id):
@@ -319,6 +358,21 @@ def main(efi, output):
     print("REVERSE197 clean shutdown, cold undo and durable restored document PASS",
           flush=True)
     print("REVERSE199 other-profile refusal followed by exact owner undo PASS",
+          flush=True)
+
+    with guest(output / "cold-move-create-boundary", disk) as desktop:
+        cold_create_after_move(desktop, alice, object_id)
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1],
+                   "reverse195.txt", object_id)
+    absent_document(program, disk, public, expected, alice[1], original_name)
+    with guest(output / "cold-owner-boundary-refusal", disk) as desktop:
+        cold_owner_boundary_refusal(desktop, alice)
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1],
+                   "reverse195.txt", object_id)
+    absent_document(program, disk, public, expected, alice[1], original_name)
+    print("REVERSE200 same-owner newer boundary prevents cold older undo PASS",
           flush=True)
 
 
