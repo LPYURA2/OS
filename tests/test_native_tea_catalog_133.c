@@ -1,4 +1,5 @@
 #include <styleos/style_reverse_133.h>
+#include <styleos/style_reverse_journal_169.h>
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
@@ -1511,6 +1512,39 @@ static void reverse_broker_test(struct usr_runtime *u,uint64_t profile){
  (void)usr_reconcile(u);
  puts("REVERSE168 two authenticated file broker scopes: shared history, stale scope, allocation refusal, sequential undo PASS");
 }
+static void reverse_journal_test(struct usr_runtime *u,uint64_t profile){
+ struct sd64_key a=key(profile,"Reverse-journal-a.txt"),b=key(profile,"Reverse-journal-b.txt");
+ struct po64_row row;assert(po64_create_file(&fs,snap(),&a,5,read_pkg,0,&row)==PO64_OK);
+ struct sp133_catalog_binding actor;assert(sp133_catalog_bind(&fs,u,&actor)==PO64_OK);
+ struct rev169_record r={.id=1,.account=actor.account,.profile=actor.profile,.volume_hi=7,.volume_lo=19,
+  .object=row.entry.target,.revision=row.revision,.bytes=row.bytes,.phase=REV169_INTENT,.before=a,.after=b};
+ uint8_t wire[REV169_BYTES],again[REV169_BYTES];struct rev169_record decoded={0};
+ assert(rev169_encode(&r,wire,sizeof wire)&&rev169_decode(wire,sizeof wire,&decoded));
+ assert(rev169_encode(&decoded,again,sizeof again)&&!memcmp(wire,again,sizeof wire));
+ assert(!rev169_decode(wire,sizeof wire-1,&decoded)&&decoded.id==1);
+ wire[40]^=1;assert(!rev169_decode(wire,sizeof wire,&decoded)&&decoded.id==1);wire[40]^=1;
+ wire[73]=1;rev169_put(wire+620,rev169_crc(wire,620),4);
+ assert(!rev169_decode(wire,sizeof wire,&decoded));assert(rev169_encode(&r,wire,sizeof wire));
+ assert(rev169_transition(REV169_INTENT,REV169_COMMITTED));
+ assert(rev169_transition(REV169_COMMITTED,REV169_UNDO_INTENT));
+ assert(rev169_transition(REV169_UNDO_INTENT,REV169_UNDONE));
+ assert(!rev169_transition(REV169_UNDONE,REV169_COMMITTED)&&!rev169_transition(REV169_INTENT,REV169_UNDONE));
+ enum rev169_position p=REV169_CONFLICT;
+ assert(rev169_observe(&r,&fs,u,7,19,&p)==PO64_OK&&p==REV169_AT_BEFORE);
+ assert(rev169_observe(&r,&fs,u,7,20,&p)==PO64_STALE&&p==REV169_AT_BEFORE);
+ struct rev169_record foreign=r;foreign.account^=UINT64_C(0x100000000);
+ assert(rev169_observe(&foreign,&fs,u,7,19,&p)==PO64_DENIED&&p==REV169_AT_BEFORE);
+ assert(po64_change_file(&fs,snap(),&row,&b)==PO64_OK);
+ assert(rev169_observe(&r,&fs,u,7,19,&p)==PO64_OK&&p==REV169_AT_AFTER);
+ assert(po64_create_empty(&fs,snap(),&a,0)==PO64_OK);
+ assert(rev169_observe(&r,&fs,u,7,19,&p)==PO64_OK&&p==REV169_CONFLICT);
+ struct po64_row other=find(&a);assert(po64_change_file(&fs,snap(),&other,0)==PO64_OK);
+ row=find(&b);assert(po64_change_file(&fs,snap(),&row,&a)==PO64_OK);
+ assert(rev169_observe(&r,&fs,u,7,19,&p)==PO64_OK&&p==REV169_AT_BEFORE);
+ row=find(&a);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ assert(rev169_observe(&r,&fs,u,7,19,&p)==PO64_OK&&p==REV169_CONFLICT);
+ puts("REVERSE169 canonical journal record: CRC, phase transitions, authenticated real StyleFS observation, conflicts PASS");
+}
 static void reverse_file_test(struct usr_runtime *u,uint64_t profile){
  bool deny=false;struct rev133_service reverse={.memory={&deny,reverse_test_alloc,reverse_test_release}};
  struct sd64_key a=key(profile,"Reverse-original.txt"),b=key(profile,"Reverse-renamed.txt");
@@ -1601,6 +1635,7 @@ static void workspace_independent_import_test(void){
  }
  puts("SPACE133 independent workspace import: blank StyleFS, new user/runtime, carrier only, missing packages and protected settings, file and saved space after cold restart PASS");
  reverse_broker_test(u,identity.profile_id);
+ reverse_journal_test(u,identity.profile_id);
  reverse_file_test(u,identity.profile_id);
 }
 static uint8_t explorer_packet[EX153_STATE_BYTES],explorer_scratch[EX153_STATE_BYTES];

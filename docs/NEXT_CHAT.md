@@ -1,3 +1,13 @@
+## 133.169 — формат долговременной записи Reverse (кандидат)
+
+База 133.168 `00f187f62538cadceee769d58b655a77e1d0402c`: [CI](https://github.com/LPYURA2/OS/actions/runs/49245770995) ещё выполнялся при сверке, не считать PASS. Последняя проверенная база 133.167 — [7/7](https://github.com/LPYURA2/OS/actions/runs/49172937381). Независимый следующий шаг не меняет провайдер и файловый маршрут 133.168.
+
+Добавлен STYREV01: канонический фиксированный wire одной записи (не квота количества записей), явные LE поля, версия, CRC, точные до/после ключи, object/revision/bytes, account/profile, opaque stable volume identity. Фазы intent/committed/undo-intent/undone/cancelled/uncertain, проверка переходов; наблюдение фактического расположения в одном свежем аутентифицированном snapshot без записи, replay или автоматического признания commit. Несовпадающий том, профиль, объект, ревизия, занятые оба имени и ошибки не разрешают автоматическое действие. CRC — не аутентификация. Host-тест использует реальную StyleFS и повреждённые записи; новый CI не завершён. Пока нет фактической записи журнала на диск, доказанной durable volume identity, интеграции с protected storage, штатного lifecycle/rebind и полной истории. Запрещена автоматическая активация undo до завершения этих задач.
+
+Сверено оборудование: CPU132 штатная UEFI MP inventory + ACPI MADT/CPUID, динамический roster, отдельные PCI/ACPI реализации и SMP-проверки. Проверенный сценарий tools/test_smp_guest_133.py задаёт GenuineIntel; не объявлять физический Intel/AMD или работу всех устройств принятой. Дополнено HARDWARE_AND_FILESYSTEM_COMPATIBILITY.md без изменения железного фундамента.
+
+Точка 133.170: проверить CI 133.168/169, затем protected durable journal и доказанная устойчивая идентичность тома, supervisor lifecycle/rebind. Проверить холодный запуск и прерывания записи; затем штатная активация и Управление/shortcut. Main, Alpha, Setup, Figma не менять. GitHub-only, без force push.
+
 ## 133.168 — маршрут файлового брокера и общая история (кандидат)
 
 База 133.167 `abad48c842e4cc5f9e7b83ced27341d82bcfa82c`: [CI 7/7 PASS](https://github.com/LPYURA2/OS/actions/runs/49172937381), включая installed-regression, три workspace-варианта и GCC/Clang ASAN/UBSAN host-проверку Reverse (REVERSE133 в [broker-host](https://github.com/LPYURA2/OS/actions/runs/49172937381/job/151267723564)).
