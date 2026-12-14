@@ -252,8 +252,8 @@ def cold_create_after_move(desktop, alice, object_id):
     print("REVERSE200 later create published a durable boundary PASS", flush=True)
 
 
-def cold_delete_after_move(desktop, alice, object_id):
-    """Delete the sole document through Explorer after a durable rename."""
+def cold_delete_after_move(desktop, alice, object_id, *, permanent=False):
+    """Delete the sole document through the requested Explorer confirmation."""
     initial_welcome(desktop)
     keys(desktop, "ret")
     require(session(wait(desktop, SESSION, seconds=120))[:2] ==
@@ -290,7 +290,8 @@ def cold_delete_after_move(desktop, alice, object_id):
             "deletion test did not enter Documents")
 
     # The disposable profile has exactly one document at this point.
-    # Cancel an ordinary confirmation before allowing the actual mutation.
+    # Cancel the requested confirmation before allowing the actual mutation.
+    delete_key = "shift-delete" if permanent else "delete"
     start = len(complete_serial_lines(desktop.uart.read_bytes()))
 
     def input_and_park(name):
@@ -300,7 +301,7 @@ def cold_delete_after_move(desktop, alice, object_id):
         wait(desktop, park, seconds=120, occurrence=count + 1)
 
     input_and_park("home")
-    input_and_park("delete")
+    input_and_park(delete_key)
     desktop.screen("reverse-delete-confirmation")
     input_and_park("esc")
     cancelled = complete_serial_lines(desktop.uart.read_bytes())[start:]
@@ -311,7 +312,38 @@ def cold_delete_after_move(desktop, alice, object_id):
                     for line in cancelled),
             "cancelled confirmation published a mutation or history")
     desktop.screen("reverse-delete-cancelled")
-    lines, receipt = action(5, "delete", "ret")
+    lines, receipt = action(5, delete_key, "ret")
+    if permanent:
+        boundaries = [(index, re.fullmatch(
+            BARRIER + rb" pid=0x([0-9a-f]+) profile=0x([0-9a-f]+)"
+            rb" session=0x([0-9a-f]+) before=0x([0-9a-f]+)"
+            rb" after=0x([0-9a-f]+)", line,
+        )) for index, line in enumerate(lines) if line.startswith(BARRIER)]
+        require(len(boundaries) == 1 and boundaries[0][1],
+                "missing or duplicate permanent deletion boundary")
+        index, match = boundaries[0]
+        owner, profile, sid, before, after = (
+            int(value, 16) for value in match.groups()
+        )
+        require(owner == int(pid, 16) and profile == alice[1] and sid
+                and before < after, "wrong permanent deletion boundary")
+        require(index < lines.index(receipt)
+                and receipt.endswith(b" directory=0x" + directory[1]),
+                "permanent deletion receipt preceded its boundary")
+        require(sum(line.startswith(prefix + b" op=0x0000000000000005")
+                    for line in lines) == 1, "duplicate permanent edit receipt")
+        require(not any(line.startswith((b"STYLEOS REVERSE208 DELETE",
+                                         b"STYLEOS REVERSE195 MOVE"))
+                        for line in lines),
+                "permanent deletion used a reversible provider")
+        desktop.screen("reverse-after-permanent-delete")
+        keys(desktop, "esc")
+        wait(desktop, b"STYLEOS TEA69 RETIRED pid=" + pid + b" ", seconds=120)
+        poweroff_live_desktop(
+            desktop, desktop.screen("reverse-permanent-delete-poweroff"), ()
+        )
+        return
+
     marker = b"STYLEOS REVERSE208 DELETE"
     retained = [(index, re.fullmatch(
         marker + rb" pid=0x([0-9a-f]+) profile=0x([0-9a-f]+)"
@@ -550,12 +582,19 @@ def main(efi, output):
                    "reverse195.txt", deleted_object)
     absent_document(program, disk, public, expected_delete, alice[1],
                     f"Документ-{deleted_object}.txt")
-    # Leave the disposable Documents directory empty for the next fixture.
+    # The restored file is now removed by the explicit permanent route.
     with guest(output / "cold-delete-cleanup", disk) as desktop:
-        cold_delete_after_move(desktop, alice, deleted_object)
+        cold_delete_after_move(desktop, alice, deleted_object, permanent=True)
     verify(program, disk, public, package)
     absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
-    print("REVERSE208 installed retained delete, cold exact undo and cleanup PASS", flush=True)
+    with guest(output / "cold-permanent-delete-refusal", disk) as desktop:
+        cold_owner_boundary_refusal(desktop, alice)
+    verify(program, disk, public, package)
+    absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
+    absent_document(program, disk, public, expected_delete, alice[1],
+                    f"Документ-{deleted_object}.txt")
+    print("REVERSE208 installed retained delete and cold exact undo PASS", flush=True)
+    print("REVERSE213 permanent delete, cold absence and undo refusal PASS", flush=True)
 
     with guest(output / "cold", disk) as desktop:
         initial_welcome(desktop)
