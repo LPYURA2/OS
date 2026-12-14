@@ -1218,3 +1218,111 @@ enum po64_status reverse_scoped_retention_set(
     };
     return scoped(fs, users, binding, at.sequence, reverse_policy_query, &request);
 }
+
+/* Evaluate the stored policy and the canonical history in one protected
+ * snapshot. No expiry marker, payload mutation or journal write occurs. */
+static __attribute__((noinline)) enum po64_status reverse_expiry_scan(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    struct reverse_expiry_review *review = context;
+    struct reverse_policy_request policy = {0};
+    enum po64_status status = reverse_policy_query(
+        fs, users, binding, at, &policy);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (policy.result != REVERSE_RETENTION_WEEK) {
+        return PO64_DENIED;
+    }
+
+    struct rev173_summary history;
+    status = rev173_scan(fs, users, at, binding->account,
+                         binding->profile, &history);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (history.pending.id) {
+        return PO64_BUSY;
+    }
+    review->history.sequence = at.sequence;
+    review->history.last_id = history.last_id;
+    review->history.clear_id = history.clear_id;
+    if (!history.count) {
+        return PO64_OK;
+    }
+
+    uint64_t journal;
+    status = rev170_profile_dir(fs, &at, binding->account,
+                                binding->profile, false, &journal);
+    if (status != PO64_OK) {
+        return status;
+    }
+    bool prefix_open = true;
+    uint64_t previous_time = 0;
+    for (uint64_t ordinal = 0; ordinal < history.count; ++ordinal) {
+        struct sd64_key key = {.parent = journal, .length = 16};
+        rev170_hex(key.name, history.clear_id + ordinal + 1);
+        struct po64_row row;
+        status = po159_lookup(fs, at, &key, &row);
+        if (status != PO64_OK) {
+            return status;
+        }
+        struct rev169_record record;
+        status = rev173_checked_row(fs, at, &row, binding->account,
+                                    binding->profile, &record);
+        if (status != PO64_OK) {
+            return status;
+        }
+        /* Even a later, ineligible record may expose a backwards clock.
+         * Do not return an earlier partial result in that case. */
+        if (record.created_at) {
+            if (record.created_at > review->now ||
+                record.created_at < previous_time) {
+                return PO64_STALE;
+            }
+            previous_time = record.created_at;
+        }
+        if (!prefix_open) {
+            continue;
+        }
+        const struct rev175_volume_id volume = review->history.volume;
+        if (record.volume_hi != volume.hi || record.volume_lo != volume.lo ||
+            !reverse_retention_expired(policy.result, record.created_at,
+                                       review->now)) {
+            prefix_open = false;
+            continue;
+        }
+        review->through_id = record.id;
+        ++review->eligible_count;
+    }
+    return po64_snapshot_available(fs, at) ? PO64_OK : PO64_STALE;
+}
+
+enum po64_status reverse_scoped_expiry_review(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, bool trusted_utc, uint64_t now,
+    struct reverse_expiry_review *out)
+{
+    if (!out || !binding || (!volume.hi && !volume.lo)) {
+        return PO64_INVALID;
+    }
+    if (!trusted_utc || !now) {
+        return PO64_DENIED;
+    }
+    if (!po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    struct reverse_expiry_review review = {
+        .history = {.binding = *binding, .volume = volume},
+        .now = now,
+    };
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                    reverse_expiry_scan, &review);
+    if (status == PO64_OK) {
+        *out = review;
+    }
+    return status;
+}

@@ -279,6 +279,20 @@ enum po64_status reverse_scoped_retention_set(
     const struct sp133_catalog_binding *, struct po64_snapshot,
     enum reverse_retention_mode expected, enum reverse_retention_mode desired,
     bool confirmed);
+/* Read-only expiry review, not deletion authority. The eligible interval
+ * is a contiguous prefix of visible history. Unknown dates and other
+ * volumes stop that prefix; any pending record or contradictory clock
+ * ordering prevents a successful review. The caller must establish UTC
+ * trust before requesting one. Recheck all facts before any future commit. */
+struct reverse_expiry_review {
+    struct reverse_management_review history;
+    uint64_t now, through_id, eligible_count;
+};
+enum po64_status reverse_scoped_expiry_review(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, bool trusted_utc, uint64_t now,
+    struct reverse_expiry_review *);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);

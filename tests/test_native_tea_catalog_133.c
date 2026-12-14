@@ -2808,6 +2808,55 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     puts("REVERSE210 confirmed clear: cold marker, bounded cleanup, preserved live files and monotonic IDs PASS");
     puts("REVERSE214 cold cleanup resume, exact retained bytes and allocator space PASS");
     puts("REVERSE219 reviewed clear: explicit consent, stale refusal and durable cleanup steps PASS");
+
+    /* Start from the surviving clear marker and one dated, undone move.
+     * The next records deliberately exercise fresh and unknown dates. */
+    struct reverse_expiry_review expiry = {.through_id = UINT64_MAX};
+    const uint64_t now = created_at + 1 + UINT64_C(604800);
+    unchanged = writes;
+    assert(reverse_scoped_expiry_review(&fs, users, &binding, snap(),
+        volume_id, false, now, &expiry) == PO64_DENIED);
+    assert(reverse_scoped_expiry_review(&fs, users, &binding, snap(),
+        volume_id, true, now, &expiry) == PO64_DENIED);
+    assert(writes == unchanged && expiry.through_id == UINT64_MAX);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_UNLIMITED, REVERSE_RETENTION_WEEK, true) == PO64_OK);
+    unchanged = writes;
+    assert(reverse_scoped_expiry_review(&fs, users, &binding, snap(),
+        volume_id, true, now - 1, &expiry) == PO64_OK);
+    assert(!expiry.through_id && !expiry.eligible_count && writes == unchanged);
+    assert(reverse_scoped_expiry_review(&fs, users, &binding, snap(),
+        volume_id, true, now, &expiry) == PO64_OK);
+    assert(expiry.through_id == clear + 1 && expiry.eligible_count == 1 &&
+           expiry.history.last_id == clear + 1 && writes == unchanged);
+    assert(reverse_scoped_record_barrier_at(&fs, users, &binding, snap(),
+        volume_id, now) == PO64_OK);
+    unchanged = writes;
+    assert(reverse_scoped_expiry_review(&fs, users, &binding, snap(),
+        volume_id, true, now, &expiry) == PO64_OK);
+    assert(expiry.through_id == clear + 1 && expiry.eligible_count == 1 &&
+           expiry.history.last_id == clear + 2 && writes == unchanged);
+    assert(reverse_scoped_expiry_review(&fs, users, &binding, snap(),
+        volume_id, true, now - 1, &expiry) == PO64_STALE);
+    assert(expiry.through_id == clear + 1 && writes == unchanged);
+    assert(reverse_scoped_record_barrier(&fs, users, &binding, snap(),
+        volume_id) == PO64_OK);
+    assert(reverse_scoped_record_barrier_at(&fs, users, &binding, snap(),
+        volume_id, now + 1) == PO64_OK);
+    unchanged = writes;
+    assert(reverse_scoped_expiry_review(&fs, users, &binding, snap(),
+        volume_id, true, now + UINT64_C(604801), &expiry) == PO64_OK);
+    assert(expiry.through_id == clear + 2 && expiry.eligible_count == 2 &&
+           expiry.history.last_id == clear + 4 && writes == unchanged);
+    assert(reverse_scoped_record_barrier_at(&fs, users, &binding, snap(),
+        volume_id, now - 1) == PO64_OK);
+    unchanged = writes;
+    assert(reverse_scoped_expiry_review(&fs, users, &binding, snap(),
+        volume_id, true, now + UINT64_C(604801), &expiry) == PO64_STALE);
+    assert(expiry.through_id == clear + 2 && writes == unchanged);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_WEEK, REVERSE_RETENTION_UNLIMITED, true) == PO64_OK);
+    puts("REVERSE226 read-only expiry review: policy, week, fresh, unknown and clock refusal PASS");
 }
 
 /* A separate installation for the extended Reverse workload. Retain all
