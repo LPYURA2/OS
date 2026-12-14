@@ -205,3 +205,11 @@ explorer_pump_with_tracking / explorer_context_pump: единый планиро
 
 Ограничения: unrelated clipboard/receipt, ordinary mutation barrier и остальные источники записи ещё требуют интеграции; handler не включён в штатной системе. Точка 133.187: сверить CI 182–186, устранить блокеры admission, связать durable barrier с реальным worker, затем installed QEMU и UI (hotkey, Управление). Main, Alpha, фундамент, дизайн не менять. GitHub-only, без force push.
 
+## 133.187 — ordinary create с durable Reverse barrier (кандидат)
+
+База `9f657c078a4292225b166ec0c0cb76cd8b1037ea`. При сверке [133.182](https://github.com/LPYURA2/OS/actions/runs/49262610484) 7/7 PASS; [133.183](https://github.com/LPYURA2/OS/actions/runs/49263587924) и [133.184](https://github.com/LPYURA2/OS/actions/runs/49264311109) 6/7 PASS; [133.185](https://github.com/LPYURA2/OS/actions/runs/49264997365) broker-host PASS; [133.186](https://github.com/LPYURA2/OS/actions/runs/49265643985) выполнялся. Новый CI не подтверждён.
+
+Добавлен отдельный trusted explorer_dispatch_barrier_create для FILE/DIRECTORY на primary profile. Проверяет исходный пакет, identity, права, отсутствие курсоров/clipboard, исходный снимок и свободное имя; паркует запрос только для синхронного callback записи durable boundary. После восстановления restricted mount проверяет новый mount/sequence и повторно свободное имя, вызывает существующий ex119_edit. Пакет приложения не переписывается; нет ordinary fallback или автоматического retry после publication. Host test теперь выполняет создание реального файла через scoped barrier вместо ручного моделирования, проверяет false OK без remount, BUSY без записей, сохранение пакета, одноразовый receipt и отказ отмены более раннего действия. DIRECTORY использует тот же маршрут, отдельный тест ещё нужен.
+
+Ограничения: entry point пока не подключён к штатному pump; тесты новой ревизии ожидают CI. Другие операции, конкурирующие очереди и остальные источники записи ещё требуют integration. Точка 133.188: сверить CI 183–187, добавить маршрутизацию create и проверку DIRECTORY, расширить ordinary barrier на остальные операции с сохранением точного ticket и упорядочиванием; QEMU installed и UI после проверки. Main, Alpha, фундамент, дизайн не менять. CODE_QUALITY сохраняется. GitHub-only, без force push.
+

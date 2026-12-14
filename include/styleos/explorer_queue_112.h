@@ -130,6 +130,16 @@ enum po64_status ex178_queue_plan(struct ex112_queue *,uint64_t,struct ex178_mov
  * BUSY with an unchanged snapshot means deferred, not a terminal receipt. */
 typedef enum po64_status (*explorer_tracked_move_handler)(void *,const struct ex178_move_plan *);
 enum po64_status explorer_dispatch_tracked_move(struct ex112_queue *,uint64_t,explorer_tracked_move_handler,void *);
+
+/* Candidate for an ordinary creation preceded by a durable undo boundary.
+ * The synchronous supervisor callback records only the boundary and
+ * restores every restricted scope. No application execution or queue
+ * pumping may occur inside it. The original edit packet is never changed.
+ * END means not a creation; BUSY means deferred only before publication. */
+typedef enum po64_status (*explorer_history_barrier_handler)(
+    void *, struct nf85_owner, struct po64_snapshot);
+enum po64_status explorer_dispatch_barrier_create(
+    struct ex112_queue *, uint64_t, explorer_history_barrier_handler, void *);
 /* Supervisor scheduling adapter. A deferred tracked edit stays pending.
  * With a handler, only clipboard marks may fall back from the move planner
  * to the ordinary edit worker. Unsupported mutations are rejected until

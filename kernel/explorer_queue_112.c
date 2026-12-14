@@ -948,6 +948,131 @@ enum po64_status explorer_dispatch_tracked_move(
      * operation status belongs to ex112_take, not this return value. */
     return PO64_OK;
 }
+/* A create has no source ticket or streaming cursor. After the protected
+ * excursion, use the existing scoped editor under the fresh restricted
+ * mount, without rewriting the application's observed snapshot. */
+enum po64_status explorer_dispatch_barrier_create(
+    struct ex112_queue *queue, uint64_t request_id,
+    explorer_history_barrier_handler record_barrier, void *context)
+{
+    if (!queue || !request_id || !record_barrier || !context) {
+        return PO64_INVALID;
+    }
+    if (queue->state != 1 || queue->id != request_id) {
+        return PO64_STALE;
+    }
+    const unsigned operation = (unsigned)get(queue->edit + 4, 4);
+    if (queue->op != 5 ||
+        (operation != EX119_FILE && operation != EX119_DIRECTORY)) {
+        return PO64_END;
+    }
+
+    struct ex111_scope *scope = &queue->scope;
+    const struct nf85_owner owner = scope->owner;
+    if (!authorized(queue, owner.pid, owner.handle, owner.root) ||
+        !scope->edit_allowed || queue->volume_selected) {
+        return PO64_DENIED;
+    }
+    if (queue->tree.active || queue->file.writer.active ||
+        queue->cross.active || queue->preview_reader.active ||
+        queue->preview_token || queue->search_poll || queue->paused ||
+        queue->file_cancel || scope->clip_op || queue->cross_clip.active) {
+        return PO64_BUSY;
+    }
+
+    struct po64_service *fs = scope->fs;
+    const struct po64_snapshot before = scope->snapshot;
+    const uint64_t account = fs->namespace_account;
+    const uint64_t profile = fs->namespace_root;
+    const uint64_t directory = scope->current;
+    if (!account || !profile || fs->namespace_session != owner.session ||
+        !fs->writable || !fs->pair.id_floor ||
+        scope->directory_root != profile) {
+        return PO64_DENIED;
+    }
+
+    const uint8_t *packet = queue->edit;
+    const uint64_t length = get(packet + 12, 4);
+    if (get(packet, 4) != 1 || get(packet + 8, 4) ||
+        get(packet + 40, 8) || get(packet + 48, 8) ||
+        get(packet + 56, 8) || !length || length > SD64_NAME ||
+        queue->file_request || queue->cross_request || queue->replace_request) {
+        return PO64_INVALID;
+    }
+    if (get(packet + 16, 8) != before.mount ||
+        get(packet + 24, 8) != before.sequence ||
+        get(packet + 32, 8) != directory ||
+        !po64_snapshot_available(fs, before)) {
+        return PO64_STALE;
+    }
+    struct sd64_key destination = {
+        .parent = directory,
+        .length = (uint16_t)length,
+    };
+    for (size_t i = 0; i < length; ++i) {
+        destination.name[i] = packet[64 + i];
+    }
+    if (!sd64_key_valid(&destination) || po134_stage_name(&destination)) {
+        return PO64_INVALID;
+    }
+    struct po64_row existing;
+    enum po64_status status = po159_lookup(fs, before, &destination, &existing);
+    if (status != PO64_END) {
+        return status == PO64_OK ? PO64_DENIED : status;
+    }
+
+    queue->state = 0;
+    status = record_barrier(context, owner, before);
+
+    if (queue->id != request_id || queue->state || queue->op != 5 ||
+        scope->fs != fs || scope->current != directory ||
+        scope->owner.pid != owner.pid || scope->owner.handle != owner.handle ||
+        scope->owner.root != owner.root || scope->owner.session != owner.session) {
+        return PO64_UNCERTAIN;
+    }
+    const bool unchanged = po64_snapshot_available(fs, before);
+    const bool rebound = fs->active && fs->namespace_account == account &&
+        fs->namespace_root == profile && fs->namespace_session == owner.session &&
+        scope->directory_root == profile &&
+        authorized(queue, owner.pid, owner.handle, owner.root) &&
+        scope->edit_allowed && po64_snapshot_available(fs, scope->snapshot);
+
+    if (status == PO64_BUSY && unchanged && rebound) {
+        queue->state = 1;
+        return PO64_BUSY;
+    }
+    if (status == PO64_OK) {
+        if (!rebound || scope->snapshot.mount == before.mount ||
+            scope->snapshot.sequence <= before.sequence) {
+            status = PO64_UNCERTAIN;
+        } else {
+            /* The callback owns the history publication only. Recheck the
+             * destination after remount before invoking the ordinary editor. */
+            status = po159_lookup(fs, scope->snapshot, &destination, &existing);
+            if (status == PO64_END) {
+                status = ex119_edit(scope, owner.pid, owner.handle, owner.root,
+                    operation, 0, 0, 0, 0, destination.name, destination.length);
+            } else if (status == PO64_OK) {
+                status = PO64_DENIED;
+            }
+        }
+    }
+
+    /* Once the barrier callback has changed the snapshot, no automatic
+     * retry is allowed. A conservative boundary may remain on failure. */
+    if (status == PO64_BUSY || status == PO64_END) {
+        status = PO64_DENIED;
+    }
+    if (status == PO64_OK) {
+        put(queue->wire, scope->snapshot.mount, 8);
+        put(queue->wire + 8, scope->snapshot.sequence, 8);
+        put(queue->wire + 16, scope->current, 8);
+    }
+    queue->result = status;
+    queue->state = 2;
+    return PO64_OK;
+}
+
 bool explorer_pump_with_tracking(
     struct ex112_queue *queue, explorer_tracked_move_handler handler,
     void *context)
