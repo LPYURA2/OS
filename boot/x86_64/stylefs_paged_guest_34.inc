@@ -624,6 +624,13 @@ static void installed_refresh(uint64_t parent,uint64_t first){
 }
 #endif
 #endif
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+static enum po64_status reverse_commit_explorer_move(
+    void *, const struct ex178_move_plan *);
+static enum po64_status reverse_commit_explorer_barrier(
+    void *, struct nf85_owner, struct po64_snapshot);
+#endif
+
 /* Only the safe supervisor poll may run one bounded request. No user
  * callback or disk I/O in the trap continuation. A transaction can still
  * block the supervisor on slow I/O; not a preemptible disk worker yet. */
@@ -643,7 +650,13 @@ void s90_native_file_pump(void){
   }
   else{
    (void)nf102_pump(&s34_work.native_streams);
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+   (void)explorer_context_pump_with_history(
+       &s133_contexts, false, reverse_commit_explorer_move,
+       reverse_commit_explorer_barrier, &s34_work.volume);
+#else
    (void)ex133_context_pump(&s133_contexts,false);
+#endif
   }
   native_drop_file_pump(&s133_contexts,&s34_work.native_files);
 #ifdef STYLEOS_LIVE_VOLUME_44
@@ -2799,8 +2812,20 @@ reverse_commit_explorer_barrier(void *context, struct nf85_owner actor,
     status = reverse_scoped_record_barrier(
         &s34_work.volume.objects, usr_global(), &admission.binding,
         admission.snapshot, admission.volume);
-    return tea133_rebound(admission.snapshot, admission.binding.session,
-                          status);
+    status = tea133_rebound(admission.snapshot, admission.binding.session,
+                            status);
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+    if (status == PO64_OK) {
+        arch_puts("STYLEOS REVERSE194 BARRIER");
+        field("pid", actor.pid);
+        field("profile", admission.binding.profile);
+        field("session", actor.session);
+        field("before", admission.snapshot.sequence);
+        field("after", s34_work.volume.objects.pair.sequence);
+        arch_putc('\n');
+    }
+#endif
+    return status;
 }
 
 /* Trusted shell controller candidate. Exact last reviewed ID only; not

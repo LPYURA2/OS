@@ -128,6 +128,36 @@ jobs:
             build/drop-133-system/x86_64/BOOTX64.EFI
             build/drop-133-system/x86_64/styleos.img
             build/drop-133-system/x86_64/system-explorer/Explorer.tea
+  reverse-installed-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install guest dependencies from signed Ubuntu sources only
+        run: |
+          set -euo pipefail
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_opts=(-o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
+      - name: Build isolated Reverse candidate (never publish image)
+        run: |
+          python3 tools/build.py --arch x86_64 --desktop-owned-shell-865 --installed-stylefs --clean-installed-stylefs --reverse-acceptance --output build/reverse-candidate-system
+      - name: Installed native creation through candidate history gate
+        run: |
+          python3 tools/test_reverse_installed_194.py --efi build/reverse-candidate-system/x86_64/BOOTX64.EFI --output build/reverse-candidate-guest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reverse-installed-candidate-evidence
+          path: |
+            build/reverse-candidate-guest/**/*.log
+            build/reverse-candidate-guest/**/command.json
+            build/reverse-candidate-guest/**/*.ppm
+            build/reverse-candidate-guest/qemu-version.txt
+            build/reverse-candidate-system/x86_64/owned-shell-compiler.json
   capsule-roundtrip:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
