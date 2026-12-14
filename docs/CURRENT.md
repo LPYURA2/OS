@@ -1,5 +1,15 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.181 — общий маршрут диспетчеризации Reverse и вход владельца в разработку (кандидат)
+
+База `4ff9af6dec4e65a187a912246f32067d0a5835ac`. [133.177 CI](https://github.com/LPYURA2/OS/actions/runs/49258028283) 7/7 PASS по jobs; [133.178](https://github.com/LPYURA2/OS/actions/runs/49258961160) и [133.179](https://github.com/LPYURA2/OS/actions/runs/49259575341) 6/7 PASS по jobs, installed-regression ещё выполнялся; [133.180](https://github.com/LPYURA2/OS/actions/runs/49260608264) make system PASS, CI выполнялся. Новый CI не подтверждён.
+
+explorer_pump_with_tracking / explorer_context_pump: единый планировщик обычных и tracked запросов, сохранена round-robin обработка и приоритет cursor owners; END до dispatch разрешает обычный путь, BUSY не делает fallback и позволяет другой очереди прогрессировать; ошибка проверки завершает исходный запрос без повторного обычного изменения. Тест использует тот же protected handoff 179, временно deferred move и независимое чтение второго окна. Штатный установленный вызов пока остаётся без handler: persistent unsupported-action barriers и конкурирующие tracked запросы должны быть проверены перед активацией. Это не готовая глобальная отмена, не новый ABI или альтернативный планировщик.
+
+Владелец планирует лично подключиться к написанию кода после достижения Beta. Добавлен [DEVELOPER_START.md](DEVELOPER_START.md) с картой исходников, фактической командой Makefile, безопасной отдельной веткой и предложенным маршрутом обучения; не заявлять новую самостоятельную сборку выполненной. CODE_QUALITY сохраняется. Main, Alpha, Setup, дизайн и фундамент не менять.
+
+Точка 133.182: проверить CI 178–181, затем завершить durable barrier политики неподдерживаемых изменений и arbitration конкурирующих запросов, активировать handler после проверки; QEMU rename/CUT/undo/multiwindow/cold login, hotkey, Управление и недостающие элементы в существующем Figma. GitHub-only, без force push.
+
 ## 133.180 — читаемость и проверка результата передачи операции Reverse (кандидат)
 
 База `96b200d9bc09f8b915089b5827beb5a33cad982c`. [133.176 CI 7/7 PASS](https://github.com/LPYURA2/OS/actions/runs/49257402204) по всем job results; [133.177 CI](https://github.com/LPYURA2/OS/actions/runs/49258028283) 6/7 PASS, installed ещё выполнялся; 178/179 CI ещё выполнялись. Новый CI не подтверждён.

@@ -948,6 +948,49 @@ enum po64_status explorer_dispatch_tracked_move(
      * operation status belongs to ex112_take, not this return value. */
     return PO64_OK;
 }
+bool explorer_pump_with_tracking(
+    struct ex112_queue *queue, explorer_tracked_move_handler handler,
+    void *context)
+{
+    if (!queue || queue->state != 1) {
+        return false;
+    }
+    if (!handler) {
+        return ex112_pump(queue);
+    }
+
+    /* A streaming cursor already owns its transaction. Do not divert it
+     * into a protected remount halfway through the ordinary worker. */
+    if (queue->op != 5 || queue->tree.active ||
+        queue->file.writer.active || queue->cross.active ||
+        queue->preview_reader.active) {
+        return ex112_pump(queue);
+    }
+
+    const uint64_t request_id = queue->id;
+    enum po64_status status = explorer_dispatch_tracked_move(
+        queue, request_id, handler, context);
+    if (status == PO64_END) {
+        return ex112_pump(queue);
+    }
+    if (status == PO64_BUSY) {
+        return false;
+    }
+    if (status == PO64_OK) {
+        return queue->state == 2 && queue->id == request_id;
+    }
+
+    /* Validation failed before dispatch, or its ownership contract was
+     * violated. Never run the ordinary edit as a recovery attempt. */
+    if (queue->id != request_id || queue->state != 1) {
+        return false;
+    }
+    queue->result = status;
+    queue->state = 2;
+    queue->paused = queue->pause_seen = false;
+    return true;
+}
+
 bool ex112_pump(struct ex112_queue *q){
  if(!q||q->state!=1)return false;
  struct nf85_owner o=q->scope.owner;

@@ -1512,10 +1512,20 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  assert(find(&a).entry.target==row.entry.target);
  assert(ex120_submit_edit(first,o.pid,o.handle,o.root,packet,sizeof packet,&request)==PO64_OK);
  assert(explorer_dispatch_tracked_move(first,request+1,reverse179_dispatch,&x)==PO64_STALE&&!x.calls);
- assert(explorer_dispatch_tracked_move(first,request,reverse179_dispatch,&x)==PO64_BUSY&&x.calls==1&&first->state==1&&writes==before);
+ struct ex133_contexts contexts={0};struct ex133_context first_node={0},second_node={0};
+ assert(ex133_context_attach(&contexts,&second_node,second));
+ assert(ex133_context_attach(&contexts,&first_node,first));
+ assert(!explorer_context_pump(&contexts,false,reverse179_dispatch,&x)&&x.calls==1&&first->state==1&&writes==before);
+ /* A deferred tracked move must not stop another window's read request. */
+ const struct nf85_owner peer=second->scope.owner;
+ uint64_t read_request;uint8_t read_receipt[EX112_WIRE_BYTES];
+ assert(ex112_submit(second,peer.pid,peer.handle,peer.root,1,0,&read_request)==PO64_OK);
+ assert(explorer_context_pump(&contexts,false,reverse179_dispatch,&x)&&x.calls==2&&second->state==2&&first->state==1);
+ assert(ex112_take(second,peer.pid,peer.handle,peer.root,read_request,read_receipt,sizeof read_receipt)==PO64_STALE);
  x.defer=false;
- assert(explorer_dispatch_tracked_move(first,request,reverse179_dispatch,&x)==PO64_OK&&x.calls==2&&first->state==2);
- assert(explorer_dispatch_tracked_move(first,request,reverse179_dispatch,&x)==PO64_STALE&&x.calls==2);
+ assert(explorer_context_pump(&contexts,false,reverse179_dispatch,&x)&&x.calls==3&&first->state==2);
+ assert(explorer_dispatch_tracked_move(first,request,reverse179_dispatch,&x)==PO64_STALE&&x.calls==3);
+ puts("REVERSE181 supervisor scheduling: deferred tracked move, independent read, exact terminal receipt PASS");
  assert(!ex112_pump(first)&&find(&bkey).entry.target==row.entry.target);
  assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
  assert(rev169_get(receipt,8)==s->snapshot.mount&&rev169_get(receipt+8,8)==s->snapshot.sequence);

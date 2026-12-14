@@ -36,17 +36,38 @@ static inline bool ex133_context_has_cursor(const struct ex133_contexts *c){
 /* One bounded successful step per call, rotating after progress. A busy
  * unrelated volume must not prevent a queue on an independent mount running.
  * Cursor owners are serviced first, even when their volume is busy. */
-static inline bool ex133_context_pump(struct ex133_contexts *c,bool cursor_only){
- if(!c||!c->head)return false;
- struct ex133_context *start=c->last&&c->last->next?c->last->next:c->head,*p=start;
- do{
-  struct ex112_queue *q=p->queue;
-  bool cursor=ex133_context_owns_cursor(q);
-  if(q->state==1&&(cursor_only?cursor:!cursor)&&
-     (cursor||!q->scope.active||!q->scope.fs->busy)&&ex112_pump(q)){c->last=p;return true;}
-  p=p->next?p->next:c->head;
- }while(p!=start);
- return false;
+static inline bool explorer_context_pump(
+    struct ex133_contexts *contexts, bool cursor_only,
+    explorer_tracked_move_handler handler, void *context)
+{
+    if (!contexts || !contexts->head) {
+        return false;
+    }
+    struct ex133_context *start =
+        contexts->last && contexts->last->next ?
+        contexts->last->next : contexts->head;
+    struct ex133_context *entry = start;
+    do {
+        struct ex112_queue *queue = entry->queue;
+        const bool cursor = ex133_context_owns_cursor(queue);
+        if (queue->state == 1 && (cursor_only ? cursor : !cursor) &&
+            (cursor || !queue->scope.active || !queue->scope.fs->busy) &&
+            explorer_pump_with_tracking(queue, cursor ? 0 : handler,
+                                        context)) {
+            contexts->last = entry;
+            return true;
+        }
+        entry = entry->next ? entry->next : contexts->head;
+    } while (entry != start);
+    return false;
+}
+
+/* Existing installed callers keep their original worker until the
+ * complete history policy and competing-request admission are ready. */
+static inline bool ex133_context_pump(struct ex133_contexts *contexts,
+                                      bool cursor_only)
+{
+    return explorer_context_pump(contexts, cursor_only, 0, 0);
 }
 /* Reconcile every registered queue, not merely the primary window. A live
  * inactive session is not equivalent to a terminated process. This only

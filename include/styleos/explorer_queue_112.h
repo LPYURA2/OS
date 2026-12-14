@@ -130,6 +130,12 @@ enum po64_status ex178_queue_plan(struct ex112_queue *,uint64_t,struct ex178_mov
  * BUSY with an unchanged snapshot means deferred, not a terminal receipt. */
 typedef enum po64_status (*explorer_tracked_move_handler)(void *,const struct ex178_move_plan *);
 enum po64_status explorer_dispatch_tracked_move(struct ex112_queue *,uint64_t,explorer_tracked_move_handler,void *);
+/* Supervisor scheduling adapter. A deferred tracked edit stays pending;
+ * only a proven non-tracked request may use the ordinary worker.
+ * The caller must enforce history barriers for unsupported mutations
+ * before enabling a handler in the installed desktop. */
+bool explorer_pump_with_tracking(struct ex112_queue *,
+                                  explorer_tracked_move_handler, void *);
 bool ex112_pump(struct ex112_queue *);
 enum po64_status ex112_take(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
 /* True for the exact live owner of a pending worker or its terminal
