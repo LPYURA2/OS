@@ -1,5 +1,13 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.195 — installed candidate: настоящее переименование и холодная проверка содержимого
+
+База `c915ed9e9e48eec6e76844136784eeb33dc1d34b`. [133.191](https://github.com/LPYURA2/OS/actions/runs/49268711492) и [133.192](https://github.com/LPYURA2/OS/actions/runs/49269796172) 6/7 PASS, installed pending; [133.193](https://github.com/LPYURA2/OS/actions/runs/49270407372) 4/7 PASS; [133.194](https://github.com/LPYURA2/OS/actions/runs/49271532230) все 8 jobs выполнялись. Нет новых зарегистрированных FAIL; installed candidate пока не подтверждён.
+
+В отдельном STYLEOS_REVERSE_ACCEPTANCE режиме добавлен serial receipt REVERSE195 MOVE после успешной rev177_scoped_move и tea133_rebound (pid/profile/session/object/destination parent/sequence). Ordinary shipping build не изменяется. Расширен tools/test_reverse_installed_194.py: после прежнего сценария два профиля/create/cold duplicate/new create создать непустой документ abc штатным редактором, открыть настоящий Explorer, через известную папку Документы переименовать его F2 в reverse195.txt, проверить единственный move marker до native terminal receipt и отсутствие barrier в этом интервале. После выхода гостя независимый read-only image helper проверяет имя и точные bytes abc в Документах конкретного профиля. Используется обычный production native editor только для подготовки файла; его собственный save ещё не маршрутизирован через Reverse. Не выдавать это за глобальную историю, real undo, холодную загрузку UI истории или приёмку 195. Предыдущий тест сохранён.
+
+Точка 133.196: проверить результаты 193–195; при FAIL точная диагностика candidate и исправление до новых изменений. При PASS добавить чтение защищённого summary и реальную undo в изолированном госте, затем coverage ordinary mutations и native saves, только затем глобальная активация/Управление. Не распространять test EFI, main/Alpha/фундамент/дизайн не менять. GitHub-only, без force push. План закрытой Beta сохраняется.
+
 ## 133.194 — изолированный installed Reverse acceptance (кандидат)
 
 База `fa7d354e81b6d9055ceac5402b16c1a9740f5e89`. [133.189](https://github.com/LPYURA2/OS/actions/runs/49267669277) и [133.190](https://github.com/LPYURA2/OS/actions/runs/49268301515) 7/7 PASS; [133.191](https://github.com/LPYURA2/OS/actions/runs/49268711492) 6/7 PASS, installed pending; [133.192](https://github.com/LPYURA2/OS/actions/runs/49269796172) 5/7 PASS, broker-host success; [133.193](https://github.com/LPYURA2/OS/actions/runs/49270407372) выполнялся. Ранее падающий совместный host workload теперь PASS; точный исходный failure status не был записан.

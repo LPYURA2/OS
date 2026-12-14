@@ -2791,8 +2791,22 @@ reverse_commit_explorer_move(void *context, const struct ex178_move_plan *plan)
         &s34_work.volume.objects, usr_global(), &admission.binding,
         admission.snapshot, admission.volume, &plan->source,
         &plan->destination);
-    return tea133_rebound(admission.snapshot, admission.binding.session,
-                          status);
+    status = tea133_rebound(admission.snapshot, admission.binding.session,
+                            status);
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+    if (status == PO64_OK) {
+        arch_puts("STYLEOS REVERSE195 MOVE");
+        field("pid", plan->owner.pid);
+        field("profile", admission.binding.profile);
+        field("session", admission.binding.session);
+        field("object", plan->source.entry.target);
+        field("parent", plan->destination.parent);
+        field("before", admission.snapshot.sequence);
+        field("after", s34_work.volume.objects.pair.sequence);
+        arch_putc('\n');
+    }
+#endif
+    return status;
 }
 
 /* This callback publishes history only. The queue dispatcher rechecks

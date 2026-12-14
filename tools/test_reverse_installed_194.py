@@ -6,14 +6,15 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 
-from install_stylefs import helper, install_signed_pool
+from install_stylefs import helper, install_signed_pool, run_image
 from sign_installed_generation import sign
 from system_update import raw_public
 from test_installed_stylefs_guest import complete_serial_lines, require, wait
 from test_users_guest_132 import (
     DISK_BYTES, SESSION, fresh, guest, initial_welcome, keys, private_file,
-    session, verify,
+    open_idle_explorer, session, verify,
 )
 
 BARRIER = b"STYLEOS REVERSE194 BARRIER"
@@ -54,6 +55,75 @@ def assert_barrier_receipts(lines, expected_profiles):
     for barrier, receipt in zip(barriers, successful_creates):
         require(barrier[0] < receipt[0] and barrier[1:] == receipt[1:],
                 "create receipt did not follow its own boundary")
+
+
+def rename_document(desktop, profile):
+    """Use the native editor and Explorer, then check the exact move receipt.
+
+    This candidate does not yet record native editor saves. The editor
+    creates the input before the tracked rename; no undo is invoked here.
+    """
+    close = b"STYLEOS DESKTOP WINDOW CLOSE"
+    lines = complete_serial_lines(desktop.uart.read_bytes())
+    closed = sum(line.startswith(close) for line in lines)
+    keys(desktop, "f3", "ctrl-n", "a", "b", "c", "ctrl-s")
+    wait(desktop, b"SFS129 DOCUMENT SAVE PASS", seconds=180)
+    keys(desktop, "alt-f4")
+    wait(desktop, close, seconds=120, occurrence=closed + 1)
+
+    pid = open_idle_explorer(desktop, profile)
+    prefix = EDIT + b" pid=" + pid
+    park = b"STYLEOS TEA70 PARK pid=" + pid + b" "
+
+    def action(operation, *names):
+        marker = prefix + f" op=0x{operation:016x} status=0x{0:016x}".encode()
+        before = complete_serial_lines(desktop.uart.read_bytes())
+        count = sum(line.startswith(marker) for line in before)
+        keys(desktop, *names)
+        receipt = wait(desktop, marker, seconds=120, occurrence=count + 1)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            lines = complete_serial_lines(desktop.uart.read_bytes())
+            if receipt in lines[len(before):]:
+                index = max(i for i, line in enumerate(lines) if line == receipt)
+                if any(line.startswith(park) for line in lines[index + 1:]):
+                    return lines[len(before):], receipt
+            if desktop.proc.poll() is not None:
+                break
+            time.sleep(.05)
+        raise RuntimeError("Explorer did not park after native receipt")
+
+    action(0xc, "ctrl-j")
+    action(2, "1")
+    desktop.screen("reverse-before-rename")
+    lines, receipt = action(
+        5, "home", "f2", "ctrl-a",
+        *("dot" if letter == "." else letter for letter in "reverse195.txt"),
+        "ret",
+    )
+    marker = b"STYLEOS REVERSE195 MOVE"
+    moves = [(index, re.fullmatch(
+        marker + rb" pid=0x([0-9a-f]+) profile=0x([0-9a-f]+)"
+        rb" session=0x([0-9a-f]+) object=0x([0-9a-f]+)"
+        rb" parent=0x([0-9a-f]+) before=0x([0-9a-f]+)"
+        rb" after=0x([0-9a-f]+)", line,
+    )) for index, line in enumerate(lines) if line.startswith(marker)]
+    require(len(moves) == 1 and moves[0][1], "missing exact move evidence")
+    index, match = moves[0]
+    owner, actor, sid, object_id, parent, before, after = (
+        int(value, 16) for value in match.groups()
+    )
+    require(owner == int(pid, 16) and actor == profile and sid and
+            object_id and parent != profile and before < after,
+            "wrong authenticated move evidence")
+    require(index < lines.index(receipt) and
+            receipt.endswith(f" directory=0x{parent:016x}".encode()),
+            "native receipt did not follow its own move")
+    require(not any(line.startswith(BARRIER) for line in lines),
+            "tracked rename unexpectedly became a barrier")
+    desktop.screen("reverse-after-rename")
+    keys(desktop, "esc")
+    wait(desktop, b"STYLEOS TEA69 RETIRED pid=" + pid + b" ", seconds=120)
 
 
 def main(efi, output):
@@ -99,10 +169,18 @@ def main(efi, output):
         assert_barrier_receipts(
             complete_serial_lines(desktop.uart.read_bytes()), [alice[1]]
         )
+        print("REVERSE194 installed candidate: two profiles, durable boundary "
+              "before native create, cold duplicate refusal, new create PASS",
+              flush=True)
+        rename_document(desktop, alice[1])
     verify(program, disk, public, package)
-    print("REVERSE194 installed candidate: two profiles, durable boundary "
-          "before native create, cold duplicate refusal, new create PASS",
-          flush=True)
+    expected = output / "expected-document.txt"
+    expected.write_bytes(b"abc")
+    with disk.open("rb") as image:
+        run_image(program, "check-pool-profile-copy", image, public,
+                  str(expected), str(alice[1]), "reverse195.txt")
+    print("REVERSE195 installed candidate: native rename receipt, "
+          "independent cold document bytes PASS", flush=True)
 
 
 if __name__ == "__main__":
