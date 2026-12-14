@@ -1,5 +1,13 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.185 — конкурирующий CUT в защищённом диспетчере Reverse (кандидат)
+
+База `ba1b93873727fbcd931c0ac160aa2cacaaa0c681`. При сверке [133.180](https://github.com/LPYURA2/OS/actions/runs/49260608264), [133.181](https://github.com/LPYURA2/OS/actions/runs/49261897592) 7/7 PASS; [133.182](https://github.com/LPYURA2/OS/actions/runs/49262610484) 6/7 PASS; [133.183](https://github.com/LPYURA2/OS/actions/runs/49263587924) 2/7 PASS (broker-host и workspace-capsule); [133.184](https://github.com/LPYURA2/OS/actions/runs/49264311109) выполнялся. Новый CI не подтверждён.
+
+Дополнена временная парковка конкурирующего tracked запроса: допускается точный same-volume CUT ticket, соответствующий проверенной исходной записи, mount/sequence и профилю. Cross-clipboard marker при наличии должен соответствовать тому же ticket на primary slot. При неизменном снимке признаки clipboard возвращаются; после remount ticket не восстанавливается, оригинальный пакет остаётся неизменным и проходит прежнюю проверку STALE. Другие clipboard tickets и активные курсоры не скрываются от storage gate. Расширен host test 184: отдельные сценарии двух rename и rename против CUT/paste, BUSY без записей, сохранение ticket при defer, запрет replay, последовательность истории и undo. Тесты ожидают CI, не объявлять PASS заранее.
+
+Ограничения: idle clipboard tickets, непрочитанные receipts, неподдерживаемые обычные мутации и другие источники записи ещё требуют интеграции. Не включать handler глобально. Точка 133.186: сверить CI 182–185, решить lifecycle idle clipboard/receipt и durable barrier для ordinary worker, затем QEMU installed rename/CUT/undo/multiwindow/cold login, hotkey, Управление и недостающие элементы в существующем Figma. Main, Alpha, фундамент и дизайн не менять. CODE_QUALITY сохраняется; без массового форматирования или изменения SDK/ABI. GitHub-only, без force push.
+
 ## 133.184 — арбитрирование конкурирующих запросов Reverse (кандидат)
 
 База `0682ff126a246aec2e1bb6295f1ff4e1b68ea4a4`. При сверке [133.179](https://github.com/LPYURA2/OS/actions/runs/49259575341), [133.180](https://github.com/LPYURA2/OS/actions/runs/49260608264) 7/7 PASS; [133.181](https://github.com/LPYURA2/OS/actions/runs/49261897592) 6/7 PASS; [133.182](https://github.com/LPYURA2/OS/actions/runs/49262610484) 4/7 PASS; [133.183](https://github.com/LPYURA2/OS/actions/runs/49263587924) выполнялся. Новый CI не подтверждён.

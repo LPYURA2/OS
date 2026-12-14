@@ -11,10 +11,13 @@ struct ex133_context {
     struct ex133_context *next;
     /* Nonzero only during a synchronous protected move dispatch. */
     uint64_t parked_request;
+    unsigned parked_clip_operation;
+    bool parked_cross_clip;
 };
 struct ex133_contexts {struct ex133_context *head,*last;};
 static inline bool ex133_context_attach(struct ex133_contexts *c,struct ex133_context *n,struct ex112_queue *q){
- if(!c||!n||!q||n->queue||n->next||n->parked_request)return false;
+ if(!c||!n||!q||n->queue||n->next||n->parked_request||
+    n->parked_clip_operation||n->parked_cross_clip)return false;
  for(struct ex133_context *p=c->head;p;p=p->next){
   if(p==n||p->queue==q)return false;
   if(q->scope.active&&p->queue->scope.active&&p->queue->scope.owner.pid==q->scope.owner.pid)return false;
@@ -44,10 +47,43 @@ struct explorer_move_handoff {
     void *context;
 };
 
-/* Park only validated, unstarted requests in the same profile. A clipboard
- * ticket or live cursor must not be hidden from the protected storage gate.
- * The copied command keeps its original snapshot: a remount invalidates
- * that command, even if the directory itself can be rebound. */
+/* Only a same-volume CUT ticket matching the validated move may be
+ * parked. Cross-volume tickets and unrelated clipboard state remain
+ * visible to the storage gate. */
+static inline bool explorer_peer_clip_matches(
+    const struct ex112_queue *queue, const struct ex178_move_plan *pending)
+{
+    const struct ex111_scope *scope = &queue->scope;
+    if (!scope->clip_op) {
+        return !queue->cross_clip.active;
+    }
+    if (scope->clip_op != EX131_MARK_MOVE ||
+        scope->clip_at.mount != pending->at.mount ||
+        scope->clip_at.sequence != pending->at.sequence ||
+        sd64_compare(&scope->clip.entry.key, &pending->source.entry.key) ||
+        scope->clip.entry.target != pending->source.entry.target ||
+        scope->clip.revision != pending->source.revision ||
+        scope->clip.bytes != pending->source.bytes) {
+        return false;
+    }
+    if (!queue->cross_clip.active) {
+        return true;
+    }
+    return queue->cross_clip.slot == 0 &&
+           queue->cross_clip.op == EX131_MARK_MOVE &&
+           queue->cross_clip.at.mount == pending->at.mount &&
+           queue->cross_clip.at.sequence == pending->at.sequence &&
+           queue->cross_clip.ordinal == scope->clip_ordinal &&
+           !sd64_compare(&queue->cross_clip.row.entry.key,
+                         &scope->clip.entry.key) &&
+           queue->cross_clip.row.entry.target == scope->clip.entry.target &&
+           queue->cross_clip.row.revision == scope->clip.revision &&
+           queue->cross_clip.row.bytes == scope->clip.bytes;
+}
+
+/* Park only validated, unstarted requests in the same profile. The copied
+ * command keeps its original snapshot: a remount invalidates that command,
+ * even if the directory itself can be rebound. Live cursors never park. */
 static inline bool explorer_parkable_peer(struct ex112_queue *queue,
                                           struct ex112_queue *owner,
                                           const struct ex178_move_plan *plan)
@@ -55,7 +91,6 @@ static inline bool explorer_parkable_peer(struct ex112_queue *queue,
     if (queue == owner || !queue->scope.active || queue->state != 1 ||
         queue->scope.fs != owner->scope.fs ||
         queue->scope.owner.session != plan->owner.session ||
-        queue->scope.clip_op || queue->cross_clip.active ||
         ex133_context_owns_cursor(queue)) {
         return false;
     }
@@ -63,7 +98,8 @@ static inline bool explorer_parkable_peer(struct ex112_queue *queue,
     struct ex178_move_plan pending;
     return ex178_queue_plan(queue, queue->id, &pending) == PO64_OK &&
            pending.at.mount == plan->at.mount &&
-           pending.at.sequence == plan->at.sequence;
+           pending.at.sequence == plan->at.sequence &&
+           explorer_peer_clip_matches(queue, &pending);
 }
 
 /* The supervisor serializes this whole call. No queue pumping, application
@@ -96,6 +132,10 @@ static inline enum po64_status explorer_dispatch_context_move(
         struct ex112_queue *queue = entry->queue;
         if (explorer_parkable_peer(queue, owner, plan)) {
             entry->parked_request = queue->id;
+            entry->parked_clip_operation = queue->scope.clip_op;
+            entry->parked_cross_clip = queue->cross_clip.active;
+            queue->scope.clip_op = 0;
+            queue->cross_clip.active = false;
             queue->state = 0;
         }
     }
@@ -110,12 +150,28 @@ static inline enum po64_status explorer_dispatch_context_move(
         struct ex112_queue *queue = entry->queue;
         if (queue->id == entry->parked_request && !queue->state &&
             queue->op == 5) {
+            /* Restore the exact ticket only if the protected operation
+             * left its original snapshot available. Otherwise the pending
+             * packet must fail stale, not acquire fresh authority. */
+            if (status != PO64_UNCERTAIN &&
+                po64_snapshot_available(queue->scope.fs, plan->at)) {
+                queue->scope.clip_op = entry->parked_clip_operation;
+                queue->cross_clip.active = entry->parked_cross_clip;
+            } else {
+                queue->scope.clip = (struct po64_row){0};
+                queue->scope.clip_at = (struct po64_snapshot){0};
+                queue->scope.clip_ordinal = 0;
+                queue->scope.clip_op = 0;
+                queue->cross_clip.active = false;
+            }
             queue->state = 1;
         } else {
             /* Never resurrect a replaced request or overwrite a receipt. */
             status = PO64_UNCERTAIN;
         }
         entry->parked_request = 0;
+        entry->parked_clip_operation = 0;
+        entry->parked_cross_clip = false;
     }
     return status;
 }
@@ -208,7 +264,8 @@ static inline enum po64_status ex133_context_restore(struct ex112_queue *q,const
 /* Only after external borrowers are drained and the existing queue has
  * finished its own trusted discard. Never free a live cursor or receipt. */
 static inline bool ex133_context_detach(struct ex133_contexts *c,struct ex133_context *n){
- if(!c||!n||!n->queue||n->parked_request)return false;
+ if(!c||!n||!n->queue||n->parked_request||
+    n->parked_clip_operation||n->parked_cross_clip)return false;
  struct ex112_queue *q=n->queue;
  if(q->scope.active||q->state||q->volume_count||q->volume_heap||q->preview_token||ex133_context_owns_cursor(q))return false;
  struct ex133_context **link=&c->head;
