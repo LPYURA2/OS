@@ -1626,7 +1626,7 @@ static bool render(void){
   label(388,302,220,t->fg,t->body,transfer_paused?"Продолжить (Ctrl+P)":"Пауза (Ctrl+P)");
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
-  label(196,122,420,t->fg,t->panel,edit.replace?"Заменить существующий файл?":edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_CROSS_PASTE?(clipboard.op==STY_EX_MARK_MOVE?"Перенести с другого тома":"Копировать с другого тома"):edit.op==STY_EX_PASTE?"Вставить в текущую папку":edit.op==STY_EX_DELETE_PERMANENT?"Удалить без восстановления?":edit.revision?"Удалить файл?":"Удалить папку и всё содержимое?");
+  label(196,122,420,t->fg,t->panel,edit.replace?"Заменить существующий файл?":edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_CROSS_PASTE?(clipboard.op==STY_EX_MARK_MOVE?"Перенести с другого тома":"Копировать с другого тома"):edit.op==STY_EX_PASTE?"Вставить в текущую папку":edit.op==STY_EX_DELETE_PERMANENT?"Удалить без возможности восстановления?":edit.revision?"Удалить файл?":"Удалить папку и всё содержимое?");
   uint32_t name_bg=edit.select_all&&edit.len?t->selection:t->body;
   rect(196,157,420,32,name_bg);
   struct sty_text_run *r=line(204,165,402,t->fg,name_bg);
@@ -1648,10 +1648,13 @@ static bool render(void){
    label(196,299,420,t->fg,t->panel,"Ctrl+R: заменить / Enter: оба / Esc: пропустить");
   }else{
    rect(196,250,176,32,t->selection);rect(380,250,176,32,t->body);
-   label(204,258,160,t->fg,t->selection,conflict_choices()?"Сохранить оба":edit.op==STY_EX_DELETE_PERMANENT?"Удалить навсегда":"Подтвердить");
+   label(204,258,160,t->fg,t->selection,conflict_choices()?"Сохранить оба":edit_is_removal(edit.op)?"Удалить":"Подтвердить");
    label(388,258,160,t->fg,t->body,conflict_choices()?"Пропустить":"Отмена");
    if(conflict_choices())label(196,299,420,t->fg,t->panel,"Enter: новое имя / Esc: пропустить");
-   else if(edit.op==STY_EX_DELETE)label(196,299,420,t->fg,t->panel,"Shift+Delete: удалить без восстановления");
+   else if(edit.op==STY_EX_DELETE){
+    rect(196,294,420,32,t->body);
+    label(204,302,404,t->fg,t->body,"Удалить без возможности восстановления");
+   }
   }
  }else if(v.properties&&v.status==STY_F_OK&&v.count&&v.selected<v.count){
   /* Keep the actual directory visible beside the selected object's details.
@@ -2000,6 +2003,12 @@ static bool pointer(int32_t x,int32_t y){
   return false;
  }
  if(edit.op){
+  if(edit.op==STY_EX_DELETE&&x>=196&&x<616&&y>=294&&y<326){
+   /* Selecting permanent deletion changes intent only; the existing
+    * confirmation must still be accepted before a request is submitted. */
+   edit.op=STY_EX_DELETE_PERMANENT;
+   return true;
+  }
   if(y>=250&&y<282){
    if(conflict_replace_available()){
     if(x>=196&&x<340)return conflict_keep_both();

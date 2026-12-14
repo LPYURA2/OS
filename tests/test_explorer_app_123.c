@@ -1030,9 +1030,15 @@ int main(void){
  v=(struct view){0};load();v.selected=1;allow_edit=true;edit_response=0;
  const unsigned prior_submissions=edit_submissions;
  assert(key(0x153,STY_MOD_SHIFT)&&edit.op==STY_EX_DELETE_PERMANENT);
- assert(render()&&has_text("Удалить без восстановления?"));
+ assert(render()&&has_text("Удалить без возможности восстановления?"));
  assert(!edit_text((const uint8_t *)"x",1)&&!edit_backspace());
  assert(key(0x01,0)&&!edit.op&&edit_submissions==prior_submissions);
+ assert(key(0x153,0)&&edit.op==STY_EX_DELETE);
+ assert(render()&&has_text("Удалить без возможности восстановления"));
+ assert(pointer(220,310)&&edit.op==STY_EX_DELETE_PERMANENT);
+ assert(edit_submissions==prior_submissions);
+ assert(render()&&has_text("Удалить без возможности восстановления?"));
+ assert(pointer(400,265)&&!edit.op&&edit_submissions==prior_submissions);
  assert(key(0x153,0)&&edit.op==STY_EX_DELETE);
  assert(key(0x153,STY_MOD_SHIFT)&&edit.op==STY_EX_DELETE_PERMANENT);
  assert(edit_submissions==prior_submissions&&key(0x1c,0));
