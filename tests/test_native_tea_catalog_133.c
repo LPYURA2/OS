@@ -2511,8 +2511,8 @@ static void reverse_expired_storage_test(struct usr_runtime *users)
 
     /* A real subsequent boundary expires this record, without making
      * another file with the same original name eligible for deletion. */
-    assert(reverse_scoped_record_barrier(&fs, users, &binding, snap(),
-                                         volume_id) == PO64_OK);
+    assert(reverse_scoped_record_barrier_at(&fs, users, &binding, snap(),
+                                            volume_id, UINT64_C(1800000001)) == PO64_OK);
     assert(po64_create_file(&fs, snap(), &name, 5, read_pkg, 0, &row) == PO64_OK);
     const uint64_t replacement_id = row.entry.target;
     assert(po64_create_empty(&fs, snap(), &live, 0) == PO64_OK);
@@ -2592,6 +2592,24 @@ static void reverse_retention_policy_test(struct usr_runtime *users)
     assert(mode == REVERSE_RETENTION_DISABLED);
     assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
         mode, REVERSE_RETENTION_UNLIMITED, true) == PO64_OK);
+    uint64_t timestamp = UINT64_MAX;
+    struct rtc_calendar_132 calendar = {2024, 2, 29, 0, 0, 0};
+    assert(!reverse_calendar_to_utc_seconds(&calendar, false, &timestamp));
+    assert(timestamp == UINT64_MAX);
+    assert(reverse_calendar_to_utc_seconds(&calendar, true, &timestamp));
+    assert(timestamp == UINT64_C(1709164800));
+    calendar.year = 2100;
+    assert(!reverse_calendar_to_utc_seconds(&calendar, true, &timestamp));
+    assert(timestamp == UINT64_C(1709164800));
+    calendar = (struct rtc_calendar_132){2000, 2, 29, 0, 0, 0};
+    assert(reverse_calendar_to_utc_seconds(&calendar, true, &timestamp));
+    assert(timestamp == UINT64_C(951782400));
+    calendar = (struct rtc_calendar_132){1970, 1, 1, 0, 0, 0};
+    assert(!reverse_calendar_to_utc_seconds(&calendar, true, &timestamp));
+    calendar.sec = 1;
+    assert(reverse_calendar_to_utc_seconds(&calendar, true, &timestamp) && timestamp == 1);
+    calendar.month = 13;
+    assert(!reverse_calendar_to_utc_seconds(&calendar, true, &timestamp) && timestamp == 1);
     const uint64_t week = UINT64_C(604800);
     assert(!reverse_retention_expired(REVERSE_RETENTION_WEEK, 0, week));
     assert(!reverse_retention_expired(REVERSE_RETENTION_WEEK, 100, 99));
@@ -2619,10 +2637,12 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(po64_create_file(&fs, snap(), &survivor, 5, read_pkg, 0, &live) == PO64_OK);
     struct sp133_catalog_binding binding;
     assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
-    assert(reverse_scoped_retain_file(&fs, users, &binding, snap(),
-                                      volume_id, &row) == PO64_OK);
+    const uint64_t created_at = UINT64_C(1800000000);
+    assert(reverse_scoped_retain_file_at(&fs, users, &binding, snap(),
+                                        volume_id, &row, created_at) == PO64_OK);
     struct rev173_summary history;
     assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    assert(history.latest.created_at == created_at);
     const struct rev169_record retained = history.latest;
     const uint64_t last = history.last_id;
     struct reverse_storage_usage usage;
@@ -2761,11 +2781,11 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     puts("REVERSE211 exact usage: live, expired and cleared accounting, read-only PASS");
     const struct sd64_key renamed = key(profile, "Reverse210-renamed.txt");
     row = find(&survivor);
-    assert(rev177_scoped_move(&fs, users, &binding, snap(), volume_id,
-                              &row, &renamed) == PO64_OK);
+    assert(reverse_scoped_move_at(&fs, users, &binding, snap(), volume_id,
+                                  &row, &renamed, created_at + 1) == PO64_OK);
     assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
     assert(history.last_id == clear + 1 && history.count == 1 &&
-           history.latest.id == clear + 1);
+           history.latest.id == clear + 1 && history.latest.created_at == created_at + 1);
     assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id,
                              history.latest.id) == PO64_OK);
     /* A later move and undo retire the previous recoverable pair. Only

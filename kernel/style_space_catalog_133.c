@@ -183,7 +183,7 @@ enum po64_status sp133_catalog_scoped_update(struct po64_service *fs,const struc
  * read-only catalog query contract. */
 struct rev177_request {
  struct rev175_volume_id volume;
- uint64_t expected;
+ uint64_t expected, created_at;
  const struct po64_row *row;
  const struct sd64_key *destination;
  bool retain;
@@ -222,12 +222,13 @@ static __attribute__((noinline)) enum po64_status reverse177_commit(struct po64_
  }
  struct rev169_record r={.id=s.last_id+1,.account=b->account,.profile=b->profile,
   .volume_hi=q->volume.hi,.volume_lo=q->volume.lo,.object=row->entry.target,
-  .revision=row->revision,.bytes=row->bytes,.phase=REV169_INTENT,.before=row->entry.key,.after=destination};
+  .revision=row->revision,.bytes=row->bytes,.phase=REV169_INTENT,.before=row->entry.key,.after=destination,
+  .created_at=q->created_at};
  return rev171_execute(fs,u,at,&r,q->volume.hi,q->volume.lo,false);
 }
-enum po64_status rev177_scoped_move(struct po64_service *fs,const struct usr_runtime *u,
+enum po64_status reverse_scoped_move_at(struct po64_service *fs,const struct usr_runtime *u,
  const struct sp133_catalog_binding *b,struct po64_snapshot at,struct rev175_volume_id volume,
- const struct po64_row *row,const struct sd64_key *destination){
+ const struct po64_row *row,const struct sd64_key *destination, uint64_t created_at){
  if(!row||!destination||row->entry.kind!=SD64_FILE||!row->revision||row->entry.target<=1||
     !sd64_key_valid(&row->entry.key)||!sd64_key_valid(destination)||po134_stage_name(destination)||
     po134_stage_name(&row->entry.key)||!sd64_compare(&row->entry.key,destination)||(!volume.hi&&!volume.lo))return PO64_INVALID;
@@ -235,13 +236,24 @@ enum po64_status rev177_scoped_move(struct po64_service *fs,const struct usr_run
  /* Copy reviewed metadata; do not retain borrowed row/destination through
   * the mount excursion. */
  const struct po64_row before=*row;const struct sd64_key after=*destination;
- struct rev177_request q={.volume=volume,.row=&before,.destination=&after};
+ struct rev177_request q={.volume=volume,.row=&before,.destination=&after,.created_at=created_at};
  return scoped(fs,u,b,at.sequence,reverse177_commit,&q);
 }
-enum po64_status reverse_scoped_retain_file(
+enum po64_status rev177_scoped_move(
     struct po64_service *fs, const struct usr_runtime *users,
     const struct sp133_catalog_binding *binding, struct po64_snapshot at,
-    struct rev175_volume_id volume, const struct po64_row *row)
+    struct rev175_volume_id volume, const struct po64_row *row,
+    const struct sd64_key *destination)
+{
+    return reverse_scoped_move_at(fs, users, binding, at, volume, row,
+                                  destination, 0);
+}
+
+enum po64_status reverse_scoped_retain_file_at(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, const struct po64_row *row,
+    uint64_t created_at)
 {
     if (!row || row->entry.kind != SD64_FILE || !row->revision ||
         row->entry.target <= 1 || !valid_name(&row->entry.key) ||
@@ -256,8 +268,17 @@ enum po64_status reverse_scoped_retain_file(
         .volume = volume,
         .row = &reviewed,
         .retain = true,
+        .created_at = created_at,
     };
     return scoped(fs, users, binding, at.sequence, reverse177_commit, &request);
+}
+
+enum po64_status reverse_scoped_retain_file(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, const struct po64_row *row)
+{
+    return reverse_scoped_retain_file_at(fs, users, binding, at, volume, row, 0);
 }
 
 enum po64_status rev177_scoped_undo(struct po64_service *fs,const struct usr_runtime *u,
@@ -271,12 +292,18 @@ enum po64_status rev177_scoped_undo(struct po64_service *fs,const struct usr_run
 
 /* The barrier is a history-only publication. No callback into an app and no
  * unsupported mutation is executed while the private namespace is open. */
+struct reverse_barrier_request {
+    struct rev175_volume_id volume;
+    uint64_t created_at;
+};
+
 static enum po64_status reverse_record_barrier(
     struct po64_service *fs, const struct usr_runtime *users,
     const struct sp133_catalog_binding *binding, struct po64_snapshot at,
     void *context)
 {
-    const struct rev175_volume_id *volume = context;
+    const struct reverse_barrier_request *request = context;
+    const struct rev175_volume_id *volume = &request->volume;
     struct rev173_summary history;
     enum po64_status status = rev173_scan(
         fs, users, at, binding->account, binding->profile, &history);
@@ -296,14 +323,15 @@ static enum po64_status reverse_record_barrier(
         .volume_hi = volume->hi,
         .volume_lo = volume->lo,
         .phase = REV169_BARRIER,
+        .created_at = request->created_at,
     };
     return rev170_save(fs, users, at, &barrier, 0);
 }
 
-enum po64_status reverse_scoped_record_barrier(
+enum po64_status reverse_scoped_record_barrier_at(
     struct po64_service *fs, const struct usr_runtime *users,
     const struct sp133_catalog_binding *binding, struct po64_snapshot at,
-    struct rev175_volume_id volume)
+    struct rev175_volume_id volume, uint64_t created_at)
 {
     if (!volume.hi && !volume.lo) {
         return PO64_INVALID;
@@ -311,8 +339,17 @@ enum po64_status reverse_scoped_record_barrier(
     if (!po64_snapshot_available(fs, at)) {
         return PO64_STALE;
     }
+    struct reverse_barrier_request request = {volume, created_at};
     return scoped(fs, users, binding, at.sequence,
-                  reverse_record_barrier, &volume);
+                  reverse_record_barrier, &request);
+}
+
+enum po64_status reverse_scoped_record_barrier(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume)
+{
+    return reverse_scoped_record_barrier_at(fs, users, binding, at, volume, 0);
 }
 
 /* Expiration is determined by the durable journal, not by a directory

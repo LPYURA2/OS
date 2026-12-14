@@ -1,5 +1,11 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.225 — доверенный вход даты в операции Reverse (кандидат)
+
+База `0b64173c19155c2eba4c1c5276745d797fc2b0f2`, ветка `feature/styleos-reverse-225-timestamp-admission`. [CI 224](https://github.com/LPYURA2/OS/actions/runs/49370917663) при сверке 5/8 PASS, остальные выполняются. Рабочая ветка на принятой 222. Новый полный CI не дублировать до завершения 224; workflow в 225 пока не изменён.
+
+В существующем protected catalog gate добавлены supervisor-only dated move/retain/barrier variants, использующие прежние проверки и сохранение immutable created_at при фазах. Старые entry points делегируют с zero (unknown); не меняют штатное поведение. Pure calendar conversion проверяет Gregorian leap/year/month/day/time и explicit trusted UTC, no output on refusal; RTC валидная дата не доказывает UTC/достоверность сама по себе. Host fixture расширена датированным retained delete, move/undo, barrier и граничными календарными проверками. Нет нового аппаратного доступа, syscall, UI, автоматического удаления или изменения разрешений. Штатный caller ещё передаёт zero: реальные часы и политика доверия требуют подтверждённого источника в installed supervisor; при отсутствии такого источника автоочистка остаётся выключенной. Локальная сборка не проводилась, PASS новой ревизии не заявляется. Следующий блок: CI 224, подключить CI 225, доверенный источник даты и durable expiry prefix / disabled boundary, не переписывая ядро Alpha. Main, StyleFS и Figma не изменены.
+
 ## 133.224 — совместимое датирование журнала Reverse (кандидат)
 
 База `b033f3a69ab18e9afddcc480231cd491e21e2b1f`, ветка `feature/styleos-reverse-224-dated-journal`. [CI 222](https://github.com/LPYURA2/OS/actions/runs/49351299062) завершён 8/8 PASS на `7b50d876a2382fbdd739c5f8b74dc212de7031cf`; рабочая ветка fast-forward до 222, main и Alpha не изменены. [Повторная регрессия рабочей ветки](https://github.com/LPYURA2/OS/actions/runs/49370619785) запущена автоматически. Для 223 отдельного CI не было; кандидат 224 включает 223 и запускает общий CI на точном новом SHA.

@@ -3,6 +3,7 @@
 #include <styleos/style_reverse_history_173.h>
 #include <styleos/pool_boot_context_130.h>
 #include <styleos/installed_disk.h>
+#include <styleos/rtc_decode.h>
 /* This adapter consumes the EXISTING authenticated installed-pool
  * admission, not a new disk authenticator. Inputs are owned by the
  * serialized supervisor (never from an app or a disk record alone).
@@ -81,6 +82,22 @@ enum po64_status reverse_scoped_retain_file(
     struct po64_service *, const struct usr_runtime *,
     const struct sp133_catalog_binding *, struct po64_snapshot,
     struct rev175_volume_id, const struct po64_row *);
+/* Dated variants remain supervisor-only. A nonzero timestamp must come
+ * from a trusted UTC clock at the operation admission, never an application
+ * or file timestamp. Zero deliberately preserves the undated route. */
+enum po64_status reverse_scoped_move_at(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, const struct po64_row *,
+    const struct sd64_key *, uint64_t created_at);
+enum po64_status reverse_scoped_retain_file_at(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, const struct po64_row *, uint64_t created_at);
+enum po64_status reverse_scoped_record_barrier_at(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, uint64_t created_at);
 enum po64_status rev177_scoped_undo(struct po64_service *,const struct usr_runtime *,
  const struct sp133_catalog_binding *,struct po64_snapshot,struct rev175_volume_id,uint64_t expected);
 /* Persist a conservative undo boundary BEFORE an unsupported mutation.
@@ -215,6 +232,43 @@ static inline bool reverse_retention_expired(enum reverse_retention_mode mode,
 {
     return mode == REVERSE_RETENTION_WEEK && created && now >= created &&
            now - created >= UINT64_C(7) * 24 * 60 * 60;
+}
+/* Pure conversion; UTC authority is established by the supervisor, not
+ * inferred from valid calendar fields or a local display offset. A clock
+ * value of zero is reserved for unknown history dates. No output on refusal. */
+static inline bool reverse_calendar_to_utc_seconds(
+    const struct rtc_calendar_132 *calendar, bool trusted_utc, uint64_t *out)
+{
+    if (!calendar || !out || !trusted_utc || calendar->year < 1970 ||
+        calendar->year > 9999 || calendar->month < 1 || calendar->month > 12 ||
+        !calendar->day || calendar->hour > 23 || calendar->min > 59 ||
+        calendar->sec > 59) {
+        return false;
+    }
+    const unsigned year = calendar->year;
+    const unsigned prior = year - 1;
+    const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    static const uint16_t month_start[] = {
+        0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365
+    };
+    const unsigned month = calendar->month;
+    const unsigned length = month_start[month] - month_start[month - 1] +
+                            (unsigned)(month == 2 && leap);
+    if (calendar->day > length) {
+        return false;
+    }
+    const unsigned leap_days = prior / 4 - prior / 100 + prior / 400 - 477;
+    const uint64_t days = (uint64_t)(year - 1970) * 365 + leap_days +
+                          month_start[month - 1] +
+                          (unsigned)(month > 2 && leap) + calendar->day - 1;
+    const uint64_t seconds = days * UINT64_C(86400) +
+        (uint64_t)calendar->hour * 3600 + (uint64_t)calendar->min * 60 +
+        calendar->sec;
+    if (!seconds) {
+        return false;
+    }
+    *out = seconds;
+    return true;
 }
 enum po64_status reverse_scoped_retention_get(
     struct po64_service *, const struct usr_runtime *,
