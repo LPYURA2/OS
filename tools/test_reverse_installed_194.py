@@ -74,7 +74,7 @@ def rename_document(desktop, profile):
     return rename_existing_document(desktop, profile)
 
 
-def rename_existing_document(desktop, profile):
+def rename_existing_document(desktop, profile, name="reverse195.txt"):
     """Rename the sole Documents fixture through the ordinary Explorer."""
     pid = open_idle_explorer(desktop, profile)
     prefix = EDIT + b" pid=" + pid
@@ -103,7 +103,7 @@ def rename_existing_document(desktop, profile):
     desktop.screen("reverse-before-rename")
     lines, receipt = action(
         5, "home", "f2", "ctrl-a",
-        *("dot" if letter == "." else letter for letter in "reverse195.txt"),
+        *("dot" if letter == "." else letter for letter in name),
         "ret",
     )
     marker = b"STYLEOS REVERSE195 MOVE"
@@ -176,7 +176,8 @@ def refuse_at_boundary(desktop, screenshot):
     require(not any(line.startswith((b"STYLEOS REVERSE196 UNDO ",
                                      b"STYLEOS REVERSE196 AFTER ",
                                      b"STYLEOS REVERSE196 SUMMARY FAILED",
-                                     BARRIER, b"STYLEOS REVERSE195 MOVE"))
+                                     BARRIER, b"STYLEOS REVERSE195 MOVE",
+                                     TEXT_BARRIER, TEXT_SAVE))
                     for line in lines), "unexpected mutation or failed history query")
     require(sum(line == b"STYLEOS REVERSE196 NO UNDO" for line in lines) == 1,
             "wrong boundary refusal count")
@@ -286,13 +287,15 @@ def assert_text_saves(lines, profile):
     return [values for _, values in saves]
 
 
-def cold_text_save_contract(desktop, alice):
+def cold_text_save_contract(desktop, alice, original_object):
     initial_welcome(desktop)
     keys(desktop, "ret")
     require(session(wait(desktop, SESSION, seconds=120))[:2] ==
             alice[:2], "wrong text-save owner")
     wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
     initialize_login_pointer(desktop, "reverse-text-login")
+    require(rename_existing_document(desktop, alice[1], "reverse202.txt") ==
+            original_object, "text boundary test moved the wrong document")
     fixtures = []
     for shortcut, prefix, letters, marker in (
         ("f3", "Документ-", "abcd", b"SFS129 DOCUMENT SAVE PASS"),
@@ -320,6 +323,51 @@ def cold_text_save_contract(desktop, alice):
                          object_id, letters.encode()))
     poweroff_live_desktop(desktop, desktop.screen("reverse-text-poweroff"), ())
     return fixtures
+
+
+def cold_interleaved_text_saves(desktop, alice):
+    """Save both live drafts in turn; neither draft may be discarded."""
+    initial_welcome(desktop)
+    keys(desktop, "ret")
+    require(session(wait(desktop, SESSION, seconds=120))[:2] ==
+            alice[:2], "wrong interleaved-save owner")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, "reverse-interleaved-login")
+    document_saved = b"SFS129 DOCUMENT SAVE PASS"
+    note_saved = b"SFS129 NOTE SAVE PASS"
+
+    # Both drafts are dirty before the first protected remount.
+    keys(desktop, "f3", "ctrl-n", "a", "b", "c",
+         "f5", "ctrl-n", "d", "e", "f", "f3", "ctrl-s")
+    wait(desktop, document_saved, seconds=180)
+    keys(desktop, "f5", "ctrl-s")
+    wait(desktop, note_saved, seconds=180)
+
+    # Both existing files now have open identities and dirty buffers.
+    keys(desktop, "f3", "g", "f5", "h", "f3", "ctrl-s")
+    wait(desktop, document_saved, seconds=180, occurrence=2)
+    keys(desktop, "ctrl-s", "f5", "ctrl-s")
+    wait(desktop, note_saved, seconds=180, occurrence=2)
+    keys(desktop, "ctrl-s")
+
+    close = b"STYLEOS DESKTOP WINDOW CLOSE"
+    count = sum(line.startswith(close)
+                for line in complete_serial_lines(desktop.uart.read_bytes()))
+    keys(desktop, "alt-f4")
+    wait(desktop, close, seconds=120, occurrence=count + 1)
+    keys(desktop, "f3", "alt-f4")
+    wait(desktop, close, seconds=120, occurrence=count + 2)
+    records = assert_text_saves(
+        complete_serial_lines(desktop.uart.read_bytes()), alice[1])
+    require(len(records) == 4, "wrong interleaved save count")
+    editor_id, note_id = records[0][1], records[1][1]
+    require(editor_id and note_id and editor_id != note_id and
+            records == [(1, editor_id, 1, 3), (1, note_id, 1, 3),
+                        (0, editor_id, 2, 4), (0, note_id, 2, 4)],
+            "interleaved save identity or revision changed")
+    poweroff_live_desktop(desktop, desktop.screen("reverse-interleaved-poweroff"), ())
+    return [(f"Документ-{editor_id}.txt", editor_id, b"abcg"),
+            (f"Заметка-{note_id}.txt", note_id, b"defh")]
 
 
 def check_document(program, disk, public, expected, profile, name, object_id,
@@ -447,7 +495,7 @@ def main(efi, output):
           flush=True)
 
     with guest(output / "cold-text-save", disk) as desktop:
-        fixtures = cold_text_save_contract(desktop, alice)
+        fixtures = cold_text_save_contract(desktop, alice, object_id)
     verify(program, disk, public, package)
     for name, identity, data in fixtures:
         expected_text = output / f"expected-text-{identity}.txt"
@@ -455,6 +503,28 @@ def main(efi, output):
         check_document(program, disk, public, expected_text, alice[1], name,
                        identity, revision=2)
     print("REVERSE201 document and note create, overwrite, clean save and cold bytes PASS",
+          flush=True)
+    check_document(program, disk, public, expected, alice[1],
+                   "reverse202.txt", object_id)
+    absent_document(program, disk, public, expected, alice[1], "reverse195.txt")
+    with guest(output / "cold-text-boundary-refusal", disk) as desktop:
+        cold_owner_boundary_refusal(desktop, alice)
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1],
+                   "reverse202.txt", object_id)
+    absent_document(program, disk, public, expected, alice[1], "reverse195.txt")
+    print("REVERSE202 newer text-save boundary prevents cold older undo PASS",
+          flush=True)
+
+    with guest(output / "cold-interleaved-text-saves", disk) as desktop:
+        interleaved = cold_interleaved_text_saves(desktop, alice)
+    verify(program, disk, public, package)
+    for name, identity, data in fixtures + interleaved:
+        expected_text = output / f"expected-text-{identity}.txt"
+        expected_text.write_bytes(data)
+        check_document(program, disk, public, expected_text, alice[1], name,
+                       identity, revision=2)
+    print("REVERSE202 interleaved dirty drafts and cold exact bytes PASS",
           flush=True)
 
 
