@@ -1,3 +1,11 @@
+## 133.184 — арбитрирование конкурирующих запросов Reverse (кандидат)
+
+База `0682ff126a246aec2e1bb6295f1ff4e1b68ea4a4`. При сверке [133.179](https://github.com/LPYURA2/OS/actions/runs/49259575341), [133.180](https://github.com/LPYURA2/OS/actions/runs/49260608264) 7/7 PASS; [133.181](https://github.com/LPYURA2/OS/actions/runs/49261897592) 6/7 PASS; [133.182](https://github.com/LPYURA2/OS/actions/runs/49262610484) 4/7 PASS; [133.183](https://github.com/LPYURA2/OS/actions/runs/49263587924) выполнялся. Новый CI не подтверждён.
+
+В explorer_context_pump добавлен синхронный explorer_dispatch_context_move: только проверенные ещё не начатые tracked requests того же профиля и снимка, без clipboard tickets и активных курсоров, временно паркуются на время protected handler. Оригинальный пакет не переписывается; при BUSY состояние восстанавливается, после remount прежний пакет даёт STALE, не повторяет мутацию. Сохранены исходный round-robin и приоритет cursor owners. Добавлен host test двух запросов на одну исходную запись: deferred restoration без записей, одна durable мутация, один STALE receipt, ровно одна запись в истории и undo. Не заявлять результат теста до CI.
+
+Ограничение кандидата: live clipboard tickets, конкурирующий CUT, непрочитанные receipts, другие источники записи и durable barrier для обычных мутаций ещё не интегрированы. Не включать handler в штатной системе до их решения. Точка 133.185: проверить CI, расширить защищённую парковку и проверку ticket lifecycle, связать durable barrier с реальным worker без переписывания пользовательского запроса или ослабления authority, затем installed QEMU и UI (hotkey, Управление). Main, Alpha, фундамент, дизайн не менять. CODE_QUALITY сохраняется; полное независимое ревью и физические испытания не проводились. GitHub-only, без force push.
+
 ## 133.183 — запрет обхода журнала в candidate dispatcher
 
 База `c367efb489fb0d09481ed19cdb0a367300948710`. При сверке [133.179](https://github.com/LPYURA2/OS/actions/runs/49259575341) 7/7 PASS; [133.180](https://github.com/LPYURA2/OS/actions/runs/49260608264) 6/7 PASS, [133.181](https://github.com/LPYURA2/OS/actions/runs/49261897592) 4/7 PASS, [133.182](https://github.com/LPYURA2/OS/actions/runs/49262610484) выполнялся. Новый CI не подтверждён.

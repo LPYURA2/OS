@@ -6,10 +6,15 @@
  * StyleFS holds exact cursor addresses. The caller owns node/queue storage,
  * and must drain Deep Drop and all filesystem references before unlinking.
  * No disk I/O or allocation in lookup; no count limit in this directory. */
-struct ex133_context {struct ex112_queue *queue;struct ex133_context *next;};
+struct ex133_context {
+    struct ex112_queue *queue;
+    struct ex133_context *next;
+    /* Nonzero only during a synchronous protected move dispatch. */
+    uint64_t parked_request;
+};
 struct ex133_contexts {struct ex133_context *head,*last;};
 static inline bool ex133_context_attach(struct ex133_contexts *c,struct ex133_context *n,struct ex112_queue *q){
- if(!c||!n||!q||n->queue||n->next)return false;
+ if(!c||!n||!q||n->queue||n->next||n->parked_request)return false;
  for(struct ex133_context *p=c->head;p;p=p->next){
   if(p==n||p->queue==q)return false;
   if(q->scope.active&&p->queue->scope.active&&p->queue->scope.owner.pid==q->scope.owner.pid)return false;
@@ -33,6 +38,88 @@ static inline bool ex133_context_has_cursor(const struct ex133_contexts *c){
  for(struct ex133_context *p=c->head;p;p=p->next)if(ex133_context_owns_cursor(p->queue))return true;
  return false;
 }
+struct explorer_move_handoff {
+    struct ex133_contexts *contexts;
+    explorer_tracked_move_handler handler;
+    void *context;
+};
+
+/* Park only validated, unstarted requests in the same profile. A clipboard
+ * ticket or live cursor must not be hidden from the protected storage gate.
+ * The copied command keeps its original snapshot: a remount invalidates
+ * that command, even if the directory itself can be rebound. */
+static inline bool explorer_parkable_peer(struct ex112_queue *queue,
+                                          struct ex112_queue *owner,
+                                          const struct ex178_move_plan *plan)
+{
+    if (queue == owner || !queue->scope.active || queue->state != 1 ||
+        queue->scope.fs != owner->scope.fs ||
+        queue->scope.owner.session != plan->owner.session ||
+        queue->scope.clip_op || queue->cross_clip.active ||
+        ex133_context_owns_cursor(queue)) {
+        return false;
+    }
+
+    struct ex178_move_plan pending;
+    return ex178_queue_plan(queue, queue->id, &pending) == PO64_OK &&
+           pending.at.mount == plan->at.mount &&
+           pending.at.sequence == plan->at.sequence;
+}
+
+/* The supervisor serializes this whole call. No queue pumping, application
+ * execution or context-list changes may occur inside the handler. */
+static inline enum po64_status explorer_dispatch_context_move(
+    void *opaque, const struct ex178_move_plan *plan)
+{
+    struct explorer_move_handoff *handoff = opaque;
+    if (!handoff || !handoff->handler || !handoff->context || !plan) {
+        return PO64_INVALID;
+    }
+
+    struct ex133_contexts *contexts = handoff->contexts;
+    struct ex112_queue *owner = ex133_context_find(
+        contexts, plan->owner.pid, plan->owner.handle, plan->owner.root);
+    if (!owner || owner->state || !owner->id ||
+        owner->scope.owner.session != plan->owner.session) {
+        return PO64_DENIED;
+    }
+
+    for (struct ex133_context *entry = contexts->head; entry;
+         entry = entry->next) {
+        if (entry->parked_request) {
+            return PO64_BUSY;
+        }
+    }
+
+    for (struct ex133_context *entry = contexts->head; entry;
+         entry = entry->next) {
+        struct ex112_queue *queue = entry->queue;
+        if (explorer_parkable_peer(queue, owner, plan)) {
+            entry->parked_request = queue->id;
+            queue->state = 0;
+        }
+    }
+
+    enum po64_status status = handoff->handler(handoff->context, plan);
+
+    for (struct ex133_context *entry = contexts->head; entry;
+         entry = entry->next) {
+        if (!entry->parked_request) {
+            continue;
+        }
+        struct ex112_queue *queue = entry->queue;
+        if (queue->id == entry->parked_request && !queue->state &&
+            queue->op == 5) {
+            queue->state = 1;
+        } else {
+            /* Never resurrect a replaced request or overwrite a receipt. */
+            status = PO64_UNCERTAIN;
+        }
+        entry->parked_request = 0;
+    }
+    return status;
+}
+
 /* One bounded successful step per call, rotating after progress. A busy
  * unrelated volume must not prevent a queue on an independent mount running.
  * Cursor owners are serviced first, even when their volume is busy. */
@@ -46,14 +133,16 @@ static inline bool explorer_context_pump(
     struct ex133_context *start =
         contexts->last && contexts->last->next ?
         contexts->last->next : contexts->head;
+    struct explorer_move_handoff handoff = {contexts, handler, context};
     struct ex133_context *entry = start;
     do {
         struct ex112_queue *queue = entry->queue;
         const bool cursor = ex133_context_owns_cursor(queue);
         if (queue->state == 1 && (cursor_only ? cursor : !cursor) &&
             (cursor || !queue->scope.active || !queue->scope.fs->busy) &&
-            explorer_pump_with_tracking(queue, cursor ? 0 : handler,
-                                        context)) {
+            explorer_pump_with_tracking(
+                queue, cursor || !handler ? 0 : explorer_dispatch_context_move,
+                &handoff)) {
             contexts->last = entry;
             return true;
         }
@@ -119,7 +208,7 @@ static inline enum po64_status ex133_context_restore(struct ex112_queue *q,const
 /* Only after external borrowers are drained and the existing queue has
  * finished its own trusted discard. Never free a live cursor or receipt. */
 static inline bool ex133_context_detach(struct ex133_contexts *c,struct ex133_context *n){
- if(!c||!n||!n->queue)return false;
+ if(!c||!n||!n->queue||n->parked_request)return false;
  struct ex112_queue *q=n->queue;
  if(q->scope.active||q->state||q->volume_count||q->volume_heap||q->preview_token||ex133_context_owns_cursor(q))return false;
  struct ex133_context **link=&c->head;

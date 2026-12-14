@@ -1603,8 +1603,59 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  old=snap();
  assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK&&!summary.latest.id&&summary.barrier_id==older_id+1);
  assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
- row=find(&bkey);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
  puts("REVERSE182 persistent barrier: protected remount, older undo denied, newer undo allowed, boundary retained PASS");
+
+ /* Two valid commands against the same snapshot must not block each other
+  * at protected admission, and the losing command must not be replayed. */
+ assert(ex119_refresh(s,o.pid,o.handle,o.root)==PO64_OK);
+ assert(ex119_refresh(&second->scope,peer.pid,peer.handle,peer.root)==PO64_OK);
+ assert(ex119_allow_edit(&second->scope,peer.pid,peer.handle,peer.root)==PO64_OK);
+ assert(s->current==second->scope.current);
+ row=find(&bkey);
+ const uint64_t source_ordinal=reverse_broker_ordinal(s,&bkey);
+ put(packet+12,a.length,4);
+ put(packet+16,s->snapshot.mount,8);
+ put(packet+24,s->snapshot.sequence,8);
+ put(packet+32,s->current,8);
+ put(packet+40,source_ordinal,8);
+ put(packet+48,row.entry.target,8);
+ put(packet+56,row.revision,8);
+ memset(packet+64,0,256);
+ memcpy(packet+64,a.name,a.length);
+ uint64_t competing_request;
+ assert(ex120_submit_edit(first,o.pid,o.handle,o.root,packet,sizeof packet,&request)==PO64_OK);
+ assert(ex120_submit_edit(second,peer.pid,peer.handle,peer.root,packet,sizeof packet,&competing_request)==PO64_OK);
+ contexts.last=0;
+ x.defer=true;
+ before=writes;
+ unsigned prior_calls=x.calls;
+ assert(!explorer_context_pump(&contexts,false,reverse179_dispatch,&x));
+ assert(x.calls==prior_calls+2&&writes==before);
+ assert(first->state==1&&first->id==request&&second->state==1&&second->id==competing_request);
+ assert(!first_node.parked_request&&!second_node.parked_request);
+
+ x.defer=false;
+ assert(explorer_context_pump(&contexts,false,reverse179_dispatch,&x));
+ assert(x.calls==prior_calls+3&&first->state==2&&second->state==1);
+ assert(!first_node.parked_request&&!second_node.parked_request);
+ assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
+ assert(find(&a).entry.target==row.entry.target);
+ before=writes;
+ assert(explorer_context_pump(&contexts,false,reverse179_dispatch,&x));
+ assert(x.calls==prior_calls+3&&writes==before);
+ assert(ex112_take(second,peer.pid,peer.handle,peer.root,competing_request,receipt,sizeof receipt)==PO64_STALE);
+ assert(ex112_take(second,peer.pid,peer.handle,peer.root,competing_request,receipt,sizeof receipt)==PO64_DENIED);
+ assert(po159_lookup(&fs,snap(),&bkey,&missing)==PO64_END);
+
+ old=snap();
+ assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK&&summary.latest.id==older_id+3);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ old=snap();
+ assert(rev177_scoped_undo(&fs,s->users,&binding,old,id,summary.latest.id)==PO64_OK);
+ assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ row=find(&bkey);
+ assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ puts("REVERSE184 competing requests: deferred restoration, one durable move, stale peer receipt, undo PASS");
  puts("REVERSE179 outer queue handoff: deferred admission, durable rename/undo, two windows, terminal receipt exactly once PASS");
 }
 static void reverse_broker_test(struct usr_runtime *u,uint64_t profile){
