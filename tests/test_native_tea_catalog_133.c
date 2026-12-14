@@ -1838,6 +1838,13 @@ static void reverse_scheduled_directory_test(
     const struct nf85_owner owner = first->scope.owner;
     const struct nf85_owner peer = second->scope.owner;
     struct ex111_scope *scope = &first->scope;
+
+    /* The previous independent create test removes its own fixture. Seed
+     * this deletion test with a separate file before refreshing scopes. */
+    const struct sd64_key deletion_file = key(scope->current, "Reverse-scheduled-delete.txt");
+    struct po64_row deletion_source;
+    assert(po64_create_file(&fs, snap(), &deletion_file, 5, read_pkg, 0,
+                            &deletion_source) == PO64_OK);
     assert(ex119_refresh(scope, owner.pid, owner.handle, owner.root) ==
            PO64_OK);
     assert(ex119_refresh(&second->scope, peer.pid, peer.handle,
@@ -1909,11 +1916,8 @@ static void reverse_scheduled_directory_test(
     puts("REVERSE192 scheduled directory: defer, durable boundary, "
          "ordinary create, exact receipt and no replay PASS");
 
-    /* Delete the actual directory made above and the file from the
-     * independent extended create test. Neither operation is an undo. */
-    const struct sd64_key targets[] = {
-        path, key(scope->current, "Reverse-barrier-created.txt")
-    };
+    /* Delete both objects owned by this fixture. Neither operation is an undo. */
+    const struct sd64_key targets[] = {path, deletion_file};
     for (unsigned index = 0; index < sizeof targets / sizeof targets[0]; ++index) {
         assert(ex119_refresh(scope, owner.pid, owner.handle, owner.root) == PO64_OK);
         assert(ex119_refresh(&second->scope, peer.pid, peer.handle, peer.root) == PO64_OK);

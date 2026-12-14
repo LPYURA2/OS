@@ -1,3 +1,11 @@
+## 133.203.1 — исправление независимости хостовой fixture удаления
+
+База `141205dfa1bb3b69649ab7a9c1445b20b830a6b9`. [CI 203](https://github.com/LPYURA2/OS/actions/runs/49318818924) broker-host FAIL: [точный лог](https://github.com/LPYURA2/OS/actions/runs/49318818924/job/151756086166), assert find() tests/test_native_tea_catalog_133.c:88. При статической сверке reverse179_handoff_test удаляет собственный Reverse-barrier-created.txt перед reverse_scheduled_directory_test; новый сценарий ошибочно пытался найти этот уже удалённый объект. Теперь отдельный файл создаётся в собственной fixture до обновления scope; прежние проверки stale identity, false success, BUSY, exact receipt, durable barrier и отсутствие цели не ослаблены. Production code не изменён. Причину считать подтверждённой CI только после повторного запуска; локальные тесты не выполнялись.
+
+[Подготовленный 204](https://github.com/LPYURA2/OS/commit/5b632be6bcacfd88cd6aee01e7b2bfd1b3dbfe44) сохранён отдельно: native guest delete after rename, cold absence/refusal. Не переносить на исправленную базу до успешного CI; адаптировать к новому parent без force push. Далее copy/replace и остальные write routes.
+
+Уточнение владельца: Style Kernel — принятая Alpha-версия собственного ядра, а не «ограниченная база»; область испытаний x86-64/QEMU указывается отдельно, без объявления Beta/1.0. Обновлены PROJECT/DECISIONS/архитектурный документ, исторические сведения сохранены.
+
 ## 133.203 — объединённый кандидат защищённой границы удаления
 
 База `d2dff50bab677771046b09326d953c0ee4e72b7c` (133.202, перенесена в рабочую ветку). [CI 201](https://github.com/LPYURA2/OS/actions/runs/49286147148) 8/8 PASS. [CI 202](https://github.com/LPYURA2/OS/actions/runs/49289282132): isolated Reverse build SUCCESS, guest/full CI ещё выполняется на момент подготовки. Подготовленный ранее [код 203](https://github.com/LPYURA2/OS/commit/f4a747aa8234ee7f4938335c8603f03b3d5f5789) перенесён на точный parent 202 в отдельной ветке feature/styleos-reverse-203-integration. Рабочая ветка пока остаётся на 202; отдельные исторические ветки сохранены. Нет новой приёмки.
