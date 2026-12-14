@@ -2856,6 +2856,59 @@ enum po64_status s133_reverse_undo(uint64_t expected){
  rc=rev177_scoped_undo(fs,u,&binding,old,id,expected);
  return tea133_rebound(old,binding.session,rc);
 }
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+/* CI-only trusted shell action. Never expose a raw history ID or a
+ * mutation capability to applications. Read the protected latest record
+ * and use exactly that ID through the ordinary candidate undo entry. */
+void reverse_acceptance_undo(void)
+{
+    struct rev175_volume_id volume;
+    struct rev173_summary before;
+    enum po64_status status = s133_reverse_summary(&volume, &before);
+    if (status != PO64_OK) {
+        arch_puts("STYLEOS REVERSE196 SUMMARY FAILED");
+        field("status", status);
+        arch_putc('\n');
+        return;
+    }
+    arch_puts("STYLEOS REVERSE196 SUMMARY");
+    field("latest", before.latest.id);
+    field("barrier", before.barrier_id);
+    field("pending", before.pending.id);
+    field("profile", before.latest.profile);
+    field("object", before.latest.object);
+    field("bytes", before.latest.bytes);
+    arch_putc('\n');
+    if (!before.latest.id || before.pending.id ||
+        before.latest.volume_hi != volume.hi ||
+        before.latest.volume_lo != volume.lo) {
+        arch_puts("STYLEOS REVERSE196 NO UNDO\n");
+        return;
+    }
+    status = s133_reverse_undo(before.latest.id);
+    arch_puts("STYLEOS REVERSE196 UNDO");
+    field("id", before.latest.id);
+    field("status", status);
+    arch_putc('\n');
+    if (status != PO64_OK) {
+        return;
+    }
+    struct rev173_summary after;
+    struct rev175_volume_id reopened;
+    status = s133_reverse_summary(&reopened, &after);
+    arch_puts("STYLEOS REVERSE196 AFTER");
+    field("status", status);
+    if (status == PO64_OK) {
+        field("latest", after.latest.id);
+        field("barrier", after.barrier_id);
+        field("pending", after.pending.id);
+        field("last", after.last_id);
+        field("same_volume", reopened.hi == volume.hi &&
+                             reopened.lo == volume.lo);
+    }
+    arch_putc('\n');
+}
+#endif
 #include <styleos/style_space_restore_133.h>
 #include <styleos/style_space_mixed_restore_133.h>
 #include <styleos/style_space_batch_133.h>

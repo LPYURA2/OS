@@ -82,6 +82,10 @@ static char paged_note_name[SD64_NAME+1];
 static bool russian, shell_refreshed;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 static unsigned session_action132;
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+static bool reverse_acceptance_requested;
+extern void reverse_acceptance_undo(void);
+#endif
 static const char *session_notice132;
 /* Owner layout: single primary list and one contextual flyout. */
 static bool start132_key(unsigned key,unsigned mods);
@@ -1356,6 +1360,15 @@ static bool keyboard(unsigned key, unsigned mods)
         session_action132=key==0x26?1:key==0x10?2:4;return true;
     }
     if(menu&&start132_key(key,mods))return true;
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+    /* Temporary acceptance chord, not the shipping global shortcut.
+     * Only request from the idle desktop; execute after input dispatch. */
+    if(key==0x2cu&&mods==(DESK_CTRL|DESK_ALT)&&!menu&&
+       !native_input.focus&&active()<0&&!close133_waiting) {
+        reverse_acceptance_requested=true;
+        return true;
+    }
+#endif
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
 #ifndef STYLEOS_NATIVE_PINNED_CATALOG
@@ -2767,6 +2780,14 @@ static void desktop_shell_step(void *opaque)
     }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     if(session_action132){session_transition132();return;}
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+    if(reverse_acceptance_requested){
+        reverse_acceptance_requested=false;
+        if(!menu&&!native_input.focus&&active()<0&&!close133_waiting)
+            reverse_acceptance_undo();
+        shell_refreshed=true;
+    }
+#endif
     if(close133_waiting){unsigned action=0,state=s133_session_close_poll(&action);
         if(state==LC133_READY&&lc133_action_valid(action)){close133_waiting=false;session_action132=action;session_transition132();return;}
         if(state!=LC133_WAIT){close133_waiting=false;session_notice132="Автоматическое завершение отменено";menu=true;shell_refreshed=true;}

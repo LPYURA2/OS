@@ -124,6 +124,47 @@ def rename_document(desktop, profile):
     desktop.screen("reverse-after-rename")
     keys(desktop, "esc")
     wait(desktop, b"STYLEOS TEA69 RETIRED pid=" + pid + b" ", seconds=120)
+    return object_id
+
+
+def cold_undo_document(desktop, alice, object_id):
+    """Cold login and exact protected undo, with a second request refused."""
+    initial_welcome(desktop)
+    keys(desktop, "ret")
+    require(session(wait(desktop, SESSION, seconds=120))[:2] ==
+            alice[:2], "undo profile mismatch")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    keys(desktop, "ctrl-alt-z")
+    summary = wait(desktop, b"STYLEOS REVERSE196 SUMMARY ", seconds=120)
+    fields = re.fullmatch(
+        rb"STYLEOS REVERSE196 SUMMARY latest=0x([0-9a-f]+)"
+        rb" barrier=0x([0-9a-f]+) pending=0x([0-9a-f]+)"
+        rb" profile=0x([0-9a-f]+) object=0x([0-9a-f]+)"
+        rb" bytes=0x([0-9a-f]+)", summary,
+    )
+    require(fields, "malformed cold history summary")
+    latest, barrier, pending, profile, obj, size = (
+        int(value, 16) for value in fields.groups()
+    )
+    require(latest > barrier > 0 and not pending and profile == alice[1]
+            and obj == object_id and size == 3,
+            "wrong cold durable history record")
+    undo = wait(desktop, b"STYLEOS REVERSE196 UNDO ", seconds=120)
+    require(undo == f"STYLEOS REVERSE196 UNDO id=0x{latest:016x} status=0x{0:016x}".encode(),
+            "undo did not commit the reviewed record")
+    after = wait(desktop, b"STYLEOS REVERSE196 AFTER ", seconds=120)
+    require(after == (
+        f"STYLEOS REVERSE196 AFTER status=0x{0:016x}"
+        f" latest=0x{0:016x} barrier=0x{barrier:016x}"
+        f" pending=0x{0:016x} last=0x{latest:016x}"
+        f" same_volume=0x{1:016x}"
+    ).encode(), "unexpected protected history after undo")
+    keys(desktop, "ctrl-alt-z")
+    wait(desktop, b"STYLEOS REVERSE196 NO UNDO", seconds=120)
+    lines = complete_serial_lines(desktop.uart.read_bytes())
+    require(sum(line.startswith(b"STYLEOS REVERSE196 UNDO ") for line in lines) == 1,
+            "undo unexpectedly replayed")
+    desktop.screen("reverse-cold-undo")
 
 
 def main(efi, output):
@@ -172,7 +213,7 @@ def main(efi, output):
         print("REVERSE194 installed candidate: two profiles, durable boundary "
               "before native create, cold duplicate refusal, new create PASS",
               flush=True)
-        rename_document(desktop, alice[1])
+        object_id = rename_document(desktop, alice[1])
     verify(program, disk, public, package)
     expected = output / "expected-document.txt"
     expected.write_bytes(b"abc")
@@ -181,6 +222,18 @@ def main(efi, output):
                   str(expected), str(alice[1]), "reverse195.txt")
     print("REVERSE195 installed candidate: native rename receipt, "
           "independent cold document bytes PASS", flush=True)
+
+    with guest(output / "cold-undo", disk) as desktop:
+        cold_undo_document(desktop, alice, object_id)
+    verify(program, disk, public, package)
+    # This disposable profile has exactly one newly created document.
+    # s129_new_text names it Документ-<new object id>.txt; no collisions
+    # exist in its fresh Documents folder.
+    with disk.open("rb") as image:
+        run_image(program, "check-pool-profile-copy", image, public,
+                  str(expected), str(alice[1]), f"Документ-{object_id}.txt")
+    print("REVERSE196 installed candidate: cold journal, exact undo, "
+          "original document bytes and no replay PASS", flush=True)
 
 
 if __name__ == "__main__":
