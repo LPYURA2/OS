@@ -47,17 +47,20 @@ struct explorer_move_handoff {
     void *context;
 };
 
-/* Only a same-volume CUT ticket matching the validated move may be
- * parked. Cross-volume tickets and unrelated clipboard state remain
- * visible to the storage gate. */
+/* A pending move may park its matching CUT ticket. An idle window may
+ * also park a COPY ticket for the exact file about to be moved. Unrelated
+ * clipboard state remains visible to the storage gate. */
 static inline bool explorer_peer_clip_matches(
-    const struct ex112_queue *queue, const struct ex178_move_plan *pending)
+    const struct ex112_queue *queue, const struct ex178_move_plan *pending,
+    bool allow_copy)
 {
     const struct ex111_scope *scope = &queue->scope;
     if (!scope->clip_op) {
         return !queue->cross_clip.active;
     }
-    if (scope->clip_op != EX131_MARK_MOVE ||
+    if ((scope->clip_op != EX131_MARK_MOVE &&
+         !(allow_copy && scope->clip_op == EX131_MARK_COPY)) ||
+        scope->clip.entry.kind != pending->source.entry.kind ||
         scope->clip_at.mount != pending->at.mount ||
         scope->clip_at.sequence != pending->at.sequence ||
         sd64_compare(&scope->clip.entry.key, &pending->source.entry.key) ||
@@ -70,7 +73,8 @@ static inline bool explorer_peer_clip_matches(
         return true;
     }
     return queue->cross_clip.slot == 0 &&
-           queue->cross_clip.op == EX131_MARK_MOVE &&
+           queue->cross_clip.op == scope->clip_op &&
+           queue->cross_clip.row.entry.kind == scope->clip.entry.kind &&
            queue->cross_clip.at.mount == pending->at.mount &&
            queue->cross_clip.at.sequence == pending->at.sequence &&
            queue->cross_clip.ordinal == scope->clip_ordinal &&
@@ -99,7 +103,34 @@ static inline bool explorer_parkable_peer(struct ex112_queue *queue,
     return ex178_queue_plan(queue, queue->id, &pending) == PO64_OK &&
            pending.at.mount == plan->at.mount &&
            pending.at.sequence == plan->at.sequence &&
-           explorer_peer_clip_matches(queue, &pending);
+           explorer_peer_clip_matches(queue, &pending, false);
+}
+
+/* An idle clipboard mark owns no running transaction. It can be suspended
+ * for the exact source of this move, but never for a different file or
+ * volume. Keep the original ticket bytes until the outcome is known. */
+static inline bool explorer_parkable_idle_clip(
+    const struct ex112_queue *queue, const struct ex112_queue *owner,
+    const struct ex178_move_plan *plan)
+{
+    const struct ex111_scope *scope = &queue->scope;
+    return queue != owner && scope->active && !queue->state &&
+           !queue->id && !queue->op && !queue->volume_selected &&
+           !queue->search_poll && !queue->preview_token &&
+           !queue->tree.active && !ex133_context_owns_cursor(queue) &&
+           scope->fs == owner->scope.fs &&
+           scope->owner.session == plan->owner.session &&
+           ex111_authorized(scope, scope->owner.pid, scope->owner.handle,
+                            scope->owner.root) &&
+           scope->snapshot.mount == plan->at.mount &&
+           scope->snapshot.sequence == plan->at.sequence &&
+           scope->clip_op && explorer_peer_clip_matches(queue, plan, true);
+}
+
+static inline bool explorer_context_parked(const struct ex133_context *entry)
+{
+    return entry->parked_request || entry->parked_clip_operation ||
+           entry->parked_cross_clip;
 }
 
 /* The supervisor serializes this whole call. No queue pumping, application
@@ -122,7 +153,7 @@ static inline enum po64_status explorer_dispatch_context_move(
 
     for (struct ex133_context *entry = contexts->head; entry;
          entry = entry->next) {
-        if (entry->parked_request) {
+        if (explorer_context_parked(entry)) {
             return PO64_BUSY;
         }
     }
@@ -130,7 +161,8 @@ static inline enum po64_status explorer_dispatch_context_move(
     for (struct ex133_context *entry = contexts->head; entry;
          entry = entry->next) {
         struct ex112_queue *queue = entry->queue;
-        if (explorer_parkable_peer(queue, owner, plan)) {
+        if (explorer_parkable_peer(queue, owner, plan) ||
+            explorer_parkable_idle_clip(queue, owner, plan)) {
             entry->parked_request = queue->id;
             entry->parked_clip_operation = queue->scope.clip_op;
             entry->parked_cross_clip = queue->cross_clip.active;
@@ -144,12 +176,13 @@ static inline enum po64_status explorer_dispatch_context_move(
 
     for (struct ex133_context *entry = contexts->head; entry;
          entry = entry->next) {
-        if (!entry->parked_request) {
+        if (!explorer_context_parked(entry)) {
             continue;
         }
         struct ex112_queue *queue = entry->queue;
+        const bool pending = entry->parked_request != 0;
         if (queue->id == entry->parked_request && !queue->state &&
-            queue->op == 5) {
+            queue->op == (pending ? 5u : 0u)) {
             /* Restore the exact ticket only if the protected operation
              * left its original snapshot available. Otherwise the pending
              * packet must fail stale, not acquire fresh authority. */
@@ -164,7 +197,9 @@ static inline enum po64_status explorer_dispatch_context_move(
                 queue->scope.clip_op = 0;
                 queue->cross_clip.active = false;
             }
-            queue->state = 1;
+            if (pending) {
+                queue->state = 1;
+            }
         } else {
             /* Never resurrect a replaced request or overwrite a receipt. */
             status = PO64_UNCERTAIN;
@@ -310,7 +345,7 @@ static inline struct ex133_context_storage *ex133_context_storage_acquire(struct
 static inline bool ex133_context_storage_release(struct pm132 *pool,uint32_t owner,struct pm132_lease *lease){
  if(!lease)return false;
  struct ex133_context_storage *s=ex133_context_storage_at(pool,owner,*lease);
- if(!s||s->catalog.leases[0].generation||s->catalog.leases[1].generation||s->node.queue||s->node.next||s->queue.scope.active||s->queue.state||s->queue.volume_count||s->queue.volume_heap||s->queue.preview_token||ex133_context_owns_cursor(&s->queue))return false;
+ if(!s||s->catalog.leases[0].generation||s->catalog.leases[1].generation||s->node.queue||s->node.next||explorer_context_parked(&s->node)||s->queue.scope.active||s->queue.state||s->queue.volume_count||s->queue.volume_heap||s->queue.preview_token||ex133_context_owns_cursor(&s->queue))return false;
  if(!pm132_release(pool,owner,*lease))return false;
  *lease=(struct pm132_lease){0};return true;
 }

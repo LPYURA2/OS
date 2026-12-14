@@ -1,3 +1,13 @@
+## 133.186 — idle clipboard для точного исходного файла Reverse (кандидат)
+
+База `09e1eada24914410d211f57b09d334f55bab2c2b`. При сверке [133.182](https://github.com/LPYURA2/OS/actions/runs/49262610484) и [133.183](https://github.com/LPYURA2/OS/actions/runs/49263587924) 6/7 PASS; [133.184](https://github.com/LPYURA2/OS/actions/runs/49264311109) broker-host и workspace-capsule PASS, остальные выполнялись; [133.185](https://github.com/LPYURA2/OS/actions/runs/49264997365) выполнялся. Новый CI не подтверждён.
+
+В синхронном candidate dispatcher разрешена временная парковка idle CUT/COPY marker второго окна только для точного source файла текущего move на primary volume, с проверкой owner, session, mount/sequence, row identity и отсутствия активных операций. При неизменном снимке marker возвращается; после remount прежний ticket не получает нового права. Не создавать фиктивный pending request или terminal receipt для idle окна. Отдельная проверка не допускает освобождение контекста с parked marker. Host test расширен двумя сценариями idle CUT и COPY: defer, последующая запись, invalidation, отказ старого paste и undo. Не объявлять тесты пройденными до CI.
+
+В CODE_QUALITY закреплён приоритет владельца: не ломать работающую систему при параллельной работе над качеством кода; точный SHA, регрессия, кандидаты до подтверждения. Не проводить косметический массовый рефакторинг.
+
+Ограничения: unrelated clipboard/receipt, ordinary mutation barrier и остальные источники записи ещё требуют интеграции; handler не включён в штатной системе. Точка 133.187: сверить CI 182–186, устранить блокеры admission, связать durable barrier с реальным worker, затем installed QEMU и UI (hotkey, Управление). Main, Alpha, фундамент, дизайн не менять. GitHub-only, без force push.
+
 ## 133.185 — конкурирующий CUT в защищённом диспетчере Reverse (кандидат)
 
 База `ba1b93873727fbcd931c0ac160aa2cacaaa0c681`. При сверке [133.180](https://github.com/LPYURA2/OS/actions/runs/49260608264), [133.181](https://github.com/LPYURA2/OS/actions/runs/49261897592) 7/7 PASS; [133.182](https://github.com/LPYURA2/OS/actions/runs/49262610484) 6/7 PASS; [133.183](https://github.com/LPYURA2/OS/actions/runs/49263587924) 2/7 PASS (broker-host и workspace-capsule); [133.184](https://github.com/LPYURA2/OS/actions/runs/49264311109) выполнялся. Новый CI не подтверждён.

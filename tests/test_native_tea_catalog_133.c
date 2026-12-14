@@ -1605,9 +1605,11 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
  puts("REVERSE182 persistent barrier: protected remount, older undo denied, newer undo allowed, boundary retained PASS");
 
- /* Repeat the competing-request scenario with both a plain rename and
-  * a same-volume CUT/paste from the second Explorer window. */
- for(unsigned variant=0;variant<2;++variant){
+ /* Competing rename, pending CUT/paste, and idle CUT/COPY marks in
+  * the second window use the same protected handoff. */
+ for(unsigned variant=0;variant<4;++variant){
+  const bool pending_peer=variant<2;
+  const unsigned mark=variant==3?EX131_MARK_COPY:EX131_MARK_MOVE;
   assert(ex119_refresh(s,o.pid,o.handle,o.root)==PO64_OK);
   assert(ex119_refresh(&second->scope,peer.pid,peer.handle,peer.root)==PO64_OK);
   assert(ex119_allow_edit(&second->scope,peer.pid,peer.handle,peer.root)==PO64_OK);
@@ -1628,7 +1630,7 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
   memcpy(peer_packet,packet,sizeof peer_packet);
   uint64_t competing_request;
   if(variant){
-   put(peer_packet+4,EX131_MARK_MOVE,4);
+   put(peer_packet+4,mark,4);
    put(peer_packet+12,bkey.length,4);
    memset(peer_packet+64,0,256);
    memcpy(peer_packet+64,bkey.name,bkey.length);
@@ -1636,38 +1638,48 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
    assert(ex120_submit_edit(second,peer.pid,peer.handle,peer.root,peer_packet,sizeof peer_packet,&competing_request)==PO64_OK);
    assert(explorer_pump_with_tracking(second,reverse179_dispatch,&x));
    assert(ex112_take(second,peer.pid,peer.handle,peer.root,competing_request,receipt,sizeof receipt)==PO64_OK);
-   assert(second->scope.clip_op==EX131_MARK_MOVE&&second->cross_clip.active&&writes==mark_writes);
+   assert(second->scope.clip_op==mark&&second->cross_clip.active&&writes==mark_writes);
    memcpy(peer_packet,packet,sizeof peer_packet);
    put(peer_packet+4,EX131_PASTE,4);
   }
   assert(ex120_submit_edit(first,o.pid,o.handle,o.root,packet,sizeof packet,&request)==PO64_OK);
-  assert(ex120_submit_edit(second,peer.pid,peer.handle,peer.root,peer_packet,sizeof peer_packet,&competing_request)==PO64_OK);
+  if(pending_peer){
+   assert(ex120_submit_edit(second,peer.pid,peer.handle,peer.root,peer_packet,sizeof peer_packet,&competing_request)==PO64_OK);
+  }
   contexts.last=0;
   x.defer=true;
   before=writes;
   unsigned prior_calls=x.calls;
   assert(!explorer_context_pump(&contexts,false,reverse179_dispatch,&x));
-  assert(x.calls==prior_calls+2&&writes==before);
-  assert(first->state==1&&first->id==request&&second->state==1&&second->id==competing_request);
-  assert(!first_node.parked_request&&!second_node.parked_request);
+  const unsigned deferred_calls=pending_peer?2:1;
+  assert(x.calls==prior_calls+deferred_calls&&writes==before);
+  assert(first->state==1&&first->id==request);
+  assert(pending_peer?(second->state==1&&second->id==competing_request):(!second->state&&!second->id));
+  assert(!explorer_context_parked(&first_node)&&!explorer_context_parked(&second_node));
   if(variant){
-   assert(second->scope.clip_op==EX131_MARK_MOVE&&second->cross_clip.active);
-   assert(!memcmp(second->edit,peer_packet,sizeof peer_packet));
+   assert(second->scope.clip_op==mark&&second->cross_clip.active);
+   if(pending_peer)assert(!memcmp(second->edit,peer_packet,sizeof peer_packet));
   }
 
   x.defer=false;
   assert(explorer_context_pump(&contexts,false,reverse179_dispatch,&x));
-  assert(x.calls==prior_calls+3&&first->state==2&&second->state==1);
-  assert(!first_node.parked_request&&!second_node.parked_request);
+  assert(x.calls==prior_calls+deferred_calls+1&&first->state==2);
+  assert(second->state==(pending_peer?1u:0u));
+  assert(!explorer_context_parked(&first_node)&&!explorer_context_parked(&second_node));
   assert(!second->scope.clip_op&&!second->cross_clip.active);
-  assert(!memcmp(second->edit,peer_packet,sizeof peer_packet));
+  if(pending_peer)assert(!memcmp(second->edit,peer_packet,sizeof peer_packet));
   assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
   assert(find(&a).entry.target==row.entry.target);
   before=writes;
-  assert(explorer_context_pump(&contexts,false,reverse179_dispatch,&x));
-  assert(x.calls==prior_calls+3&&writes==before);
-  assert(ex112_take(second,peer.pid,peer.handle,peer.root,competing_request,receipt,sizeof receipt)==PO64_STALE);
-  assert(ex112_take(second,peer.pid,peer.handle,peer.root,competing_request,receipt,sizeof receipt)==PO64_DENIED);
+  if(pending_peer){
+   assert(explorer_context_pump(&contexts,false,reverse179_dispatch,&x));
+   assert(ex112_take(second,peer.pid,peer.handle,peer.root,competing_request,receipt,sizeof receipt)==PO64_STALE);
+   assert(ex112_take(second,peer.pid,peer.handle,peer.root,competing_request,receipt,sizeof receipt)==PO64_DENIED);
+  }else{
+   assert(!explorer_context_pump(&contexts,false,reverse179_dispatch,&x));
+   assert(ex120_submit_edit(second,peer.pid,peer.handle,peer.root,peer_packet,sizeof peer_packet,&competing_request)==PO64_STALE);
+  }
+  assert(x.calls==prior_calls+deferred_calls+1&&writes==before);
   assert(po159_lookup(&fs,snap(),&bkey,&missing)==PO64_END);
 
   old=snap();
@@ -1679,6 +1691,7 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  }
  row=find(&bkey);
  assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ puts("REVERSE186 idle clipboard: CUT/COPY restored on defer, invalidated after exact source move PASS");
  puts("REVERSE185 competing CUT: exact ticket restored on defer, invalidated after remount, no replay PASS");
  puts("REVERSE184 competing requests: deferred restoration, one durable move, stale peer receipt, undo PASS");
  puts("REVERSE179 outer queue handoff: deferred admission, durable rename/undo, two windows, terminal receipt exactly once PASS");

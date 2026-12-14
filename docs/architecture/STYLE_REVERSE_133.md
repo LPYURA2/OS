@@ -195,3 +195,13 @@ explorer_pump_with_tracking / explorer_context_pump: единый планиро
 
 Ограничения: idle clipboard tickets, непрочитанные receipts, неподдерживаемые обычные мутации и другие источники записи ещё требуют интеграции. Не включать handler глобально. Точка 133.186: сверить CI 182–185, решить lifecycle idle clipboard/receipt и durable barrier для ordinary worker, затем QEMU installed rename/CUT/undo/multiwindow/cold login, hotkey, Управление и недостающие элементы в существующем Figma. Main, Alpha, фундамент и дизайн не менять. CODE_QUALITY сохраняется; без массового форматирования или изменения SDK/ABI. GitHub-only, без force push.
 
+## 133.186 — idle clipboard для точного исходного файла Reverse (кандидат)
+
+База `09e1eada24914410d211f57b09d334f55bab2c2b`. При сверке [133.182](https://github.com/LPYURA2/OS/actions/runs/49262610484) и [133.183](https://github.com/LPYURA2/OS/actions/runs/49263587924) 6/7 PASS; [133.184](https://github.com/LPYURA2/OS/actions/runs/49264311109) broker-host и workspace-capsule PASS, остальные выполнялись; [133.185](https://github.com/LPYURA2/OS/actions/runs/49264997365) выполнялся. Новый CI не подтверждён.
+
+В синхронном candidate dispatcher разрешена временная парковка idle CUT/COPY marker второго окна только для точного source файла текущего move на primary volume, с проверкой owner, session, mount/sequence, row identity и отсутствия активных операций. При неизменном снимке marker возвращается; после remount прежний ticket не получает нового права. Не создавать фиктивный pending request или terminal receipt для idle окна. Отдельная проверка не допускает освобождение контекста с parked marker. Host test расширен двумя сценариями idle CUT и COPY: defer, последующая запись, invalidation, отказ старого paste и undo. Не объявлять тесты пройденными до CI.
+
+В CODE_QUALITY закреплён приоритет владельца: не ломать работающую систему при параллельной работе над качеством кода; точный SHA, регрессия, кандидаты до подтверждения. Не проводить косметический массовый рефакторинг.
+
+Ограничения: unrelated clipboard/receipt, ordinary mutation barrier и остальные источники записи ещё требуют интеграции; handler не включён в штатной системе. Точка 133.187: сверить CI 182–186, устранить блокеры admission, связать durable barrier с реальным worker, затем installed QEMU и UI (hotkey, Управление). Main, Alpha, фундамент, дизайн не менять. GitHub-only, без force push.
+
