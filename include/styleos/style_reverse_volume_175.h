@@ -57,7 +57,7 @@ static inline enum po64_status rev175_summary_query(struct po64_service *fs,cons
 /* Existing protected catalog excursion, read-only callback. Caller must
  * park brokers BEFORE calling and rebind/retire EVERY old scope afterwards,
  * including failure; never expose the unrestricted mount. */
-static inline enum po64_status rev175_scoped_summary(struct po64_service *fs,const struct usr_runtime *u,
+static __attribute__((noinline,unused)) enum po64_status rev175_scoped_summary(struct po64_service *fs,const struct usr_runtime *u,
  const struct sp133_catalog_binding *binding,struct po64_snapshot at,struct rev173_summary *out){
  if(!out)return PO64_INVALID;
  if(!po64_snapshot_available(fs,at))return PO64_STALE;

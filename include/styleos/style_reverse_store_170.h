@@ -13,7 +13,7 @@ static inline bool rev170_account(void *ctx,const struct ac132_summary *a){
  if(a->ready&&a->identity.account_id==m->account&&a->identity.profile_id==m->profile)m->found=true;
  return true;
 }
-static inline enum po64_status rev170_authorize_profile(struct po64_service *fs,const struct usr_runtime *u,
+static __attribute__((noinline,unused)) enum po64_status rev170_authorize_profile(struct po64_service *fs,const struct usr_runtime *u,
  struct po64_snapshot at,uint64_t account,uint64_t profile){
  if(!fs||!u||!account||!profile)return PO64_INVALID;
  if(fs->namespace_root||fs->namespace_account||fs->namespace_session||!u->ready)return PO64_DENIED;
@@ -45,7 +45,7 @@ static inline enum po64_status rev170_directory(struct po64_service *fs,struct p
  if(row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
  *id=row.entry.target;return PO64_OK;
 }
-static inline enum po64_status rev170_profile_dir(struct po64_service *fs,struct po64_snapshot *at,
+static __attribute__((noinline,unused)) enum po64_status rev170_profile_dir(struct po64_service *fs,struct po64_snapshot *at,
  uint64_t account,uint64_t profile_id,bool create,uint64_t *out){
  uint64_t system,history,profile;struct sd64_key k=rev170_name(1,"System");
  enum po64_status rc=rev170_directory(fs,at,&k,false,&system);if(rc!=PO64_OK)return rc;
@@ -76,7 +76,7 @@ static inline bool rev170_same(const struct rev169_record *a,const struct rev169
  a->volume_lo==b->volume_lo&&a->object==b->object&&a->revision==b->revision&&a->bytes==b->bytes&&
  !sd64_compare(&a->before,&b->before)&&!sd64_compare(&a->after,&b->after);
 }
-static inline enum po64_status rev170_read_row(struct po64_service *fs,struct po64_snapshot at,
+static __attribute__((noinline,unused)) enum po64_status rev170_read_row(struct po64_service *fs,struct po64_snapshot at,
  const struct po64_row *row,struct rev169_record *out){
  if(row->entry.kind!=SD64_FILE||row->bytes!=REV169_BYTES)return PO64_CORRUPT;
  struct rev170_buffer b={0};enum po64_status rc=po132_read_record(fs,at,row,rev170_sink,&b);

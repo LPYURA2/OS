@@ -97,3 +97,13 @@ Host fixture реальной StyleFS теперь инъецирует перв
 
 Точка 133.176: сверить CI 133.173–175, исправить обнаруженные дефекты; затем специализированный trusted mutation gate, supervisor lifecycle/rebind и штатный маршрут файлового брокера с барьерами неподдерживаемых действий. Проверить live installed UI/shortcut и cold login после этого. UI в Управлении по существующему дизайну, недостающее предварительно в Figma. Main, Alpha, Setup, дизайн и фундамент не менять. GitHub-only, без force push.
 
+
+
+## 133.176 — исправление freestanding EFI stack frame Reverse (кандидат)
+
+База `d9d1e012040a6f6091e7534e2db1c5806e28e399`. [133.175 installed-regression](https://github.com/LPYURA2/OS/actions/runs/49256908932/job/151540786893) завершился ошибкой линковки: undefined __chkstk, точная ссылка boot_x86_64_desktop_preflight_850.o:(rev175_summary_query). Аналогичный сбой сборки guest jobs. [133.173 broker-host](https://github.com/LPYURA2/OS/actions/runs/49255626970/job/151536416057) PASS с REVERSE173 GCC/Clang; [133.174 broker-host](https://github.com/LPYURA2/OS/actions/runs/49256185060/job/151538324222) PASS. Полные CI 173/174 ещё выполнялись при сверке, последняя полная принятая ревизия 133.172. Новый кандидат не проверен.
+
+Исправление ограничено Reverse: разделены кадры rev173_scan / rev173_checked_row / rev170_authorize_profile / rev170_profile_dir / rev170_read_row / rev175_scoped_summary через noinline. Не добавлен stub __chkstk, не отключены stack probes и не изменён размер kernel stack, флаги сборки или общая архитектура. Не добавлено глобальное scratch-состояние; прежние проверки и тесты сохранены. Причина — compiler-generated oversized inlined frame, результат исправления должен быть подтверждён сборкой COFF/EFI и QEMU. Штатный read-only маршрут ещё не прошёл live UI, запись/отмена не подключены.
+
+Точка 133.177: сверить CI 133.173–176, прежде всего EFI linkage и broker-host. При необходимости измерить размер кадров и вынести временные буферы в существующий supervisor allocator, не скрывать __chkstk. Затем trusted mutation gate, supervisor lifecycle/rebind и штатный маршрут файлового брокера, барьеры unsupported действий; далее hotkey и Управление с существующим Figma. Main, Alpha, Setup, дизайн и фундамент не менять. GitHub-only, без force push.
+

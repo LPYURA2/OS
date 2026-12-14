@@ -5,11 +5,14 @@
  * snapshot; no hard count quota, no history deletion or redo policy.
  * All unfinished/uncertain operations are barriers, even older ones.
  * Records for other admitted volumes participate in the ordering. */
+/* Keep scan and record validation in separate bounded stack frames in
+ * the freestanding COFF build. Do not elide compiler stack probes or
+ * introduce a process-global scratch buffer. */
 struct rev173_summary {
  uint64_t count,last_id;
  struct rev169_record latest,pending;
 };
-static inline enum po64_status rev173_checked_row(struct po64_service *fs,struct po64_snapshot at,
+static __attribute__((noinline,unused)) enum po64_status rev173_checked_row(struct po64_service *fs,struct po64_snapshot at,
  const struct po64_row *row,uint64_t account,uint64_t profile,struct rev169_record *out){
  struct rev169_record r;
  enum po64_status rc=rev170_read_row(fs,at,row,&r);if(rc!=PO64_OK)return rc;
@@ -17,7 +20,7 @@ static inline enum po64_status rev173_checked_row(struct po64_service *fs,struct
  if(r.account!=account||r.profile!=profile||sd64_compare(&expected,&row->entry.key))return PO64_CORRUPT;
  *out=r;return PO64_OK;
 }
-static inline enum po64_status rev173_scan(struct po64_service *fs,const struct usr_runtime *u,
+static __attribute__((noinline,unused)) enum po64_status rev173_scan(struct po64_service *fs,const struct usr_runtime *u,
  struct po64_snapshot at,uint64_t account,uint64_t profile,struct rev173_summary *out){
  if(!out)return PO64_INVALID;
  enum po64_status rc=rev170_authorize_profile(fs,u,at,account,profile);if(rc!=PO64_OK)return rc;
