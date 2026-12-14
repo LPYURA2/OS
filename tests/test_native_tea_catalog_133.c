@@ -2552,6 +2552,56 @@ static void reverse_expired_storage_test(struct usr_runtime *users)
 
 /* Explicit clear is a durable decision, separate from bounded cleanup.
  * Test on the independent extended installation, not production media. */
+static void reverse_retention_policy_test(struct usr_runtime *users)
+{
+    const uint64_t profile = fs.namespace_root, parent = fs.namespace_parent;
+    const uint64_t account = fs.namespace_account;
+    const uint32_t session = fs.namespace_session;
+    struct sp133_catalog_binding binding;
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    enum reverse_retention_mode mode = REVERSE_RETENTION_DISABLED;
+    unsigned unchanged = writes;
+    assert(reverse_scoped_retention_get(&fs, users, &binding, snap(), &mode) == PO64_OK);
+    assert(mode == REVERSE_RETENTION_UNLIMITED && writes == unchanged);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        mode, REVERSE_RETENTION_WEEK, false) == PO64_CANCELLED);
+    assert(writes == unchanged);
+    struct sp133_catalog_binding foreign = binding;
+    ++foreign.epoch;
+    assert(reverse_scoped_retention_set(&fs, users, &foreign, snap(),
+        mode, REVERSE_RETENTION_WEEK, true) == PO64_STALE);
+    assert(writes == unchanged);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        mode, REVERSE_RETENTION_WEEK, true) == PO64_OK);
+    cold();
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    assert(reverse_scoped_retention_get(&fs, users, &binding, snap(), &mode) == PO64_OK);
+    assert(mode == REVERSE_RETENTION_WEEK);
+    unchanged = writes;
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_UNLIMITED, REVERSE_RETENTION_DISABLED, true) == PO64_STALE);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        mode, mode, true) == PO64_OK && writes == unchanged);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        mode, REVERSE_RETENTION_DISABLED, true) == PO64_OK);
+    cold();
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    assert(reverse_scoped_retention_get(&fs, users, &binding, snap(), &mode) == PO64_OK);
+    assert(mode == REVERSE_RETENTION_DISABLED);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        mode, REVERSE_RETENTION_UNLIMITED, true) == PO64_OK);
+    const uint64_t week = UINT64_C(604800);
+    assert(!reverse_retention_expired(REVERSE_RETENTION_WEEK, 0, week));
+    assert(!reverse_retention_expired(REVERSE_RETENTION_WEEK, 100, 99));
+    assert(!reverse_retention_expired(REVERSE_RETENTION_WEEK, 100, 100 + week - 1));
+    assert(reverse_retention_expired(REVERSE_RETENTION_WEEK, 100, 100 + week));
+    assert(!reverse_retention_expired(REVERSE_RETENTION_UNLIMITED, 1, UINT64_MAX));
+    assert(!reverse_retention_expired(REVERSE_RETENTION_DISABLED, 1, UINT64_MAX));
+    puts("REVERSE223 retention preference: cold persistence, consent, stale refusal and week boundary PASS");
+}
+
 static void reverse_user_clear_test(struct usr_runtime *users)
 {
     const uint64_t profile = fs.namespace_root;
@@ -2809,6 +2859,7 @@ static void reverse_extended_installation_test(void)
     reverse_retained_delete_test(&users);
     reverse_expired_storage_test(&users);
     reverse_user_clear_test(&users);
+    reverse_retention_policy_test(&users);
     puts("REVERSE188 extended installation: complete journal and independent fixture PASS");
     reverse_metadata_pressure_test(&users, &gate, &login,
                                    identity.profile_id);

@@ -192,6 +192,39 @@ enum po64_status reverse_reviewed_clear_step(
     const struct sp133_catalog_binding *, struct po64_snapshot,
     struct rev175_volume_id, const struct reverse_management_review *,
     uint64_t *payload_bytes);
+/* Protected, per-profile preference. Missing record preserves the current
+ * unlimited-history default. Setting a preference does not itself delete
+ * data or activate a recorder; activation/expiry are separate lifecycle
+ * operations. No policy is exposed through application IPC. */
+enum reverse_retention_mode {
+    REVERSE_RETENTION_UNLIMITED = 1,
+    REVERSE_RETENTION_WEEK = 2,
+    REVERSE_RETENTION_DISABLED = 3,
+};
+static inline bool reverse_retention_valid(enum reverse_retention_mode mode)
+{
+    return mode == REVERSE_RETENTION_UNLIMITED ||
+           mode == REVERSE_RETENTION_WEEK ||
+           mode == REVERSE_RETENTION_DISABLED;
+}
+/* Zero timestamps are unknown, not old. A backwards clock must never
+ * expire an entry. Callers must establish clock trust before using this
+ * pure predicate; it is not permission to reclaim a journal record. */
+static inline bool reverse_retention_expired(enum reverse_retention_mode mode,
+                                             uint64_t created, uint64_t now)
+{
+    return mode == REVERSE_RETENTION_WEEK && created && now >= created &&
+           now - created >= UINT64_C(7) * 24 * 60 * 60;
+}
+enum po64_status reverse_scoped_retention_get(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    enum reverse_retention_mode *);
+enum po64_status reverse_scoped_retention_set(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    enum reverse_retention_mode expected, enum reverse_retention_mode desired,
+    bool confirmed);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);

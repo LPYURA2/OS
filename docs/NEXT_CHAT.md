@@ -1,3 +1,11 @@
+## 133.223 — защищённая настройка срока хранения (кандидат)
+
+База `7b50d876a2382fbdd739c5f8b74dc212de7031cf`, ветка `feature/styleos-reverse-223-retention-policy`. Рабочая ветка на принятой 220.1, [CI 222](https://github.com/LPYURA2/OS/actions/runs/49351299062) выполняется, новый CI пока не дублировать.
+
+Уточнение владельца 14.12.2026: Reverse должен быть отключаемым и поддерживать ограничение срока хранения. Кандидат предлагает три режима: выключено, 7 дней, без ограничения (default сохранён). Выбор срока — явное согласие на удаление просроченных данных; отключение само по себе не удаляет историю. Старые записи без даты не считать просроченными, при недостоверном времени очистку не запускать. Настройки в существующем разделе Reverse Управления; новых разделов или экранов нет. Перед активацией отключения исключить отмену через незаписанный интервал, при повторном включении не восстанавливать устаревшие undo claims.
+
+Реализован per-profile protected preference store System/ReversePolicy.v1, отдельный 32-byte versioned record (account/profile, mode, CRC), scoped get/set с exact snapshot, expected value и explicit consent, no-op без записи. Missing record = unlimited. Existing journal format не менялся. Pure week predicate проверяет 604800 seconds, unknown timestamp и backwards clock; сам не выдаёт разрешение на удаление. Host fixture: default/read-only, cancel, wrong epoch, stale expected, cold reload week/off, no-op, возвращение unlimited и границы времени. Настройка пока не подключена к UI/recorder и НЕ меняет действующее поведение. Journal v1 не содержит timestamps; требуется совместимое датирование новых записей, безопасное durable expiry prefix с сохранением новых записей и pending, disabled transition и UI только после functional enforcement. Не обещать, что выключение или недельная автоочистка уже работают. Figma/интерфейс/main/Alpha не изменены; локальная сборка не выполнена, PASS не заявляется.
+
 ## 133.222 — фактические retained data и foreground consent (кандидат)
 
 База `2bce5ce6a9bf996867fede3fa268c385cccb21e8`, отдельная ветка `feature/styleos-reverse-222-management-retained-clear`. [CI 220.1](https://github.com/LPYURA2/OS/actions/runs/49341872136) 8/8 PASS; рабочая ветка fast-forward до 220.1 `75ea56948aaa9f88c66a367777f4f5c649e7b4b2`, без force. Новый полный CI включает 221–222.

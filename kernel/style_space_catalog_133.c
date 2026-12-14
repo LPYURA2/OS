@@ -1027,3 +1027,157 @@ enum po64_status reverse_reviewed_clear_step(
     return reverse_scoped_clear_step(fs, users, binding, at, volume,
                                      review->clear_id, payload_bytes);
 }
+
+/* Keep policy outside the operation directory. Journal v1 remains byte
+ * compatible and scans still contain only canonical operation records. */
+enum { REVERSE_POLICY_BYTES = 32 };
+struct reverse_policy_request {
+    enum reverse_retention_mode expected, desired, result;
+    bool write;
+};
+struct reverse_policy_wire {
+    uint8_t bytes[REVERSE_POLICY_BYTES];
+    size_t seen;
+};
+
+static bool reverse_policy_sink(void *ctx, uint64_t offset,
+                                const uint8_t *bytes, size_t count)
+{
+    struct reverse_policy_wire *wire = ctx;
+    if (offset != wire->seen || offset > REVERSE_POLICY_BYTES ||
+        count > REVERSE_POLICY_BYTES - offset) return false;
+    for (size_t i = 0; i < count; ++i) wire->bytes[offset + i] = bytes[i];
+    wire->seen += count;
+    return true;
+}
+
+static bool reverse_policy_source(void *ctx, uint64_t offset,
+                                  uint8_t *bytes, size_t count)
+{
+    const struct reverse_policy_wire *wire = ctx;
+    if (offset > REVERSE_POLICY_BYTES ||
+        count > REVERSE_POLICY_BYTES - offset) return false;
+    for (size_t i = 0; i < count; ++i) bytes[i] = wire->bytes[offset + i];
+    return true;
+}
+
+static enum po64_status reverse_policy_key(struct po64_service *fs,
+    struct po64_snapshot *at, const struct sp133_catalog_binding *binding,
+    bool create, struct sd64_key *out)
+{
+    uint64_t system, folder;
+    struct sd64_key name = rev170_name(1, "System");
+    enum po64_status status = rev170_directory(fs, at, &name, false, &system);
+    if (status != PO64_OK) return status == PO64_END ? PO64_CORRUPT : status;
+    name = rev170_name(system, "ReversePolicy.v1");
+    status = rev170_directory(fs, at, &name, create, &folder);
+    if (status != PO64_OK) return status;
+    name = (struct sd64_key){.parent = folder, .length = 33};
+    rev170_hex(name.name, binding->account);
+    name.name[16] = '-';
+    rev170_hex(name.name + 17, binding->profile);
+    *out = name;
+    return PO64_OK;
+}
+
+static bool reverse_policy_decode(const struct reverse_policy_wire *wire,
+    const struct sp133_catalog_binding *binding, enum reverse_retention_mode *mode)
+{
+    const uint8_t *p = wire->bytes;
+    const char magic[] = "STYRPOL1";
+    if (wire->seen != REVERSE_POLICY_BYTES ||
+        rev169_get(p + 28, 4) != rev169_crc(p, 28)) return false;
+    for (unsigned i = 0; i < 8; ++i) if (p[i] != (uint8_t)magic[i]) return false;
+    if (rev169_get(p + 8, 8) != binding->account ||
+        rev169_get(p + 16, 8) != binding->profile) return false;
+    const uint64_t value = rev169_get(p + 24, 4);
+    if (value > REVERSE_RETENTION_DISABLED ||
+        !reverse_retention_valid((enum reverse_retention_mode)value)) return false;
+    *mode = (enum reverse_retention_mode)value;
+    return true;
+}
+
+static __attribute__((noinline)) enum po64_status reverse_policy_query(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    struct reverse_policy_request *request = context;
+    enum po64_status status = authorize(fs, users, binding, at);
+    if (status != PO64_OK) return status;
+    struct sd64_key name;
+    struct po64_row row;
+    status = reverse_policy_key(fs, &at, binding, false, &name);
+    if (status == PO64_OK) status = po159_lookup(fs, at, &name, &row);
+    const bool present = status == PO64_OK;
+    enum reverse_retention_mode current = REVERSE_RETENTION_UNLIMITED;
+    if (present) {
+        struct reverse_policy_wire wire = {0};
+        if (row.entry.kind != SD64_FILE || row.bytes != REVERSE_POLICY_BYTES)
+            return PO64_CORRUPT;
+        status = po132_read_record(fs, at, &row, reverse_policy_sink, &wire);
+        if (status != PO64_OK) return status;
+        if (!reverse_policy_decode(&wire, binding, &current)) return PO64_CORRUPT;
+    } else if (status != PO64_END) {
+        return status;
+    }
+    if (!request->write) {
+        request->result = current;
+        return PO64_OK;
+    }
+    if (current != request->expected) return PO64_STALE;
+    if (current == request->desired) return PO64_OK;
+
+    struct reverse_policy_wire wire = {0};
+    const char magic[] = "STYRPOL1";
+    for (unsigned i = 0; i < 8; ++i) wire.bytes[i] = (uint8_t)magic[i];
+    rev169_put(wire.bytes + 8, binding->account, 8);
+    rev169_put(wire.bytes + 16, binding->profile, 8);
+    rev169_put(wire.bytes + 24, request->desired, 4);
+    rev169_put(wire.bytes + 28, rev169_crc(wire.bytes, 28), 4);
+    if (!present) {
+        status = reverse_policy_key(fs, &at, binding, true, &name);
+        if (status != PO64_OK) return status;
+        return po64_create_file(fs, at, &name, REVERSE_POLICY_BYTES,
+                                reverse_policy_source, &wire, &row);
+    }
+    const uint64_t principal = UINT64_C(0x5300000000000223);
+    uint64_t token;
+    status = po64_grant_access(fs, principal, &name, row.entry.target,
+                               row.revision, PO64_WRITE, &token);
+    if (status != PO64_OK) return status;
+    status = po64_write(fs, principal, token, REVERSE_POLICY_BYTES,
+                        reverse_policy_source, &wire);
+    if (status != PO64_OK) (void)po64_revoke(fs, principal, token);
+    return status;
+}
+
+enum po64_status reverse_scoped_retention_get(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    enum reverse_retention_mode *out)
+{
+    if (!out) return PO64_INVALID;
+    if (!po64_snapshot_available(fs, at)) return PO64_STALE;
+    struct reverse_policy_request request = {0};
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                    reverse_policy_query, &request);
+    if (status == PO64_OK) *out = request.result;
+    return status;
+}
+
+enum po64_status reverse_scoped_retention_set(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    enum reverse_retention_mode expected, enum reverse_retention_mode desired,
+    bool confirmed)
+{
+    if (!reverse_retention_valid(expected) || !reverse_retention_valid(desired))
+        return PO64_INVALID;
+    if (!confirmed) return PO64_CANCELLED;
+    if (!po64_snapshot_available(fs, at)) return PO64_STALE;
+    struct reverse_policy_request request = {
+        .expected = expected, .desired = desired, .write = true,
+    };
+    return scoped(fs, users, binding, at.sequence, reverse_policy_query, &request);
+}
