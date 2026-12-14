@@ -818,3 +818,84 @@ enum po64_status reverse_scoped_storage_usage(
     }
     return status;
 }
+struct reverse_history_request {
+    struct rev175_volume_id volume;
+    uint64_t last, clear, offset;
+    struct reverse_history_entry entry;
+};
+
+static __attribute__((noinline)) enum po64_status reverse_read_history_entry(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    struct reverse_history_request *request = context;
+    struct rev173_summary history;
+    enum po64_status status = rev173_scan(
+        fs, users, at, binding->account, binding->profile, &history);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (history.last_id != request->last || history.clear_id != request->clear) {
+        return PO64_STALE;
+    }
+    if (request->offset >= history.count) {
+        return PO64_END;
+    }
+
+    /* The checked scan proves a contiguous suffix. Lookup the exact ID
+     * directly instead of scanning the entire history a second time. */
+    const uint64_t id = history.last_id - request->offset;
+    uint64_t journal;
+    status = rev170_profile_dir(fs, &at, binding->account,
+                                binding->profile, false, &journal);
+    if (status != PO64_OK) {
+        return status == PO64_END ? PO64_CORRUPT : status;
+    }
+    struct sd64_key key = {.parent = journal, .length = 16};
+    rev170_hex(key.name, id);
+    struct po64_row row;
+    status = po159_lookup(fs, at, &key, &row);
+    if (status != PO64_OK) {
+        return status == PO64_END ? PO64_CORRUPT : status;
+    }
+    struct rev169_record *record = &request->entry.record;
+    status = rev173_checked_row(fs, at, &row, binding->account,
+                                binding->profile, record);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (record->id != id || !po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    request->entry.undo_candidate = !history.pending.id &&
+        history.latest.id == id && record->phase == REV169_COMMITTED &&
+        record->volume_hi == request->volume.hi &&
+        record->volume_lo == request->volume.lo;
+    return PO64_OK;
+}
+
+enum po64_status reverse_scoped_history_entry(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, uint64_t expected_last,
+    uint64_t expected_clear, uint64_t newest_offset,
+    struct reverse_history_entry *out)
+{
+    if (!out || expected_clear > expected_last || (!volume.hi && !volume.lo)) {
+        return PO64_INVALID;
+    }
+    if (!po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    struct reverse_history_request request = {
+        .volume = volume, .last = expected_last,
+        .clear = expected_clear, .offset = newest_offset,
+    };
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                      reverse_read_history_entry, &request);
+    if (status == PO64_OK) {
+        *out = request.entry;
+    }
+    return status;
+}

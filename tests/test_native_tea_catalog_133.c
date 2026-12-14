@@ -2261,6 +2261,36 @@ static void reverse_retained_delete_test(struct usr_runtime *users)
     struct rev169_record record = history.latest;
     assert(po159_lookup(&fs, snap(), &record.after, &row) == PO64_DENIED);
 
+    struct reverse_history_entry entry;
+    unchanged = writes;
+    assert(reverse_scoped_history_entry(&fs, users, &binding, snap(),
+        volume_id, history.last_id, history.clear_id, 0, &entry) == PO64_OK);
+    assert(writes == unchanged && entry.record.id == next &&
+           entry.record.object == original.entry.target && entry.undo_candidate);
+    const struct rev175_volume_id other_volume = {7, 20};
+    assert(reverse_scoped_history_entry(&fs, users, &binding, snap(),
+        other_volume, history.last_id, history.clear_id, 0, &entry) == PO64_OK);
+    assert(writes == unchanged && entry.record.id == next && !entry.undo_candidate);
+    if (history.count > 1) {
+        assert(reverse_scoped_history_entry(&fs, users, &binding, snap(),
+            volume_id, history.last_id, history.clear_id, 1, &entry) == PO64_OK);
+        assert(writes == unchanged && entry.record.id == next - 1 &&
+               !entry.undo_candidate);
+    }
+    entry.record.id = UINT64_MAX;
+    assert(reverse_scoped_history_entry(&fs, users, &binding, snap(),
+        volume_id, history.last_id, history.clear_id, history.count,
+        &entry) == PO64_END);
+    assert(reverse_scoped_history_entry(&fs, users, &binding, snap(),
+        volume_id, history.last_id + 1, history.clear_id, 0,
+        &entry) == PO64_STALE);
+    struct sp133_catalog_binding wrong = binding;
+    ++wrong.epoch;
+    assert(reverse_scoped_history_entry(&fs, users, &wrong, snap(),
+        volume_id, history.last_id, history.clear_id, 0, &entry) == PO64_STALE);
+    assert(writes == unchanged && entry.record.id == UINT64_MAX);
+    puts("REVERSE215 newest-first history: identity, stale review, volume and read-only PASS");
+
     cold();
     enum rev169_phase phase;
     enum rev169_position position;
@@ -2545,7 +2575,14 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(find(&retained.after).entry.target == retained.object);
     assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
     assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    struct reverse_history_entry cleared_entry = {0};
+    cleared_entry.record.id = UINT64_MAX;
     usage_writes = writes;
+    assert(reverse_scoped_history_entry(&fs, users, &binding, snap(),
+        volume_id, clear, clear, 0, &cleared_entry) == PO64_END);
+    assert(reverse_scoped_history_entry(&fs, users, &binding, snap(),
+        volume_id, clear, 0, 0, &cleared_entry) == PO64_STALE);
+    assert(writes == usage_writes && cleared_entry.record.id == UINT64_MAX);
     assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
                                         volume_id, &usage) == PO64_OK);
     assert(writes == usage_writes && usage.retained_bytes == sizeof payload &&

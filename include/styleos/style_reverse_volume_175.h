@@ -121,6 +121,21 @@ enum po64_status reverse_scoped_storage_usage(
     struct po64_service *, const struct usr_runtime *,
     const struct sp133_catalog_binding *, struct po64_snapshot,
     struct rev175_volume_id, struct reverse_storage_usage *);
+/* Read one newest-first history entry for the trusted management UI.
+ * Both reviewed IDs and the current snapshot must match. A candidate is
+ * only the latest committed entry on the admitted volume with no pending
+ * operation; the undo provider must still verify the actual file state.
+ * Internal record only: never serialize protected keys to applications.
+ * Caller parks brokers and rebinds every scope after the gate returns. */
+struct reverse_history_entry {
+    struct rev169_record record;
+    bool undo_candidate;
+};
+enum po64_status reverse_scoped_history_entry(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, uint64_t expected_last, uint64_t expected_clear,
+    uint64_t newest_offset, struct reverse_history_entry *);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);

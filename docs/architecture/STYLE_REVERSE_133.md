@@ -1,5 +1,13 @@
 # Style Reverse — блок 133
 
+## 133.215 — чтение истории для Управления (кандидат)
+
+База `5fd43bc810bd1caa2db4c9f7695b2171382adaa2` (непринятая 214), отдельная ветка `feature/styleos-reverse-215-history-view`. [CI 205.1](https://github.com/LPYURA2/OS/actions/runs/49330575512) 8/8 PASS; рабочая ветка остаётся на ней. [CI 213](https://github.com/LPYURA2/OS/actions/runs/49333163664) выполняется, CI 214 ещё не запущен. Не продвигать непроверенные кандидаты и не дублировать полный CI.
+
+Добавлен trusted reverse_scoped_history_entry: чтение одной записи newest-first через существующий protected gate, проверка current snapshot, exact reviewed last/clear ID, active account/profile/session и полного непрерывного журнала. После одного scan выполняется lookup точного ID. Признак undo_candidate только для latest committed на указанном admitted volume при отсутствии pending; реальная отмена отдельно проверяет объект, конфликт и состояние. Выход не изменяется при END/STALE/ошибке; никаких записей на диск. Внутренний record не является публичным SDK/IPC и его служебные ключи нельзя выводить приложению. UI пока не подключён.
+
+Host fixture: newest/older row, другой volume (candidate false), stale tail, чужой epoch, END, скрытая после clear история до cleanup, неизменный output и writes. Локальная сборка/санитайзеры/QEMU не выполнены, новый PASS не заявляется. Следом приёмка 213–215, затем UI-safe представление истории, штатный desktop bridge и оставшиеся inverse providers. Main, Style Kernel Alpha и публичный ABI не изменены.
+
 ## 133.214 — возобновляемая очистка Reverse и свободные сектора (кандидат)
 
 База `c8627cd1b81826763168d9fb1935e2505a2d043d` (непринятая 213), ветка `feature/styleos-reverse-214-clear-recovery`. [CI 205.1](https://github.com/LPYURA2/OS/actions/runs/49330575512) 7/8 PASS, installed-regression выполняется. [CI 213](https://github.com/LPYURA2/OS/actions/runs/49333163664) выполняется. Новый полный CI не дублировать до результатов 213; рабочую ветку не продвигать.
