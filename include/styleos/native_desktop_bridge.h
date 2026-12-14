@@ -57,7 +57,9 @@ enum nwc_status ndb_request_close(struct nwc_service *,const struct ndb_input *,
 bool ndb_cycle_focus(const struct nwc_service *,struct ndb_input *,int width,int height);
 /* Panel layout is shared by renderer and hit testing. Keep the historic
  * five-slot geometry until more slots are needed; never overlap tray. */
-enum { NDB_LEGACY_TASKS=5 };
+/* Preserve the five-slot minimum layout; the installed desktop also
+ * has a sixth system window (Management). */
+enum { NDB_LEGACY_TASKS=5, NDB_MAX_LEGACY_TASKS=6 };
 struct ndb_task_panel {
     struct nwc_task tasks[NWC_PORTS];
     unsigned count,legacy,slots;

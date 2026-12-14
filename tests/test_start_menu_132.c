@@ -47,6 +47,93 @@ static enum s133_capsule_begin_result ce133_open(const struct s133_capsule_targe
 }
 #endif
 #include "../kernel/desktop_start_132.inc"
+/* Exercise the exact first Control Panel controller with a mock storage
+ * service; real persistence and admission remain separate installed tests. */
+#include <styleos/style_reverse_volume_175.h>
+static struct {struct desk_box box;} win[6];
+static bool management_focus,close133_waiting;
+static unsigned management_reads,management_clears,management_steps;
+static uint64_t mock_sequence,mock_clear,mock_left,mock_history;
+static bool management_foreground(void){return management_focus&&!menu;}
+enum po64_status s133_reverse_management_review(struct reverse_management_review *r,
+                                                struct reverse_storage_usage *u)
+{
+    ++management_reads;
+    *r=(struct reverse_management_review){.sequence=mock_sequence,
+        .last_id=mock_clear?mock_clear:mock_history,.clear_id=mock_clear};
+    *u=(struct reverse_storage_usage){.history_entries=mock_history,
+        .retained_bytes=mock_left*4096,.cleanup_records=mock_clear?mock_left:0};
+    return PO64_OK;
+}
+enum po64_status s133_reverse_management_entry(const struct reverse_management_review *r,
+                                               uint64_t offset,struct reverse_history_display *e)
+{
+    if(r->sequence!=mock_sequence)return PO64_STALE;
+    if(offset>=mock_history)return PO64_END;
+    *e=(struct reverse_history_display){.id=mock_history-offset,
+        .kind=REVERSE_DISPLAY_DELETE,.phase=REV169_COMMITTED,.before_length=1,
+        .before_name={'a'}};
+    return PO64_OK;
+}
+enum po64_status s133_reverse_management_clear(const struct reverse_management_review *r,
+                                               bool confirmed,uint64_t *id)
+{
+    assert(confirmed);
+    if(r->sequence!=mock_sequence)return PO64_STALE;
+    ++management_clears;
+    mock_clear=mock_history+1;mock_history=0;++mock_sequence;*id=mock_clear;
+    return PO64_OK;
+}
+enum po64_status s133_reverse_management_clear_step(const struct reverse_management_review *r,
+                                                    uint64_t *bytes)
+{
+    if(r->sequence!=mock_sequence||r->clear_id!=mock_clear)return PO64_STALE;
+    if(!mock_left)return PO64_END;
+    ++management_steps;--mock_left;++mock_sequence;*bytes=4096;
+    return PO64_OK;
+}
+#include "../kernel/desktop_management.inc"
+static void management_scene(void){desk_wallpaper();management_draw(win[MANAGEMENT].box);}
+static void test_management_controller(void)
+{
+    menu=false;management_focus=true;close133_waiting=false;
+    win[MANAGEMENT].box=(struct desk_box){40,20,620,430};
+    mock_sequence=1;mock_clear=0;mock_left=2;mock_history=2;
+    management_reads=management_clears=management_steps=0;
+    management_opened();management_tick();
+    assert(management.valid&&management.has_entry&&management_reads==1);
+    struct desk_box clear=management_button(win[MANAGEMENT].box,3);
+    management_click(clear.x+1,clear.y+1);
+    management_click(clear.x+1,clear.y+1);
+    management_tick();
+    assert(management.confirm&&!management.presented&&!management_clears);
+    size_t writes=desk_present(&(struct desk_damage){.all=true},management_scene);
+    management_presented(writes,true);
+    assert(management.presented);
+    assert(management_key(1,0)&&!management.confirm&&!management_clears);
+    management_click(clear.x+1,clear.y+1);
+    writes=desk_present(&(struct desk_damage){.all=true},management_scene);
+    management_presented(writes,true);
+    management_focus=false;management_tick();
+    assert(!management.confirm&&!management_clears);
+    management_focus=true;management_opened();management_tick();
+    management_click(clear.x+1,clear.y+1);
+    writes=desk_present(&(struct desk_damage){.all=true},management_scene);
+    management_presented(writes,true);
+    assert(management_key(0x1c,0));management_tick();
+    assert(management_clears==1&&management.cleaning&&mock_clear==3);
+    management_tick();assert(management_steps==1&&mock_left==1);
+    management_focus=false;management_tick();
+    assert(!management.cleaning&&mock_left==1);
+    management_focus=true;management_opened();management_tick();
+    assert(management.valid&&management.usage.cleanup_records==1);
+    management_click(clear.x+1,clear.y+1);management_tick();management_tick();
+    assert(management_steps==2&&!mock_left&&!management.cleaning);
+    management_reset();
+    assert(!management.valid&&!management.has_entry);
+    puts("MANAGEMENT220: review, rendered confirmation, focus cancellation and explicit resume PASS");
+}
+
 static void scene(void){desk_wallpaper();struct desk_box p=panel_box();desk_fill(p.x,p.y,p.w,p.h,PANEL);desk_icon(69,p.y+8,32,DESK_LOGO,LIGHT);start132_draw();}
 static void reset(void){menu=true;start132_reset();session_action132=command=opened=0;session_notice132=0;allow=power=true;}
 static void hit(struct desk_box b){assert(start132_click(b.x+b.w/2,b.y+b.h/2));}
@@ -139,6 +226,7 @@ static void run(int w,int h,const char *prefix){width=w;height=h;mx=w-1;my=0;siz
 #endif
  reset();installed_count=0;hit(start132_row(6));assert(start132_apps_count==4&&start132_apps_builtin_count==4);
  reset();catalog_ok=false;hit(start132_row(6));assert(start132_apps_count==5&&start132_apps[4].action==SM_UNAVAILABLE);hit(start132_side_row(start132_page,4));assert(menu);catalog_ok=true;installed_count=0;local_catalog=false;
+ test_management_controller();
  free(raw);printf("START132 %dx%d: all panels, pixel bounds, unified system/installed list, 65 app pagination, first-page launch, exact removal/cancel/refusal, profile/power, refusal, keyboard and outside-click PASS\n",w,h);
 }
 int main(int argc,char **argv){run(800,600,0);run(1280,800,argc>1?argv[1]:0);run(1920,1080,0);return 0;}

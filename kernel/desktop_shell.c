@@ -297,7 +297,7 @@ static struct desk_box task_button(int number)
 {
 #ifdef STYLEOS_OWNED_SHELL_865
     unsigned slots=legacy_task_count()+native_panel.count;
-    if(slots<WINDOWS)slots=WINDOWS;
+    if(slots<NDB_LEGACY_TASKS)slots=NDB_LEGACY_TASKS;
     return ndb_task_box(width,height,slots,(unsigned)number);
 #else
     return (struct desk_box){164 + number * min(160, (width - 252) / WINDOWS), panel_box().y + 2,
@@ -509,6 +509,14 @@ static void print_pid(const char *prefix, uint32_t pid)
 }
 
 #ifdef STYLEOS_CLEAN_INSTALLED_130
+static bool management_foreground(void)
+{
+    return active() == MANAGEMENT && !menu
+#ifdef STYLEOS_OWNED_SHELL_865
+        && !native_input.focus
+#endif
+        ;
+}
 #include "desktop_management.inc"
 #endif
 static void open_window(int id)
@@ -523,7 +531,12 @@ static void open_window(int id)
     win[id].minimized = false;
     front(id);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-    if (id == MANAGEMENT) management_opened();
+    if (id == MANAGEMENT) {
+#ifdef STYLEOS_OWNED_SHELL_865
+        native_input.focus = 0;
+#endif
+        management_opened();
+    }
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
     if(id==TASKS)process_refresh=true;
@@ -1629,6 +1642,9 @@ struct visual {
     bool menu, russian, writable;
     unsigned folder, filesystem_revision;
     uint32_t generations[DESK_DOCS], stylefs_generation;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    bool management_front;
+#endif
 };
 
 static void take_visual(struct visual *v)
@@ -1644,6 +1660,9 @@ static void take_visual(struct visual *v)
         v->z[order[id]] = id;
     }
     for (unsigned i = 0; i < DESK_DOCS; ++i) v->generations[i] = store.file[i].generation;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    v->management_front = management_foreground();
+#endif
 
     for (unsigned i = 0; i < sizeof(desktop_shortcuts) / sizeof(*desktop_shortcuts); ++i)
         if (contains(shortcut_box(i), mx, my)) v->hot[0] = shortcut_box(i);
@@ -1678,6 +1697,12 @@ static void invalidate(struct desk_damage *d, const struct visual *old,
                        const struct visual *next, bool editor, bool clock)
 {
     bool task_state = false, panel = old->top != next->top;
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if (old->management_front != next->management_front) {
+        if (old->shown[MANAGEMENT]) desk_damage_add(d, old->boxes[MANAGEMENT]);
+        if (next->shown[MANAGEMENT]) desk_damage_add(d, next->boxes[MANAGEMENT]);
+    }
+#endif
     for (int id = 0; id < WINDOWS; ++id) {
         bool visibility = old->shown[id] != next->shown[id];
         if (visibility || old->open[id] != next->open[id]) task_state = true;
@@ -2197,8 +2222,12 @@ static void draw(void)
         desk_text(b.x + 9, b.y + 57, b.x + b.w, label, LIGHT);
     }
     int top = active();
-    for (unsigned i = 0; i < WINDOWS; ++i)
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+        if (order[i] == MANAGEMENT && management_foreground()) continue;
+#endif
         if (visible(order[i]) && desk_clip_visible(win[order[i]].box)) draw_window(order[i], top);
+    }
 
     /* Only authenticated kernel-owned tiles, never direct user pointers. */
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -2207,6 +2236,10 @@ static void draw(void)
     (void)ndb_paint_rects(nwc_global(),width,work_area().h,native_plot,native_fill,0);
 #endif
 
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+    if (management_foreground() && desk_clip_visible(win[MANAGEMENT].box))
+        draw_window(MANAGEMENT, top);
+#endif
     struct desk_box panel = panel_box(), start = start_box();
     desk_fill(panel.x, panel.y, panel.w, panel.h, PANEL);
     desk_fill(panel.x, panel.y, panel.w, 1, 0x2c394d);
@@ -2363,7 +2396,12 @@ static bool mouse(const struct desk_event *event)
     }
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
-    const bool blocked=menu||drag>=0||transfer.id>=0;
+    const bool blocked=menu||drag>=0||transfer.id>=0
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+        || (!native_input.capture && management_foreground() &&
+            contains(win[MANAGEMENT].box,mx,my))
+#endif
+        ;
     const bool released=!down&&mouse_down;
     const uint32_t source=native_input.capture;
     /* A panel click uses the exact last displayed token, never a recomputed

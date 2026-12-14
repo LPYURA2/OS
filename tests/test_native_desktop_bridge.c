@@ -318,6 +318,14 @@ int main(void)
     assert(!ndb_task_panel_update(&ipc,&panel,800,600,5,0,&pd)&&!pd.count&&!pd.all);
     assert(nwc_task_set_minimized(&ipc,&panel.tasks[0],false)==NWC_OK);
     assert(ndb_task_panel_update(&ipc,&panel,800,600,5,w4,&pd)&&panel.focus==w4);
+    pd=(struct desk_damage){0};
+    assert(ndb_task_panel_update(&ipc,&panel,800,600,6,w4,&pd)&&
+           panel.legacy==6&&panel.slots==7&&panel.focus==w4);
+    b=ndb_task_box(800,600,panel.slots,6);
+    assert(ndb_task_hit(&panel,800,600,6,b.x,b.y)&&pd.count&&!pd.all);
+    pd=(struct desk_damage){0};
+    assert(ndb_task_panel_update(&ipc,&panel,800,600,5,w4,&pd)&&panel.slots==6);
+    b=ndb_task_box(800,600,panel.slots,5);
     assert(usr_lock(&sessions)==USR_OK);
     pd=(struct desk_damage){0};
     assert(ndb_task_panel_update(&ipc,&panel,800,600,5,w4,&pd)&&!panel.count&&!panel.focus);

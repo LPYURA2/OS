@@ -386,7 +386,7 @@ bool ndb_cycle_focus(const struct nwc_service *ipc,struct ndb_input *input,int w
 struct desk_box ndb_task_box(int width,int height,unsigned slots,unsigned index)
 {
     if(width<800||height<600||slots<NDB_LEGACY_TASKS||
-       slots>NDB_LEGACY_TASKS+NWC_PORTS||index>=slots)return (struct desk_box){0};
+       slots>NDB_MAX_LEGACY_TASKS+NWC_PORTS||index>=slots)return (struct desk_box){0};
     int step=(width-252)/(int)slots;
     if(step>160)step=160;
     return (struct desk_box){164+(int)index*step,height-52,step-4,48};
@@ -401,7 +401,7 @@ bool ndb_task_panel_update(const struct nwc_service *ipc,struct ndb_task_panel *
                            int width,int height,unsigned legacy,uint32_t focus,
                            struct desk_damage *damage)
 {
-    if(!panel||!damage||legacy>NDB_LEGACY_TASKS||width<800||height<600||
+    if(!panel||!damage||legacy>NDB_MAX_LEGACY_TASKS||width<800||height<600||
        panel->count>NWC_PORTS)return false;
     struct ndb_task_panel next={0};
     next.legacy=legacy;

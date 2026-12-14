@@ -59,8 +59,7 @@ static void management_refresh(void)
 
 static void management_tick(void)
 {
-    if (!win[MANAGEMENT].open || win[MANAGEMENT].minimized ||
-        active() != MANAGEMENT || menu || close133_waiting) {
+    if (!management_foreground() || close133_waiting) {
         if (management.cleaning || management.confirm || management.request) {
             management.cleaning = management.confirm = management.presented = false;
             management.request = MANAGEMENT_IDLE;
@@ -200,7 +199,7 @@ static void management_draw(struct desk_box b)
             management.cleaning || (management.valid &&
                 (management.usage.history_entries || management.usage.cleanup_records));
         desk_round(button, PANEL);
-        if (enabled && contains(button, mx, my)) desk_outline(button, GOLD);
+        if (enabled && i == 3) desk_outline(button, GOLD);
         desk_text(button.x + 8, button.y + 8, button.x + button.w - 8,
                   labels[i], enabled ? LIGHT : MUTED);
     }
@@ -251,7 +250,7 @@ static bool management_key(unsigned key, unsigned mods)
 
 static void management_presented(size_t writes, bool full)
 {
-    if (management.confirm && active() == MANAGEMENT && !menu &&
+    if (management.confirm && management_foreground() &&
         full && writes == (size_t)width * (size_t)height)
         management.presented = true;
 }
