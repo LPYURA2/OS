@@ -128,6 +128,12 @@ def rename_document(desktop, profile):
     return object_id
 
 
+def initialize_login_pointer(desktop, name):
+    """Match the cursor origin established by normal session admission."""
+    frame = desktop.screen(name)
+    desktop.x, desktop.y = frame.w // 2, frame.h * 3 // 4
+
+
 def cold_undo_document(desktop, alice, object_id):
     """Cold login and exact protected undo, with a second request refused."""
     initial_welcome(desktop)
@@ -135,6 +141,7 @@ def cold_undo_document(desktop, alice, object_id):
     require(session(wait(desktop, SESSION, seconds=120))[:2] ==
             alice[:2], "undo profile mismatch")
     wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, "reverse-undo-login")
     keys(desktop, "ctrl-alt-z")
     summary = wait(desktop, b"STYLEOS REVERSE196 SUMMARY ", seconds=120)
     fields = re.fullmatch(
@@ -223,6 +230,7 @@ def main(efi, output):
         require(session(wait(desktop, SESSION, seconds=120))[:2] ==
                 alice[:2], "cold profile mismatch")
         wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+        initialize_login_pointer(desktop, "reverse-rename-login")
         private_file(desktop, alice[1], True, "cold-duplicate")
         assert_barrier_receipts(
             complete_serial_lines(desktop.uart.read_bytes()), []
