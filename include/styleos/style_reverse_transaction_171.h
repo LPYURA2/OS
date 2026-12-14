@@ -5,7 +5,7 @@
  * application brokers parked. No automatic replay, no application entry,
  * no mount widening. Stable volume admission still belongs to caller.
  * Exact operation provider only, NOT global latest-history policy. */
-static inline enum po64_status rev171_position(struct po64_service *fs,const struct usr_runtime *u,
+static __attribute__((noinline,unused)) enum po64_status rev171_position(struct po64_service *fs,const struct usr_runtime *u,
  struct po64_snapshot at,const struct rev169_record *r,uint64_t hi,uint64_t lo,enum rev169_position *out){
  if(!out||!rev169_valid(r))return PO64_INVALID;
  if(hi!=r->volume_hi||lo!=r->volume_lo)return PO64_STALE;
@@ -24,7 +24,7 @@ static inline enum po64_status rev171_position(struct po64_service *fs,const str
 }
 /* Write intent only after proving current source and absent destination.
  * Undo additionally requires the exact durable COMMITTED record. */
-static inline enum po64_status rev171_begin(struct po64_service *fs,const struct usr_runtime *u,
+static __attribute__((noinline,unused)) enum po64_status rev171_begin(struct po64_service *fs,const struct usr_runtime *u,
  struct po64_snapshot at,const struct rev169_record *r,uint64_t hi,uint64_t lo,bool undo){
  if(!rev169_valid(r)||r->phase!=(undo?REV169_COMMITTED:REV169_INTENT))return PO64_INVALID;
  enum rev169_position p;enum po64_status rc=rev171_position(fs,u,at,r,hi,lo,&p);
@@ -35,7 +35,7 @@ static inline enum po64_status rev171_begin(struct po64_service *fs,const struct
 }
 /* Internal continuation of THIS live transaction only. Never invoke for a
  * record discovered at startup; a pending record then requires review. */
-static inline enum po64_status rev171_apply_live(struct po64_service *fs,const struct usr_runtime *u,
+static __attribute__((noinline,unused)) enum po64_status rev171_apply_live(struct po64_service *fs,const struct usr_runtime *u,
  const struct rev169_record *r,uint64_t hi,uint64_t lo,bool undo){
  struct po64_snapshot at;enum po64_status rc=po64_snapshot(fs,&at);if(rc!=PO64_OK)return PO64_UNCERTAIN;
  struct rev169_record stored;rc=rev170_load(fs,u,at,r,&stored);
@@ -50,7 +50,7 @@ static inline enum po64_status rev171_apply_live(struct po64_service *fs,const s
  rc=rev171_position(fs,u,at,r,hi,lo,&p);
  return rc==PO64_OK&&p==(undo?REV169_AT_BEFORE:REV169_AT_AFTER)?PO64_OK:PO64_UNCERTAIN;
 }
-static inline enum po64_status rev171_execute(struct po64_service *fs,const struct usr_runtime *u,
+static __attribute__((noinline,unused)) enum po64_status rev171_execute(struct po64_service *fs,const struct usr_runtime *u,
  struct po64_snapshot at,const struct rev169_record *r,uint64_t hi,uint64_t lo,bool undo){
  enum po64_status rc=rev171_begin(fs,u,at,r,hi,lo,undo);if(rc!=PO64_OK)return rc;
  rc=rev171_apply_live(fs,u,r,hi,lo,undo);if(rc!=PO64_OK)return PO64_UNCERTAIN;

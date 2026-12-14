@@ -84,7 +84,7 @@ static __attribute__((noinline,unused)) enum po64_status rev170_read_row(struct 
  return b.seen==REV169_BYTES&&rev169_decode(b.bytes,sizeof b.bytes,out)?PO64_OK:PO64_CORRUPT;
 }
 /* Read by exact immutable operation identity, never an arbitrary path. */
-static inline enum po64_status rev170_load(struct po64_service *fs,const struct usr_runtime *u,
+static __attribute__((noinline,unused)) enum po64_status rev170_load(struct po64_service *fs,const struct usr_runtime *u,
  struct po64_snapshot at,const struct rev169_record *identity,struct rev169_record *out){
  if(!out)return PO64_INVALID;
  enum po64_status rc=rev170_authorize(fs,u,at,identity);if(rc!=PO64_OK)return rc;
@@ -97,7 +97,7 @@ static inline enum po64_status rev170_load(struct po64_service *fs,const struct 
 /* expected=0 is create-only INTENT; updates require the exact previous
  * phase and immutable identity. One atomic StyleFS file publication per
  * transition. No automatic retry of an uncertain write. */
-static inline enum po64_status rev170_save(struct po64_service *fs,const struct usr_runtime *u,
+static __attribute__((noinline,unused)) enum po64_status rev170_save(struct po64_service *fs,const struct usr_runtime *u,
  struct po64_snapshot at,const struct rev169_record *r,enum rev169_phase expected){
  if(!rev169_valid(r)||(!expected?r->phase!=REV169_INTENT:!rev169_transition(expected,r->phase)))return PO64_INVALID;
  enum po64_status rc=rev170_authorize(fs,u,at,r);if(rc!=PO64_OK)return rc;

@@ -107,3 +107,13 @@ Host fixture реальной StyleFS теперь инъецирует перв
 
 Точка 133.177: сверить CI 133.173–176, прежде всего EFI linkage и broker-host. При необходимости измерить размер кадров и вынести временные буферы в существующий supervisor allocator, не скрывать __chkstk. Затем trusted mutation gate, supervisor lifecycle/rebind и штатный маршрут файлового брокера, барьеры unsupported действий; далее hotkey и Управление с существующим Figma. Main, Alpha, Setup, дизайн и фундамент не менять. GitHub-only, без force push.
 
+
+
+## 133.177 — специализированный защищённый маршрут мутаций Reverse (кандидат)
+
+База `9aae5dcf3a3ae8ad693702fcb49eee26bbc9fbdd`. [133.176 installed-regression](https://github.com/LPYURA2/OS/actions/runs/49257402204/job/151542469923): make system PASS, QEMU ещё выполнялся. [133.173](https://github.com/LPYURA2/OS/actions/runs/49255626970) и [133.174](https://github.com/LPYURA2/OS/actions/runs/49256185060): 6/7 PASS, installed-regression ещё выполнялся при сверке. Не считать полную приёмку закрытой. Новый CI не подтверждён.
+
+rev177_scoped_move/undo: специализированные trusted entry points используют существующий внутренний scoped lifecycle в style_space_catalog_133.c; публичный read-only callback contract не расширен. Exact snapshot/binding, выделение next ID из durable history, проверка latest и тома, реальный rename/undo и возврат restricted profile. Известная pending история -> BUSY без отключения профиля, новое uncertain IO/corrupt -> fail closed через существующий gate. Подготовлен s133_reverse_undo(expected) с существующими tea133_prepare/rebound и rev175 installed volume admission. Никаких UI/shortcut/app syscall вызовов пока нет, ordinary Explorer/provider move не подключён. Не активировать до общего fencing ordinary/unsupported actions. Сохраняются отдельные stack frames на mutation path; не отключать stack probes. Host-тесты защищённого move/undo, stale mount/ID, pending preserves profile; QEMU live mutation не проверена.
+
+Точка 133.178: проверить все CI и устранить дефекты; затем штатный route rename/CUT-paste на безопасной внешней supervisor границе (не remount внутри busy broker callback), rebind всех окон и invalidation client receipts, барьеры неподдерживаемых действий. Далее hotkey и Управление (недостающие элементы в существующем Figma), live installed cold login tests. Main, Alpha, Setup, дизайн и фундамент не менять. GitHub-only, без force push.
+

@@ -41,7 +41,7 @@ static inline void rev169_key_get(const uint8_t *p,struct sd64_key *k){
  *k=(struct sd64_key){.parent=rev169_get(p,8),.length=(uint16_t)rev169_get(p+8,2)};
  for(unsigned i=0;i<SD64_NAME;++i)k->name[i]=p[10+i];
 }
-static inline bool rev169_encode(const struct rev169_record *r,uint8_t *out,size_t n){
+static __attribute__((noinline,unused)) bool rev169_encode(const struct rev169_record *r,uint8_t *out,size_t n){
  if(!out||n!=REV169_BYTES||!rev169_valid(r))return false;
  uint8_t wire[REV169_BYTES]={0};
  const char magic[]="STYREV01";for(unsigned i=0;i<8;++i)wire[i]=(uint8_t)magic[i];
@@ -53,7 +53,7 @@ static inline bool rev169_encode(const struct rev169_record *r,uint8_t *out,size
  for(size_t i=0;i<n;++i)out[i]=wire[i];
  return true;
 }
-static inline bool rev169_decode(const uint8_t *wire,size_t n,struct rev169_record *out){
+static __attribute__((noinline,unused)) bool rev169_decode(const uint8_t *wire,size_t n,struct rev169_record *out){
  if(!wire||!out||n!=REV169_BYTES)return false;
  const char magic[]="STYREV01";for(unsigned i=0;i<8;++i)if(wire[i]!=(uint8_t)magic[i])return false;
  if(rev169_get(wire+620,4)!=rev169_crc(wire,620))return false;

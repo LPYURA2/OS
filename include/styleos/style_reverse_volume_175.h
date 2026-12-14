@@ -66,8 +66,19 @@ static __attribute__((noinline,unused)) enum po64_status rev175_scoped_summary(s
  if(rc==PO64_OK)*out=result;
  return rc;
 }
+/* Dedicated mutation entry points on the existing authenticated gate.
+ * Caller owns exclusive parked brokers and a freshly admitted volume ID;
+ * no arbitrary callback or untrusted application pointer is accepted.
+ * Known pending history returns BUSY with profile retained, real uncertain
+ * publication retires the mount. Rebind every scope after return. */
+enum po64_status rev177_scoped_move(struct po64_service *,const struct usr_runtime *,
+ const struct sp133_catalog_binding *,struct po64_snapshot,struct rev175_volume_id,
+ const struct po64_row *,const struct sd64_key *);
+enum po64_status rev177_scoped_undo(struct po64_service *,const struct usr_runtime *,
+ const struct sp133_catalog_binding *,struct po64_snapshot,struct rev175_volume_id,uint64_t expected);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-/* Trusted desktop-only read entry. Not an application syscall. */
+/* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);
+enum po64_status s133_reverse_undo(uint64_t expected);
 #endif
 #endif

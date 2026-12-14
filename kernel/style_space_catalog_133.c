@@ -2,6 +2,7 @@
 #include <styleos/accounts_132.h>
 #include <styleos/style_space_create_133.h>
 #include "style_space_internal_133.h"
+#include <styleos/style_reverse_volume_175.h>
 
 static bool active(const struct usr_runtime *u,const struct sp133_catalog_binding *b){
  if(!u||!u->ready||!b||!b->account||!b->profile||!b->session||!b->epoch||
@@ -175,4 +176,53 @@ static enum po64_status update_query(struct po64_service *fs,const struct usr_ru
 enum po64_status sp133_catalog_scoped_update(struct po64_service *fs,const struct usr_runtime *u,const struct sp133_catalog_binding *b,uint64_t sequence,const struct po64_row *row,const struct sp133_capture_window *windows,size_t count){
  if(!sequence||!row||!windows||!count)return PO64_INVALID;
  struct update_capture q={row,windows,count};return scoped(fs,u,b,sequence,update_query,&q);
+}
+
+/* Reverse uses the same exclusive mount lifecycle, with a specific mutation
+ * callback rather than exposing the protected mount or widening the public
+ * read-only catalog query contract. */
+struct rev177_request {
+ struct rev175_volume_id volume;
+ uint64_t expected;
+ const struct po64_row *row;
+ const struct sd64_key *destination;
+};
+static __attribute__((noinline)) enum po64_status reverse177_commit(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sp133_catalog_binding *b,struct po64_snapshot at,void *opaque){
+ const struct rev177_request *q=opaque;struct rev173_summary s;
+ enum po64_status rc=rev173_scan(fs,u,at,b->account,b->profile,&s);if(rc!=PO64_OK)return rc;
+ /* Already persisted incomplete history is not a new uncertain IO. Keep
+  * the user's restricted mount available, but refuse another mutation. */
+ if(s.pending.id)return PO64_BUSY;
+ if(q->expected){
+  if(!s.latest.id)return PO64_END;
+  if(s.latest.id!=q->expected)return PO64_STALE;
+  return rev171_execute(fs,u,at,&s.latest,q->volume.hi,q->volume.lo,true);
+ }
+ if(s.last_id==UINT64_MAX)return PO64_FULL;
+ const struct po64_row *row=q->row;
+ struct rev169_record r={.id=s.last_id+1,.account=b->account,.profile=b->profile,
+  .volume_hi=q->volume.hi,.volume_lo=q->volume.lo,.object=row->entry.target,
+  .revision=row->revision,.bytes=row->bytes,.phase=REV169_INTENT,.before=row->entry.key,.after=*q->destination};
+ return rev171_execute(fs,u,at,&r,q->volume.hi,q->volume.lo,false);
+}
+enum po64_status rev177_scoped_move(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sp133_catalog_binding *b,struct po64_snapshot at,struct rev175_volume_id volume,
+ const struct po64_row *row,const struct sd64_key *destination){
+ if(!row||!destination||row->entry.kind!=SD64_FILE||!row->revision||row->entry.target<=1||
+    !sd64_key_valid(&row->entry.key)||!sd64_key_valid(destination)||po134_stage_name(destination)||
+    po134_stage_name(&row->entry.key)||!sd64_compare(&row->entry.key,destination)||(!volume.hi&&!volume.lo))return PO64_INVALID;
+ if(!po64_snapshot_available(fs,at))return PO64_STALE;
+ /* Copy reviewed metadata; do not retain borrowed row/destination through
+  * the mount excursion. */
+ const struct po64_row before=*row;const struct sd64_key after=*destination;
+ struct rev177_request q={.volume=volume,.row=&before,.destination=&after};
+ return scoped(fs,u,b,at.sequence,reverse177_commit,&q);
+}
+enum po64_status rev177_scoped_undo(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sp133_catalog_binding *b,struct po64_snapshot at,struct rev175_volume_id volume,uint64_t expected){
+ if(!expected||(!volume.hi&&!volume.lo))return PO64_INVALID;
+ if(!po64_snapshot_available(fs,at))return PO64_STALE;
+ struct rev177_request q={.volume=volume,.expected=expected};
+ return scoped(fs,u,b,at.sequence,reverse177_commit,&q);
 }
