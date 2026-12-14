@@ -253,7 +253,77 @@ def cold_owner_boundary_refusal(desktop, alice):
     refuse_at_boundary(desktop, "reverse-cold-boundary-refused")
 
 
-def check_document(program, disk, public, expected, profile, name, object_id):
+TEXT_BARRIER = b"STYLEOS REVERSE201 TEXT BARRIER "
+TEXT_SAVE = b"STYLEOS REVERSE201 TEXT SAVE "
+
+
+def assert_text_saves(lines, profile):
+    """Match each durable boundary to its exact subsequent text commit."""
+    barriers, saves = [], []
+    for index, line in enumerate(lines):
+        if line.startswith(TEXT_BARRIER):
+            fields = re.fullmatch(
+                TEXT_BARRIER + rb"profile=0x([0-9a-f]+) session=0x([0-9a-f]+)"
+                rb" before=0x([0-9a-f]+) after=0x([0-9a-f]+)", line,
+            )
+            require(fields, "malformed text boundary")
+            owner, sid, before, after = (int(value, 16) for value in fields.groups())
+            require(owner == profile and sid and before < after,
+                    "invalid text boundary identity or sequence")
+            barriers.append(index)
+        elif line.startswith(TEXT_SAVE):
+            fields = re.fullmatch(
+                TEXT_SAVE + rb"created=0x([0-9a-f]+) object=0x([0-9a-f]+)"
+                rb" revision=0x([0-9a-f]+) bytes=0x([0-9a-f]+)", line,
+            )
+            require(fields, "malformed text commit")
+            saves.append((index, tuple(int(value, 16) for value in fields.groups())))
+    require(len(barriers) == len(saves), "unpaired text commit or boundary")
+    for ordinal, (index, _) in enumerate(saves):
+        require(barriers[ordinal] < index and
+                (ordinal == 0 or saves[ordinal - 1][0] < barriers[ordinal]),
+                "text commit preceded its own boundary")
+    return [values for _, values in saves]
+
+
+def cold_text_save_contract(desktop, alice):
+    initial_welcome(desktop)
+    keys(desktop, "ret")
+    require(session(wait(desktop, SESSION, seconds=120))[:2] ==
+            alice[:2], "wrong text-save owner")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, "reverse-text-login")
+    fixtures = []
+    for shortcut, prefix, letters, marker in (
+        ("f3", "Документ-", "abcd", b"SFS129 DOCUMENT SAVE PASS"),
+        ("f5", "Заметка-", "efgh", b"SFS129 NOTE SAVE PASS"),
+    ):
+        start = len(complete_serial_lines(desktop.uart.read_bytes()))
+        keys(desktop, shortcut, "ctrl-n", *letters[:3], "ctrl-s")
+        wait(desktop, marker, seconds=180)
+        keys(desktop, letters[3], "ctrl-s")
+        wait(desktop, marker, seconds=180, occurrence=2)
+        keys(desktop, "ctrl-s")  # Clean save must not append a boundary.
+        close = b"STYLEOS DESKTOP WINDOW CLOSE"
+        closed = sum(line.startswith(close)
+                     for line in complete_serial_lines(desktop.uart.read_bytes()))
+        keys(desktop, "alt-f4")
+        wait(desktop, close, seconds=120, occurrence=closed + 1)
+        records = assert_text_saves(
+            complete_serial_lines(desktop.uart.read_bytes())[start:], alice[1])
+        require(len(records) == 2, "wrong number of text commits")
+        object_id = records[0][1]
+        require(object_id and records == [(1, object_id, 1, 3),
+                                         (0, object_id, 2, 4)],
+                "wrong text create or overwrite identity")
+        fixtures.append((prefix + str(object_id) + ".txt",
+                         object_id, letters.encode()))
+    poweroff_live_desktop(desktop, desktop.screen("reverse-text-poweroff"), ())
+    return fixtures
+
+
+def check_document(program, disk, public, expected, profile, name, object_id,
+                   revision=1):
     """Cold read-only verification of the exact document, identity and bytes."""
     with disk.open("rb") as image:
         result = subprocess.run(
@@ -264,7 +334,8 @@ def check_document(program, disk, public, expected, profile, name, object_id):
     print(result.stdout, end="", flush=True)
     require(result.returncode == 0, "document check failed: " + result.stderr)
     require(re.search(
-        rf"^FILE object={object_id} revision=1 bytes=3$", result.stdout, re.M
+        rf"^FILE object={object_id} revision={revision} bytes={expected.stat().st_size}$",
+        result.stdout, re.M
     ), "document identity, revision or length changed")
 
 
@@ -373,6 +444,17 @@ def main(efi, output):
                    "reverse195.txt", object_id)
     absent_document(program, disk, public, expected, alice[1], original_name)
     print("REVERSE200 same-owner newer boundary prevents cold older undo PASS",
+          flush=True)
+
+    with guest(output / "cold-text-save", disk) as desktop:
+        fixtures = cold_text_save_contract(desktop, alice)
+    verify(program, disk, public, package)
+    for name, identity, data in fixtures:
+        expected_text = output / f"expected-text-{identity}.txt"
+        expected_text.write_bytes(data)
+        check_document(program, disk, public, expected_text, alice[1], name,
+                       identity, revision=2)
+    print("REVERSE201 document and note create, overwrite, clean save and cold bytes PASS",
           flush=True)
 
 

@@ -1237,10 +1237,42 @@ static bool s44_source(void *ctx,uint64_t at,uint8_t *out,size_t n){
  for(size_t i=0;i<n;i++)out[i]=(uint8_t)c->text[(size_t)at+i];
  return true;
 }
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+static bool reverse_text_boundary(struct po64_snapshot expected);
+static bool reverse_text_row_matches(struct po64_service *fs,
+                                     struct po64_snapshot at,
+                                     const struct po64_row *expected)
+{
+    struct po64_row current;
+    return po159_lookup(fs, at, &expected->entry.key, &current) == PO64_OK &&
+           current.entry.kind == SD64_FILE &&
+           current.entry.target == expected->entry.target &&
+           current.revision == expected->revision &&
+           current.bytes == expected->bytes;
+}
+
+static void reverse_text_saved(const struct po64_row *row, bool created)
+{
+    arch_puts("STYLEOS REVERSE201 TEXT SAVE");
+    field("created", created);
+    field("object", row->entry.target);
+    field("revision", row->revision);
+    field("bytes", row->bytes);
+    arch_putc('\n');
+}
+#endif
 bool s44_save_text(struct po64_row *row,const char *text,size_t bytes){
  if(!s44_writable()||!row||!text||bytes>64u*1024u||
     !s43_text_supported(row)||row->revision==UINT64_MAX)return false;
  struct po64_service *s=&s34_work.volume.objects;
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+ struct po64_snapshot before, after;
+ if(po64_snapshot(s,&before)!=PO64_OK||
+    !reverse_text_row_matches(s,before,row)||
+    !reverse_text_boundary(before)||
+    po64_snapshot(s,&after)!=PO64_OK||
+    !reverse_text_row_matches(s,after,row))return false;
+#endif
  struct s44_source_ctx source={text,bytes};
  uint64_t token=0;
  if(po64_grant_access(s,303,&row->entry.key,row->entry.target,row->revision,
@@ -1254,6 +1286,9 @@ bool s44_save_text(struct po64_row *row,const char *text,size_t bytes){
  /* A durable commit invalidates every old token. Reauthorize the independent
   * diagnostic object and rebuild the Explorer snapshot, never reuse a grant. */
  row->revision++;row->bytes=bytes;
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+ reverse_text_saved(row,false);
+#endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
  installed_refresh(s34_work.root_view.parent,s34_work.root_view.first);
 #else
@@ -1324,6 +1359,15 @@ bool s129_new_text(bool note,const char *text,size_t bytes,struct po64_row *out,
   if(draft129_find(s,snap,parent,path[i],&row)!=PO64_OK||row.entry.kind!=SD64_DIRECTORY)return false;
   parent=row.entry.target;
  }
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+ /* Revalidate the actual Documents directory after the protected publication.
+  * Allocate the name from the fresh id_floor, never the pre-barrier snapshot. */
+ struct sd64_key directory_key=row.entry.key;
+ if(!reverse_text_boundary(snap)||po64_snapshot(s,&snap)!=PO64_OK||
+    !s->pair.id_floor||s->pair.id_floor==UINT64_MAX||
+    po159_lookup(s,snap,&directory_key,&row)!=PO64_OK||
+    row.entry.kind!=SD64_DIRECTORY||row.entry.target!=parent)return false;
+#endif
  /* Automatically chosen names never replace an existing file. Try bounded
   * suffixes if a user has already used the proposed name. */
  struct sd64_key key={.parent=parent};char name[SD64_NAME+1];
@@ -1349,6 +1393,9 @@ bool s129_new_text(bool note,const char *text,size_t bytes,struct po64_row *out,
  struct s44_source_ctx source={text,bytes};
  if(po64_create_file(s,snap,&key,bytes,bytes?s44_source:0,bytes?&source:0,&row)!=PO64_OK)return false;
  *out=row;*mount=snap.mount;
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+ reverse_text_saved(&row,true);
+#endif
  installed_refresh(s34_work.root_view.parent,s34_work.root_view.first);
  return true;
 }
@@ -2674,28 +2721,98 @@ bool s133_tea_state_only(void){return tea133.state_only;}
 bool s133_tea_workspace(void){return tea133.workspace;}
 bool s133_tea_signed(void){return tea133.state==2&&tea133.ticket.review.signed_package;}
 /* All protected catalog access uses the same serialized storage boundary. */
-static bool tea133_prepare(struct po64_snapshot *old){
+/* Only the dedicated synchronous text-save path may retain dirty drafts.
+ * Every other protected operation uses the original clean-desktop gate. */
+static bool tea133_prepare_mode(struct po64_snapshot *old,bool text_save){
  struct po64_service *fs=&s34_work.volume.objects;struct s34_guard *g=&s34_work.guard;struct nf89_queue *q=&s34_work.native_queue;
  if(!s132_authenticated_session()||!s865_executor_idle()||!native_audit(0)||!g->tagged||!g->writable||g->denied||g->pool_worker||g->pool_probe||g->journal_only||g->update_scope||
     g->ata.busy||g->ata.pending_flush||g->ata.quarantined||disk863.s.block.busy||s34_work.native_files.busy||q->busy||q->read97_id||q->write99_id||
     ex133_context_busy(&s133_contexts)||!native_drop_file_idle()||s34_work.native_streams.write.state!=NF100_IDLE||s34_work.native_streams.read.state!=NF101_IDLE||
-    s46.op||desk_sessions_has_unsaved(desk_sessions_global())||po64_snapshot(fs,old)!=PO64_OK)return false;
+    s46.op||(!text_save&&desk_sessions_has_unsaved(desk_sessions_global()))||po64_snapshot(fs,old)!=PO64_OK)return false;
  for(unsigned i=0;i<nf89_capacity(q);i++)if(nf89_at(q,i)->state!=NF89_FREE)return false;
  for(struct ex133_context *c=s133_contexts.head;c;c=c->next)if(c->queue->scope.active){struct ex132_park park;if(ex133_context_capture(c->queue,&park)!=PO64_OK)return false;}
  return true;
 }
-static enum po64_status tea133_rebound(struct po64_snapshot old,uint32_t sid,enum po64_status rc){
+static bool tea133_prepare(struct po64_snapshot *old){
+ return tea133_prepare_mode(old,false);
+}
+static enum po64_status tea133_rebound_mode(struct po64_snapshot old,uint32_t sid,enum po64_status rc,bool text_save){
  struct po64_service *fs=&s34_work.volume.objects;
  if(!fs->active){(void)pv64_close(&s34_work.volume);s34_work.root_view.valid=false;return PO64_UNCERTAIN;}
  if(fs->mount_id!=old.mount){
   bool ok=s132_authenticated_session()==sid;
   for(struct ex133_context *c=s133_contexts.head;c&&ok;c=c->next)if(c->queue->scope.active)ok=ex133_catalog_rebind(c->queue,&s34_work.volume,old)==PO64_OK;
-  if(ok){(void)nf85_reconcile(&s34_work.native_files);installed_refresh(s34_work.root_view.parent,s34_work.root_view.first);extern bool desk132_storage_rebound(void);ok=s34_work.root_view.valid&&desk132_storage_rebound();}
+  if(ok){
+   (void)nf85_reconcile(&s34_work.native_files);
+   installed_refresh(s34_work.root_view.parent,s34_work.root_view.first);
+   extern bool desk132_storage_rebound(void);
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+   extern bool desk133_text_save_rebind(uint64_t,bool);
+   ok=s34_work.root_view.valid&&(text_save?
+      desk133_text_save_rebind(old.mount,true):desk132_storage_rebound());
+#else
+   (void)text_save;
+   ok=s34_work.root_view.valid&&desk132_storage_rebound();
+#endif
+  }
   if(!ok){(void)pv64_close(&s34_work.volume);s34_work.root_view.valid=false;rc=PO64_UNCERTAIN;}
  }
  return rc;
 }
+static enum po64_status tea133_rebound(struct po64_snapshot old,uint32_t sid,enum po64_status rc){
+ return tea133_rebound_mode(old,sid,rc,false);
+}
 #include <styleos/style_reverse_volume_175.h>
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+/* This path is synchronous and trusted: no application callback, no draft
+ * modification, no grant or ordinary mutation while the private mount is open. */
+static __attribute__((noinline)) bool reverse_text_boundary(struct po64_snapshot expected)
+{
+    struct po64_service *fs = &s34_work.volume.objects;
+    struct s34_guard *guard = &s34_work.guard;
+    const struct usr_runtime *users = usr_global();
+    struct po64_snapshot before, after;
+    extern bool desk133_text_save_rebind(uint64_t,bool);
+    if (!guard->pool_mode || !s132_configured ||
+        !tea133_prepare_mode(&before,true) ||
+        before.mount != expected.mount || before.sequence != expected.sequence ||
+        !desk133_text_save_rebind(before.mount,false)) {
+        return false;
+    }
+
+    struct rev175_volume_id volume;
+    enum po64_status status = rev175_bind_system(
+        fs, before, installed_pool_boot_context(),
+        s130_private.pool.control.layout.id, guard->ata.sectors,
+        &guard->data, &guard->control, &s132_geometry, s132_generation,
+        guard, &volume);
+    if (status != PO64_OK) {
+        return false;
+    }
+    struct sp133_catalog_binding binding, restored;
+    status = sp133_catalog_bind(fs, users, &binding);
+    if (status != PO64_OK) {
+        return false;
+    }
+    status = reverse_scoped_record_barrier(fs, users, &binding, before, volume);
+    status = tea133_rebound_mode(before, binding.session, status, true);
+    if (status != PO64_OK ||
+        sp133_catalog_bind(fs, users, &restored) != PO64_OK ||
+        restored.account != binding.account || restored.profile != binding.profile ||
+        restored.session != binding.session || restored.epoch != binding.epoch ||
+        po64_snapshot(fs, &after) != PO64_OK ||
+        after.mount == before.mount || after.sequence <= before.sequence) {
+        return false;
+    }
+    arch_puts("STYLEOS REVERSE201 TEXT BARRIER");
+    field("profile", binding.profile);
+    field("session", binding.session);
+    field("before", before.sequence);
+    field("after", after.sequence);
+    arch_putc('\n');
+    return true;
+}
+#endif
 /* Read-only candidate for Management: share the existing protected catalog
  * admission and Explorer rebind, not a second system service or UI route. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *identity,struct rev173_summary *out){
