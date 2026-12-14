@@ -1,5 +1,15 @@
 # Style Reverse — блок 133
 
+## 133.205 — защищённый запуск прямого копирования и замены (кандидат)
+
+База `0fd4c7b8e4d93a9101dbce56fb4d500dfe8ad96f` (подготовленная 204 поверх исправленной 203.1). [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) ещё выполняется; новая приёмка не объявлена. Ветка `feature/styleos-reverse-205-copy` не продвигается до принятия предыдущих ревизий.
+
+В kernel/explorer_queue_112.c direct EX131_COPY_FILE (обычный и replace, с поддержкой исходного pause flag) теперь проверяет источник и назначение, публикует одну durable boundary до открытия cursor, повторно проверяет точные object/revision/kind/key/bytes после restricted rebound и запускает существующий ex131_edit_start. Для замены требуется тот же ранее наблюдённый destination; live stream обрабатывается существующим worker, который единственный выдаёт terminal receipt. Исходный packet не переписывается; false success/late failure не приводят к ordinary fallback. Clipboard paste/tree/cross-volume и native file writes остаются вне этого расширения. Это не реализация отмены copy/replace и не активация в shipping build.
+
+В tests/test_native_tea_catalog_133.c добавлен хостовый сценарий direct copy + replace: deferred publication без cursor, единственная durable boundary, pending до commit, одноразовый receipt, отдельный destination ID/последующая revision, сохранность source, удаление собственных fixtures. Проверки 203/204 сохранены, локальная сборка/санитайзеры/QEMU не выполнены. Требуется отдельный тест разных bytes, cancellation/fault, paused flow, cold guest и remaining routes. Не объявлять готовность глобальной отмены до фактической приёмки обратимых действий и UI.
+
+Следующий шаг: сверить CI 203.1; при PASS перенести 204 на рабочую ветку и запустить CI. После PASS 204 перенести 205 при неизменном parent; при FAIL исправить точный источник. Реальная обратимость create/delete/copy/replace/text требует безопасного сохранения исходных данных; затем Управление/shortcut, Style Link. Main, Alpha, форматы и дизайн сохраняются.
+
 ## 133.204 — интеграционный кандидат гостевого удаления и отмены подтверждения
 
 База `b9e21b23951386a65e9610e4bdda81a3221e7ef1` (133.203.1). [CI 203](https://github.com/LPYURA2/OS/actions/runs/49318818924): guest Reverse SUCCESS, broker-host FAIL; [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) выполняется, новой приёмки пока нет. [Исходный 204](https://github.com/LPYURA2/OS/commit/5b632be6bcacfd88cd6aee01e7b2bfd1b3dbfe44) сохранён, его guest tests перенесены на точную исправленную базу в `feature/styleos-reverse-204-integration`; рабочую ветку не изменять до PASS 203.1.

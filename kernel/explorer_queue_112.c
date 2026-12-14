@@ -948,8 +948,42 @@ enum po64_status explorer_dispatch_tracked_move(
      * operation status belongs to ex112_take, not this return value. */
     return PO64_OK;
 }
-/* Synchronous ordinary create/delete. Retain the application's packet;
- * the protected excursion publishes history only, never the mutation. */
+/* Compare the complete reviewed row, not just its ordinal or name. */
+static bool reverse_same_row(const struct po64_row *left,
+                             const struct po64_row *right)
+{
+    return left->entry.target == right->entry.target &&
+           left->entry.kind == right->entry.kind &&
+           left->revision == right->revision &&
+           left->bytes == right->bytes &&
+           !sd64_compare(&left->entry.key, &right->entry.key);
+}
+
+/* Check the destination before history publication and again after rebound.
+ * A replacement must still refer to the exact previously observed row. */
+static enum po64_status reverse_copy_destination(
+    struct ex111_scope *scope, const struct sd64_key *destination,
+    const struct po64_row *source, bool replace, struct po64_row *target)
+{
+    enum po64_status status = po159_lookup(scope->fs, scope->snapshot,
+                                           destination, target);
+    if (!replace) {
+        return status == PO64_END ? PO64_OK :
+               status == PO64_OK ? PO64_DENIED : status;
+    }
+    if (status != PO64_OK) {
+        return status == PO64_END ? PO64_STALE : status;
+    }
+    if (target->entry.kind != SD64_FILE ||
+        target->entry.target == source->entry.target) {
+        return PO64_DENIED;
+    }
+    return target->revision && target->revision != UINT64_MAX ?
+           PO64_OK : PO64_FULL;
+}
+
+/* Create/delete and the admission of a direct copy share the same history
+ * publication. Never remount a live stream or change the submitted packet. */
 static enum po64_status explorer_dispatch_barrier_edit(
     struct ex112_queue *queue, uint64_t request_id,
     explorer_history_barrier_handler record_barrier, void *context)
@@ -962,8 +996,10 @@ static enum po64_status explorer_dispatch_barrier_edit(
     }
     const unsigned operation = (unsigned)get(queue->edit + 4, 4);
     const bool remove = operation == EX119_DELETE;
+    const bool copy = operation == EX131_COPY_FILE;
+    const bool replace = copy && queue->replace_request;
     if (queue->op != 5 ||
-        (!remove && operation != EX119_FILE && operation != EX119_DIRECTORY)) {
+        (!remove && !copy && operation != EX119_FILE && operation != EX119_DIRECTORY)) {
         return PO64_END;
     }
 
@@ -975,7 +1011,7 @@ static enum po64_status explorer_dispatch_barrier_edit(
     }
     if (queue->tree.active || queue->file.writer.active ||
         queue->cross.active || queue->preview_reader.active ||
-        queue->preview_token || queue->search_poll || queue->paused ||
+        queue->preview_token || queue->search_poll || (!copy && queue->paused) ||
         queue->file_cancel || scope->clip_op || queue->cross_clip.active) {
         return PO64_BUSY;
     }
@@ -996,10 +1032,16 @@ static enum po64_status explorer_dispatch_barrier_edit(
     const uint64_t ordinal = get(packet + 40, 8);
     const uint64_t object = get(packet + 48, 8);
     const uint64_t revision = get(packet + 56, 8);
-    if (get(packet, 4) != 1 || get(packet + 8, 4) ||
+    const unsigned version = (unsigned)get(packet, 4);
+    if ((copy ? (version < 1 || version > 4 ||
+                 replace != (version >= 3) ||
+                 queue->paused != (version == 2 || version == 4)) : version != 1) ||
+        get(packet + 8, 4) ||
         (remove ? (length || object < 2) :
-                  (ordinal || object || revision || !length || length > SD64_NAME)) ||
-        queue->file_request || queue->cross_request || queue->replace_request) {
+         copy ? (object < 2 || !revision || !length || length > SD64_NAME) :
+                (ordinal || object || revision || !length || length > SD64_NAME)) ||
+        queue->file_request != copy || queue->cross_request ||
+        (!copy && queue->replace_request)) {
         return PO64_INVALID;
     }
     if (get(packet + 16, 8) != before.mount ||
@@ -1017,8 +1059,9 @@ static enum po64_status explorer_dispatch_barrier_edit(
     }
     struct po64_row existing;
     struct po64_row source = {0};
+    struct po64_row target = {0};
     enum po64_status status;
-    if (remove) {
+    if (remove || copy) {
         status = ex111_row(scope, owner.pid, owner.handle, owner.root,
                            ordinal, &source);
         if (status != PO64_OK) {
@@ -1028,8 +1071,19 @@ static enum po64_status explorer_dispatch_barrier_edit(
             source.entry.key.parent != directory) {
             return PO64_STALE;
         }
-        if (source.entry.kind != SD64_FILE && source.entry.kind != SD64_DIRECTORY) {
+        if (copy ? source.entry.kind != SD64_FILE :
+            (source.entry.kind != SD64_FILE && source.entry.kind != SD64_DIRECTORY)) {
             return PO64_DENIED;
+        }
+        if (copy) {
+            if (!sd64_key_valid(&destination) || po134_stage_name(&destination)) {
+                return PO64_INVALID;
+            }
+            status = reverse_copy_destination(scope, &destination, &source,
+                                               replace, &target);
+            if (status != PO64_OK) {
+                return status;
+            }
         }
     } else {
         if (!sd64_key_valid(&destination) || po134_stage_name(&destination)) {
@@ -1065,24 +1119,42 @@ static enum po64_status explorer_dispatch_barrier_edit(
         if (!rebound || scope->snapshot.mount == before.mount ||
             scope->snapshot.sequence <= before.sequence) {
             status = PO64_UNCERTAIN;
-        } else if (remove) {
+        } else if (remove || copy) {
             /* An ordinal alone is not a ticket. Recheck the complete
              * visible source identity in the restored restricted mount. */
             status = ex111_row(scope, owner.pid, owner.handle, owner.root,
                                ordinal, &existing);
-            if (status == PO64_OK) {
-                if (existing.entry.target != source.entry.target ||
-                    existing.entry.kind != source.entry.kind ||
-                    existing.revision != source.revision ||
-                    existing.bytes != source.bytes ||
-                    sd64_compare(&existing.entry.key, &source.entry.key)) {
-                    status = PO64_STALE;
-                } else {
-                    status = ex119_edit(scope, owner.pid, owner.handle, owner.root,
-                        operation, ordinal, object, revision, 0, 0, 0);
-                }
+            if (status == PO64_OK && !reverse_same_row(&existing, &source)) {
+                status = PO64_STALE;
             } else if (status == PO64_END) {
                 status = PO64_STALE;
+            }
+            if (status == PO64_OK && copy) {
+                struct po64_row current_target = {0};
+                status = reverse_copy_destination(scope, &destination, &source,
+                                                   replace, &current_target);
+                if (status == PO64_OK && replace &&
+                    !reverse_same_row(&target, &current_target)) {
+                    status = PO64_STALE;
+                }
+                if (status == PO64_OK) {
+                    status = ex131_edit_start(scope, owner.pid, owner.handle,
+                        owner.root, operation, ordinal, object, revision, 0,
+                        destination.name, destination.length, &queue->tree,
+                        &queue->file, replace);
+                    if (status == PO64_OK && queue->file.writer.active) {
+                        /* The ordinary stream now owns the transaction.
+                         * It alone issues the terminal receipt on commit. */
+                        queue->state = 1;
+                        return PO64_OK;
+                    }
+                    if (status == PO64_OK) {
+                        status = PO64_UNCERTAIN;
+                    }
+                }
+            } else if (status == PO64_OK) {
+                status = ex119_edit(scope, owner.pid, owner.handle, owner.root,
+                    operation, ordinal, object, revision, 0, 0, 0);
             }
         } else {
             /* Recheck the vacant name after remount. */
@@ -1174,7 +1246,9 @@ bool explorer_pump_with_history(
         return false;
     }
     if (status == PO64_OK) {
-        return queue->state == 2 && queue->id == request_id;
+        return queue->id == request_id &&
+               (queue->state == 2 ||
+                (queue->state == 1 && queue->file.writer.active));
     }
 
     /* Validation failed before dispatch, or its ownership contract was
