@@ -1,6 +1,7 @@
 #include <styleos/style_reverse_133.h>
 #include <styleos/style_reverse_journal_169.h>
 #include <styleos/style_reverse_store_170.h>
+#include <styleos/style_reverse_transaction_171.h>
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
@@ -1577,6 +1578,50 @@ static void reverse_store_test(struct usr_runtime *u,uint64_t profile){
  row=find(&a);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
  puts("REVERSE170 protected StyleFS journal: phase publication, cold remount, immutable identity, profile refusal PASS");
 }
+static void reverse_transaction_test(struct usr_runtime *u,uint64_t profile){
+ const uint64_t parent=fs.namespace_parent,account=fs.namespace_account;const uint32_t sid=u->selected_session;
+ struct sd64_key a=key(profile,"Reverse-txn-a.txt"),b=key(profile,"Reverse-txn-b.txt");
+ struct po64_row row;assert(po64_create_file(&fs,snap(),&a,5,read_pkg,0,&row)==PO64_OK);
+ struct rev169_record r={.id=2,.account=account,.profile=profile,.volume_hi=7,.volume_lo=19,
+  .object=row.entry.target,.revision=row.revision,.bytes=row.bytes,.phase=REV169_INTENT,.before=a,.after=b};
+ cold();
+ enum rev169_phase phase;enum rev169_position pos;
+ unsigned before=writes;
+ assert(rev171_execute(&fs,u,snap(),&r,7,20,false)==PO64_STALE&&writes==before);
+ struct rev169_record outside=r;outside.after=key(1,"Reverse-outside.txt");
+ assert(rev171_execute(&fs,u,snap(),&outside,7,19,false)==PO64_DENIED&&writes==before);
+ assert(rev171_execute(&fs,u,snap(),&r,7,19,false)==PO64_OK);
+ cold();assert(rev171_inspect(&fs,u,snap(),&r,7,19,&phase,&pos)==PO64_OK&&phase==REV169_COMMITTED&&pos==REV169_AT_AFTER);
+ assert(find(&b).entry.target==r.object);
+ r.phase=REV169_COMMITTED;
+ assert(po64_create_empty(&fs,snap(),&a,0)==PO64_OK);
+ before=writes;assert(rev171_execute(&fs,u,snap(),&r,7,19,true)==PO64_STALE&&writes==before);
+ row=find(&a);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ assert(rev171_execute(&fs,u,snap(),&r,7,19,true)==PO64_OK);
+ cold();assert(rev171_inspect(&fs,u,snap(),&r,7,19,&phase,&pos)==PO64_OK&&phase==REV169_UNDONE&&pos==REV169_AT_BEFORE);
+ assert(find(&a).entry.target==r.object);
+ /* Two distinct cold interruption boundaries; inspection never replays. */
+ r.id=3;r.phase=REV169_INTENT;
+ assert(rev171_begin(&fs,u,snap(),&r,7,19,false)==PO64_OK);
+ cold();before=writes;
+ assert(rev171_inspect(&fs,u,snap(),&r,7,19,&phase,&pos)==PO64_OK&&phase==REV169_INTENT&&pos==REV169_AT_BEFORE&&writes==before);
+ assert(rev171_execute(&fs,u,snap(),&r,7,19,false)==PO64_DENIED&&writes==before);
+ /* Separate operation, separate file: the unfinished record is NOT resumed. */
+ struct sd64_key c=key(profile,"Reverse-txn-c.txt"),d=key(profile,"Reverse-txn-d.txt");
+ assert(po64_create_file(&fs,snap(),&c,5,read_pkg,0,&row)==PO64_OK);
+ struct rev169_record second=r;second.id=4;second.before=c;second.after=d;
+ second.object=row.entry.target;second.revision=row.revision;second.bytes=row.bytes;
+ assert(rev171_begin(&fs,u,snap(),&second,7,19,false)==PO64_OK);
+ assert(rev171_apply_live(&fs,u,&second,7,19,false)==PO64_OK);
+ cold();before=writes;
+ assert(rev171_inspect(&fs,u,snap(),&second,7,19,&phase,&pos)==PO64_OK&&phase==REV169_INTENT&&pos==REV169_AT_AFTER&&writes==before);
+ assert(find(&d).entry.target==second.object);
+ assert(po132_restrict_profile(&fs,profile,parent,account,sid)==PO64_OK);
+ assert(rev171_inspect(&fs,u,snap(),&second,7,19,&phase,&pos)==PO64_DENIED);
+ row=find(&a);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ row=find(&d);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ puts("REVERSE171 durable transaction: rename/undo, cold intent boundaries, no replay, scope and conflict refusal PASS");
+}
 static void reverse_file_test(struct usr_runtime *u,uint64_t profile){
  bool deny=false;struct rev133_service reverse={.memory={&deny,reverse_test_alloc,reverse_test_release}};
  struct sd64_key a=key(profile,"Reverse-original.txt"),b=key(profile,"Reverse-renamed.txt");
@@ -1669,6 +1714,7 @@ static void workspace_independent_import_test(void){
  reverse_broker_test(u,identity.profile_id);
  reverse_journal_test(u,identity.profile_id);
  reverse_store_test(u,identity.profile_id);
+ reverse_transaction_test(u,identity.profile_id);
  reverse_file_test(u,identity.profile_id);
 }
 static uint8_t explorer_packet[EX153_STATE_BYTES],explorer_scratch[EX153_STATE_BYTES];
