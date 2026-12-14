@@ -426,3 +426,207 @@ enum po64_status reverse_scoped_reclaim_expired(
     }
     return status;
 }
+
+struct reverse_clear_request {
+    struct rev175_volume_id volume;
+    uint64_t expected;
+    uint64_t result;
+};
+
+static __attribute__((noinline)) enum po64_status reverse_begin_clear(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    struct reverse_clear_request *request = context;
+    struct rev173_summary history;
+    enum po64_status status = rev173_scan(
+        fs, users, at, binding->account, binding->profile, &history);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (history.pending.id) {
+        return PO64_BUSY;
+    }
+    if (history.last_id != request->expected) {
+        return PO64_STALE;
+    }
+    if (history.last_id == history.clear_id) {
+        return PO64_END; /* Nothing new to clear; resume existing cleanup. */
+    }
+    if (history.last_id == UINT64_MAX) {
+        return PO64_FULL;
+    }
+
+    const struct rev169_record marker = {
+        .id = history.last_id + 1,
+        .account = binding->account,
+        .profile = binding->profile,
+        .volume_hi = request->volume.hi,
+        .volume_lo = request->volume.lo,
+        .phase = REV169_CLEAR,
+    };
+    status = rev170_save(fs, users, at, &marker, 0);
+    if (status == PO64_OK) {
+        request->result = marker.id;
+    }
+    return status;
+}
+
+enum po64_status reverse_scoped_clear_history(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, uint64_t expected_last, bool confirmed,
+    uint64_t *clear_id)
+{
+    if (!clear_id || (!volume.hi && !volume.lo)) {
+        return PO64_INVALID;
+    }
+    if (!confirmed) {
+        return PO64_CANCELLED;
+    }
+    if (!po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    struct reverse_clear_request request = {
+        .volume = volume, .expected = expected_last,
+    };
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                      reverse_begin_clear, &request);
+    if (status == PO64_OK) {
+        *clear_id = request.result;
+    }
+    return status;
+}
+
+/* Reclaim the exact system-owned payload, if any, before removing its
+ * journal record. A crash between these two commits leaves a resumable
+ * retired record, never a resurrected undo or an unindexed payload. */
+static __attribute__((noinline)) enum po64_status reverse_clear_payload(
+    struct po64_service *fs, struct po64_snapshot *at,
+    const struct rev169_record *record, uint64_t *bytes)
+{
+    struct sd64_key retained;
+    enum po64_status status = reverse_retained_key(fs, at, record->account,
+        record->profile, record->id, false, &retained);
+    if (status == PO64_END) {
+        *bytes = 0;
+        return PO64_OK;
+    }
+    if (status != PO64_OK) {
+        return status;
+    }
+    struct po64_row row;
+    status = po159_lookup(fs, *at, &retained, &row);
+    if (status == PO64_END) {
+        *bytes = 0;
+        return PO64_OK;
+    }
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (record->phase != REV169_COMMITTED ||
+        sd64_compare(&record->after, &retained) ||
+        !rev169_exact(record, &row, &retained)) {
+        return PO64_CORRUPT;
+    }
+    status = po64_change_file(fs, *at, &row, 0);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (po64_snapshot(fs, at) != PO64_OK ||
+        po159_lookup(fs, *at, &retained, &row) != PO64_END) {
+        return PO64_UNCERTAIN;
+    }
+    *bytes = record->bytes;
+    return PO64_OK;
+}
+
+static __attribute__((noinline)) enum po64_status reverse_clear_oldest(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    struct reverse_clear_request *request = context;
+    struct rev173_summary history;
+    enum po64_status status = rev173_scan(
+        fs, users, at, binding->account, binding->profile, &history);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (history.pending.id) {
+        return PO64_BUSY;
+    }
+    if (history.clear_id != request->expected) {
+        return PO64_STALE;
+    }
+    if (history.first_id >= history.clear_id) {
+        return PO64_END;
+    }
+
+    uint64_t journal;
+    status = rev170_profile_dir(fs, &at, binding->account,
+                                binding->profile, false, &journal);
+    if (status != PO64_OK) {
+        return status;
+    }
+    struct po64_row row;
+    status = po64_child_at(fs, at, journal, 0, &row);
+    if (status != PO64_OK) {
+        return status;
+    }
+    struct rev169_record record;
+    status = rev173_checked_row(fs, at, &row, binding->account,
+                                binding->profile, &record);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (record.id != history.first_id || record.id >= history.clear_id ||
+        record.volume_hi != request->volume.hi ||
+        record.volume_lo != request->volume.lo) {
+        return PO64_STALE;
+    }
+
+    uint64_t bytes = 0;
+    status = reverse_clear_payload(fs, &at, &record, &bytes);
+    if (status != PO64_OK) {
+        return status;
+    }
+    struct po64_row current;
+    status = po159_lookup(fs, at, &row.entry.key, &current);
+    if (status != PO64_OK || !same_row(&row, &current)) {
+        return PO64_UNCERTAIN;
+    }
+    status = po64_change_file(fs, at, &current, 0);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (po64_snapshot(fs, &at) != PO64_OK ||
+        po159_lookup(fs, at, &row.entry.key, &current) != PO64_END) {
+        return PO64_UNCERTAIN;
+    }
+    request->result = bytes;
+    return PO64_OK;
+}
+
+enum po64_status reverse_scoped_clear_step(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, uint64_t clear_id, uint64_t *payload_bytes)
+{
+    if (!clear_id || !payload_bytes || (!volume.hi && !volume.lo)) {
+        return PO64_INVALID;
+    }
+    if (!po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    struct reverse_clear_request request = {
+        .volume = volume, .expected = clear_id,
+    };
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                      reverse_clear_oldest, &request);
+    if (status == PO64_OK) {
+        *payload_bytes = request.result;
+    }
+    return status;
+}

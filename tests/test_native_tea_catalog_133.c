@@ -2439,6 +2439,86 @@ static void reverse_expired_storage_test(struct usr_runtime *users)
     puts("REVERSE209 expired payload reclaim: live history protected, exact bytes and free sectors PASS");
 }
 
+/* Explicit clear is a durable decision, separate from bounded cleanup.
+ * Test on the independent extended installation, not production media. */
+static void reverse_user_clear_test(struct usr_runtime *users)
+{
+    const uint64_t profile = fs.namespace_root;
+    const uint64_t parent = fs.namespace_parent;
+    const uint64_t account = fs.namespace_account;
+    const uint32_t session = fs.namespace_session;
+    const struct rev175_volume_id volume_id = {7, 19};
+    const struct sd64_key removed = key(profile, "Reverse210-deleted.txt");
+    const struct sd64_key survivor = key(profile, "Reverse210-live.txt");
+    struct po64_row row, live;
+    assert(po64_create_file(&fs, snap(), &removed, 5, read_pkg, 0, &row) == PO64_OK);
+    assert(po64_create_file(&fs, snap(), &survivor, 5, read_pkg, 0, &live) == PO64_OK);
+    struct sp133_catalog_binding binding;
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    assert(reverse_scoped_retain_file(&fs, users, &binding, snap(),
+                                      volume_id, &row) == PO64_OK);
+    struct rev173_summary history;
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    const struct rev169_record retained = history.latest;
+    const uint64_t last = history.last_id;
+    uint64_t clear = UINT64_MAX;
+    unsigned unchanged = writes;
+    assert(reverse_scoped_clear_history(&fs, users, &binding, snap(),
+        volume_id, last, false, &clear) == PO64_CANCELLED);
+    assert(clear == UINT64_MAX && writes == unchanged);
+    assert(reverse_scoped_clear_history(&fs, users, &binding, snap(),
+        volume_id, last - 1, true, &clear) == PO64_STALE);
+    assert(clear == UINT64_MAX && writes == unchanged);
+    assert(reverse_scoped_clear_history(&fs, users, &binding, snap(),
+        volume_id, last, true, &clear) == PO64_OK);
+    assert(clear == last + 1);
+
+    /* Cold boot immediately after the marker: no old undo or UI entry. */
+    cold();
+    assert(rev173_scan(&fs, users, snap(), account, profile, &history) == PO64_OK);
+    assert(history.clear_id == clear && history.last_id == clear &&
+           !history.count && !history.latest.id && !history.pending.id);
+    struct rev169_record listed;
+    assert(rev173_at(&fs, users, snap(), account, profile, 0, &listed) == PO64_END);
+    assert(find(&retained.after).entry.target == retained.object);
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    uint64_t released = 0, total = 0;
+    unchanged = writes;
+    assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
+        volume_id, clear - 1, &released) == PO64_STALE);
+    assert(writes == unchanged);
+    for (uint64_t step = 0; step < history.physical_count - 1; ++step) {
+        assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
+            volume_id, clear, &released) == PO64_OK);
+        total += released;
+    }
+    assert(total == 5);
+    assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
+        volume_id, clear, &released) == PO64_END);
+
+    cold();
+    assert(rev173_scan(&fs, users, snap(), account, profile, &history) == PO64_OK);
+    assert(history.physical_count == 1 && history.first_id == clear &&
+           history.clear_id == clear && !history.count && !history.latest.id);
+    assert(po159_lookup(&fs, snap(), &retained.after, &row) == PO64_END);
+    assert(find(&survivor).entry.target == live.entry.target);
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    const struct sd64_key renamed = key(profile, "Reverse210-renamed.txt");
+    row = find(&survivor);
+    assert(rev177_scoped_move(&fs, users, &binding, snap(), volume_id,
+                              &row, &renamed) == PO64_OK);
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    assert(history.last_id == clear + 1 && history.count == 1 &&
+           history.latest.id == clear + 1);
+    assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id,
+                             history.latest.id) == PO64_OK);
+    row = find(&survivor);
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+    puts("REVERSE210 confirmed clear: cold marker, bounded cleanup, preserved live files and monotonic IDs PASS");
+}
+
 /* A separate installation for the extended Reverse workload. Retain all
  * journal records during its assertions, without consuming the shared
  * catalog/Capsule fixture's finite metadata and data space. */
@@ -2507,6 +2587,7 @@ static void reverse_extended_installation_test(void)
     (void)usr_reconcile(&users);
     reverse_retained_delete_test(&users);
     reverse_expired_storage_test(&users);
+    reverse_user_clear_test(&users);
     puts("REVERSE188 extended installation: complete journal and independent fixture PASS");
     reverse_metadata_pressure_test(&users, &gate, &login,
                                    identity.profile_id);

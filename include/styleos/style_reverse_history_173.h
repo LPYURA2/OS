@@ -2,7 +2,7 @@
 #define STYLEOS_STYLE_REVERSE_HISTORY_173_H
 #include <styleos/style_reverse_transaction_171.h>
 /* Trusted serialized supervisor. Entire history is verified at the same
- * snapshot; no hard count quota, no history deletion or redo policy.
+ * snapshot; explicit clear retires a prefix, no hard count quota or redo policy.
  * All unfinished/uncertain operations are barriers, even older ones.
  * Records for other admitted volumes participate in the ordering. */
 /* Keep scan and record validation in separate bounded stack frames in
@@ -10,6 +10,7 @@
  * introduce a process-global scratch buffer. */
 struct rev173_summary {
  uint64_t count,last_id,barrier_id;
+ uint64_t clear_id,physical_count,first_id;
  struct rev169_record latest,pending;
 };
 static __attribute__((noinline,unused)) enum po64_status rev173_checked_row(struct po64_service *fs,struct po64_snapshot at,
@@ -29,19 +30,26 @@ static __attribute__((noinline,unused)) enum po64_status rev173_scan(struct po64
  if(rc==PO64_END){*out=result;return PO64_OK;}
  if(rc!=PO64_OK)return rc;
  for(;;){
-  struct po64_row row;rc=po64_child_at(fs,at,dir,result.count,&row);
+  struct po64_row row;rc=po64_child_at(fs,at,dir,result.physical_count,&row);
   if(rc==PO64_END)break;
   if(rc!=PO64_OK)return rc;
   struct rev169_record r;rc=rev173_checked_row(fs,at,&row,account,profile,&r);if(rc!=PO64_OK)return rc;
-  if(result.count==UINT64_MAX)return PO64_FULL;
-  ++result.count;if(r.id>result.last_id)result.last_id=r.id;
+  if(result.physical_count==UINT64_MAX)return PO64_FULL;
+  if(!result.physical_count)result.first_id=r.id;
+  else if(result.last_id==UINT64_MAX||r.id!=result.last_id+1)return PO64_CORRUPT;
+  ++result.physical_count;result.last_id=r.id;
   if(r.phase==REV169_COMMITTED&&r.id>result.latest.id)result.latest=r;
-  if(r.phase==REV169_BARRIER&&r.id>result.barrier_id)result.barrier_id=r.id;
+  if(r.phase==REV169_BARRIER||r.phase==REV169_CLEAR)result.barrier_id=r.id;
+  if(r.phase==REV169_CLEAR)result.clear_id=r.id;
   if((r.phase==REV169_INTENT||r.phase==REV169_UNDO_INTENT||r.phase==REV169_UNCERTAIN)&&r.id>result.pending.id)result.pending=r;
  }
- /* Canonical names guarantee distinct nonzero IDs. Until an explicit
-  * retention policy exists, missing history must not be silently skipped. */
- if(result.last_id!=result.count)return PO64_CORRUPT;
+ /* Only an explicit durable clear permits a missing prefix. Cleanup
+  * removes oldest records first; missing entries inside the suffix are
+  * still corruption. A pending transaction must never be hidden. */
+ if(result.physical_count&&result.first_id!=1&&
+    (!result.clear_id||result.first_id>result.clear_id))return PO64_CORRUPT;
+ if(result.pending.id&&result.pending.id<=result.clear_id)return PO64_CORRUPT;
+ result.count=result.last_id-result.clear_id;
  /* Keep older records visible in history, but never offer an undo across
   * the latest unsupported-action boundary. Pending records still block. */
  if(result.latest.id<=result.barrier_id)result.latest=(struct rev169_record){0};
@@ -53,9 +61,12 @@ static __attribute__((noinline,unused)) enum po64_status rev173_scan(struct po64
 static inline enum po64_status rev173_at(struct po64_service *fs,const struct usr_runtime *u,
  struct po64_snapshot at,uint64_t account,uint64_t profile,uint64_t ordinal,struct rev169_record *out){
  if(!out)return PO64_INVALID;
- enum po64_status rc=rev170_authorize_profile(fs,u,at,account,profile);if(rc!=PO64_OK)return rc;
+ struct rev173_summary history;
+ enum po64_status rc=rev173_scan(fs,u,at,account,profile,&history);if(rc!=PO64_OK)return rc;
+ if(ordinal>=history.count)return PO64_END;
  uint64_t dir;rc=rev170_profile_dir(fs,&at,account,profile,false,&dir);if(rc!=PO64_OK)return rc;
- struct po64_row row;rc=po64_child_at(fs,at,dir,ordinal,&row);if(rc!=PO64_OK)return rc;
+ struct sd64_key key={.parent=dir,.length=16};rev170_hex(key.name,history.clear_id+ordinal+1);
+ struct po64_row row;rc=po159_lookup(fs,at,&key,&row);if(rc!=PO64_OK)return rc;
  return rev173_checked_row(fs,at,&row,account,profile,out);
 }
 /* Production candidate entry: no lower-ID undo and no skipping a missing

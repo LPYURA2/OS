@@ -98,6 +98,18 @@ enum po64_status reverse_scoped_reclaim_expired(
     struct po64_service *, const struct usr_runtime *,
     const struct sp133_catalog_binding *, struct po64_snapshot,
     struct rev175_volume_id, uint64_t operation, uint64_t *payload_bytes);
+/* Confirm an exact reviewed history tail, then clear it durably before
+ * freeing any payload. A clear marker preserves monotonic operation IDs.
+ * Cleanup removes one retired record per supervisor step; END means done. */
+enum po64_status reverse_scoped_clear_history(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, uint64_t expected_last, bool confirmed,
+    uint64_t *clear_id);
+enum po64_status reverse_scoped_clear_step(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, uint64_t clear_id, uint64_t *payload_bytes);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);
