@@ -522,6 +522,124 @@ def absent_document(program, disk, public, expected, profile, name):
                   str(expected), str(profile), name)
 
 
+MANAGEMENT_FRAME = b"STYLEOS MANAGEMENT221 FRAME"
+
+
+def management_frames(desktop):
+    """Only numeric evidence from completed, foreground Management frames."""
+    result = []
+    for line in complete_serial_lines(desktop.uart.read_bytes()):
+        if not line.startswith(MANAGEMENT_FRAME + b" "):
+            continue
+        match = re.fullmatch(
+            MANAGEMENT_FRAME + rb" valid=(\d+) status=(\d+) history=(\d+)"
+            rb" retained=(\d+) remaining=(\d+) clear=(\d+) confirm=(\d+)"
+            rb" cleaning=(\d+) entry=(\d+) kind=(\d+)", line,
+        )
+        require(match, "malformed Management frame")
+        result.append(tuple(int(value) for value in match.groups()))
+    return result
+
+
+def management_wait(desktop, start, predicate):
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        for frame in management_frames(desktop)[start:]:
+            if predicate(frame):
+                return frame
+        if desktop.proc.poll() is not None:
+            break
+        time.sleep(.05)
+    raise RuntimeError("expected Management frame not presented")
+
+
+def management_open(desktop):
+    start = len(management_frames(desktop))
+    frame = desktop.screen("management-before-open")
+    desktop.click(60, frame.h - 28)
+    wait(desktop, b"STYLEOS USER VIEW132 START", seconds=120)
+    # The existing Start menu row 5 is Management; keep the same layout.
+    desktop.click(100, frame.h - 188)
+    return management_wait(desktop, start, lambda f: f[0] == 1)
+
+
+def management_clear_button(desktop):
+    frame = desktop.screen("management-panel")
+    # Same centered ordinary window and button bounds as initial_windows.
+    work = frame.h - 54
+    height = min(work - 24, 430)
+    top = (work - height) // 2
+    desktop.click(frame.w // 2, top + height - 32)
+
+
+def management_close(desktop):
+    prefix = b"STYLEOS DESKTOP WINDOW CLOSE"
+    count = sum(line.startswith(prefix) for line in
+                complete_serial_lines(desktop.uart.read_bytes()))
+    keys(desktop, "alt-f4")
+    wait(desktop, prefix, seconds=120, occurrence=count + 1)
+
+
+def cold_management_cancel(desktop, alice):
+    initial_welcome(desktop)
+    keys(desktop, "ret")
+    require(session(wait(desktop, SESSION, seconds=120))[:2] == alice[:2],
+            "wrong Management review profile")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, "management-retained-login")
+    initial = management_open(desktop)
+    require(initial[2] > 0 and initial[3] == 3 and initial[8] == 1
+            and initial[9] == 2, "retained deletion not shown")
+    start = len(management_frames(desktop))
+    management_clear_button(desktop)
+    management_wait(desktop, start, lambda f: f[6] == 1)
+    desktop.screen("management-clear-confirmation")
+    start = len(management_frames(desktop))
+    keys(desktop, "esc")
+    cancelled = management_wait(desktop, start, lambda f: f[0] == 1 and not f[6])
+    require(cancelled == initial, "cancel changed review or storage totals")
+    management_close(desktop)
+    poweroff_live_desktop(desktop, desktop.screen("management-cancel-poweroff"), ())
+
+
+def cold_management_clear(desktop, alice):
+    initial_welcome(desktop)
+    keys(desktop, "ret")
+    require(session(wait(desktop, SESSION, seconds=120))[:2] == alice[:2],
+            "wrong Management clear profile")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, "management-clear-login")
+    initial = management_open(desktop)
+    require(initial[2] > 0 and initial[4] == 0, "missing history to clear")
+    start = len(management_frames(desktop))
+    management_clear_button(desktop)
+    reviewed = management_wait(desktop, start, lambda f: f[6] == 1)
+    require(reviewed[:6] == initial[:6], "review mutated before confirmation")
+    start = len(management_frames(desktop))
+    keys(desktop, "ret")
+    cleared = management_wait(desktop, start,
+        lambda f: f[0] == 1 and not any(f[2:5]) and f[5] > initial[5]
+        and not f[6] and not f[7] and not f[8])
+    desktop.screen("management-cleared")
+    management_close(desktop)
+    poweroff_live_desktop(desktop, desktop.screen("management-cleared-poweroff"), ())
+    return cleared[5]
+
+
+def cold_management_verify(desktop, alice, clear_id):
+    initial_welcome(desktop)
+    keys(desktop, "ret")
+    require(session(wait(desktop, SESSION, seconds=120))[:2] == alice[:2],
+            "wrong cold Management profile")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, "management-cleared-cold-login")
+    frame = management_open(desktop)
+    require(not any(frame[2:5]) and frame[5] == clear_id
+            and not frame[8], "cleared history reappeared after cold boot")
+    management_close(desktop)
+    refuse_at_boundary(desktop, "management-cleared-no-undo")
+
+
 def main(efi, output):
     output.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(
@@ -572,6 +690,9 @@ def main(efi, output):
     absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
     absent_document(program, disk, public, expected_delete, alice[1],
                     f"Документ-{deleted_object}.txt")
+    with guest(output / "cold-management-cancel", disk) as desktop:
+        cold_management_cancel(desktop, alice)
+    verify(program, disk, public, package)
     with guest(output / "cold-delete-undo", disk) as desktop:
         # The immediately preceding tracked rename is still available.
         # Its ID is the deletion's ID minus one, obtained from the live summary.
@@ -700,6 +821,23 @@ def main(efi, output):
         check_document(program, disk, public, expected_text, alice[1], name,
                        identity, revision=2)
     print("REVERSE202 interleaved dirty drafts and cold exact bytes PASS",
+          flush=True)
+
+    # Clear last, so earlier history/undo scenarios keep their fixtures.
+    with guest(output / "cold-management-clear", disk) as desktop:
+        clear_id = cold_management_clear(desktop, alice)
+    verify(program, disk, public, package)
+    with guest(output / "cold-management-verify", disk) as desktop:
+        cold_management_verify(desktop, alice, clear_id)
+    verify(program, disk, public, package)
+    for name, identity, data in fixtures + interleaved:
+        expected_text = output / f"expected-text-{identity}.txt"
+        check_document(program, disk, public, expected_text, alice[1], name,
+                       identity, revision=2)
+    check_document(program, disk, public, expected, alice[1],
+                   "reverse202.txt", object_id)
+    print("REVERSE221 Management: rendered review, cancel, exact later undo, "
+          "confirmed clear, cold empty history and preserved documents PASS",
           flush=True)
 
 

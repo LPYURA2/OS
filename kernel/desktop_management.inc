@@ -250,7 +250,23 @@ static bool management_key(unsigned key, unsigned mods)
 
 static void management_presented(size_t writes, bool full)
 {
-    if (management.confirm && management_foreground() &&
-        full && writes == (size_t)width * (size_t)height)
-        management.presented = true;
+    if (!management_foreground() || !full ||
+        writes != (size_t)width * (size_t)height) return;
+    if (management.confirm) management.presented = true;
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+    /* Evidence from an actual completed frame. No file names, protected
+     * paths or account identifiers in the guest test log. */
+    arch_puts("STYLEOS MANAGEMENT221 FRAME");
+    process_field(" valid=", management.valid);
+    process_field(" status=", management.status);
+    process_field(" history=", management.valid ? management.usage.history_entries : 0);
+    process_field(" retained=", management.valid ? management.usage.retained_bytes : 0);
+    process_field(" remaining=", management.valid ? management.usage.cleanup_records : 0);
+    process_field(" clear=", management.valid ? management.review.clear_id : 0);
+    process_field(" confirm=", management.confirm);
+    process_field(" cleaning=", management.cleaning);
+    process_field(" entry=", management.has_entry);
+    process_field(" kind=", management.has_entry ? management.entry.kind : 0);
+    arch_putc('\n');
+#endif
 }
