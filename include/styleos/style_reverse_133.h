@@ -58,6 +58,12 @@ static inline enum po64_status rev133_move(struct rev133_service *s,struct po64_
  else s->memory.release(s->memory.ctx,e,sizeof *e);
  s->busy=false;return rc;
 }
+/* Trusted broker adapter; the callback is installed by the supervisor,
+ * never through application packets. Shared context is not window-owned. */
+static inline enum po64_status rev168_broker_move(void *ctx,struct po64_service *fs,const struct usr_runtime *u,
+ const struct po64_row *old,const struct sd64_key *dest){
+ return rev133_move(ctx,fs,u,old,dest);
+}
 static inline enum po64_status rev133_view_latest(struct rev133_service *s,struct po64_service *fs,const struct usr_runtime *u,struct rev133_view *out){
  if(!s||!out)return PO64_INVALID;
  *out=(struct rev133_view){0};if(s->busy)return PO64_BUSY;

@@ -6,6 +6,11 @@
  * Any mutation/remount invalidates the snapshot. */
 /* Stable ID cursor, bounded by the validated hierarchy, not a path array. */
 struct ex111_path {uint64_t root,current,depth;uint8_t proof[32];};
+/* Optional supervisor-owned provider; no application-supplied callback or context.
+ * Caller binds one shared service to admitted private-profile scopes only.
+ * Lifetime must outlive the scope. No automatic transfer to another mount. */
+typedef enum po64_status (*ex168_move_provider)(void *,struct po64_service *,
+ const struct usr_runtime *,const struct po64_row *,const struct sd64_key *);
 struct ex111_scope {
  struct po64_service *fs;
  const struct usr_runtime *users;
@@ -13,6 +18,8 @@ struct ex111_scope {
  struct po64_snapshot snapshot;
  uint64_t directory_root,current,depth;
  bool active,edit_allowed;
+ ex168_move_provider move_provider;
+ void *move_context;
  /* Private source ticket; no raw path or capability from the client. */
  struct po64_row clip;
  struct po64_snapshot clip_at;
@@ -33,6 +40,7 @@ bool ex111_authorized(const struct ex111_scope *,uint32_t,uint64_t,uint64_t);
  * Explicit deletion of a selected directory removes its subtree in one
  * paired commit. No raw block or file-data grant. */
 enum ex119_op { EX119_FILE=1, EX119_DIRECTORY, EX119_RENAME, EX119_DELETE, EX119_MOVE_UP, EX131_COPY_FILE, EX131_MARK_COPY, EX131_MARK_MOVE, EX131_PASTE, EX131_CROSS_PASTE };
+enum po64_status ex168_bind_move_provider(struct ex111_scope *,ex168_move_provider,void *);
 enum po64_status ex119_allow_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t);
 enum po64_status ex119_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,

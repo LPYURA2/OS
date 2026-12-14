@@ -145,6 +145,18 @@ enum po64_status ex161_path_label(struct ex111_scope *s,struct po64_row *out,uin
  }
 }
 
+enum po64_status ex168_bind_move_provider(struct ex111_scope *s,ex168_move_provider provider,void *context){
+ if(!s||!provider||!context||s->move_provider||!s->edit_allowed)return PO64_INVALID;
+ const struct nf85_owner o=s->owner;
+ enum po64_status rc=check(s,o.pid,o.handle,o.root);
+ if(rc!=PO64_OK)return rc;
+ if(!s->fs->namespace_account||!s->fs->namespace_root||!s->fs->namespace_session)return PO64_DENIED;
+ s->move_provider=provider;s->move_context=context;return PO64_OK;
+}
+static enum po64_status move_regular(struct ex111_scope *s,const struct po64_row *row,const struct sd64_key *dest){
+ if(s->move_provider)return s->move_provider(s->move_context,s->fs,s->users,row,dest);
+ return po64_change_file(s->fs,s->snapshot,row,dest);
+}
 enum po64_status ex119_allow_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root){
  enum po64_status rc=check(s,pid,handle,root);
  if(rc!=PO64_OK)return rc;
@@ -217,7 +229,7 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
    rc=s->clip_op==EX131_MARK_COPY?(job?(file?po131_tree_stream_begin(s->fs,s->snapshot,&row,&dest,job):po131_tree_begin(s->fs,s->snapshot,&row,&dest,job)):po131_copy_tree(s->fs,s->snapshot,&row,&dest)):
       po64_change_directory(s->fs,s->snapshot,&row,&dest);
   }else if(row.entry.kind==SD64_FILE)rc=s->clip_op==EX131_MARK_COPY?(file?(replace?po131_file_replace_begin(s->fs,s->snapshot,&row,&dest,file):po131_file_begin(s->fs,s->snapshot,&row,&dest,file)):po64_copy_file(s->fs,s->snapshot,&row,&dest,0)):
-     po64_change_file(s->fs,s->snapshot,&row,&dest);
+     move_regular(s,&row,&dest);
   else return PO64_CORRUPT;
  }else if(create){
   rc=op==EX119_FILE?po64_create_empty(s->fs,s->snapshot,&dest,0):
@@ -230,7 +242,7 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
   if(op==EX131_COPY_FILE){
    if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
    rc=file?(replace?po131_file_replace_begin(s->fs,s->snapshot,&row,&dest,file):po131_file_begin(s->fs,s->snapshot,&row,&dest,file)):po64_copy_file(s->fs,s->snapshot,&row,&dest,0);
-  }else if(row.entry.kind==SD64_FILE)rc=po64_change_file(s->fs,s->snapshot,&row,remove?0:&dest);
+  }else if(row.entry.kind==SD64_FILE)rc=remove?po64_change_file(s->fs,s->snapshot,&row,0):move_regular(s,&row,&dest);
   else if(row.entry.kind==SD64_DIRECTORY)rc=remove?po162_remove_tree(s->fs,s->snapshot,&row):po64_change_directory(s->fs,s->snapshot,&row,&dest);
   else return PO64_CORRUPT;
  }

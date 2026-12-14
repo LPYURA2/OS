@@ -1463,6 +1463,54 @@ static void independent_installation_test(void){
 }
 static void *reverse_test_alloc(void *ctx,size_t n){return *(bool*)ctx?0:malloc(n);}
 static void reverse_test_release(void *ctx,void *p,size_t n){(void)ctx;(void)n;free(p);}
+static uint64_t reverse_broker_ordinal(struct ex111_scope *s,const struct sd64_key *k){
+ for(uint64_t i=0;;++i){
+  struct po64_row row;const struct nf85_owner o=s->owner;
+  assert(ex111_row(s,o.pid,o.handle,o.root,i,&row)==PO64_OK);
+  if(!sd64_compare(&row.entry.key,k))return i;
+ }
+}
+static void reverse_broker_test(struct usr_runtime *u,uint64_t profile){
+ bool deny=false;struct rev133_service reverse={.memory={&deny,reverse_test_alloc,reverse_test_release}};
+ struct sd64_key a=key(profile,"Reverse-broker-a.txt"),b=key(profile,"Reverse-broker-b.txt"),c=key(profile,"Reverse-broker-c.txt");
+ struct po64_row row;assert(po64_create_file(&fs,snap(),&a,5,read_pkg,0,&row)==PO64_OK);
+ const uint64_t id=row.entry.target;
+ struct pr_admission spec={PR_NATIVE_USER,0,16,65536,4096,"Explorer"};
+ uint32_t first,second;
+ assert(pr_admit(u->processes,&spec,&first)==PR_OK&&usr_bind(u,u->selected_session,first,16)==USR_OK);
+ spec.scheduler_handle=17;spec.page_root=69632;
+ assert(pr_admit(u->processes,&spec,&second)==PR_OK&&usr_bind(u,u->selected_session,second,17)==USR_OK);
+ struct ex111_scope one={0},two={0};
+ assert(ex111_open(&one,&fs,u,first,16,65536,profile)==PO64_OK);
+ assert(ex111_open(&two,&fs,u,second,17,69632,profile)==PO64_OK);
+ assert(ex168_bind_move_provider(&one,rev168_broker_move,&reverse)==PO64_INVALID);
+ assert(ex119_allow_edit(&one,first,16,65536)==PO64_OK&&ex119_allow_edit(&two,second,17,69632)==PO64_OK);
+ assert(ex168_bind_move_provider(&one,rev168_broker_move,&reverse)==PO64_OK);
+ assert(ex168_bind_move_provider(&two,rev168_broker_move,&reverse)==PO64_OK);
+ uint64_t ordinal=reverse_broker_ordinal(&one,&a);
+ deny=true;
+ assert(ex119_edit(&one,first,16,65536,EX119_RENAME,ordinal,id,row.revision,0,b.name,b.length)==PO64_FULL);
+ assert(find(&a).entry.target==id&&!reverse.head);
+ deny=false;
+ assert(ex119_edit(&one,first,16,65536,EX119_RENAME,ordinal,id,row.revision,0,b.name,b.length)==PO64_OK);
+ struct rev133_view v;
+ assert(rev133_view_latest(&reverse,&fs,u,&v)==PO64_OK&&!sd64_compare(&v.after,&b));
+ const uint64_t earlier=v.id;
+ assert(ex119_edit(&two,second,17,69632,EX119_RENAME,ordinal,id,row.revision,0,c.name,c.length)==PO64_STALE);
+ assert(ex119_refresh(&two,second,17,69632)==PO64_OK);
+ row=find(&b);ordinal=reverse_broker_ordinal(&two,&b);
+ assert(ex119_edit(&two,second,17,69632,EX119_RENAME,ordinal,id,row.revision,0,c.name,c.length)==PO64_OK);
+ assert(rev133_view_latest(&reverse,&fs,u,&v)==PO64_OK&&v.id>earlier&&!sd64_compare(&v.after,&c));
+ assert(rev133_undo(&reverse,&fs,u,earlier)==PO64_STALE);
+ assert(rev133_undo(&reverse,&fs,u,v.id)==PO64_OK&&find(&b).entry.target==id);
+ assert(rev133_view_latest(&reverse,&fs,u,&v)==PO64_OK&&v.id==earlier);
+ assert(rev133_undo(&reverse,&fs,u,v.id)==PO64_OK&&find(&a).entry.target==id);
+ assert(rev133_view_latest(&reverse,&fs,u,&v)==PO64_END);
+ ex111_close(&one);ex111_close(&two);rev133_dispose(&reverse);
+ assert(pr_transition(u->processes,first,16,PR_EXITED)==PR_OK&&pr_transition(u->processes,second,17,PR_EXITED)==PR_OK);
+ (void)usr_reconcile(u);
+ puts("REVERSE168 two authenticated file broker scopes: shared history, stale scope, allocation refusal, sequential undo PASS");
+}
 static void reverse_file_test(struct usr_runtime *u,uint64_t profile){
  bool deny=false;struct rev133_service reverse={.memory={&deny,reverse_test_alloc,reverse_test_release}};
  struct sd64_key a=key(profile,"Reverse-original.txt"),b=key(profile,"Reverse-renamed.txt");
@@ -1552,6 +1600,7 @@ static void workspace_independent_import_test(void){
   assert(sp133_window_at(sp133_restore_reader,&restored.bytes,restored.bytes.bytes,i,&window)==PO64_OK&&window.schema==expected_schema[i]);
  }
  puts("SPACE133 independent workspace import: blank StyleFS, new user/runtime, carrier only, missing packages and protected settings, file and saved space after cold restart PASS");
+ reverse_broker_test(u,identity.profile_id);
  reverse_file_test(u,identity.profile_id);
 }
 static uint8_t explorer_packet[EX153_STATE_BYTES],explorer_scratch[EX153_STATE_BYTES];
