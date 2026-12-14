@@ -1,5 +1,13 @@
 # Style Reverse — блок 133
 
+## 133.218 — системный мост Управления для чтения Reverse (кандидат)
+
+База `59f68ab589e1a2b8d55c92dd374f5c95ce69d7c2` (непринятая 217), отдельная ветка `feature/styleos-reverse-218-management-bridge`. Рабочая ветка остаётся на принятой 213. [CI 216](https://github.com/LPYURA2/OS/actions/runs/49338259249) выполняется; 217–218 не запускать дублирующий полный CI до результата.
+
+Добавлены trusted desktop-only s133_reverse_management_review/entry через существующую installed admission: активный пользователь, idle/parked brokers, authenticated primary volume, scoped read и обязательный rebound. Review связывает account/profile/session/epoch, stable volume, durable sequence, last/clear ID. Summary и storage usage получаются на одной последовательности; обычный remount не инвалидирует review, изменение данных или смена сессии инвалидирует. Entry выдаёт только display projection, output unchanged при отказе. Host fixture проверяет matching sequence, stale sequence/epoch/volume и сохранность review после read-only remount. Вызовы пока не подключены к экрану, нет публичного SDK и новой мутации. Не включать штатный global undo до fencing всех ordinary write routes.
+
+Существующий UI и Figma не менялись, новых экранов нет. Локальная сборка/визуальная проверка не выполнены, новый PASS не заявляется. Следующий шаг: CI 216, затем проверка объединённого 217–218, trusted подтверждение очистки и подключение к существующему интерфейсу. Main и принятая Style Kernel Alpha не изменены.
+
 ## 133.217 — формулировки удаления в существующем диалоге (кандидат)
 
 База `b5a338074c68b103706fc0e44404be06eaa2b68b` (непринятая 216), ветка `feature/styleos-reverse-217-delete-wording`. [CI 216](https://github.com/LPYURA2/OS/actions/runs/49338259249) выполняется, рабочая ветка на принятой 213. Не запускать дублирующий полный CI до результата 216.

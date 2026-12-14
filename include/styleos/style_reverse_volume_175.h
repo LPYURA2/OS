@@ -159,9 +159,34 @@ enum po64_status reverse_scoped_history_display(
     const struct sp133_catalog_binding *, struct po64_snapshot,
     struct rev175_volume_id, uint64_t expected_last, uint64_t expected_clear,
     uint64_t newest_offset, struct reverse_history_display *);
+/* Internal controller review, never a public application capability.
+ * Sequence changes invalidate a review even if the history tail ID did
+ * not change (for example after undo). A remount alone does not. */
+struct reverse_management_review {
+    struct sp133_catalog_binding binding;
+    struct rev175_volume_id volume;
+    uint64_t sequence, last_id, clear_id;
+};
+static inline bool reverse_management_review_matches(
+    const struct reverse_management_review *review,
+    const struct sp133_catalog_binding *binding, struct rev175_volume_id volume,
+    uint64_t sequence)
+{
+    return review && binding && sequence && review->sequence == sequence &&
+        review->binding.account == binding->account &&
+        review->binding.profile == binding->profile &&
+        review->binding.session == binding->session &&
+        review->binding.epoch == binding->epoch &&
+        review->volume.hi == volume.hi && review->volume.lo == volume.lo;
+}
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);
 enum po64_status s133_reverse_undo(uint64_t expected);
+enum po64_status s133_reverse_management_review(
+    struct reverse_management_review *, struct reverse_storage_usage *);
+enum po64_status s133_reverse_management_entry(
+    const struct reverse_management_review *, uint64_t newest_offset,
+    struct reverse_history_display *);
 #endif
 #endif

@@ -2828,6 +2828,110 @@ enum po64_status s133_reverse_summary(struct rev175_volume_id *identity,struct r
  rc=tea133_rebound(old,binding.session,rc);if(rc!=PO64_OK)return rc;
  *identity=id;*out=result;return PO64_OK;
 }
+/* One admission for the existing Management controller. All reads
+ * share the installed storage gate and restore every parked broker. */
+static enum po64_status reverse_management_admit(
+    struct po64_snapshot *snapshot, struct sp133_catalog_binding *binding,
+    struct rev175_volume_id *volume)
+{
+    struct po64_service *fs = &s34_work.volume.objects;
+    struct s34_guard *guard = &s34_work.guard;
+    if (!guard->pool_mode || !s132_configured || !tea133_prepare(snapshot)) {
+        return PO64_BUSY;
+    }
+    enum po64_status status = rev175_bind_system(
+        fs, *snapshot, installed_pool_boot_context(),
+        s130_private.pool.control.layout.id, guard->ata.sectors,
+        &guard->data, &guard->control, &s132_geometry, s132_generation,
+        guard, volume);
+    if (status != PO64_OK) {
+        return status;
+    }
+    return sp133_catalog_bind(fs, usr_global(), binding);
+}
+
+/* Review captures the history IDs and actual storage usage at the same
+ * durable sequence. Each protected read may change the mount identity. */
+__attribute__((noinline)) enum po64_status s133_reverse_management_review(
+    struct reverse_management_review *out, struct reverse_storage_usage *usage)
+{
+    if (!out || !usage) {
+        return PO64_INVALID;
+    }
+    struct reverse_management_review result = {0};
+    struct po64_snapshot before, current;
+    enum po64_status status = reverse_management_admit(
+        &before, &result.binding, &result.volume);
+    if (status != PO64_OK) {
+        return status;
+    }
+    result.sequence = before.sequence;
+    struct rev173_summary summary;
+    struct po64_service *fs = &s34_work.volume.objects;
+    status = rev175_scoped_summary(fs, usr_global(), &result.binding,
+                                   before, &summary);
+    status = tea133_rebound(before, result.binding.session, status);
+    if (status != PO64_OK) {
+        return status;
+    }
+    result.last_id = summary.last_id;
+    result.clear_id = summary.clear_id;
+    struct sp133_catalog_binding binding;
+    struct rev175_volume_id volume;
+    status = reverse_management_admit(&current, &binding, &volume);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (!reverse_management_review_matches(&result, &binding, volume,
+                                           current.sequence)) {
+        return PO64_STALE;
+    }
+    struct reverse_storage_usage storage;
+    status = reverse_scoped_storage_usage(fs, usr_global(), &binding,
+                                          current, volume, &storage);
+    status = tea133_rebound(current, binding.session, status);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (storage.clear_id != result.clear_id ||
+        storage.history_entries != summary.count) {
+        return PO64_STALE;
+    }
+    *out = result;
+    *usage = storage;
+    return PO64_OK;
+}
+
+__attribute__((noinline)) enum po64_status s133_reverse_management_entry(
+    const struct reverse_management_review *review, uint64_t newest_offset,
+    struct reverse_history_display *out)
+{
+    if (!review || !out) {
+        return PO64_INVALID;
+    }
+    struct po64_snapshot snapshot;
+    struct sp133_catalog_binding binding;
+    struct rev175_volume_id volume;
+    enum po64_status status = reverse_management_admit(
+        &snapshot, &binding, &volume);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (!reverse_management_review_matches(review, &binding, volume,
+                                           snapshot.sequence)) {
+        return PO64_STALE;
+    }
+    struct reverse_history_display entry;
+    status = reverse_scoped_history_display(&s34_work.volume.objects,
+        usr_global(), &binding, snapshot, volume, review->last_id,
+        review->clear_id, newest_offset, &entry);
+    status = tea133_rebound(snapshot, binding.session, status);
+    if (status == PO64_OK) {
+        *out = entry;
+    }
+    return status;
+}
+
 /* Both candidate Explorer callbacks share the existing installed
  * storage admission. They are entered only with an exact parked request;
  * no application execution or queue pumping is permitted until rebound. */

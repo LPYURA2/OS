@@ -2289,6 +2289,18 @@ static void reverse_retained_delete_test(struct usr_runtime *users)
     assert(reverse_scoped_history_entry(&fs, users, &wrong, snap(),
         volume_id, history.last_id, history.clear_id, 0, &entry) == PO64_STALE);
     assert(writes == unchanged && entry.record.id == UINT64_MAX);
+    struct reverse_management_review review = {
+        .binding = binding, .volume = volume_id, .sequence = snap().sequence,
+        .last_id = history.last_id, .clear_id = history.clear_id,
+    };
+    assert(reverse_management_review_matches(&review, &binding, volume_id,
+                                             snap().sequence));
+    assert(!reverse_management_review_matches(&review, &wrong, volume_id,
+                                              snap().sequence));
+    assert(!reverse_management_review_matches(&review, &binding, other_volume,
+                                              snap().sequence));
+    assert(!reverse_management_review_matches(&review, &binding, volume_id,
+                                              snap().sequence + 1));
     struct reverse_history_display display;
     assert(reverse_scoped_history_display(&fs, users, &binding, snap(),
         volume_id, history.last_id, history.clear_id, 0, &display) == PO64_OK);
@@ -2309,6 +2321,9 @@ static void reverse_retained_delete_test(struct usr_runtime *users)
         volume_id, history.last_id, history.clear_id, history.count,
         &display) == PO64_END);
     assert(writes == unchanged && display.id == UINT64_MAX);
+    assert(reverse_management_review_matches(&review, &binding, volume_id,
+                                             snap().sequence));
+    puts("REVERSE218 review binding: sequence, session epoch and volume PASS");
     puts("REVERSE215 newest-first history: identity, stale review, volume and read-only PASS");
     puts("REVERSE216 management history: user names only, no protected key PASS");
 
