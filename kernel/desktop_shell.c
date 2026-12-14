@@ -509,14 +509,7 @@ static void print_pid(const char *prefix, uint32_t pid)
 }
 
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-static bool management_foreground(void)
-{
-    return active() == MANAGEMENT && !menu
-#ifdef STYLEOS_OWNED_SHELL_865
-        && !native_input.focus
-#endif
-        ;
-}
+static bool management_foreground(void);
 #include "desktop_management.inc"
 #endif
 static void open_window(int id)
@@ -1382,6 +1375,25 @@ static bool new_explorer_requested;
 static struct desk_box close133_box(void){int w=width>440?420:width-20;return (struct desk_box){(width-w)/2,6,w,32};}
 static struct desk_box close133_cancel_box(void){struct desk_box b=close133_box();return (struct desk_box){b.x+b.w-100,b.y+3,96,26};}
 static void close133_cancel_ui(void){s133_session_close_cancel();close133_waiting=false;shell_refreshed=true;}
+/* Consent must be presented by the actual foreground panel, not by a
+ * complete framebuffer refresh while a different modal owns the input. */
+static bool management_foreground(void)
+{
+    return active() == MANAGEMENT && !menu && !close133_waiting &&
+        !session_action132
+#ifdef STYLEOS_INSTALLED_STYLEFS
+        && !update_visible && !update_capture
+#endif
+#ifdef STYLEOS_OWNED_SHELL_865
+        && !native_input.focus && !native_input.capture &&
+        !space133_visible && !space133_mouse_capture && !space133_context &&
+        !ce133_ui.token && !ce133_capture &&
+        !drop_picker_id && !drop_picker_capture &&
+        !tea133_modal && !tea133_waiting && !tea133_capture &&
+        !capsule133_id && !capsule133_capture
+#endif
+        ;
+}
 #endif
 static bool keyboard(unsigned key, unsigned mods)
 {
@@ -1453,7 +1465,7 @@ static bool keyboard(unsigned key, unsigned mods)
 #endif
 #ifdef STYLEOS_OWNED_SHELL_865
 #ifdef STYLEOS_CLEAN_INSTALLED_130
-    if (active() == MANAGEMENT && !menu && management_key(key, mods)) return true;
+    if (management_foreground() && management_key(key, mods)) return true;
 #endif
     if(active()==TASKS&&!menu&&!mods){
         if(key==0x14b||key==0x14d){

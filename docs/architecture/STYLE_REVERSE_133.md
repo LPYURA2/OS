@@ -1,5 +1,11 @@
 # Style Reverse — блок 133
 
+## 133.222 — фактические retained data и foreground consent (кандидат)
+
+База `2bce5ce6a9bf996867fede3fa268c385cccb21e8`, отдельная ветка `feature/styleos-reverse-222-management-retained-clear`. [CI 220.1](https://github.com/LPYURA2/OS/actions/runs/49341872136) 8/8 PASS; рабочая ветка fast-forward до 220.1 `75ea56948aaa9f88c66a367777f4f5c649e7b4b2`, без force. Новый полный CI включает 221–222.
+
+Уточнён foreground predicate Управления: не признавать кадр подтверждения и не продолжать очистку, пока input принадлежит другому системному modal/capture, меню, native app или переходу сеанса. Используется тот же guard для клавиатуры, controller tick и presented. Existing UI/layout unchanged. Guest suite дополнен отдельным независимым 3-byte regular-file fixture: штатное создание/переименование, cold exact identity, retained Delete, 3 retained bytes в Управлении перед согласием, завершение явной очистки, штатное выключение, cold zero history/retained/cleanup, отказ undo и независимая проверка отсутствия обоих имён. Остальные сценарии, включая позднюю очистку с сохранением живых документов, остаются. Это не доказательство физического wipe или реального освобождения секторов в госте; host 214 проверяет allocator free sectors на 64 KiB fixture. Локальная сборка не выполнялась. Не активировать shipping global undo до проверки native file broker, Deep Drop, Clipboard/tree/cross-volume и иных пользовательских commit routes. Main и Style Kernel Alpha не изменены. Figma/макеты не менялись.
+
 ## 133.221 — сквозная гостевая приёмка Управления (кандидат)
 
 База `75ea56948aaa9f88c66a367777f4f5c649e7b4b2`, отдельная ветка `feature/styleos-reverse-221-management-guest`. [CI 216](https://github.com/LPYURA2/OS/actions/runs/49338259249) 8/8 PASS; рабочая ветка fast-forward до 216 `b5a338074c68b103706fc0e44404be06eaa2b68b`. [CI 220.1](https://github.com/LPYURA2/OS/actions/runs/49341872136) выполняется, новый полный CI не дублировать до результата.

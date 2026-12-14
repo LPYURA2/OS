@@ -602,7 +602,7 @@ def cold_management_cancel(desktop, alice):
     poweroff_live_desktop(desktop, desktop.screen("management-cancel-poweroff"), ())
 
 
-def cold_management_clear(desktop, alice):
+def cold_management_clear(desktop, alice, expected_retained=0):
     initial_welcome(desktop)
     keys(desktop, "ret")
     require(session(wait(desktop, SESSION, seconds=120))[:2] == alice[:2],
@@ -610,7 +610,8 @@ def cold_management_clear(desktop, alice):
     wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
     initialize_login_pointer(desktop, "management-clear-login")
     initial = management_open(desktop)
-    require(initial[2] > 0 and initial[4] == 0, "missing history to clear")
+    require(initial[2] > 0 and initial[4] == 0 and
+            initial[3] == expected_retained, "wrong retained data or history to clear")
     start = len(management_frames(desktop))
     management_clear_button(desktop)
     reviewed = management_wait(desktop, start, lambda f: f[6] == 1)
@@ -716,6 +717,36 @@ def main(efi, output):
                     f"Документ-{deleted_object}.txt")
     print("REVERSE208 installed retained delete and cold exact undo PASS", flush=True)
     print("REVERSE213 permanent delete, cold absence and undo refusal PASS", flush=True)
+
+    # A new independent deletion fixture makes the confirmed clear exercise
+    # actual retained file data, not merely the retirement of journal rows.
+    with guest(output / "cold-management-retain-prepare", disk) as desktop:
+        initial_welcome(desktop)
+        keys(desktop, "ret")
+        require(session(wait(desktop, SESSION, seconds=120))[:2] ==
+                alice[:2], "wrong cleanup-fixture owner")
+        wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+        initialize_login_pointer(desktop, "management-retain-prepare-login")
+        retained_object = rename_document(desktop, alice[1])
+        poweroff_live_desktop(desktop, desktop.screen("management-retain-prepare-poweroff"), ())
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected_delete, alice[1],
+                   "reverse195.txt", retained_object)
+    with guest(output / "cold-management-retain", disk) as desktop:
+        cold_delete_after_move(desktop, alice, retained_object)
+    verify(program, disk, public, package)
+    absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
+    with guest(output / "cold-management-retained-clear", disk) as desktop:
+        retained_clear_id = cold_management_clear(desktop, alice, expected_retained=3)
+    verify(program, disk, public, package)
+    with guest(output / "cold-management-retained-verify", disk) as desktop:
+        cold_management_verify(desktop, alice, retained_clear_id)
+    verify(program, disk, public, package)
+    absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
+    absent_document(program, disk, public, expected_delete, alice[1],
+                    f"Документ-{retained_object}.txt")
+    print("REVERSE222 Management: real retained payload, explicit clear, cold absence and no undo PASS",
+          flush=True)
 
     with guest(output / "cold", disk) as desktop:
         initial_welcome(desktop)
