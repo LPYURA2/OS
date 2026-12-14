@@ -2682,6 +2682,22 @@ static enum po64_status tea133_rebound(struct po64_snapshot old,uint32_t sid,enu
  }
  return rc;
 }
+#include <styleos/style_reverse_volume_175.h>
+/* Read-only candidate for Management: share the existing protected catalog
+ * admission and Explorer rebind, not a second system service or UI route. */
+enum po64_status s133_reverse_summary(struct rev175_volume_id *identity,struct rev173_summary *out){
+ if(!identity||!out)return PO64_INVALID;
+ struct po64_service *fs=&s34_work.volume.objects;const struct usr_runtime *u=usr_global();
+ struct s34_guard *g=&s34_work.guard;struct po64_snapshot old;
+ if(!g->pool_mode||!s132_configured||!tea133_prepare(&old))return PO64_BUSY;
+ struct rev175_volume_id id;enum po64_status rc=rev175_bind_system(fs,old,installed_pool_boot_context(),
+  s130_private.pool.control.layout.id,g->ata.sectors,&g->data,&g->control,&s132_geometry,s132_generation,g,&id);
+ if(rc!=PO64_OK)return rc;
+ struct sp133_catalog_binding binding;rc=sp133_catalog_bind(fs,u,&binding);if(rc!=PO64_OK)return rc;
+ struct rev173_summary result;rc=rev175_scoped_summary(fs,u,&binding,old,&result);
+ rc=tea133_rebound(old,binding.session,rc);if(rc!=PO64_OK)return rc;
+ *identity=id;*out=result;return PO64_OK;
+}
 #include <styleos/style_space_restore_133.h>
 #include <styleos/style_space_mixed_restore_133.h>
 #include <styleos/style_space_batch_133.h>

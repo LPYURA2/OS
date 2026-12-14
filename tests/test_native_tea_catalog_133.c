@@ -3,6 +3,7 @@
 #include <styleos/style_reverse_store_170.h>
 #include <styleos/style_reverse_transaction_171.h>
 #include <styleos/style_reverse_history_173.h>
+#include <styleos/style_reverse_volume_175.h>
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
@@ -1642,6 +1643,36 @@ static void reverse_fault_matrix(struct usr_runtime *u,struct rev169_record r){
  memcpy(durable,baseline,sizeof durable);free(baseline);cold();
  puts("REVERSE174 fault matrix: 12 real block write/flush refusals, move/undo intent/mutation/result, cold evidence, no replay PASS");
 }
+static void reverse_volume_test(struct usr_runtime *u,uint64_t profile){
+ /* Synthetic boot receipt only: real filesystem/block grants below.
+  * The pre-existing signed boot admission itself is tested separately. */
+ struct pg130_boot_context ctx={.magic=PG130_BOOT_MAGIC,.version=PG130_BOOT_VERSION,.size=sizeof ctx,
+  .parent=1,.journal_sequence=1,.fs_sequence=1,.object=4,.revision=1,.build=1,.bytes=128,
+  .disk_sectors=N+133,.pool_first=100,.pool_sectors=N,.disk_id={3},.control_id={5},
+  .pool_id={7,0,0,0,0,0,0,0,19},.public_key={1},.digest={1}};
+ struct installed_part data={.first=100,.sectors=N},control={.first=34,.sectors=66};
+ memcpy(data.id,ctx.pool_id,16);memcpy(control.id,ctx.control_id,16);
+ struct pv64_geometry geo={.start=0,.sectors=N,.dir_sectors=D,.inode_sectors=I,.data_start=1};
+ uint64_t generation=0;for(unsigned j=0;j<bs_grant_capacity(&b);++j){
+  const struct bs_grant *g=bs_grant_at(&b,j);if(g->token==l.receipt)generation=g->generation;
+ }
+ assert(generation);
+ struct rev175_volume_id id={0};struct po64_snapshot old=snap();unsigned before=writes;
+ assert(rev175_bind_system(&fs,old,&ctx,ctx.disk_id,ctx.disk_sectors,&data,&control,&geo,generation,0,&id)==PO64_OK);
+ assert(id.hi==7&&id.lo==19);
+ assert(rev175_bind_system(&fs,old,&ctx,ctx.disk_id,ctx.disk_sectors,&data,&control,&geo,generation+1,0,&id)==PO64_STALE);
+ data.id[1]^=1;assert(rev175_bind_system(&fs,old,&ctx,ctx.disk_id,ctx.disk_sectors,&data,&control,&geo,generation,0,&id)==PO64_STALE);data.id[1]^=1;
+ geo.start=1;assert(rev175_bind_system(&fs,old,&ctx,ctx.disk_id,ctx.disk_sectors,&data,&control,&geo,generation,0,&id)==PO64_STALE);geo.start=0;
+ assert(rev175_bind_system(&fs,old,&ctx,ctx.disk_id,ctx.disk_sectors,&data,&control,&geo,generation,&ctx,&id)==PO64_STALE);
+ struct sp133_catalog_binding binding;assert(sp133_catalog_bind(&fs,u,&binding)==PO64_OK&&binding.profile==profile);
+ struct rev173_summary summary;
+ assert(rev175_scoped_summary(&fs,u,&binding,old,&summary)==PO64_OK&&summary.count==5&&summary.pending.id==5);
+ assert(fs.namespace_root==profile&&fs.namespace_account==binding.account&&fs.namespace_session==binding.session);
+ assert(!po64_snapshot_available(&fs,old)&&writes==before);
+ assert(rev175_scoped_summary(&fs,u,&binding,old,&summary)==PO64_STALE);
+ assert(rev175_bind_system(&fs,snap(),&ctx,ctx.disk_id,ctx.disk_sectors,&data,&control,&geo,generation,0,&id)==PO64_OK&&id.hi==7&&id.lo==19);
+ puts("REVERSE175 installed pool identity adapter: exact GUID/grants, foreign/stale refusal, protected history remount PASS");
+}
 static void reverse_transaction_test(struct usr_runtime *u,uint64_t profile){
  const uint64_t parent=fs.namespace_parent,account=fs.namespace_account;const uint32_t sid=u->selected_session;
  struct sd64_key a=key(profile,"Reverse-txn-a.txt"),b=key(profile,"Reverse-txn-b.txt");
@@ -1805,6 +1836,7 @@ static void workspace_independent_import_test(void){
  reverse_journal_test(u,identity.profile_id);
  reverse_store_test(u,identity.profile_id);
  reverse_transaction_test(u,identity.profile_id);
+ reverse_volume_test(u,identity.profile_id);
  reverse_file_test(u,identity.profile_id);
 }
 static uint8_t explorer_packet[EX153_STATE_BYTES],explorer_scratch[EX153_STATE_BYTES];

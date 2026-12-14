@@ -1,0 +1,73 @@
+#ifndef STYLEOS_STYLE_REVERSE_VOLUME_175_H
+#define STYLEOS_STYLE_REVERSE_VOLUME_175_H
+#include <styleos/style_reverse_history_173.h>
+#include <styleos/pool_boot_context_130.h>
+#include <styleos/installed_disk.h>
+/* This adapter consumes the EXISTING authenticated installed-pool
+ * admission, not a new disk authenticator. Inputs are owned by the
+ * serialized supervisor (never from an app or a disk record alone).
+ * GPT identity is stable across remount/reboot, not cryptographic proof
+ * against a cloned physical disk. No support for independent media yet. */
+struct rev175_volume_id {uint64_t hi,lo;};
+static inline bool rev175_equal(const uint8_t *a,const uint8_t *b){
+ unsigned diff=0;for(unsigned i=0;i<16;++i)diff|=a[i]^b[i];return !diff;
+}
+static inline enum po64_status rev175_bind_system(struct po64_service *fs,struct po64_snapshot at,
+ const struct pg130_boot_context *ctx,const uint8_t disk_id[16],uint64_t sectors,
+ const struct installed_part *data,const struct installed_part *control,const struct pv64_geometry *geo,
+ uint64_t generation,const void *backend_context,struct rev175_volume_id *out){
+ if(!fs||!disk_id||!data||!control||!geo||!out||!generation||!pg130_context_shape(ctx))return PO64_INVALID;
+ if(!po64_snapshot_available(fs,at)||at.sequence<ctx->fs_sequence)return PO64_STALE;
+ if(!fs->writable||fs->hold_count||!fs->block)return PO64_DENIED;
+ if(sectors!=ctx->disk_sectors||data->first!=ctx->pool_first||data->sectors!=ctx->pool_sectors||
+    !control->first||!control->sectors||control->first>=data->first||control->sectors>data->first-control->first||
+    !rev175_equal(disk_id,ctx->disk_id)||!rev175_equal(data->id,ctx->pool_id)||
+    !rev175_equal(control->id,ctx->control_id))return PO64_STALE;
+ if(geo->start>data->sectors||geo->sectors>data->sectors-geo->start||geo->sectors<2||
+    geo->dir_sectors>geo->sectors-2||geo->inode_sectors>geo->sectors-2-geo->dir_sectors)return PO64_STALE;
+ const struct pp64_layout *l=&fs->layout;
+ const uint64_t n=geo->sectors-2-geo->dir_sectors-geo->inode_sectors;
+ if(!n||!geo->data_start||geo->data_start>=n||l->dir_sectors!=geo->dir_sectors||
+    l->inode_sectors!=geo->inode_sectors||l->data_sectors!=n||l->data_start!=geo->data_start)return PO64_STALE;
+ struct bs_service *b=fs->block;if(b->busy)return PO64_BUSY;
+ const uint64_t tokens[]={l->receipt,l->dir,l->inode,l->data};
+ const uint64_t starts[]={geo->start,geo->start+2,geo->start+2+geo->dir_sectors,geo->start+2+geo->dir_sectors+geo->inode_sectors};
+ const uint64_t lengths[]={2,geo->dir_sectors,geo->inode_sectors,n};
+ for(unsigned i=0;i<4;++i){
+  const struct bs_grant *found=0;
+  if(!tokens[i])return PO64_STALE;
+  for(unsigned j=0;j<bs_grant_capacity(b);++j){
+   const struct bs_grant *g=bs_grant_at(b,j);
+   if(g->token==tokens[i]){if(found)return PO64_CORRUPT;found=g;}
+  }
+  if(!found||found->owner!=l->owner||found->generation!=generation||
+     found->start!=starts[i]||found->length!=lengths[i]||
+     found->rights!=(BS_READ|BS_WRITE)||found->device>=bs_device_capacity(b))return PO64_STALE;
+  const struct bs_device *d=bs_device_at(b,found->device);
+  if(d->generation!=generation||d->backend.context!=backend_context||d->backend.sectors!=data->sectors||
+     !d->backend.writable||d->backend.system_media)return PO64_STALE;
+  if(d->recovery)return PO64_UNCERTAIN;
+ }
+ *out=(struct rev175_volume_id){rev169_get(ctx->pool_id,8),rev169_get(ctx->pool_id+8,8)};return PO64_OK;
+}
+static inline enum po64_status rev175_summary_query(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sp133_catalog_binding *binding,struct po64_snapshot at,void *opaque){
+ return rev173_scan(fs,u,at,binding->account,binding->profile,opaque);
+}
+/* Existing protected catalog excursion, read-only callback. Caller must
+ * park brokers BEFORE calling and rebind/retire EVERY old scope afterwards,
+ * including failure; never expose the unrestricted mount. */
+static inline enum po64_status rev175_scoped_summary(struct po64_service *fs,const struct usr_runtime *u,
+ const struct sp133_catalog_binding *binding,struct po64_snapshot at,struct rev173_summary *out){
+ if(!out)return PO64_INVALID;
+ if(!po64_snapshot_available(fs,at))return PO64_STALE;
+ struct rev173_summary result;
+ enum po64_status rc=sp133_catalog_scoped_query(fs,u,binding,at.sequence,rev175_summary_query,&result);
+ if(rc==PO64_OK)*out=result;
+ return rc;
+}
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+/* Trusted desktop-only read entry. Not an application syscall. */
+enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);
+#endif
+#endif

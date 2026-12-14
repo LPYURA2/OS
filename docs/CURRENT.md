@@ -1,5 +1,13 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.175 — привязка истории к системному пулу и штатный read-only маршрут (кандидат)
+
+База `94df4040532cfcb67c097ac68dbaf61f6e2d2873`. [CI 133.173](https://github.com/LPYURA2/OS/actions/runs/49255626970) и [CI 133.174](https://github.com/LPYURA2/OS/actions/runs/49256185060) ещё выполнялись при сверке, не объявлять PASS; [133.172 принят 7/7](https://github.com/LPYURA2/OS/actions/runs/49251968116).
+
+Добавлен rev175 adapter к существующей доверенной installed-pool admission: copied pg130_boot_context, GPT disk/control/pool IDs, geometry, точные четыре действующих RW block grants, generation/backend context, no recovery/holds. Stable ID — полный 128-bit pool GUID, не номер mount; не новая криптоаутентификация и не защита от клона GPT. Добавлен кандидат штатной supervisor-only функции s133_reverse_summary в stylefs_paged_guest_34.inc: использует tea133_prepare / sp133_catalog_scoped_query (read-only) / tea133_rebound, выдаёт результаты только после возврата restricted profile и rebind. Нет вызова из UI или hotkey, нет штатной записи/отмены; independent media отдельно. Host fixture проверяет ID/grants на реальной StyleFS с синтетическим boot receipt и холодную историю, отказ неверного GUID/generation/geometry/backend и старого snapshot, сохранение профиля и отсутствие записей. Существующая boot admission отдельно; новая функция ещё не испытана в запущенной системе. CI кандидата не завершён.
+
+Точка 133.176: сверить CI 133.173–175, исправить обнаруженные дефекты; затем специализированный trusted mutation gate, supervisor lifecycle/rebind и штатный маршрут файлового брокера с барьерами неподдерживаемых действий. Проверить live installed UI/shortcut и cold login после этого. UI в Управлении по существующему дизайну, недостающее предварительно в Figma. Main, Alpha, Setup, дизайн и фундамент не менять. GitHub-only, без force push.
+
 ## 133.174 — матрица реальных отказов записи Reverse (кандидат)
 
 База `231ec2a512947cd93fc7b6e20acd582f61a5be37`. [CI 133.173](https://github.com/LPYURA2/OS/actions/runs/49255626970) выполнялся при сверке, не объявлять PASS. Последняя принятая ревизия [133.172 7/7](https://github.com/LPYURA2/OS/actions/runs/49251968116). Независимые испытания добавлены без изменения production-кода или ослабления предыдущих проверок.
