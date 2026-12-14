@@ -183,8 +183,8 @@ def refuse_at_boundary(desktop, screenshot):
             "wrong boundary refusal count")
 
 
-def cold_undo_document(desktop, alice, object_id):
-    """Cold login and exact protected undo, with a second request refused."""
+def cold_undo_document(desktop, alice, object_id, previous_id=0):
+    """Cold login and exact protected undo; preserve an older reversible entry."""
     initial_welcome(desktop)
     keys(desktop, "ret")
     require(session(wait(desktop, SESSION, seconds=120))[:2] ==
@@ -206,22 +206,30 @@ def cold_undo_document(desktop, alice, object_id):
     require(latest > barrier > 0 and not pending and profile == alice[1]
             and obj == object_id and size == 3,
             "wrong cold durable history record")
+    if previous_id is None:
+        previous_id = latest - 1
+        require(previous_id > barrier, "missing preceding tracked rename")
     undo = wait(desktop, b"STYLEOS REVERSE196 UNDO ", seconds=120)
     require(undo == f"STYLEOS REVERSE196 UNDO id=0x{latest:016x} status=0x{0:016x}".encode(),
             "undo did not commit the reviewed record")
     after = wait(desktop, b"STYLEOS REVERSE196 AFTER ", seconds=120)
     require(after == (
         f"STYLEOS REVERSE196 AFTER status=0x{0:016x}"
-        f" latest=0x{0:016x} barrier=0x{barrier:016x}"
+        f" latest=0x{previous_id:016x} barrier=0x{barrier:016x}"
         f" pending=0x{0:016x} last=0x{latest:016x}"
         f" same_volume=0x{1:016x}"
     ).encode(), "unexpected protected history after undo")
-    keys(desktop, "ctrl-alt-z")
-    wait(desktop, b"STYLEOS REVERSE196 NO UNDO", seconds=120)
+    if not previous_id:
+        keys(desktop, "ctrl-alt-z")
+        wait(desktop, b"STYLEOS REVERSE196 NO UNDO", seconds=120)
     lines = complete_serial_lines(desktop.uart.read_bytes())
     require(sum(line.startswith(b"STYLEOS REVERSE196 UNDO ") for line in lines) == 1,
             "undo unexpectedly replayed")
     desktop.screen("reverse-cold-undo")
+
+
+def cold_restore_deleted_document(desktop, alice, object_id):
+    cold_undo_document(desktop, alice, object_id, previous_id=None)
 
 
 def cold_create_after_move(desktop, alice, object_id):
@@ -244,7 +252,7 @@ def cold_create_after_move(desktop, alice, object_id):
     print("REVERSE200 later create published a durable boundary PASS", flush=True)
 
 
-def cold_delete_after_move(desktop, alice):
+def cold_delete_after_move(desktop, alice, object_id):
     """Delete the sole document through Explorer after a durable rename."""
     initial_welcome(desktop)
     keys(desktop, "ret")
@@ -298,31 +306,35 @@ def cold_delete_after_move(desktop, alice):
     cancelled = complete_serial_lines(desktop.uart.read_bytes())[start:]
     require(not any(line.startswith((BARRIER,
                                      prefix + b" op=0x0000000000000005",
-                                     b"STYLEOS REVERSE195 MOVE"))
+                                     b"STYLEOS REVERSE195 MOVE",
+                                     b"STYLEOS REVERSE208 DELETE"))
                     for line in cancelled),
             "cancelled confirmation published a mutation or history")
     desktop.screen("reverse-delete-cancelled")
     lines, receipt = action(5, "delete", "ret")
-    barriers = [(index, re.fullmatch(
-        BARRIER + rb" pid=0x([0-9a-f]+) profile=0x([0-9a-f]+)"
-        rb" session=0x([0-9a-f]+) before=0x([0-9a-f]+)"
+    marker = b"STYLEOS REVERSE208 DELETE"
+    retained = [(index, re.fullmatch(
+        marker + rb" pid=0x([0-9a-f]+) profile=0x([0-9a-f]+)"
+        rb" session=0x([0-9a-f]+) object=0x([0-9a-f]+)"
+        rb" parent=0x([0-9a-f]+) before=0x([0-9a-f]+)"
         rb" after=0x([0-9a-f]+)", line,
-    )) for index, line in enumerate(lines) if line.startswith(BARRIER)]
-    require(len(barriers) == 1 and barriers[0][1],
-            "missing or duplicate deletion boundary")
-    index, match = barriers[0]
-    owner, profile, sid, before, after = (
+    )) for index, line in enumerate(lines) if line.startswith(marker)]
+    require(len(retained) == 1 and retained[0][1],
+            "missing or duplicate retained-file receipt")
+    index, match = retained[0]
+    owner, profile, sid, obj, parent, before, after = (
         int(value, 16) for value in match.groups()
     )
-    require(owner == int(pid, 16) and profile == alice[1] and sid
-            and before < after, "wrong deletion boundary identity")
+    require(owner == int(pid, 16) and profile == alice[1] and sid and
+            obj == object_id and parent == int(directory[1], 16) and before < after,
+            "wrong retained-file identity")
     require(index < lines.index(receipt) and
             receipt.endswith(b" directory=0x" + directory[1]),
-            "deletion receipt did not follow its own boundary")
+            "native deletion receipt did not follow protected retention")
     require(sum(line.startswith(prefix + b" op=0x0000000000000005")
                 for line in lines) == 1, "duplicate native edit receipt")
-    require(not any(line.startswith(b"STYLEOS REVERSE195 MOVE")
-                    for line in lines), "deletion recorded as a tracked move")
+    require(not any(line.startswith((BARRIER, b"STYLEOS REVERSE195 MOVE"))
+                    for line in lines), "retention became an ordinary boundary")
     desktop.screen("reverse-after-delete")
     keys(desktop, "esc")
     wait(desktop, b"STYLEOS TEA69 RETIRED pid=" + pid + b" ", seconds=120)
@@ -523,19 +535,27 @@ def main(efi, output):
     check_document(program, disk, public, expected_delete, alice[1],
                    "reverse195.txt", deleted_object)
     with guest(output / "cold-delete", disk) as desktop:
-        cold_delete_after_move(desktop, alice)
+        cold_delete_after_move(desktop, alice, deleted_object)
     verify(program, disk, public, package)
     absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
     absent_document(program, disk, public, expected_delete, alice[1],
                     f"Документ-{deleted_object}.txt")
-    with guest(output / "cold-delete-boundary-refusal", disk) as desktop:
-        cold_owner_boundary_refusal(desktop, alice)
+    with guest(output / "cold-delete-undo", disk) as desktop:
+        # The immediately preceding tracked rename is still available.
+        # Its ID is the deletion's ID minus one, obtained from the live summary.
+        cold_restore_deleted_document(desktop, alice, deleted_object)
+        poweroff_live_desktop(desktop, desktop.screen("reverse-delete-restored-poweroff"), ())
     verify(program, disk, public, package)
-    absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
+    check_document(program, disk, public, expected_delete, alice[1],
+                   "reverse195.txt", deleted_object)
     absent_document(program, disk, public, expected_delete, alice[1],
                     f"Документ-{deleted_object}.txt")
-    print("REVERSE204 installed delete boundary, cold absence and older undo refusal PASS",
-          flush=True)
+    # Leave the disposable Documents directory empty for the next fixture.
+    with guest(output / "cold-delete-cleanup", disk) as desktop:
+        cold_delete_after_move(desktop, alice, deleted_object)
+    verify(program, disk, public, package)
+    absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
+    print("REVERSE208 installed retained delete, cold exact undo and cleanup PASS", flush=True)
 
     with guest(output / "cold", disk) as desktop:
         initial_welcome(desktop)

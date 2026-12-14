@@ -154,6 +154,11 @@ bool explorer_pump_with_tracking(struct ex112_queue *,
 bool explorer_pump_with_history(struct ex112_queue *,
     explorer_tracked_move_handler, void *,
     explorer_history_barrier_handler, void *);
+/* Opt-in retained-file route. The trusted move callback must understand
+ * retain_file plans; directory deletion still uses the history boundary. */
+bool explorer_pump_with_reverse(struct ex112_queue *,
+    explorer_tracked_move_handler, void *,
+    explorer_history_barrier_handler, void *);
 bool ex112_pump(struct ex112_queue *);
 enum po64_status ex112_take(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
 /* True for the exact live owner of a pending worker or its terminal

@@ -1,5 +1,13 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.208 — подключение обратимого удаления к Проводнику (кандидат)
+
+База `1017f44f22a8713c80602e7c2b7e7a70163ab84c` (непринятая 207), ветка `feature/styleos-reverse-208-delete-route`. [CI 204](https://github.com/LPYURA2/OS/actions/runs/49326455217) выполняется, рабочая ветка остаётся на 204. [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) 8/8 PASS.
+
+В trusted planner добавлен явно opt-in retain_file plan для exact regular-file Delete на primary profile. В режиме Reverse отдельный planner проверяет immutable packet/source row/owner/snapshot, then existing serialized handoff calls reverse_scoped_retain_file. После restricted rebound подтверждается отсутствие исходного имени; сохранение идентичности в private storage проверяет transaction provider. Нет ordinary fallback после ошибки protected commit. Directory Delete остаётся boundary, legacy history и shipping workers не изменены; новый путь активируется только STYLEOS_REVERSE_ACCEPTANCE. Новый публичный syscall/формат не добавлен.
+
+Host fixture через actual scheduler: BUSY без записи, исходный packet, единственный receipt, отсутствие имени, latest undo возвращает исходный ID/revision/bytes. Guest сценарий заменяет старое ожидание boundary для regular file на exact retained delete receipt, cold Ctrl+Alt+Z, сохранение older rename, независимый cold bytes/ID check, повторное удаление fixture; отмена диалога сохранена. Другие сценарии cold undo/barrier остаются. Локальная сборка/QEMU/санитайзеры не выполнены, новый PASS не заявляется. Требуются проверка guest UI, fault matrix, retention/free space, обратимость create/copy/replace/text, folder operations и Управление. Main, Style Kernel Alpha и ABI сохранены. Не продвигать 205–208 до приёмки предыдущих кандидатов.
+
 ## 133.207 — обратимое удаление обычного файла, protected provider (кандидат)
 
 База `5a84dacc873677836bfbb2f710d0479a78f5a522` (непринятая 206), ветка `feature/styleos-reverse-207-retained-delete`. [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) завершён 8/8 PASS; рабочая ветка fast-forward до 204 `0fd4c7b8e4d93a9101dbce56fb4d500dfe8ad96f`, новый CI требуется подтвердить. 205/205.1/206/207 отдельно, не продвигать до приёмки.

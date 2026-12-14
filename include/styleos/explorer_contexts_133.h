@@ -214,10 +214,10 @@ static inline enum po64_status explorer_dispatch_context_move(
 /* One bounded successful step per call, rotating after progress. A busy
  * unrelated volume must not prevent a queue on an independent mount running.
  * Cursor owners are serviced first, even when their volume is busy. */
-static inline bool explorer_context_pump_with_history(
+static inline bool explorer_context_pump_history_mode(
     struct ex133_contexts *contexts, bool cursor_only,
     explorer_tracked_move_handler handler,
-    explorer_history_barrier_handler barrier, void *context)
+    explorer_history_barrier_handler barrier, void *context, bool retain_files)
 {
     if (!contexts || !contexts->head) {
         return false;
@@ -232,7 +232,7 @@ static inline bool explorer_context_pump_with_history(
         const bool cursor = ex133_context_owns_cursor(queue);
         if (queue->state == 1 && (cursor_only ? cursor : !cursor) &&
             (cursor || !queue->scope.active || !queue->scope.fs->busy) &&
-            explorer_pump_with_history(
+            (retain_files ? explorer_pump_with_reverse : explorer_pump_with_history)(
                 queue, cursor || !handler ? 0 : explorer_dispatch_context_move,
                 &handoff, cursor ? 0 : barrier, context)) {
             contexts->last = entry;
@@ -241,6 +241,24 @@ static inline bool explorer_context_pump_with_history(
         entry = entry->next ? entry->next : contexts->head;
     } while (entry != start);
     return false;
+}
+
+static inline bool explorer_context_pump_with_history(
+    struct ex133_contexts *contexts, bool cursor_only,
+    explorer_tracked_move_handler handler,
+    explorer_history_barrier_handler barrier, void *context)
+{
+    return explorer_context_pump_history_mode(contexts, cursor_only, handler,
+                                               barrier, context, false);
+}
+
+static inline bool explorer_context_pump_with_reverse(
+    struct ex133_contexts *contexts, bool cursor_only,
+    explorer_tracked_move_handler handler,
+    explorer_history_barrier_handler barrier, void *context)
+{
+    return explorer_context_pump_history_mode(contexts, cursor_only, handler,
+                                               barrier, context, true);
 }
 
 static inline bool explorer_context_pump(

@@ -813,7 +813,8 @@ static void encode_row(uint8_t *wire,const struct po64_row *row){
  put(wire+16,row->entry.target,8);put(wire+24,row->bytes,8);put(wire+32,row->revision,8);
  for(unsigned i=0;i<row->entry.key.length;++i)wire[40+i]=row->entry.key.name[i];
 }
-enum po64_status ex178_queue_plan(struct ex112_queue *q,uint64_t expected,struct ex178_move_plan *out){
+static enum po64_status explorer_plan_edit(struct ex112_queue *q,
+ uint64_t expected,struct ex178_move_plan *out,bool retain_files){
  if(!q||!expected||!out)return PO64_INVALID;
  if(q->state!=1||q->id!=expected)return PO64_STALE;
  const struct nf85_owner o=q->scope.owner;
@@ -825,43 +826,68 @@ enum po64_status ex178_queue_plan(struct ex112_queue *q,uint64_t expected,struct
  if(get(p,4)!=1||get(p+16,8)!=q->scope.snapshot.mount||
     get(p+24,8)!=q->scope.snapshot.sequence||get(p+32,8)!=q->scope.current)return PO64_STALE;
  unsigned len=(unsigned)get(p+12,4);if(len>SD64_NAME)return PO64_INVALID;
+ if(retain_files && get(p+4,4)==EX119_DELETE){
+  if(len||get(p+8,4)||get(p+48,8)<2)return PO64_INVALID;
+  if(!q->scope.edit_allowed||!q->scope.fs->writable)return PO64_DENIED;
+  if(q->scope.clip_op||q->cross_clip.active)return PO64_BUSY;
+  struct po64_row row;
+  enum po64_status status=ex111_row(&q->scope,o.pid,o.handle,o.root,get(p+40,8),&row);
+  if(status!=PO64_OK)return status==PO64_END?PO64_STALE:status;
+  if(row.entry.target!=get(p+48,8)||row.revision!=get(p+56,8)||
+     row.entry.key.parent!=q->scope.current)return PO64_STALE;
+  if(row.entry.kind==SD64_DIRECTORY)return PO64_END;
+  if(row.entry.kind!=SD64_FILE||!row.revision)return PO64_DENIED;
+  *out=(struct ex178_move_plan){.at=q->scope.snapshot,.owner=o,
+      .source=row,.retain_file=true};
+  return PO64_OK;
+ }
  return ex178_plan_move(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
   get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,out);
 }
+enum po64_status ex178_queue_plan(struct ex112_queue *queue,uint64_t request,
+                                   struct ex178_move_plan *out)
+{
+    return explorer_plan_edit(queue, request, out, false);
+}
+
 /* Rebinding alone does not establish that the reviewed file moved.
  * Verify the final namespace before publishing a successful receipt.
  * On failed readback the operation may already be durable: do not retry. */
 static bool tracked_move_confirmed(struct ex111_scope *scope,
                                    const struct ex178_move_plan *plan)
 {
-    struct po64_row destination;
-    enum po64_status status = po159_lookup(scope->fs, scope->snapshot,
-                                           &plan->destination, &destination);
-    if (status != PO64_OK ||
-        destination.entry.kind != SD64_FILE ||
-        destination.entry.target != plan->source.entry.target ||
-        destination.revision != plan->source.revision ||
-        destination.bytes != plan->source.bytes) {
-        return false;
+    /* The retained object is intentionally inaccessible in a restricted
+     * mount. Its exact durable identity was verified by the provider. */
+    if (!plan->retain_file) {
+        struct po64_row destination;
+        enum po64_status status = po159_lookup(scope->fs, scope->snapshot,
+                                               &plan->destination, &destination);
+        if (status != PO64_OK ||
+            destination.entry.kind != SD64_FILE ||
+            destination.entry.target != plan->source.entry.target ||
+            destination.revision != plan->source.revision ||
+            destination.bytes != plan->source.bytes) {
+            return false;
+        }
     }
 
     struct po64_row source;
-    status = po159_lookup(scope->fs, scope->snapshot,
+    enum po64_status status = po159_lookup(scope->fs, scope->snapshot,
                           &plan->source.entry.key, &source);
     return status == PO64_END &&
            po64_snapshot_available(scope->fs, scope->snapshot);
 }
 
-enum po64_status explorer_dispatch_tracked_move(
+static enum po64_status explorer_dispatch_tracked_edit(
     struct ex112_queue *queue, uint64_t request_id,
-    explorer_tracked_move_handler dispatch, void *context)
+    explorer_tracked_move_handler dispatch, void *context, bool retain_files)
 {
     if (!dispatch || !context) {
         return PO64_INVALID;
     }
 
     struct ex178_move_plan plan;
-    enum po64_status status = ex178_queue_plan(queue, request_id, &plan);
+    enum po64_status status = explorer_plan_edit(queue, request_id, &plan, retain_files);
     if (status != PO64_OK) {
         return status;
     }
@@ -948,6 +974,13 @@ enum po64_status explorer_dispatch_tracked_move(
      * operation status belongs to ex112_take, not this return value. */
     return PO64_OK;
 }
+enum po64_status explorer_dispatch_tracked_move(
+    struct ex112_queue *queue, uint64_t request_id,
+    explorer_tracked_move_handler dispatch, void *context)
+{
+    return explorer_dispatch_tracked_edit(queue, request_id, dispatch, context, false);
+}
+
 /* Compare the complete reviewed row, not just its ordinal or name. */
 static bool reverse_same_row(const struct po64_row *left,
                              const struct po64_row *right)
@@ -1226,10 +1259,10 @@ enum po64_status explorer_dispatch_barrier_create(
     return explorer_dispatch_barrier_edit(queue, request_id, record_barrier, context);
 }
 
-bool explorer_pump_with_history(
+static bool explorer_pump_history_mode(
     struct ex112_queue *queue, explorer_tracked_move_handler handler,
     void *context, explorer_history_barrier_handler barrier,
-    void *barrier_context)
+    void *barrier_context, bool retain_files)
 {
     if (!queue || queue->state != 1) {
         return false;
@@ -1247,8 +1280,8 @@ bool explorer_pump_with_history(
     }
 
     const uint64_t request_id = queue->id;
-    enum po64_status status = explorer_dispatch_tracked_move(
-        queue, request_id, handler, context);
+    enum po64_status status = explorer_dispatch_tracked_edit(
+        queue, request_id, handler, context, retain_files);
     if (status == PO64_END) {
         const unsigned operation = (unsigned)get(queue->edit + 4, 4);
         if (operation == EX131_MARK_COPY || operation == EX131_MARK_MOVE) {
@@ -1284,6 +1317,22 @@ bool explorer_pump_with_history(
     queue->state = 2;
     queue->paused = queue->pause_seen = false;
     return true;
+}
+
+bool explorer_pump_with_history(
+    struct ex112_queue *queue, explorer_tracked_move_handler handler,
+    void *context, explorer_history_barrier_handler barrier, void *barrier_context)
+{
+    return explorer_pump_history_mode(queue, handler, context, barrier,
+                                      barrier_context, false);
+}
+
+bool explorer_pump_with_reverse(
+    struct ex112_queue *queue, explorer_tracked_move_handler handler,
+    void *context, explorer_history_barrier_handler barrier, void *barrier_context)
+{
+    return explorer_pump_history_mode(queue, handler, context, barrier,
+                                      barrier_context, true);
 }
 
 /* Preserve the earlier candidate and all installed callers. */

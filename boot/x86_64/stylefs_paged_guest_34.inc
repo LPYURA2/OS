@@ -651,7 +651,7 @@ void s90_native_file_pump(void){
   else{
    (void)nf102_pump(&s34_work.native_streams);
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
-   (void)explorer_context_pump_with_history(
+   (void)explorer_context_pump_with_reverse(
        &s133_contexts, false, reverse_commit_explorer_move,
        reverse_commit_explorer_barrier, &s34_work.volume);
 #else
@@ -2904,20 +2904,28 @@ reverse_commit_explorer_move(void *context, const struct ex178_move_plan *plan)
     if (status != PO64_OK) {
         return status;
     }
-    status = rev177_scoped_move(
-        &s34_work.volume.objects, usr_global(), &admission.binding,
-        admission.snapshot, admission.volume, &plan->source,
-        &plan->destination);
+    if (plan->retain_file) {
+        status = reverse_scoped_retain_file(
+            &s34_work.volume.objects, usr_global(), &admission.binding,
+            admission.snapshot, admission.volume, &plan->source);
+    } else {
+        status = rev177_scoped_move(
+            &s34_work.volume.objects, usr_global(), &admission.binding,
+            admission.snapshot, admission.volume, &plan->source,
+            &plan->destination);
+    }
     status = tea133_rebound(admission.snapshot, admission.binding.session,
                             status);
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
     if (status == PO64_OK) {
-        arch_puts("STYLEOS REVERSE195 MOVE");
+        arch_puts(plan->retain_file ? "STYLEOS REVERSE208 DELETE" :
+                                      "STYLEOS REVERSE195 MOVE");
         field("pid", plan->owner.pid);
         field("profile", admission.binding.profile);
         field("session", admission.binding.session);
         field("object", plan->source.entry.target);
-        field("parent", plan->destination.parent);
+        field("parent", plan->retain_file ? plan->source.entry.key.parent :
+                                           plan->destination.parent);
         field("before", admission.snapshot.sequence);
         field("after", s34_work.volume.objects.pair.sequence);
         arch_putc('\n');

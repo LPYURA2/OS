@@ -1544,7 +1544,9 @@ static enum po64_status reverse179_dispatch(void *opaque,const struct ex178_move
  const struct usr_runtime *u=x->first->scope.users;
  struct sp133_catalog_binding binding;assert(sp133_catalog_bind(&fs,u,&binding)==PO64_OK);
  struct rev175_volume_id id={7,19};
- enum po64_status rc=rev177_scoped_move(&fs,u,&binding,plan->at,id,&plan->source,&plan->destination);
+ enum po64_status rc=plan->retain_file?
+  reverse_scoped_retain_file(&fs,u,&binding,plan->at,id,&plan->source):
+  rev177_scoped_move(&fs,u,&binding,plan->at,id,&plan->source,&plan->destination);
  if(rc!=PO64_OK)return rc;
  assert(ex133_catalog_rebind(x->first,&volume,plan->at)==PO64_OK);
  assert(ex133_catalog_rebind(x->second,&volume,plan->at)==PO64_OK);
@@ -2300,6 +2302,73 @@ static void reverse_retained_delete_test(struct usr_runtime *users)
     puts("REVERSE207 retained delete: cold restore, exact bytes and identity, conflict and private storage PASS");
 }
 
+/* Exercise the exact pending Explorer request and keep the original
+ * packet intact while the protected operation owns the transaction. */
+static void reverse_scheduled_retained_delete_test(
+    struct ex112_queue *first, struct ex112_queue *second)
+{
+    struct ex111_scope *scope = &first->scope;
+    const struct nf85_owner owner = scope->owner, peer = second->scope.owner;
+    const struct sd64_key path = key(scope->directory_root, "Reverse208-delete.txt");
+    struct po64_row source, row;
+    assert(po64_create_file(&fs, snap(), &path, 5, read_pkg, 0, &source) == PO64_OK);
+    assert(ex119_refresh(scope, owner.pid, owner.handle, owner.root) == PO64_OK);
+    assert(ex119_refresh(&second->scope, peer.pid, peer.handle, peer.root) == PO64_OK);
+    assert(ex119_allow_edit(scope, owner.pid, owner.handle, owner.root) == PO64_OK);
+
+    struct ex133_contexts contexts = {0};
+    struct ex133_context first_node = {0}, second_node = {0};
+    assert(ex133_context_attach(&contexts, &second_node, second));
+    assert(ex133_context_attach(&contexts, &first_node, first));
+    struct reverse179_fixture fixture = {first, second, 0, true};
+    uint8_t packet[EX120_EDIT_BYTES] = {0}, receipt[EX120_RECEIPT_BYTES];
+    put(packet, 1, 4);
+    put(packet + 4, EX119_DELETE, 4);
+    put(packet + 16, scope->snapshot.mount, 8);
+    put(packet + 24, scope->snapshot.sequence, 8);
+    put(packet + 32, scope->current, 8);
+    put(packet + 40, reverse_broker_ordinal(scope, &path), 8);
+    put(packet + 48, source.entry.target, 8);
+    put(packet + 56, source.revision, 8);
+    uint64_t request;
+    unsigned unchanged = writes;
+    assert(ex120_submit_edit(first, owner.pid, owner.handle, owner.root,
+                             packet, sizeof packet, &request) == PO64_OK);
+    assert(!explorer_context_pump_with_reverse(
+        &contexts, false, reverse179_dispatch, reverse_create_barrier, &fixture));
+    assert(first->state == 1 && writes == unchanged && fixture.calls == 1 &&
+           !memcmp(first->edit, packet, sizeof packet));
+    fixture.defer = false;
+    assert(explorer_context_pump_with_reverse(
+        &contexts, false, reverse179_dispatch, reverse_create_barrier, &fixture));
+    assert(first->state == 2 && fixture.calls == 2 &&
+           !memcmp(first->edit, packet, sizeof packet));
+    assert(ex112_take(first, owner.pid, owner.handle, owner.root,
+                      request, receipt, sizeof receipt) == PO64_OK);
+    assert(ex112_take(first, owner.pid, owner.handle, owner.root,
+                      request, receipt, sizeof receipt) == PO64_DENIED);
+    assert(po159_lookup(&fs, snap(), &path, &row) == PO64_END);
+
+    struct sp133_catalog_binding binding;
+    assert(sp133_catalog_bind(&fs, scope->users, &binding) == PO64_OK);
+    struct rev173_summary history;
+    struct po64_snapshot old = snap();
+    assert(rev175_scoped_summary(&fs, scope->users, &binding, old, &history) == PO64_OK);
+    assert(ex133_catalog_rebind(first, &volume, old) == PO64_OK);
+    assert(ex133_catalog_rebind(second, &volume, old) == PO64_OK);
+    assert(history.latest.object == source.entry.target && !history.pending.id);
+    old = snap();
+    const struct rev175_volume_id identity = {7, 19};
+    assert(rev177_scoped_undo(&fs, scope->users, &binding, old,
+                             identity, history.latest.id) == PO64_OK);
+    assert(ex133_catalog_rebind(first, &volume, old) == PO64_OK);
+    assert(ex133_catalog_rebind(second, &volume, old) == PO64_OK);
+    row = find(&path);
+    assert(rev169_exact(&history.latest, &row, &path));
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+    puts("REVERSE208 scheduled retained delete and undo PASS");
+}
+
 /* A separate installation for the extended Reverse workload. Retain all
  * journal records during its assertions, without consuming the shared
  * catalog/Capsule fixture's finite metadata and data space. */
@@ -2360,6 +2429,7 @@ static void reverse_extended_installation_test(void)
 
     reverse179_handoff_test(&first, &second, true);
     reverse_scheduled_directory_test(&first, &second);
+    reverse_scheduled_retained_delete_test(&first, &second);
     ex112_discard(&first);
     ex112_discard(&second);
     assert(pr_transition(&processes, first_pid, 16, PR_EXITED) == PR_OK);

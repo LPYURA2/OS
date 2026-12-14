@@ -52,6 +52,7 @@ enum po64_status ex119_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
 struct ex178_move_plan {
  struct po64_snapshot at;struct nf85_owner owner;
  struct po64_row source;struct sd64_key destination;
+ bool retain_file; /* trusted planner only; destination is system-derived */
 };
 enum po64_status ex178_plan_move(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
  unsigned,uint64_t,uint64_t,uint64_t,unsigned,const uint8_t *,size_t,struct ex178_move_plan *);
