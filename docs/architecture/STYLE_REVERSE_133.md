@@ -287,3 +287,11 @@ explorer_pump_with_tracking / explorer_context_pump: единый планиро
 
 Точка 133.197: получить 193–196; при FAIL устранить причину до расширения. При PASS дополнить доказательство отсутствия переименованной записи и точной сохранности identity, штатный shutdown, изоляцию пользователей, остальные источники ordinary mutations/native saves и admission. Не активировать глобально до coverage. Main, Alpha, фундамент, форматы и дизайн сохраняются; план закрытой Beta действует. GitHub-only, без force push.
 
+## 133.196.1 — исправление проверки гостевого переименования (кандидат)
+
+База `81de150631860170c1dfd4829bfd3767e5489f4f`. [133.195 reverse-installed-candidate](https://github.com/LPYURA2/OS/actions/runs/49272306505/job/151593428919) завершился FAIL на независимом read-only helper после успешного rename receipt. Точный лог: FILE object=44 revision=1 bytes=3 (check_entry печатает это только после полного сравнения bytes, grant/read/revoke), затем check-pool-profile-copy exit 1. Причина: этот helper предназначен для Deep Drop, mode=4 требует одинаковые bytes по двум путям (Документы и корень профиля), с разными object IDs. Для rename второй копии быть не должно. Это ошибка выбора проверяющей команды, не доказанный дефект Reverse. 133.195 не считается принятой. 133.196 cold undo уже опубликован, CI [49272987857](https://github.com/LPYURA2/OS/actions/runs/49272987857) выполняется, его старый неверный helper также не считать приёмкой.
+
+Добавлены отдельные read-only helper modes POOL_CHECK_DOCUMENT/POOL_ABSENT_DOCUMENT с проверкой реальных Документов выбранного profile. Прежняя двухкопийная проверка не ослаблена. Гостевой тест проверяет точные bytes abc, object ID из guest MOVE receipt, revision 1 и length 3, отсутствие исходного имени после rename и отсутствие нового имени после undo. Существующий helper открывает readonly pool; новых путей записи нет. Новый тест всё ещё требует подтверждения CI, включая cold undo. Production code не изменён в 196.1. Main, Alpha, форматы и дизайн сохраняются.
+
+Точка 133.197: проверить CI 193–196.1, при отрицательном результате локализовать точный этап и исправить без послаблений. При PASS дополнить штатный shutdown, пользовательскую изоляцию и остальные источники ordinary mutations/native saves. Не активировать глобально до coverage. GitHub-only, без force push. План закрытой Beta сохраняется.
+

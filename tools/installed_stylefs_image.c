@@ -465,6 +465,8 @@ static bool pool_context_test(struct image disk,const char *pub,unsigned mode){
            mode,(unsigned long long)receipt.build);
     return true;
 }
+enum { POOL_CHECK_DOCUMENT = 12, POOL_ABSENT_DOCUMENT = 13 };
+
 /* Offline fixture for the actual same-pool source path. No second
  * mount during installation and no external file reads by the updater. */
 static bool pool_user_package(struct image disk,const char *pub,const char *package,unsigned mode,const char *filename,uint64_t profile){
@@ -492,7 +494,13 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
            po64_snapshot(&v.objects,&snap)==PO64_OK&&
            po132_directory_parent(&v.objects,snap,profile,&parent)==PO64_OK&&parent==users;
         if(ok){if(mode==7||mode==8||mode==9)folder=profile;
-            else ok=check_entry(&v.objects,profile,mode==4?"Документы":"Загрузки",NULL,false,&folder);}
+            else {
+                bool documents = mode == 4 || mode == POOL_CHECK_DOCUMENT ||
+                                 mode == POOL_ABSENT_DOCUMENT;
+                ok = check_entry(&v.objects, profile,
+                    documents ? "Документы" : "Загрузки", NULL, false, &folder);
+            }
+        }
     }else if(ok)ok=check_entry(&v.objects,3,"Обновления",NULL,false,&folder);
     if(ok&&(mode==0||mode==9))ok=import_file(&v.objects,folder,filename,package);
     if(ok&&mode==7)ok=profile&&export_entry(&v.objects,folder,filename,package);
@@ -552,6 +560,12 @@ static bool pool_user_package(struct image disk,const char *pub,const char *pack
         if(ok)ok=check_entry(&v.objects,state,area_name,NULL,false,&area)||(mode==10&&create_folder(&v.objects,state,area_name,&area));
         if(ok)ok=mode==10?import_file(&v.objects,area,leaf,package):check_entry(&v.objects,area,leaf,package,!strcmp(package,"-"),NULL);
     }
+    /* Single-file assertions must not require a second copy in the
+     * profile root. Keep the existing Deep Drop two-copy assertion. */
+    if (ok && mode == POOL_CHECK_DOCUMENT)
+        ok = profile && check_entry(&v.objects, folder, filename, package, false, NULL);
+    if (ok && mode == POOL_ABSENT_DOCUMENT)
+        ok = profile && check_entry(&v.objects, folder, filename, NULL, true, NULL);
     if(ok&&mode==4){uint64_t a=0,b=0;
         ok=profile&&check_entry(&v.objects,folder,filename,package,false,&a)&&
            check_entry(&v.objects,profile,filename,package,false,&b)&&a&&b&&a!=b;
@@ -664,6 +678,8 @@ int main(int argc,char **argv){
     bool protected_put=argc==7&&!strcmp(argv[1],"put-pool-protected-space-fixture");
     bool protected_check=argc==7&&!strcmp(argv[1],"check-pool-protected-space-fixture");
     bool profile_copy=argc==7&&!strcmp(argv[1],"check-pool-profile-copy");
+    bool document_check=argc==7&&!strcmp(argv[1],"check-pool-profile-document");
+    bool document_absent=argc==7&&!strcmp(argv[1],"absent-pool-profile-document");
     bool profile_extract=argc==7&&!strcmp(argv[1],"extract-pool-profile-root-file");
     bool profile_absent=argc==7&&!strcmp(argv[1],"absent-pool-profile-root-file");
     /* Offline fixture import/verification, never an installed runtime path. */
@@ -680,7 +696,7 @@ int main(int argc,char **argv){
         bool known=false;for(size_t i=0;i<sizeof cuts/sizeof cuts[0];i++)if(!strcmp(argv[5],cuts[i]))known=true;
         if(!known)return 2;
     }
-    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify&&!shared&&!profile_copy&&!profile_fixture&&!catalog_check&&!profile_extract&&!profile_absent&&!protected_put&&!protected_check)return 2;
+    if(!format&&!verify&&!check&&!absent&&!put_update&&!pool_format&&!pool_verify&&!pool_seed&&!pool_signed_verify&&!pool_update&&!pool_recovery&&!pool_context&&!pool_user&&!prefs_create&&!prefs_verify&&!shared&&!profile_copy&&!profile_fixture&&!catalog_check&&!profile_extract&&!profile_absent&&!protected_put&&!protected_check&&!document_check&&!document_absent)return 2;
     /* Installer passes an inherited fd for its private unpublished regular file. */
     char *end=NULL;errno=0;
     long fd=strtol(argv[2],&end,10);
@@ -696,10 +712,14 @@ int main(int argc,char **argv){
                      !strcmp(argv[1],"verify-shared-empty"),NULL,NULL,shared_check?&q:NULL)?0:1;
     }
     if(prefs_create||prefs_verify)return initial_preferences(disk,prefs_create,argv+3)?0:1;
-    if(profile_copy||profile_fixture||catalog_check||profile_extract||profile_absent||protected_put||protected_check){
+    if(profile_copy||profile_fixture||catalog_check||profile_extract||profile_absent||protected_put||protected_check||document_check||document_absent){
         char *end=NULL;errno=0;uint64_t profile=strtoull(argv[5],&end,10);
         if(errno||!profile||*end||*argv[5]<'0'||*argv[5]>'9')return 2;
-        unsigned mode=protected_put?10u:protected_check?11u:root_fixture?9u:profile_extract?7u:profile_absent?8u:catalog_absent?6u:catalog_check?5u:profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
+        unsigned mode;
+        if (document_check || document_absent)
+            mode = document_check ? POOL_CHECK_DOCUMENT : POOL_ABSENT_DOCUMENT;
+        else
+            mode=protected_put?10u:protected_check?11u:root_fixture?9u:profile_extract?7u:profile_absent?8u:catalog_absent?6u:catalog_check?5u:profile_copy?4u:!strcmp(argv[1],"put-pool-profile-fixture")?0u:2u;
         return pool_user_package(disk,argv[3],argv[4],mode,argv[6],profile)?0:1;
     }
     if(pool_user){

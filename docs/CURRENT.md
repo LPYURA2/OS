@@ -1,5 +1,13 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.196.1 — исправление проверки гостевого переименования (кандидат)
+
+База `81de150631860170c1dfd4829bfd3767e5489f4f`. [133.195 reverse-installed-candidate](https://github.com/LPYURA2/OS/actions/runs/49272306505/job/151593428919) завершился FAIL на независимом read-only helper после успешного rename receipt. Точный лог: FILE object=44 revision=1 bytes=3 (check_entry печатает это только после полного сравнения bytes, grant/read/revoke), затем check-pool-profile-copy exit 1. Причина: этот helper предназначен для Deep Drop, mode=4 требует одинаковые bytes по двум путям (Документы и корень профиля), с разными object IDs. Для rename второй копии быть не должно. Это ошибка выбора проверяющей команды, не доказанный дефект Reverse. 133.195 не считается принятой. 133.196 cold undo уже опубликован, CI [49272987857](https://github.com/LPYURA2/OS/actions/runs/49272987857) выполняется, его старый неверный helper также не считать приёмкой.
+
+Добавлены отдельные read-only helper modes POOL_CHECK_DOCUMENT/POOL_ABSENT_DOCUMENT с проверкой реальных Документов выбранного profile. Прежняя двухкопийная проверка не ослаблена. Гостевой тест проверяет точные bytes abc, object ID из guest MOVE receipt, revision 1 и length 3, отсутствие исходного имени после rename и отсутствие нового имени после undo. Существующий helper открывает readonly pool; новых путей записи нет. Новый тест всё ещё требует подтверждения CI, включая cold undo. Production code не изменён в 196.1. Main, Alpha, форматы и дизайн сохраняются.
+
+Точка 133.197: проверить CI 193–196.1, при отрицательном результате локализовать точный этап и исправить без послаблений. При PASS дополнить штатный shutdown, пользовательскую изоляцию и остальные источники ordinary mutations/native saves. Не активировать глобально до coverage. GitHub-only, без force push. План закрытой Beta сохраняется.
+
 ## 133.196 — isolated installed cold undo (кандидат)
 
 База `8e120defa6cd1692b0586d4f003fc8211552bb02`. [133.191](https://github.com/LPYURA2/OS/actions/runs/49268711492) и [133.192](https://github.com/LPYURA2/OS/actions/runs/49269796172) 7/7 PASS; [133.193](https://github.com/LPYURA2/OS/actions/runs/49270407372) 6/7 PASS, installed pending; [133.194](https://github.com/LPYURA2/OS/actions/runs/49271532230) 2/8 PASS включая reverse-installed-candidate; [133.195](https://github.com/LPYURA2/OS/actions/runs/49272306505) выполнялся. Новых FAIL на момент проверки нет; rename 195 ещё не подтверждён.

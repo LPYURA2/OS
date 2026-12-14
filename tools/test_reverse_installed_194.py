@@ -167,6 +167,27 @@ def cold_undo_document(desktop, alice, object_id):
     desktop.screen("reverse-cold-undo")
 
 
+def check_document(program, disk, public, expected, profile, name, object_id):
+    """Cold read-only verification of the exact document, identity and bytes."""
+    with disk.open("rb") as image:
+        result = subprocess.run(
+            [program, "check-pool-profile-document", str(image.fileno()),
+             public, expected, str(profile), name],
+            pass_fds=(image.fileno(),), capture_output=True, text=True,
+        )
+    print(result.stdout, end="", flush=True)
+    require(result.returncode == 0, "document check failed: " + result.stderr)
+    require(re.search(
+        rf"^FILE object={object_id} revision=1 bytes=3$", result.stdout, re.M
+    ), "document identity, revision or length changed")
+
+
+def absent_document(program, disk, public, expected, profile, name):
+    with disk.open("rb") as image:
+        run_image(program, "absent-pool-profile-document", image, public,
+                  str(expected), str(profile), name)
+
+
 def main(efi, output):
     output.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(
@@ -217,21 +238,19 @@ def main(efi, output):
     verify(program, disk, public, package)
     expected = output / "expected-document.txt"
     expected.write_bytes(b"abc")
-    with disk.open("rb") as image:
-        run_image(program, "check-pool-profile-copy", image, public,
-                  str(expected), str(alice[1]), "reverse195.txt")
+    original_name = f"Документ-{object_id}.txt"
+    check_document(program, disk, public, expected, alice[1],
+                   "reverse195.txt", object_id)
+    absent_document(program, disk, public, expected, alice[1], original_name)
     print("REVERSE195 installed candidate: native rename receipt, "
           "independent cold document bytes PASS", flush=True)
 
     with guest(output / "cold-undo", disk) as desktop:
         cold_undo_document(desktop, alice, object_id)
     verify(program, disk, public, package)
-    # This disposable profile has exactly one newly created document.
-    # s129_new_text names it Документ-<new object id>.txt; no collisions
-    # exist in its fresh Documents folder.
-    with disk.open("rb") as image:
-        run_image(program, "check-pool-profile-copy", image, public,
-                  str(expected), str(alice[1]), f"Документ-{object_id}.txt")
+    check_document(program, disk, public, expected, alice[1],
+                   original_name, object_id)
+    absent_document(program, disk, public, expected, alice[1], "reverse195.txt")
     print("REVERSE196 installed candidate: cold journal, exact undo, "
           "original document bytes and no replay PASS", flush=True)
 
