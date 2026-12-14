@@ -1,3 +1,11 @@
+## 133.183 — запрет обхода журнала в candidate dispatcher
+
+База `c367efb489fb0d09481ed19cdb0a367300948710`. При сверке [133.179](https://github.com/LPYURA2/OS/actions/runs/49259575341) 7/7 PASS; [133.180](https://github.com/LPYURA2/OS/actions/runs/49260608264) 6/7 PASS, [133.181](https://github.com/LPYURA2/OS/actions/runs/49261897592) 4/7 PASS, [133.182](https://github.com/LPYURA2/OS/actions/runs/49262610484) выполнялся. Новый CI не подтверждён.
+
+В explorer_pump_with_tracking результат END от move planner больше не разрешает обычную файловую мутацию при наличии handler: только MARK_COPY/MARK_MOVE (без изменения диска) проходят обычный worker. Остальные неподдерживаемые новые edit-запросы получают терминальный DENIED до мутации. Добавлен host test на запрет создания файла без записи, сохранение clipboard mark и refresh. Это защитный промежуточный контракт, не пользовательская политика отказа от файловых операций. Штатный handler остаётся отключён; обычные маршруты, фундамент и дизайн не изменены. Не заявлять, что все источники мутаций, действующие streaming cursors или история в Управлении уже защищены.
+
+Проверка кода выявила зависимость tea133_prepare от отсутствия pending/terminal receipts и clipboard tickets во всех окнах: два tracked запроса могут взаимно ждать. Следующий этап 133.184: согласовать безопасное арбитрирование и invalidation/rebind, подключить durable barrier до неподдерживаемой мутации с повторной проверкой исходного ticket, проверить конкуренцию и отсутствие повторного исполнения. Затем реальный QEMU rename/CUT/undo/multiwindow/cold login, hotkey, Управление и недостающие элементы в существующем Figma. CODE_QUALITY применяется к затронутому коду; без массового форматирования, изменения ABI или сокрытия участия ИИ. Полный независимый аудит и физическое железо не подтверждены. Main и Alpha не менять. GitHub-only, без force push.
+
 ## 133.182 — долговременная граница неподдерживаемых действий Reverse (кандидат)
 
 База `0da8918a394eef9f6909745d1820cf9d519f480c`. [133.178 CI 7/7 PASS](https://github.com/LPYURA2/OS/actions/runs/49258961160); [133.179](https://github.com/LPYURA2/OS/actions/runs/49259575341), [133.180](https://github.com/LPYURA2/OS/actions/runs/49260608264) 6/7 PASS при сверке, [133.181](https://github.com/LPYURA2/OS/actions/runs/49261897592) make system PASS, CI выполнялся. Новый CI не подтверждён.

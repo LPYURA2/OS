@@ -1505,8 +1505,42 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  put(packet,1,4);put(packet+4,EX119_RENAME,4);put(packet+12,bkey.length,4);
  put(packet+16,s->snapshot.mount,8);put(packet+24,s->snapshot.sequence,8);put(packet+32,s->current,8);
  put(packet+40,ordinal,8);put(packet+48,row.entry.target,8);put(packet+56,row.revision,8);memcpy(packet+64,bkey.name,bkey.length);
+ struct reverse179_fixture x={first,second,0,true};
+ unsigned before=writes;
+
+ /* Unsupported edits must not escape tracking through the planner's END. */
+ uint8_t unsupported[EX120_EDIT_BYTES]={0};
+ put(unsupported,1,4);
+ put(unsupported+4,EX119_FILE,4);
+ put(unsupported+12,bkey.length,4);
+ put(unsupported+16,s->snapshot.mount,8);
+ put(unsupported+24,s->snapshot.sequence,8);
+ put(unsupported+32,s->current,8);
+ memcpy(unsupported+64,bkey.name,bkey.length);
+ assert(ex120_submit_edit(first,o.pid,o.handle,o.root,unsupported,sizeof unsupported,&request)==PO64_OK);
+ assert(explorer_pump_with_tracking(first,reverse179_dispatch,&x));
+ assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_DENIED);
+ assert(!x.calls&&writes==before);
+ struct po64_row missing;
+ assert(po159_lookup(&fs,snap(),&bkey,&missing)==PO64_END);
+
+ /* The ordinary clipboard mark is still allowed, without disk writes. */
+ memcpy(unsupported,packet,sizeof unsupported);
+ put(unsupported+4,EX131_MARK_COPY,4);
+ put(unsupported+12,a.length,4);
+ memset(unsupported+64,0,256);
+ memcpy(unsupported+64,a.name,a.length);
+ assert(ex120_submit_edit(first,o.pid,o.handle,o.root,unsupported,sizeof unsupported,&request)==PO64_OK);
+ assert(explorer_pump_with_tracking(first,reverse179_dispatch,&x));
+ assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
+ assert(!x.calls&&writes==before&&s->clip_op==EX131_MARK_COPY);
+ assert(ex112_submit(first,o.pid,o.handle,o.root,6,0,&request)==PO64_OK);
+ assert(ex112_pump(first));
+ assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
+ assert(!s->clip_op&&!first->cross_clip.active&&writes==before);
+ puts("REVERSE183 unsupported edit fallback denied, clipboard mark and refresh PASS");
+
  assert(ex120_submit_edit(first,o.pid,o.handle,o.root,packet,sizeof packet,&request)==PO64_OK);
- struct reverse179_fixture x={first,second,0,true};unsigned before=writes;
  assert(explorer_dispatch_tracked_move(first,request,reverse_false_success,&x)==PO64_OK);
  assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_UNCERTAIN&&writes==before);
  assert(find(&a).entry.target==row.entry.target);

@@ -971,7 +971,16 @@ bool explorer_pump_with_tracking(
     enum po64_status status = explorer_dispatch_tracked_move(
         queue, request_id, handler, context);
     if (status == PO64_END) {
-        return ex112_pump(queue);
+        const unsigned operation = (unsigned)get(queue->edit + 4, 4);
+        if (operation == EX131_MARK_COPY || operation == EX131_MARK_MOVE) {
+            /* Clipboard marks capture a row; they do not change the disk. */
+            return ex112_pump(queue);
+        }
+
+        /* END from the move planner is not permission to change files.
+         * Until the durable barrier route is connected, reject unsupported
+         * edits rather than silently making an older undo unsafe. */
+        status = PO64_DENIED;
     }
     if (status == PO64_BUSY) {
         return false;

@@ -171,3 +171,11 @@ explorer_pump_with_tracking / explorer_context_pump: единый планиро
 
 Точка 133.183: сверить CI 179–182, устранить ошибки, затем подключить durable boundary к реальным маршрутам и обеспечить отсутствие дедлока конкурирующих запросов, выполнить QEMU rename/CUT/undo/multiwindow/cold login, hotkey, Управление и недостающие элементы в существующем Figma. Следовать CODE_QUALITY и сохранять DEVELOPER_START. GitHub-only, без force push.
 
+## 133.183 — запрет обхода журнала в candidate dispatcher
+
+База `c367efb489fb0d09481ed19cdb0a367300948710`. При сверке [133.179](https://github.com/LPYURA2/OS/actions/runs/49259575341) 7/7 PASS; [133.180](https://github.com/LPYURA2/OS/actions/runs/49260608264) 6/7 PASS, [133.181](https://github.com/LPYURA2/OS/actions/runs/49261897592) 4/7 PASS, [133.182](https://github.com/LPYURA2/OS/actions/runs/49262610484) выполнялся. Новый CI не подтверждён.
+
+В explorer_pump_with_tracking результат END от move planner больше не разрешает обычную файловую мутацию при наличии handler: только MARK_COPY/MARK_MOVE (без изменения диска) проходят обычный worker. Остальные неподдерживаемые новые edit-запросы получают терминальный DENIED до мутации. Добавлен host test на запрет создания файла без записи, сохранение clipboard mark и refresh. Это защитный промежуточный контракт, не пользовательская политика отказа от файловых операций. Штатный handler остаётся отключён; обычные маршруты, фундамент и дизайн не изменены. Не заявлять, что все источники мутаций, действующие streaming cursors или история в Управлении уже защищены.
+
+Проверка кода выявила зависимость tea133_prepare от отсутствия pending/terminal receipts и clipboard tickets во всех окнах: два tracked запроса могут взаимно ждать. Следующий этап 133.184: согласовать безопасное арбитрирование и invalidation/rebind, подключить durable barrier до неподдерживаемой мутации с повторной проверкой исходного ticket, проверить конкуренцию и отсутствие повторного исполнения. Затем реальный QEMU rename/CUT/undo/multiwindow/cold login, hotkey, Управление и недостающие элементы в существующем Figma. CODE_QUALITY применяется к затронутому коду; без массового форматирования, изменения ABI или сокрытия участия ИИ. Полный независимый аудит и физическое железо не подтверждены. Main и Alpha не менять. GitHub-only, без force push.
+
