@@ -14,6 +14,7 @@
 | Фирменные функции | [Deep Drop, блок 133](architecture/DEEP_DROP_STREAM_133.md), [Style Capsule](architecture/STYLE_CAPSULE_133.md), [Style Space](architecture/STYLE_SPACE_133.md), [Офис — жизненный цикл](architecture/OFFICE_LIFECYCLE_ANIMATION.md) |
 | Дизайн | [Утверждённые ссылки на макеты](design/APPROVED_UI_REFERENCES.md) |
 | Проверки, история и refs | [TESTING.md](TESTING.md), [результаты](test-results/), [HISTORY.md](HISTORY.md), [BRANCHES.md](BRANCHES.md) |
+| Закрытая Beta и подготовка репозитория | [CLOSED_BETA_PLAN.md](CLOSED_BETA_PLAN.md) |
 | Порядок разработки | [WORKFLOW.md](WORKFLOW.md), [AGENTS.md](../AGENTS.md), [Качество исходников](CODE_QUALITY.md), [Вход владельца в разработку](DEVELOPER_START.md) |
 
 ## Хранение и продолжение разработки

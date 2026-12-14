@@ -1202,7 +1202,12 @@ static void stream_import_test(struct usr_runtime *u,const struct po64_row *sour
  assert(usr_lock(u)==USR_OK&&usr_select(u,sid)==USR_OK&&SC(true)==PO64_STALE&&!f.file);expect_empty(u);
  assert(writes==before);
  assert(SP(source,capsule_key,0,0)==PO64_OK&&list.count==2&&!memcmp(list.manifest.digest,exported_manifest.digest,64));
- assert(SC(true)==PO64_OK&&SC(true)==PO64_STALE&&!f.file&&f.opens==f.closes);
+ enum po64_status commit_status=SC(true);
+ if(commit_status!=PO64_OK){
+  fprintf(stderr,"CAPSULE stream commit status=%d active=%d opens=%zu closes=%zu writes=%u\n",
+   (int)commit_status,(int)fs.active,f.opens,f.closes,writes);
+ }
+ assert(commit_status==PO64_OK&&SC(true)==PO64_STALE&&!f.file&&f.opens==f.closes);
  printf("CAPSULE133 independent stream: archive %llu bytes > package scratch %zu, largest source chunk %zu, open/append/seal/read faults, cancel/tamper/stale epoch, exact commit and %zu/%zu discards PASS\n",(unsigned long long)source->bytes,cap,f.largest,f.closes,f.opens);
  #undef SP
  #undef SC
@@ -1528,7 +1533,8 @@ static enum po64_status reverse_false_barrier(
 static enum po64_status reverse_false_success(void *context,const struct ex178_move_plan *plan){
  (void)context;(void)plan;return PO64_OK;
 }
-static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue *second){
+static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue *second,
+ bool extended){
  struct ex111_scope *s=&first->scope;const struct nf85_owner o=s->owner;
  struct sd64_key a=key(s->directory_root,"Reverse-handoff-a.txt"),bkey=key(s->directory_root,"Reverse-handoff-b.txt");
  struct po64_row row;assert(po64_create_file(&fs,snap(),&a,5,read_pkg,0,&row)==PO64_OK);
@@ -1614,37 +1620,44 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK&&summary.latest.id);
  uint64_t older_id=summary.latest.id;
  assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
- /* A real ordinary create now records the boundary before using the
-  * existing restricted editor. Refuse a callback that only claims OK. */
  struct sd64_key created=key(s->directory_root,"Reverse-barrier-created.txt");
- assert(ex119_refresh(s,o.pid,o.handle,o.root)==PO64_OK);
- uint8_t create_packet[EX120_EDIT_BYTES]={0};
- put(create_packet,1,4);
- put(create_packet+4,EX119_FILE,4);
- put(create_packet+12,created.length,4);
- put(create_packet+16,s->snapshot.mount,8);
- put(create_packet+24,s->snapshot.sequence,8);
- put(create_packet+32,s->current,8);
- memcpy(create_packet+64,created.name,created.length);
- assert(ex120_submit_edit(first,o.pid,o.handle,o.root,create_packet,sizeof create_packet,&request)==PO64_OK);
- before=writes;
- assert(explorer_dispatch_barrier_create(first,request,reverse_false_barrier,&x)==PO64_OK);
- assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_UNCERTAIN);
- assert(writes==before&&po159_lookup(&fs,snap(),&created,&missing)==PO64_END);
+ if(extended){
+  /* A real ordinary create now records the boundary before using the
+   * existing restricted editor. Refuse a callback that only claims OK. */
+  assert(ex119_refresh(s,o.pid,o.handle,o.root)==PO64_OK);
+  uint8_t create_packet[EX120_EDIT_BYTES]={0};
+  put(create_packet,1,4);
+  put(create_packet+4,EX119_FILE,4);
+  put(create_packet+12,created.length,4);
+  put(create_packet+16,s->snapshot.mount,8);
+  put(create_packet+24,s->snapshot.sequence,8);
+  put(create_packet+32,s->current,8);
+  memcpy(create_packet+64,created.name,created.length);
+  assert(ex120_submit_edit(first,o.pid,o.handle,o.root,create_packet,sizeof create_packet,&request)==PO64_OK);
+  before=writes;
+  assert(explorer_dispatch_barrier_create(first,request,reverse_false_barrier,&x)==PO64_OK);
+  assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_UNCERTAIN);
+  assert(writes==before&&po159_lookup(&fs,snap(),&created,&missing)==PO64_END);
 
- assert(ex120_submit_edit(first,o.pid,o.handle,o.root,create_packet,sizeof create_packet,&request)==PO64_OK);
- x.defer=true;
- assert(explorer_dispatch_barrier_create(first,request,reverse_create_barrier,&x)==PO64_BUSY);
- assert(first->state==1&&first->id==request&&writes==before);
- assert(!memcmp(first->edit,create_packet,sizeof create_packet));
- x.defer=false;
- assert(explorer_dispatch_barrier_create(first,request,reverse_create_barrier,&x)==PO64_OK);
- assert(first->state==2&&!memcmp(first->edit,create_packet,sizeof create_packet));
- assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
- assert(find(&created).entry.kind==SD64_FILE);
- assert(explorer_dispatch_barrier_create(first,request,reverse_create_barrier,&x)==PO64_STALE);
- assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_DENIED);
- puts("REVERSE187 ordinary create: barrier before mutation, deferred packet, false success denied, exact receipt PASS");
+  assert(ex120_submit_edit(first,o.pid,o.handle,o.root,create_packet,sizeof create_packet,&request)==PO64_OK);
+  x.defer=true;
+  assert(explorer_dispatch_barrier_create(first,request,reverse_create_barrier,&x)==PO64_BUSY);
+  assert(first->state==1&&first->id==request&&writes==before);
+  assert(!memcmp(first->edit,create_packet,sizeof create_packet));
+  x.defer=false;
+  assert(explorer_dispatch_barrier_create(first,request,reverse_create_barrier,&x)==PO64_OK);
+  assert(first->state==2&&!memcmp(first->edit,create_packet,sizeof create_packet));
+  assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
+  assert(find(&created).entry.kind==SD64_FILE);
+  assert(explorer_dispatch_barrier_create(first,request,reverse_create_barrier,&x)==PO64_STALE);
+  assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_DENIED);
+  puts("REVERSE187 ordinary create: barrier before mutation, deferred packet, false success denied, exact receipt PASS");
+ }else{
+  /* Retain the previous shared catalog scenario and its journal workload. */
+  old=snap();
+  assert(reverse_scoped_record_barrier(&fs,s->users,&binding,old,id)==PO64_OK);
+  assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+ }
  old=snap();unsigned barrier_writes=writes;
  assert(rev177_scoped_undo(&fs,s->users,&binding,old,id,older_id)==PO64_DENIED&&writes==barrier_writes);
  assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
@@ -1669,7 +1682,7 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
 
  /* Competing rename, pending CUT/paste, and idle CUT/COPY marks in
   * the second window use the same protected handoff. */
- for(unsigned variant=0;variant<4;++variant){
+ for(unsigned variant=0;variant<(extended?4u:2u);++variant){
   const bool pending_peer=variant<2;
   const unsigned mark=variant==3?EX131_MARK_COPY:EX131_MARK_MOVE;
   assert(ex119_refresh(s,o.pid,o.handle,o.root)==PO64_OK);
@@ -1753,13 +1766,84 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  }
  row=find(&bkey);
  assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
- struct po64_row created_row=find(&created);
- assert(po64_change_file(&fs,snap(),&created_row,0)==PO64_OK);
- puts("REVERSE186 idle clipboard: CUT/COPY restored on defer, invalidated after exact source move PASS");
+ if(extended){
+  struct po64_row created_row=find(&created);
+  assert(po64_change_file(&fs,snap(),&created_row,0)==PO64_OK);
+  puts("REVERSE186 idle clipboard: CUT/COPY restored on defer, invalidated after exact source move PASS");
+ }
  puts("REVERSE185 competing CUT: exact ticket restored on defer, invalidated after remount, no replay PASS");
  puts("REVERSE184 competing requests: deferred restoration, one durable move, stale peer receipt, undo PASS");
  puts("REVERSE179 outer queue handoff: deferred admission, durable rename/undo, two windows, terminal receipt exactly once PASS");
 }
+/* A separate installation for the extended Reverse workload. Retain all
+ * journal records during its assertions, without consuming the shared
+ * catalog/Capsule fixture's finite metadata and data space. */
+static void reverse_extended_installation_test(void)
+{
+    assert(fs.active && po64_unmount(&fs) == PO64_OK);
+    memset(&volume, 0, sizeof volume);
+    memset(disk, 0, sizeof disk);
+    memset(durable, 0, sizeof durable);
+    memset(&w, 0, sizeof w);
+    writes = fail = reads = flushes = fail_flush = 0;
+    attach();
+    assert(dc64_provision(&b, 7, l.dir, D) == DC64_OK);
+    assert(ir64_provision(&b, 7, l.inode, I, F, 1) == IP64_OK);
+    assert(pp64_provision_ids(&b, &l, &w.pair, nodes, 128, current,
+                             128, &pair) == PP64_OK);
+    mount();
+    (void)mkdir(1, "System");
+    const uint64_t data = mkdir(1, "Data");
+    (void)mkdir(data, "Users");
+
+    struct ac132_gate gate = {0};
+    struct ac132_login login = {"ReverseTester", {0, 0}};
+    struct ac132_identity identity = {0};
+    assert(ac132_create(&fs, &gate, 0, 0, 0, &login,
+                        AC132_ADMIN, &identity) == PO64_OK);
+
+    static struct pr_table processes;
+    static struct ws_service windows;
+    static struct usr_runtime users;
+    pr_init(&processes);
+    ws_init(&windows);
+    assert(usr_init(&users, &processes, &windows) == USR_OK);
+    uint32_t session;
+    assert(ac132_enter_session(&fs, &users, &gate, 1, 0, &login,
+                               &session) == PO64_OK);
+    volume.attached = true;
+    volume.generation = 1;
+
+    static struct ex112_queue first, second;
+    struct pr_admission spec = {PR_NATIVE_USER, 0, 16, 65536, 4096,
+                                "Explorer"};
+    uint32_t first_pid, second_pid;
+    assert(pr_admit(&processes, &spec, &first_pid) == PR_OK);
+    assert(usr_bind(&users, session, first_pid, 16) == USR_OK);
+    spec.scheduler_handle = 17;
+    spec.page_root = 69632;
+    assert(pr_admit(&processes, &spec, &second_pid) == PR_OK);
+    assert(usr_bind(&users, session, second_pid, 17) == USR_OK);
+    assert(ex111_open(&first.scope, &fs, &users, first_pid, 16, 65536,
+                      identity.profile_id) == PO64_OK);
+    assert(ex111_open(&second.scope, &fs, &users, second_pid, 17, 69632,
+                      identity.profile_id) == PO64_OK);
+    assert(ex117_bind_volume(&first, &volume, 0) == PO64_OK);
+    assert(ex117_bind_volume(&second, &volume, 0) == PO64_OK);
+    assert(ex153_bind_state(&first, identity.profile_id) == PO64_OK);
+    assert(ex153_bind_state(&second, identity.profile_id) == PO64_OK);
+
+    reverse179_handoff_test(&first, &second, true);
+    ex112_discard(&first);
+    ex112_discard(&second);
+    assert(pr_transition(&processes, first_pid, 16, PR_EXITED) == PR_OK);
+    assert(pr_transition(&processes, second_pid, 17, PR_EXITED) == PR_OK);
+    (void)usr_reconcile(&users);
+    assert(usr_lock(&users) == USR_OK);
+    assert(po64_unmount(&fs) == PO64_OK);
+    puts("REVERSE188 extended installation: complete journal and independent fixture PASS");
+}
+
 static void reverse_broker_test(struct usr_runtime *u,uint64_t profile){
  bool deny=false;struct rev133_service reverse={.memory={&deny,reverse_test_alloc,reverse_test_release}};
  struct sd64_key a=key(profile,"Reverse-broker-a.txt"),b=key(profile,"Reverse-broker-b.txt"),c=key(profile,"Reverse-broker-c.txt");
@@ -2707,7 +2791,7 @@ int main(int argc,char **argv){
  assert(stale.scope.snapshot.mount==fs.mount_id&&!po64_snapshot_available(&fs,stale.scope.snapshot));
  assert(ex133_context_capture(&explorer,&park)==PO64_OK&&ex133_context_capture(&stale,&park)==PO64_OK);
  assert(ex133_catalog_rebind(&explorer,&volume,prior)==PO64_DENIED);
- reverse179_handoff_test(&explorer,&stale);
+ reverse179_handoff_test(&explorer,&stale,false);
  ex112_discard(&explorer);ex112_discard(&stale);
  assert(pr_transition(&processes,pid,16,PR_EXITED)==PR_OK&&pr_transition(&processes,other_pid,17,PR_EXITED)==PR_OK);(void)usr_reconcile(&u);
  assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_STALE);
@@ -2784,6 +2868,7 @@ int main(int argc,char **argv){
  capsule_test(&u,&gate,&alice,&bob,&a,&review,&second,argv[1]);
  independent_installation_test();
  workspace_independent_import_test();
+ reverse_extended_installation_test();
  puts("TEA133 signed envelope: signature/key/weak-key/magic/payload/truncation refusal, exact kind consent, durable signed catalog PASS");
  puts("TEA133 catalog page: two packages, one remount per page, no lookahead payload read, exact identities, allocation/busy/locked refusal PASS");
  puts("TEA133 session catalog: review, exact consent, protected remount, busy refusal, stale ticket, enumeration, cold load, lock/switch isolation and removal PASS");

@@ -213,3 +213,13 @@ explorer_pump_with_tracking / explorer_context_pump: единый планиро
 
 Ограничения: entry point пока не подключён к штатному pump; тесты новой ревизии ожидают CI. Другие операции, конкурирующие очереди и остальные источники записи ещё требуют integration. Точка 133.188: сверить CI 183–187, добавить маршрутизацию create и проверку DIRECTORY, расширить ordinary barrier на остальные операции с сохранением точного ticket и упорядочиванием; QEMU installed и UI после проверки. Main, Alpha, фундамент, дизайн не менять. CODE_QUALITY сохраняется. GitHub-only, без force push.
 
+## 133.188 — регрессия общего host fixture и план закрытой Beta (кандидат)
+
+База `53ba949ed7f7cda08b5f7f0758933a6f91bf6211`. [133.183 CI](https://github.com/LPYURA2/OS/actions/runs/49263587924) 7/7 PASS; [133.184](https://github.com/LPYURA2/OS/actions/runs/49264311109), [133.185](https://github.com/LPYURA2/OS/actions/runs/49264997365) 6/7 PASS, installed pending. [133.186 broker-host FAIL](https://github.com/LPYURA2/OS/actions/runs/49265643985/job/151570539865): Reverse 186/185/184 markers PASS, затем gcc-catalog abort в stream_import_test при commit Capsule (старый assert не показал status). [133.187](https://github.com/LPYURA2/OS/actions/runs/49266170146) выполнялся. Корневая причина не доказана; дополнительные записи истории могли исчерпать общий маленький host fixture.
+
+Не изменяя production code или assertions Capsule, сохранён предыдущий shared workload 133.185, расширенный Reverse 186–187 дополнительно выполняется на независимо подготовленном StyleFS того же размера, со своей сессией и двумя Explorer. Все варианты, журнал и проверки остаются; в stream import добавлен диагностический status при ошибке. Это кандидат изоляции тестовой нагрузки, не доказанное исправление production. Если CI пройдёт, отдельно воспроизвести совместный Reverse+Capsule сценарий на достаточном диске и проверить поведение при исчерпании ресурсов до активации. Если FAIL — исследовать точный status, не менять функциональность или отключать assertions ради PASS.
+
+Решение владельца 14.12.2026: Beta закрытая, только после утверждённого набора возможностей; в ходе обновлений повышать качество кода и привести репозиторий к зрелой структуре и воспроизводимой сборке. См. [CLOSED_BETA_PLAN.md](CLOSED_BETA_PLAN.md). Не менять видимость GitHub, main, принятые refs или релизы без отдельного согласования.
+
+Точка 133.189: сверить CI 184–188, сначала устранить регрессию и подтвердить shared и independent fixtures. После — продолжить ordinary barrier, installed QEMU и UI. Reverse штатно не включён. Main, Alpha, фундамент, дизайн не менять. GitHub-only, без force push.
+
