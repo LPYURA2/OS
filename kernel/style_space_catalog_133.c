@@ -314,3 +314,115 @@ enum po64_status reverse_scoped_record_barrier(
     return scoped(fs, users, binding, at.sequence,
                   reverse_record_barrier, &volume);
 }
+
+/* Expiration is determined by the durable journal, not by a directory
+ * name, age estimate or amount of free space supplied by a caller. */
+struct reverse_reclaim_request {
+    struct rev175_volume_id volume;
+    uint64_t operation;
+    uint64_t payload_bytes;
+};
+
+static enum po64_status reverse_reclaim_expired(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    struct reverse_reclaim_request *request = context;
+    struct rev173_summary history;
+    enum po64_status status = rev173_scan(
+        fs, users, at, binding->account, binding->profile, &history);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (history.pending.id) {
+        return PO64_BUSY;
+    }
+    if (request->operation > history.barrier_id) {
+        return PO64_DENIED;
+    }
+
+    uint64_t journal;
+    status = rev170_profile_dir(fs, &at, binding->account,
+                                binding->profile, false, &journal);
+    if (status != PO64_OK) {
+        return status;
+    }
+    struct sd64_key journal_key = {.parent = journal, .length = 16};
+    rev170_hex(journal_key.name, request->operation);
+    struct po64_row entry;
+    status = po159_lookup(fs, at, &journal_key, &entry);
+    if (status != PO64_OK) {
+        return status;
+    }
+    struct rev169_record record;
+    status = rev173_checked_row(fs, at, &entry, binding->account,
+                                binding->profile, &record);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (record.id != request->operation || record.phase != REV169_COMMITTED) {
+        return PO64_DENIED;
+    }
+    if (record.volume_hi != request->volume.hi ||
+        record.volume_lo != request->volume.lo) {
+        return PO64_STALE;
+    }
+
+    /* Only the system-derived storage key is eligible. A normal rename
+     * behind the same boundary must never be treated as retained data. */
+    struct sd64_key retained;
+    status = reverse_retained_key(fs, &at, binding->account,
+                                  binding->profile, record.id, false, &retained);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (sd64_compare(&record.after, &retained)) {
+        return PO64_DENIED;
+    }
+
+    struct po64_row stored;
+    status = po159_lookup(fs, at, &retained, &stored);
+    if (status != PO64_OK) {
+        return status; /* END is an already absent payload, not a new success. */
+    }
+    if (!rev169_exact(&record, &stored, &retained)) {
+        return PO64_STALE;
+    }
+    status = po64_change_file(fs, at, &stored, 0);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (po64_snapshot(fs, &at) != PO64_OK ||
+        po159_lookup(fs, at, &retained, &stored) != PO64_END) {
+        return PO64_UNCERTAIN;
+    }
+
+    /* Keep the record and its existing boundary. IDs are never reused;
+     * no historical entry is reactivated by reclaiming its payload. */
+    request->payload_bytes = record.bytes;
+    return PO64_OK;
+}
+
+enum po64_status reverse_scoped_reclaim_expired(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, uint64_t operation, uint64_t *payload_bytes)
+{
+    if (!operation || !payload_bytes || (!volume.hi && !volume.lo)) {
+        return PO64_INVALID;
+    }
+    if (!po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    struct reverse_reclaim_request request = {
+        .volume = volume,
+        .operation = operation,
+    };
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                      reverse_reclaim_expired, &request);
+    if (status == PO64_OK) {
+        *payload_bytes = request.payload_bytes;
+    }
+    return status;
+}

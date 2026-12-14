@@ -90,6 +90,14 @@ enum po64_status reverse_scoped_record_barrier(
     struct po64_service *, const struct usr_runtime *,
     const struct sp133_catalog_binding *, struct po64_snapshot,
     struct rev175_volume_id);
+/* Reclaim one exact retained file whose operation is already behind the
+ * durable undo boundary. No new boundary, no live-history removal.
+ * The successful receipt reports logical payload bytes, not free sectors.
+ * Caller must park brokers, authenticate the volume and rebind scopes. */
+enum po64_status reverse_scoped_reclaim_expired(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, uint64_t operation, uint64_t *payload_bytes);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);

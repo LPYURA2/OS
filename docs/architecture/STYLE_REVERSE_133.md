@@ -1,5 +1,15 @@
 # Style Reverse — блок 133
 
+## 133.209 — освобождение места, занятого истёкшими данными Reverse (кандидат)
+
+База `97c94bd7986e8b1577b9191ad086e5149dc78b7c` (непринятая 208), ветка `feature/styleos-reverse-209-reclaim`. [CI 204](https://github.com/LPYURA2/OS/actions/runs/49326455217): 4/8 PASS, остальные выполняются на момент подготовки. Рабочая ветка не продвигается до приёмки.
+
+Владелец отметил, что обратимое удаление файла 10 ГБ оставляет 10 ГБ занятыми. Предлагаемая политика: показывать объём сохранённых данных в Управлении; обычное обратимое удаление хранит payload, отдельное подтверждаемое удаление без восстановления освобождает место; пользовательская очистка и адаптивная очистка при дефиците — без одинакового жёсткого лимита для всех дисков. Не обещать восстановление после очистки. Учитывать предыдущую recoverable StyleFS pair: логическая длина не равна мгновенно доступным секторам. Автоматическая очистка и UI ещё не реализованы.
+
+Новый trusted reverse_scoped_reclaim_expired удаляет только один exact regular retained file по уже существующей durable boundary, не создавая новую границу и не инвалидируя активные undo records. Проверяет scoped account/profile, pending history, exact operation ID/phase, admitted volume, system-derived retained key и полную идентичность файла. Не удаляет journal record, не повторяет uncertain write; END для отсутствующего payload; output only on successful verified deletion. Никакого app IPC, общего рекурсивного удаления или очистки live history. Receipt reports logical payload bytes; физическое освобождение зависит от allocator и previous-pair fence.
+
+Host test: живой undo защищён, чужой volume denied, замена на прежнем имени остаётся, точная очистка и repeat END, после следующего metadata commit и cold mount измерение свободных секторов po116_space, журнал сохранён. Локальные тесты/сборка/санитайзеры/QEMU не выполнены. Не заявлять PASS. Следующие шаги: принять предыдущие кандидаты, проверить этот provider, добавить явное permanent delete, измерение storage usage, безопасную политику очистки/интерфейс и remaining inverse operations. Main, Style Kernel Alpha, ABI и форматы сохраняются.
+
 ## 133.208 — подключение обратимого удаления к Проводнику (кандидат)
 
 База `1017f44f22a8713c80602e7c2b7e7a70163ab84c` (непринятая 207), ветка `feature/styleos-reverse-208-delete-route`. [CI 204](https://github.com/LPYURA2/OS/actions/runs/49326455217) выполняется, рабочая ветка остаётся на 204. [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) 8/8 PASS.

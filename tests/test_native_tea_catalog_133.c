@@ -2369,6 +2369,76 @@ static void reverse_scheduled_retained_delete_test(
     puts("REVERSE208 scheduled retained delete and undo PASS");
 }
 
+/* A fenced retained file is no longer an undo candidate. Reclaim only
+ * that exact payload and prove that a later ordinary file survives. */
+static void reverse_expired_storage_test(struct usr_runtime *users)
+{
+    const uint64_t profile = fs.namespace_root;
+    const uint64_t parent = fs.namespace_parent;
+    const uint64_t account = fs.namespace_account;
+    const uint32_t session = fs.namespace_session;
+    const struct rev175_volume_id volume_id = {7, 19};
+    const struct sd64_key name = key(profile, "Reverse209-expired.bin");
+    const struct sd64_key live = key(profile, "Reverse209-live.bin");
+    static uint8_t payload[4096];
+    memset(payload, 0x5a, sizeof payload);
+    struct po64_row original, row;
+    assert(po64_create_file(&fs, snap(), &name, sizeof payload,
+                            read_selected, payload, &original) == PO64_OK);
+    struct sp133_catalog_binding binding;
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    assert(reverse_scoped_retain_file(&fs, users, &binding, snap(),
+                                      volume_id, &original) == PO64_OK);
+    struct rev173_summary history;
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    const struct rev169_record expired = history.latest;
+    uint64_t released = UINT64_MAX;
+    unsigned unchanged = writes;
+    assert(reverse_scoped_reclaim_expired(&fs, users, &binding, snap(),
+        volume_id, expired.id, &released) == PO64_DENIED);
+    assert(released == UINT64_MAX && writes == unchanged);
+
+    /* A real subsequent boundary expires this record, without making
+     * another file with the same original name eligible for deletion. */
+    assert(reverse_scoped_record_barrier(&fs, users, &binding, snap(),
+                                         volume_id) == PO64_OK);
+    assert(po64_create_file(&fs, snap(), &name, 5, read_pkg, 0, &row) == PO64_OK);
+    const uint64_t replacement_id = row.entry.target;
+    assert(po64_create_empty(&fs, snap(), &live, 0) == PO64_OK);
+    struct sfs64_space before, after;
+    assert(po116_space(&fs, snap(), 0, &before) == PO64_OK);
+    const struct rev175_volume_id wrong_volume = {7, 20};
+    unchanged = writes;
+    assert(reverse_scoped_reclaim_expired(&fs, users, &binding, snap(),
+        wrong_volume, expired.id, &released) == PO64_STALE);
+    assert(released == UINT64_MAX && writes == unchanged);
+    assert(reverse_scoped_reclaim_expired(&fs, users, &binding, snap(),
+        volume_id, expired.id, &released) == PO64_OK);
+    assert(released == sizeof payload && find(&name).entry.target == replacement_id);
+    unchanged = writes;
+    released = UINT64_MAX;
+    assert(reverse_scoped_reclaim_expired(&fs, users, &binding, snap(),
+        volume_id, expired.id, &released) == PO64_END);
+    assert(released == UINT64_MAX && writes == unchanged);
+
+    /* The previous recoverable pair may still pin sectors. A later
+     * ordinary metadata commit retires that reference. Measure the
+     * allocator's free sectors, not just absence of the directory name. */
+    row = find(&live);
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+    cold();
+    assert(po159_lookup(&fs, snap(), &expired.after, &row) == PO64_END);
+    assert(find(&name).entry.target == replacement_id);
+    assert(po116_space(&fs, snap(), 0, &after) == PO64_OK);
+    assert(after.free_sectors >= before.free_sectors + sizeof payload / 512);
+    assert(rev173_scan(&fs, users, snap(), account, profile, &history) == PO64_OK);
+    assert(history.barrier_id > expired.id && !history.latest.id && !history.pending.id);
+    row = find(&name);
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    puts("REVERSE209 expired payload reclaim: live history protected, exact bytes and free sectors PASS");
+}
+
 /* A separate installation for the extended Reverse workload. Retain all
  * journal records during its assertions, without consuming the shared
  * catalog/Capsule fixture's finite metadata and data space. */
@@ -2436,6 +2506,7 @@ static void reverse_extended_installation_test(void)
     assert(pr_transition(&processes, second_pid, 17, PR_EXITED) == PR_OK);
     (void)usr_reconcile(&users);
     reverse_retained_delete_test(&users);
+    reverse_expired_storage_test(&users);
     puts("REVERSE188 extended installation: complete journal and independent fixture PASS");
     reverse_metadata_pressure_test(&users, &gate, &login,
                                    identity.profile_id);
