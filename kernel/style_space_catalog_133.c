@@ -985,3 +985,45 @@ enum po64_status reverse_scoped_history_display(
     }
     return status;
 }
+
+/* Controller review is not an authorization token: the protected gate
+ * still authenticates the binding and checks the exact durable journal. */
+enum po64_status reverse_reviewed_clear(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, const struct reverse_management_review *review,
+    bool confirmed, uint64_t *clear_id)
+{
+    if (!review || !clear_id || review->clear_id > review->last_id) {
+        return PO64_INVALID;
+    }
+    if (!confirmed) {
+        return PO64_CANCELLED;
+    }
+    if (!reverse_management_review_matches(review, binding, volume, at.sequence) ||
+        !po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    return reverse_scoped_clear_history(fs, users, binding, at, volume,
+                                        review->last_id, true, clear_id);
+}
+
+enum po64_status reverse_reviewed_clear_step(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, const struct reverse_management_review *review,
+    uint64_t *payload_bytes)
+{
+    if (!review || !payload_bytes || review->clear_id > review->last_id) {
+        return PO64_INVALID;
+    }
+    if (!reverse_management_review_matches(review, binding, volume, at.sequence) ||
+        !po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    if (!review->clear_id) {
+        return PO64_DENIED;
+    }
+    return reverse_scoped_clear_step(fs, users, binding, at, volume,
+                                     review->clear_id, payload_bytes);
+}

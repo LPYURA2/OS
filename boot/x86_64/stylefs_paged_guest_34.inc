@@ -2932,6 +2932,59 @@ __attribute__((noinline)) enum po64_status s133_reverse_management_entry(
     return status;
 }
 
+/* Explicit controller actions only. These are not scheduled by the
+ * desktop loop; cancellation never enters the storage gate. */
+__attribute__((noinline)) enum po64_status s133_reverse_management_clear(
+    const struct reverse_management_review *review, bool confirmed, uint64_t *out)
+{
+    if (!review || !out) {
+        return PO64_INVALID;
+    }
+    if (!confirmed) {
+        return PO64_CANCELLED;
+    }
+    struct po64_snapshot snapshot;
+    struct sp133_catalog_binding binding;
+    struct rev175_volume_id volume;
+    enum po64_status status = reverse_management_admit(
+        &snapshot, &binding, &volume);
+    if (status != PO64_OK) {
+        return status;
+    }
+    uint64_t clear_id;
+    status = reverse_reviewed_clear(&s34_work.volume.objects, usr_global(),
+        &binding, snapshot, volume, review, true, &clear_id);
+    status = tea133_rebound(snapshot, binding.session, status);
+    if (status == PO64_OK) {
+        *out = clear_id;
+    }
+    return status;
+}
+
+__attribute__((noinline)) enum po64_status s133_reverse_management_clear_step(
+    const struct reverse_management_review *review, uint64_t *out)
+{
+    if (!review || !out) {
+        return PO64_INVALID;
+    }
+    struct po64_snapshot snapshot;
+    struct sp133_catalog_binding binding;
+    struct rev175_volume_id volume;
+    enum po64_status status = reverse_management_admit(
+        &snapshot, &binding, &volume);
+    if (status != PO64_OK) {
+        return status;
+    }
+    uint64_t payload_bytes;
+    status = reverse_reviewed_clear_step(&s34_work.volume.objects, usr_global(),
+        &binding, snapshot, volume, review, &payload_bytes);
+    status = tea133_rebound(snapshot, binding.session, status);
+    if (status == PO64_OK) {
+        *out = payload_bytes;
+    }
+    return status;
+}
+
 /* Both candidate Explorer callbacks share the existing installed
  * storage admission. They are entered only with an exact parked request;
  * no application execution or queue pumping is permitted until rebound. */

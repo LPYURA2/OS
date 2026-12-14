@@ -179,6 +179,19 @@ static inline bool reverse_management_review_matches(
         review->binding.epoch == binding->epoch &&
         review->volume.hi == volume.hi && review->volume.lo == volume.lo;
 }
+/* Confirm only the reviewed history, and advance a previously confirmed
+ * cleanup by one durable record. Refresh the review after every success.
+ * No background policy or automatic cleanup is installed by these APIs. */
+enum po64_status reverse_reviewed_clear(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, const struct reverse_management_review *,
+    bool confirmed, uint64_t *clear_id);
+enum po64_status reverse_reviewed_clear_step(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, const struct reverse_management_review *,
+    uint64_t *payload_bytes);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);
@@ -188,5 +201,9 @@ enum po64_status s133_reverse_management_review(
 enum po64_status s133_reverse_management_entry(
     const struct reverse_management_review *, uint64_t newest_offset,
     struct reverse_history_display *);
+enum po64_status s133_reverse_management_clear(
+    const struct reverse_management_review *, bool confirmed, uint64_t *clear_id);
+enum po64_status s133_reverse_management_clear_step(
+    const struct reverse_management_review *, uint64_t *payload_bytes);
 #endif
 #endif

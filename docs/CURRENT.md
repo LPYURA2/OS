@@ -1,5 +1,13 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.219 — подтверждённая очистка через системный мост (кандидат)
+
+База `d3e88a473b95ecc6e9913d356a7d3fade527b12f` (непринятая 218), отдельная ветка `feature/styleos-reverse-219-reviewed-clear`. Рабочая ветка остаётся на принятой 213. [CI 216](https://github.com/LPYURA2/OS/actions/runs/49338259249) на момент сверки 4/8 PASS, 4 выполняются. Не продвигать 217–219 до фактической приёмки.
+
+Добавлены reverse_reviewed_clear/clear_step и trusted desktop-only s133_reverse_management_clear/clear_step. Отказ от подтверждения не вызывает storage gate. Подтверждение связывается с active account/profile/session/epoch, volume, durable sequence и точным reviewed journal tail. Существующий scoped gate дополнительно проверяет историю; cleanup только за durable clear marker, по одной записи за вызов, с обязательным rebound. После успешного шага требуется свежий review; stale повтор не удаляет следующую запись. Нет фоновой политики или автозапуска очистки, публичного IPC/SDK и изменений формата диска. Host fixture проверяет отказ, stale sequence/volume, подтверждение, stale replay после каждого шага и продолжение после cold reopen. UI пока не подключён, Figma не менялась, новых экранов нет.
+
+Локальная сборка/санитайзеры/QEMU не выполнены, новый PASS не заявляется. Следующий шаг: результаты CI 216 и объединённая приёмка 217–219, подключение существующего интерфейса и оставшиеся inverse providers. Main и Style Kernel Alpha не изменены.
+
 ## 133.218 — системный мост Управления для чтения Reverse (кандидат)
 
 База `59f68ab589e1a2b8d55c92dd374f5c95ce69d7c2` (непринятая 217), отдельная ветка `feature/styleos-reverse-218-management-bridge`. Рабочая ветка остаётся на принятой 213. [CI 216](https://github.com/LPYURA2/OS/actions/runs/49338259249) выполняется; 217–218 не запускать дублирующий полный CI до результата.

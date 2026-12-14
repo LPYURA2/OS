@@ -2597,9 +2597,27 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(reverse_scoped_clear_history(&fs, users, &binding, snap(),
         volume_id, last - 1, true, &clear) == PO64_STALE);
     assert(clear == UINT64_MAX && writes == unchanged);
-    assert(reverse_scoped_clear_history(&fs, users, &binding, snap(),
-        volume_id, last, true, &clear) == PO64_OK);
+    struct reverse_management_review review = {
+        .binding = binding, .volume = volume_id, .sequence = snap().sequence,
+        .last_id = last, .clear_id = history.clear_id,
+    };
+    assert(reverse_reviewed_clear(&fs, users, &binding, snap(),
+        volume_id, &review, false, &clear) == PO64_CANCELLED);
+    assert(reverse_reviewed_clear(&fs, users, &binding, snap(),
+        wrong_volume, &review, true, &clear) == PO64_STALE);
+    struct reverse_management_review stale_review = review;
+    ++stale_review.sequence;
+    assert(reverse_reviewed_clear(&fs, users, &binding, snap(),
+        volume_id, &stale_review, true, &clear) == PO64_STALE);
+    assert(clear == UINT64_MAX && writes == unchanged);
+    assert(reverse_reviewed_clear(&fs, users, &binding, snap(),
+        volume_id, &review, true, &clear) == PO64_OK);
     assert(clear == last + 1);
+    unchanged = writes;
+    uint64_t untouched = UINT64_MAX;
+    assert(reverse_reviewed_clear_step(&fs, users, &binding, snap(),
+        volume_id, &review, &untouched) == PO64_STALE);
+    assert(untouched == UINT64_MAX && writes == unchanged);
 
     /* Cold boot immediately after the marker: no old undo or UI entry. */
     cold();
@@ -2634,8 +2652,17 @@ static void reverse_user_clear_test(struct usr_runtime *users)
         volume_id, clear - 1, &released) == PO64_STALE);
     assert(writes == unchanged);
     for (uint64_t step = 0; step < cleanup_records; ++step) {
-        assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
-            volume_id, clear, &released) == PO64_OK);
+        review = (struct reverse_management_review){
+            .binding = binding, .volume = volume_id, .sequence = snap().sequence,
+            .last_id = history.last_id, .clear_id = history.clear_id,
+        };
+        assert(reverse_reviewed_clear_step(&fs, users, &binding, snap(),
+            volume_id, &review, &released) == PO64_OK);
+        unchanged = writes;
+        untouched = UINT64_MAX;
+        assert(reverse_reviewed_clear_step(&fs, users, &binding, snap(),
+            volume_id, &review, &untouched) == PO64_STALE);
+        assert(writes == unchanged && untouched == UINT64_MAX);
         assert(released <= sizeof payload - total);
         total += released;
 
@@ -2710,6 +2737,7 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
     puts("REVERSE210 confirmed clear: cold marker, bounded cleanup, preserved live files and monotonic IDs PASS");
     puts("REVERSE214 cold cleanup resume, exact retained bytes and allocator space PASS");
+    puts("REVERSE219 reviewed clear: explicit consent, stale refusal and durable cleanup steps PASS");
 }
 
 /* A separate installation for the extended Reverse workload. Retain all
