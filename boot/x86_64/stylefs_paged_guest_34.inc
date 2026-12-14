@@ -2698,25 +2698,111 @@ enum po64_status s133_reverse_summary(struct rev175_volume_id *identity,struct r
  rc=tea133_rebound(old,binding.session,rc);if(rc!=PO64_OK)return rc;
  *identity=id;*out=result;return PO64_OK;
 }
-/* Candidate outer supervisor move callback. Not called from the broker
- * pump or application trap; explorer_dispatch_tracked_move first parks the request.
- * Do not enable routing until the remaining mutation barriers are in place. */
-static __attribute__((unused,noinline)) enum po64_status reverse_commit_explorer_move(void *opaque,const struct ex178_move_plan *plan){
- if(!plan||opaque!=&s34_work.volume)return PO64_INVALID;
- struct po64_service *fs=&s34_work.volume.objects;const struct usr_runtime *u=usr_global();
- struct s34_guard *g=&s34_work.guard;struct po64_snapshot old;
- if(!g->pool_mode||!s132_configured||!tea133_prepare(&old))return PO64_BUSY;
- if(old.mount!=plan->at.mount||old.sequence!=plan->at.sequence)return PO64_STALE;
- struct ex112_queue *owner=ex133_context_find(&s133_contexts,plan->owner.pid,plan->owner.handle,plan->owner.root);
- if(!owner||owner->scope.fs!=fs||owner->scope.owner.session!=plan->owner.session||owner->volume_selected)return PO64_DENIED;
- struct rev175_volume_id id;enum po64_status rc=rev175_bind_system(fs,old,installed_pool_boot_context(),
-  s130_private.pool.control.layout.id,g->ata.sectors,&g->data,&g->control,&s132_geometry,s132_generation,g,&id);
- if(rc!=PO64_OK)return rc;
- struct sp133_catalog_binding binding;rc=sp133_catalog_bind(fs,u,&binding);if(rc!=PO64_OK)return rc;
- if(binding.session!=plan->owner.session)return PO64_DENIED;
- rc=rev177_scoped_move(fs,u,&binding,old,id,&plan->source,&plan->destination);
- return tea133_rebound(old,binding.session,rc);
+/* Both candidate Explorer callbacks share the existing installed
+ * storage admission. They are entered only with an exact parked request;
+ * no application execution or queue pumping is permitted until rebound. */
+struct reverse_explorer_admission {
+    struct po64_snapshot snapshot;
+    struct rev175_volume_id volume;
+    struct sp133_catalog_binding binding;
+};
+
+static enum po64_status reverse_admit_explorer_action(
+    void *context, struct nf85_owner actor, struct po64_snapshot expected,
+    struct reverse_explorer_admission *admission)
+{
+    if (context != &s34_work.volume || !admission) {
+        return PO64_INVALID;
+    }
+
+    struct po64_service *fs = &s34_work.volume.objects;
+    struct s34_guard *guard = &s34_work.guard;
+    struct po64_snapshot current;
+    if (!guard->pool_mode || !s132_configured ||
+        !tea133_prepare(&current)) {
+        return PO64_BUSY;
+    }
+    if (current.mount != expected.mount ||
+        current.sequence != expected.sequence) {
+        return PO64_STALE;
+    }
+
+    struct ex112_queue *owner = ex133_context_find(
+        &s133_contexts, actor.pid, actor.handle, actor.root);
+    if (!owner || owner->state || !owner->id || owner->op != 5 ||
+        owner->scope.fs != fs || owner->volume_selected ||
+        owner->scope.owner.session != actor.session ||
+        owner->scope.snapshot.mount != expected.mount ||
+        owner->scope.snapshot.sequence != expected.sequence ||
+        !owner->scope.edit_allowed ||
+        !s865_system_explorer_owner(actor.pid, actor.session)) {
+        return PO64_DENIED;
+    }
+
+    struct reverse_explorer_admission result = {.snapshot = current};
+    enum po64_status status = rev175_bind_system(
+        fs, current, installed_pool_boot_context(),
+        s130_private.pool.control.layout.id, guard->ata.sectors,
+        &guard->data, &guard->control, &s132_geometry, s132_generation,
+        guard, &result.volume);
+    if (status != PO64_OK) {
+        return status;
+    }
+    status = sp133_catalog_bind(fs, usr_global(), &result.binding);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (result.binding.session != actor.session ||
+        result.binding.profile != owner->scope.directory_root) {
+        return PO64_DENIED;
+    }
+    *admission = result;
+    return PO64_OK;
 }
+
+/* Candidate move callback: only the reviewed operation is executed by
+ * the protected gate. Every remount must restore the restricted profile. */
+static __attribute__((unused,noinline)) enum po64_status
+reverse_commit_explorer_move(void *context, const struct ex178_move_plan *plan)
+{
+    if (!plan) {
+        return PO64_INVALID;
+    }
+    struct reverse_explorer_admission admission;
+    enum po64_status status = reverse_admit_explorer_action(
+        context, plan->owner, plan->at, &admission);
+    if (status != PO64_OK) {
+        return status;
+    }
+    status = rev177_scoped_move(
+        &s34_work.volume.objects, usr_global(), &admission.binding,
+        admission.snapshot, admission.volume, &plan->source,
+        &plan->destination);
+    return tea133_rebound(admission.snapshot, admission.binding.session,
+                          status);
+}
+
+/* This callback publishes history only. The queue dispatcher rechecks
+ * the rebound scope before the ordinary editor can run. In particular,
+ * BUSY, FULL or UNCERTAIN cannot authorize an unjournaled mutation.
+ * Neither callback is enabled in the installed worker yet. */
+static __attribute__((unused,noinline)) enum po64_status
+reverse_commit_explorer_barrier(void *context, struct nf85_owner actor,
+                               struct po64_snapshot expected)
+{
+    struct reverse_explorer_admission admission;
+    enum po64_status status = reverse_admit_explorer_action(
+        context, actor, expected, &admission);
+    if (status != PO64_OK) {
+        return status;
+    }
+    status = reverse_scoped_record_barrier(
+        &s34_work.volume.objects, usr_global(), &admission.binding,
+        admission.snapshot, admission.volume);
+    return tea133_rebound(admission.snapshot, admission.binding.session,
+                          status);
+}
+
 /* Trusted shell controller candidate. Exact last reviewed ID only; not
  * invoked by any UI/hotkey until all ordinary file routes are fenced. */
 enum po64_status s133_reverse_undo(uint64_t expected){
