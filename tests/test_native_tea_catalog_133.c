@@ -1491,6 +1491,9 @@ static enum po64_status reverse179_dispatch(void *opaque,const struct ex178_move
  assert(ex133_catalog_rebind(x->second,&volume,plan->at)==PO64_OK);
  return PO64_OK;
 }
+static enum po64_status reverse_false_success(void *context,const struct ex178_move_plan *plan){
+ (void)context;(void)plan;return PO64_OK;
+}
 static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue *second){
  struct ex111_scope *s=&first->scope;const struct nf85_owner o=s->owner;
  struct sd64_key a=key(s->directory_root,"Reverse-handoff-a.txt"),bkey=key(s->directory_root,"Reverse-handoff-b.txt");
@@ -1504,11 +1507,15 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  put(packet+40,ordinal,8);put(packet+48,row.entry.target,8);put(packet+56,row.revision,8);memcpy(packet+64,bkey.name,bkey.length);
  assert(ex120_submit_edit(first,o.pid,o.handle,o.root,packet,sizeof packet,&request)==PO64_OK);
  struct reverse179_fixture x={first,second,0,true};unsigned before=writes;
- assert(ex179_dispatch_move(first,request+1,reverse179_dispatch,&x)==PO64_STALE&&!x.calls);
- assert(ex179_dispatch_move(first,request,reverse179_dispatch,&x)==PO64_BUSY&&x.calls==1&&first->state==1&&writes==before);
+ assert(explorer_dispatch_tracked_move(first,request,reverse_false_success,&x)==PO64_OK);
+ assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_UNCERTAIN&&writes==before);
+ assert(find(&a).entry.target==row.entry.target);
+ assert(ex120_submit_edit(first,o.pid,o.handle,o.root,packet,sizeof packet,&request)==PO64_OK);
+ assert(explorer_dispatch_tracked_move(first,request+1,reverse179_dispatch,&x)==PO64_STALE&&!x.calls);
+ assert(explorer_dispatch_tracked_move(first,request,reverse179_dispatch,&x)==PO64_BUSY&&x.calls==1&&first->state==1&&writes==before);
  x.defer=false;
- assert(ex179_dispatch_move(first,request,reverse179_dispatch,&x)==PO64_OK&&x.calls==2&&first->state==2);
- assert(ex179_dispatch_move(first,request,reverse179_dispatch,&x)==PO64_STALE&&x.calls==2);
+ assert(explorer_dispatch_tracked_move(first,request,reverse179_dispatch,&x)==PO64_OK&&x.calls==2&&first->state==2);
+ assert(explorer_dispatch_tracked_move(first,request,reverse179_dispatch,&x)==PO64_STALE&&x.calls==2);
  assert(!ex112_pump(first)&&find(&bkey).entry.target==row.entry.target);
  assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
  assert(rev169_get(receipt,8)==s->snapshot.mount&&rev169_get(receipt+8,8)==s->snapshot.sequence);

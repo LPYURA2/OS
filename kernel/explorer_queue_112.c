@@ -828,46 +828,125 @@ enum po64_status ex178_queue_plan(struct ex112_queue *q,uint64_t expected,struct
  return ex178_plan_move(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
   get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,out);
 }
-enum po64_status ex179_dispatch_move(struct ex112_queue *q,uint64_t expected,ex179_move_dispatch dispatch,void *ctx){
- if(!dispatch||!ctx)return PO64_INVALID;
- struct ex178_move_plan plan;enum po64_status rc=ex178_queue_plan(q,expected,&plan);
- if(rc!=PO64_OK)return rc;
- struct ex111_scope *s=&q->scope;struct po64_service *fs=s->fs;
- if(!fs->namespace_root||!fs->namespace_account||!fs->namespace_session)return PO64_DENIED;
- /* Single synchronous supervisor turn, no process scheduling or queue
-  * pumps inside dispatch. Keep request ID/packet; hide only its busy and
-  * clipboard markers from the existing exclusive mount gate. */
- const unsigned clip=s->clip_op;const bool cross_clip=q->cross_clip.active;
- const uint64_t account=fs->namespace_account,profile=fs->namespace_root,current=s->current;
- q->state=0;s->clip_op=0;q->cross_clip.active=false;
- rc=dispatch(ctx,&plan);
- /* Even a failed dispatch may have retired the mount. Never fall back to
-  * the ordinary unjournaled mutation after entering the protected gate. */
- if(q->id!=expected||q->state||q->op!=5||s->fs!=fs||s->current!=current||
-    s->owner.pid!=plan.owner.pid||s->owner.session!=plan.owner.session||
-    s->owner.handle!=plan.owner.handle||s->owner.root!=plan.owner.root)return PO64_UNCERTAIN;
- bool unchanged=po64_snapshot_available(fs,plan.at);
- bool rebound=fs->active&&fs->namespace_root==profile&&fs->namespace_account==account&&
-  fs->namespace_session==plan.owner.session&&
-  authorized(q,plan.owner.pid,plan.owner.handle,plan.owner.root)&&po64_snapshot_available(fs,s->snapshot);
- if(rc==PO64_BUSY&&unchanged&&rebound){
-  s->clip_op=clip;q->cross_clip.active=cross_clip;q->state=1;return PO64_BUSY;
- }
- if(rc==PO64_OK&&(!rebound||fs->mount_id==plan.at.mount||fs->pair.sequence<=plan.at.sequence))rc=PO64_UNCERTAIN;
- if(rc==PO64_END||rc==PO64_BUSY)rc=PO64_DENIED;
- if(rc==PO64_OK){
-  put(q->wire,s->snapshot.mount,8);put(q->wire+8,s->snapshot.sequence,8);put(q->wire+16,s->current,8);
- }
- if(unchanged&&rebound&&rc!=PO64_OK&&rc!=PO64_UNCERTAIN){
-  s->clip_op=clip;q->cross_clip.active=cross_clip;
- }else{
-  s->clip_op=0;s->clip=(struct po64_row){0};s->clip_at=(struct po64_snapshot){0};s->clip_ordinal=0;
-  q->cross_clip.active=false;
- }
- q->paused=q->pause_seen=false;q->result=rc;q->state=2;
- /* OK means terminal receipt is ready, not that the mutation succeeded.
-  * The client consumes its exact operation result through ex112_take. */
- return PO64_OK;
+/* Rebinding alone does not establish that the reviewed file moved.
+ * Verify the final namespace before publishing a successful receipt.
+ * On failed readback the operation may already be durable: do not retry. */
+static bool tracked_move_confirmed(struct ex111_scope *scope,
+                                   const struct ex178_move_plan *plan)
+{
+    struct po64_row destination;
+    enum po64_status status = po159_lookup(scope->fs, scope->snapshot,
+                                           &plan->destination, &destination);
+    if (status != PO64_OK ||
+        destination.entry.kind != SD64_FILE ||
+        destination.entry.target != plan->source.entry.target ||
+        destination.revision != plan->source.revision ||
+        destination.bytes != plan->source.bytes) {
+        return false;
+    }
+
+    struct po64_row source;
+    status = po159_lookup(scope->fs, scope->snapshot,
+                          &plan->source.entry.key, &source);
+    return status == PO64_END &&
+           po64_snapshot_available(scope->fs, scope->snapshot);
+}
+
+enum po64_status explorer_dispatch_tracked_move(
+    struct ex112_queue *queue, uint64_t request_id,
+    explorer_tracked_move_handler dispatch, void *context)
+{
+    if (!dispatch || !context) {
+        return PO64_INVALID;
+    }
+
+    struct ex178_move_plan plan;
+    enum po64_status status = ex178_queue_plan(queue, request_id, &plan);
+    if (status != PO64_OK) {
+        return status;
+    }
+
+    struct ex111_scope *scope = &queue->scope;
+    struct po64_service *fs = scope->fs;
+    const uint64_t account = fs->namespace_account;
+    const uint64_t profile = fs->namespace_root;
+    const uint64_t current_directory = scope->current;
+    if (!profile || !account || !fs->namespace_session) {
+        return PO64_DENIED;
+    }
+
+    /* The synchronous handler needs idle queues to access the protected
+     * journal. Park only this request's busy markers, not its identity.
+     * No process scheduling or queue pumping is permitted in the handler. */
+    const unsigned clipboard_operation = scope->clip_op;
+    const bool cross_clipboard = queue->cross_clip.active;
+    queue->state = 0;
+    scope->clip_op = 0;
+    queue->cross_clip.active = false;
+    status = dispatch(context, &plan);
+
+    if (queue->id != request_id || queue->state || queue->op != 5 ||
+        scope->fs != fs || scope->current != current_directory ||
+        scope->owner.pid != plan.owner.pid ||
+        scope->owner.session != plan.owner.session ||
+        scope->owner.handle != plan.owner.handle ||
+        scope->owner.root != plan.owner.root) {
+        return PO64_UNCERTAIN;
+    }
+
+    const bool unchanged = po64_snapshot_available(fs, plan.at);
+    const bool rebound =
+        fs->active && fs->namespace_root == profile &&
+        fs->namespace_account == account &&
+        fs->namespace_session == plan.owner.session &&
+        authorized(queue, plan.owner.pid, plan.owner.handle, plan.owner.root) &&
+        po64_snapshot_available(fs, scope->snapshot);
+
+    if (status == PO64_BUSY && unchanged && rebound) {
+        scope->clip_op = clipboard_operation;
+        queue->cross_clip.active = cross_clipboard;
+        queue->state = 1;
+        return PO64_BUSY;
+    }
+
+    /* A handler result is provisional until the exact restricted profile
+     * and file identity have been recovered. Never fall back to an
+     * unjournaled mutation after entering the protected gate. */
+    if (status == PO64_OK &&
+        (!rebound || fs->mount_id == plan.at.mount ||
+         fs->pair.sequence <= plan.at.sequence ||
+         !tracked_move_confirmed(scope, &plan))) {
+        status = PO64_UNCERTAIN;
+    }
+    if (status == PO64_END || status == PO64_BUSY) {
+        status = PO64_DENIED;
+    }
+
+    if (status == PO64_OK) {
+        put(queue->wire, scope->snapshot.mount, 8);
+        put(queue->wire + 8, scope->snapshot.sequence, 8);
+        put(queue->wire + 16, scope->current, 8);
+    }
+
+    if (unchanged && rebound && status != PO64_OK &&
+        status != PO64_UNCERTAIN) {
+        scope->clip_op = clipboard_operation;
+        queue->cross_clip.active = cross_clipboard;
+    } else {
+        scope->clip_op = 0;
+        scope->clip = (struct po64_row){0};
+        scope->clip_at = (struct po64_snapshot){0};
+        scope->clip_ordinal = 0;
+        queue->cross_clip.active = false;
+    }
+
+    queue->paused = queue->pause_seen = false;
+    queue->result = status;
+    queue->state = 2;
+
+    /* The dispatch succeeded in publishing a terminal receipt; the actual
+     * operation status belongs to ex112_take, not this return value. */
+    return PO64_OK;
 }
 bool ex112_pump(struct ex112_queue *q){
  if(!q||q->state!=1)return false;

@@ -2699,9 +2699,9 @@ enum po64_status s133_reverse_summary(struct rev175_volume_id *identity,struct r
  *identity=id;*out=result;return PO64_OK;
 }
 /* Candidate outer supervisor move callback. Not called from the broker
- * pump or application trap; ex179_dispatch_move first parks the request.
+ * pump or application trap; explorer_dispatch_tracked_move first parks the request.
  * Do not enable routing until the remaining mutation barriers are in place. */
-static __attribute__((unused,noinline)) enum po64_status s179_reverse_move(void *opaque,const struct ex178_move_plan *plan){
+static __attribute__((unused,noinline)) enum po64_status reverse_commit_explorer_move(void *opaque,const struct ex178_move_plan *plan){
  if(!plan||opaque!=&s34_work.volume)return PO64_INVALID;
  struct po64_service *fs=&s34_work.volume.objects;const struct usr_runtime *u=usr_global();
  struct s34_guard *g=&s34_work.guard;struct po64_snapshot old;

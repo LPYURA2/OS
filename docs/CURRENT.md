@@ -1,5 +1,13 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.180 — читаемость и проверка результата передачи операции Reverse (кандидат)
+
+База `96b200d9bc09f8b915089b5827beb5a33cad982c`. [133.176 CI 7/7 PASS](https://github.com/LPYURA2/OS/actions/runs/49257402204) по всем job results; [133.177 CI](https://github.com/LPYURA2/OS/actions/runs/49258028283) 6/7 PASS, installed ещё выполнялся; 178/179 CI ещё выполнялись. Новый CI не подтверждён.
+
+В ответ на вопрос владельца о качестве кода проведён выборочный обзор дерева и исходников, добавлен [CODE_QUALITY.md](CODE_QUALITY.md), ссылка в PROJECT/AGENTS. Не полный независимый аудит. Локально переименован внутренний новый dispatcher в explorer_dispatch_tracked_move, handler — explorer_tracked_move_handler, installed callback — reverse_commit_explorer_move; более читаемые шаги, без массового форматирования или изменения SDK/ABI. Добавлена проверка точного объекта, ревизии, размера, отсутствия старого пути после защищённого rebind перед успешным receipt; при несогласованности UNCERTAIN, никакого повторного выполнения. Тест ложного OK без мутации, сохранены 179 tests. В штатном pump всё ещё не активирован, требуются барьеры unsupported mutations и live installed checks. Не считать Reverse завершённым.
+
+Точка 133.181: сверить CI 177–180, затем завершить контролируемую штатную маршрутизацию и барьеры неподдерживаемых изменений; проверка QEMU rename/CUT/undo/multiwindow/cold login, hotkey, Управление и недостающие элементы в существующем Figma. Следовать новому стандарту в затрагиваемых модулях; отдельное комплексное ревью перед публичным выпуском предложено, не заменяет план фирменных функций. Main, Alpha, Setup, дизайн и фундамент не менять. GitHub-only, без force push.
+
 ## 133.179 — внешний handoff очереди Explorer и terminal receipt (кандидат)
 
 База `6687bd3c11248ce4ce0fbd3e71380e9e8c069486`. [133.173](https://github.com/LPYURA2/OS/actions/runs/49255626970) и [133.174](https://github.com/LPYURA2/OS/actions/runs/49256185060) 7/7 PASS. [133.176](https://github.com/LPYURA2/OS/actions/runs/49257402204) 6/7 PASS, installed ещё выполнялся; [133.177](https://github.com/LPYURA2/OS/actions/runs/49258028283) broker-host PASS, guest ещё выполнялись; [133.178](https://github.com/LPYURA2/OS/actions/runs/49258961160) выполнялся. Новый CI не подтверждён.
