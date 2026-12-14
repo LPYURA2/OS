@@ -107,6 +107,7 @@ static inline bool rev170_source(void *ctx,uint64_t at,uint8_t *p,size_t n){
 static inline bool rev170_same(const struct rev169_record *a,const struct rev169_record *b){
  return a->id==b->id&&a->account==b->account&&a->profile==b->profile&&a->volume_hi==b->volume_hi&&
  a->volume_lo==b->volume_lo&&a->object==b->object&&a->revision==b->revision&&a->bytes==b->bytes&&
+ a->created_at==b->created_at&&
  !sd64_compare(&a->before,&b->before)&&!sd64_compare(&a->after,&b->after);
 }
 static __attribute__((noinline,unused)) enum po64_status rev170_read_row(struct po64_service *fs,struct po64_snapshot at,

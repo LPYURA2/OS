@@ -2937,6 +2937,29 @@ static void reverse_journal_test(struct usr_runtime *u,uint64_t profile){
  uint8_t wire[REV169_BYTES],again[REV169_BYTES];struct rev169_record decoded={0};
  assert(rev169_encode(&r,wire,sizeof wire)&&rev169_decode(wire,sizeof wire,&decoded));
  assert(rev169_encode(&decoded,again,sizeof again)&&!memcmp(wire,again,sizeof wire));
+ assert(wire[7] == '1' && decoded.created_at == 0);
+ struct rev169_record dated = r;
+ dated.created_at = UINT64_C(1800000000);
+ assert(rev169_encode(&dated, wire, sizeof wire) && wire[7] == '2');
+ assert(rev169_decode(wire, sizeof wire, &decoded) &&
+        decoded.created_at == dated.created_at);
+ assert(rev169_encode(&decoded, again, sizeof again) && !memcmp(wire, again, sizeof wire));
+ assert(!rev170_same(&r, &decoded) && rev170_same(&dated, &decoded));
+ wire[610] ^= 1;
+ assert(!rev169_decode(wire, sizeof wire, &decoded) && decoded.created_at == dated.created_at);
+ wire[610] ^= 1;
+ wire[7] = '1';
+ rev169_put(wire + 620, rev169_crc(wire, 620), 4);
+ assert(!rev169_decode(wire, sizeof wire, &decoded));
+ assert(rev169_encode(&dated, wire, sizeof wire));
+ rev169_put(wire + 610, 0, 8);
+ rev169_put(wire + 620, rev169_crc(wire, 620), 4);
+ assert(!rev169_decode(wire, sizeof wire, &decoded));
+ assert(rev169_encode(&dated, wire, sizeof wire));
+ wire[618] = 1;
+ rev169_put(wire + 620, rev169_crc(wire, 620), 4);
+ assert(!rev169_decode(wire, sizeof wire, &decoded));
+ assert(rev169_encode(&r, wire, sizeof wire) && rev169_decode(wire, sizeof wire, &decoded));
  assert(!rev169_decode(wire,sizeof wire-1,&decoded)&&decoded.id==1);
  wire[40]^=1;assert(!rev169_decode(wire,sizeof wire,&decoded)&&decoded.id==1);wire[40]^=1;
  wire[73]=1;rev169_put(wire+620,rev169_crc(wire,620),4);
@@ -2973,7 +2996,8 @@ static void reverse_store_test(struct usr_runtime *u,uint64_t profile){
  struct sd64_key a=key(profile,"Reverse-store-a.txt"),b=key(profile,"Reverse-store-b.txt");
  struct po64_row row;assert(po64_create_file(&fs,snap(),&a,5,read_pkg,0,&row)==PO64_OK);
  struct rev169_record r={.id=1,.account=account,.profile=profile,.volume_hi=7,.volume_lo=19,
-  .object=row.entry.target,.revision=row.revision,.bytes=row.bytes,.phase=REV169_INTENT,.before=a,.after=b},out={0};
+  .object=row.entry.target,.revision=row.revision,.bytes=row.bytes,.phase=REV169_INTENT,.before=a,.after=b,
+  .created_at=UINT64_C(1800000000)},out={0};
  assert(rev170_save(&fs,u,snap(),&r,0)==PO64_DENIED);
  cold(); /* test-only supervisor has no live app brokers at this boundary */
  assert(rev170_load(&fs,u,snap(),&r,&out)==PO64_END);
@@ -2987,6 +3011,12 @@ static void reverse_store_test(struct usr_runtime *u,uint64_t profile){
  struct rev169_record bad=r;bad.profile^=UINT64_C(0x100000000);
  assert(rev170_load(&fs,u,snap(),&bad,&out)==PO64_DENIED);
  bad=r;bad.volume_lo++;assert(rev170_load(&fs,u,snap(),&bad,&out)==PO64_STALE);
+ assert(out.created_at == r.created_at);
+ bad = r;
+ ++bad.created_at;
+ assert(rev170_load(&fs, u, snap(), &bad, &out) == PO64_STALE);
+ bad.phase = REV169_COMMITTED;
+ assert(rev170_save(&fs, u, snap(), &bad, REV169_INTENT) == PO64_STALE);
  r.phase=REV169_COMMITTED;
  assert(rev170_save(&fs,u,snap(),&r,REV169_UNDO_INTENT)==PO64_STALE);
  assert(rev170_save(&fs,u,snap(),&r,REV169_INTENT)==PO64_OK);
@@ -2994,6 +3024,7 @@ static void reverse_store_test(struct usr_runtime *u,uint64_t profile){
  r.phase=REV169_UNDO_INTENT;assert(rev170_save(&fs,u,snap(),&r,REV169_COMMITTED)==PO64_OK);
  r.phase=REV169_UNDONE;assert(rev170_save(&fs,u,snap(),&r,REV169_UNDO_INTENT)==PO64_OK);
  cold();assert(rev170_load(&fs,u,snap(),&r,&out)==PO64_OK&&out.phase==REV169_UNDONE);
+ assert(out.created_at == r.created_at);
  struct sd64_key sys=key(1,"System");struct po64_row system=find(&sys);
  struct sd64_key hist=key(system.entry.target,"Reverse.v1");assert(find(&hist).entry.kind==SD64_DIRECTORY);
  assert(po132_restrict_profile(&fs,profile,parent,account,sid)==PO64_OK);

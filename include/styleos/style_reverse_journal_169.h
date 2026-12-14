@@ -14,6 +14,8 @@ struct rev169_record {
  uint64_t id,account,profile,volume_hi,volume_lo,object,revision,bytes;
  enum rev169_phase phase;
  struct sd64_key before,after;
+ /* Trusted creation time in UTC seconds; zero means unknown (v1). */
+ uint64_t created_at;
 };
 enum rev169_position { REV169_CONFLICT=0,REV169_AT_BEFORE,REV169_AT_AFTER };
 static inline void rev169_put(uint8_t *p,uint64_t v,unsigned n){
@@ -70,25 +72,36 @@ static inline void rev169_key_get(const uint8_t *p,struct sd64_key *k){
 static __attribute__((noinline,unused)) bool rev169_encode(const struct rev169_record *r,uint8_t *out,size_t n){
  if(!out||n!=REV169_BYTES||!rev169_valid(r))return false;
  uint8_t wire[REV169_BYTES]={0};
- const char magic[]="STYREV01";for(unsigned i=0;i<8;++i)wire[i]=(uint8_t)magic[i];
+ const char *magic = r->created_at ? "STYREV02" : "STYREV01";
+ for (unsigned i = 0; i < 8; ++i) wire[i] = (uint8_t)magic[i];
  const uint64_t fields[]={r->id,r->account,r->profile,r->volume_hi,r->volume_lo,r->object,r->revision,r->bytes};
  for(unsigned i=0;i<8;++i)rev169_put(wire+8+8*i,fields[i],8);
  wire[72]=(uint8_t)r->phase;
  rev169_key_put(wire+80,&r->before);rev169_key_put(wire+345,&r->after);
+ /* v2 occupies eight previously reserved bytes without changing record size.
+  * Unknown dates retain the exact v1 encoding. Older readers reject v2. */
+ rev169_put(wire + 610, r->created_at, 8);
  rev169_put(wire+620,rev169_crc(wire,620),4);
  for(size_t i=0;i<n;++i)out[i]=wire[i];
  return true;
 }
 static __attribute__((noinline,unused)) bool rev169_decode(const uint8_t *wire,size_t n,struct rev169_record *out){
  if(!wire||!out||n!=REV169_BYTES)return false;
- const char magic[]="STYREV01";for(unsigned i=0;i<8;++i)if(wire[i]!=(uint8_t)magic[i])return false;
+ const char prefix[] = "STYREV0";
+ for (unsigned i = 0; i < 7; ++i) {
+     if (wire[i] != (uint8_t)prefix[i]) return false;
+ }
+ if (wire[7] != '1' && wire[7] != '2') return false;
  if(rev169_get(wire+620,4)!=rev169_crc(wire,620))return false;
  for(unsigned i=73;i<80;++i)if(wire[i])return false;
- for(unsigned i=610;i<620;++i)if(wire[i])return false;
+ const uint64_t created_at = rev169_get(wire + 610, 8);
+ if (wire[618] || wire[619] ||
+     (wire[7] == '1' && created_at) ||
+     (wire[7] == '2' && !created_at)) return false;
  struct rev169_record r={.id=rev169_get(wire+8,8),.account=rev169_get(wire+16,8),
   .profile=rev169_get(wire+24,8),.volume_hi=rev169_get(wire+32,8),.volume_lo=rev169_get(wire+40,8),
   .object=rev169_get(wire+48,8),.revision=rev169_get(wire+56,8),.bytes=rev169_get(wire+64,8),
-  .phase=(enum rev169_phase)wire[72]};
+  .phase=(enum rev169_phase)wire[72], .created_at=created_at};
  rev169_key_get(wire+80,&r.before);rev169_key_get(wire+345,&r.after);
  if(!rev169_valid(&r))return false;
  *out=r;return true;
