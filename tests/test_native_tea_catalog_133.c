@@ -1,5 +1,6 @@
 #include <styleos/style_reverse_133.h>
 #include <styleos/style_reverse_journal_169.h>
+#include <styleos/style_reverse_store_170.h>
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
@@ -1545,6 +1546,37 @@ static void reverse_journal_test(struct usr_runtime *u,uint64_t profile){
  assert(rev169_observe(&r,&fs,u,7,19,&p)==PO64_OK&&p==REV169_CONFLICT);
  puts("REVERSE169 canonical journal record: CRC, phase transitions, authenticated real StyleFS observation, conflicts PASS");
 }
+static void reverse_store_test(struct usr_runtime *u,uint64_t profile){
+ const uint64_t parent=fs.namespace_parent,account=fs.namespace_account;const uint32_t sid=u->selected_session;
+ struct sd64_key a=key(profile,"Reverse-store-a.txt"),b=key(profile,"Reverse-store-b.txt");
+ struct po64_row row;assert(po64_create_file(&fs,snap(),&a,5,read_pkg,0,&row)==PO64_OK);
+ struct rev169_record r={.id=1,.account=account,.profile=profile,.volume_hi=7,.volume_lo=19,
+  .object=row.entry.target,.revision=row.revision,.bytes=row.bytes,.phase=REV169_INTENT,.before=a,.after=b},out={0};
+ assert(rev170_save(&fs,u,snap(),&r,0)==PO64_DENIED);
+ cold(); /* test-only supervisor has no live app brokers at this boundary */
+ assert(rev170_load(&fs,u,snap(),&r,&out)==PO64_END);
+ assert(rev170_save(&fs,u,snap(),&r,0)==PO64_OK);
+ assert(rev170_save(&fs,u,snap(),&r,0)==PO64_DENIED);
+ cold();
+ assert(rev170_load(&fs,u,snap(),&r,&out)==PO64_OK&&out.phase==REV169_INTENT);
+ struct rev169_record bad=r;bad.profile^=UINT64_C(0x100000000);
+ assert(rev170_load(&fs,u,snap(),&bad,&out)==PO64_DENIED);
+ bad=r;bad.volume_lo++;assert(rev170_load(&fs,u,snap(),&bad,&out)==PO64_STALE);
+ r.phase=REV169_COMMITTED;
+ assert(rev170_save(&fs,u,snap(),&r,REV169_UNDO_INTENT)==PO64_STALE);
+ assert(rev170_save(&fs,u,snap(),&r,REV169_INTENT)==PO64_OK);
+ cold();assert(rev170_load(&fs,u,snap(),&r,&out)==PO64_OK&&out.phase==REV169_COMMITTED);
+ r.phase=REV169_UNDO_INTENT;assert(rev170_save(&fs,u,snap(),&r,REV169_COMMITTED)==PO64_OK);
+ r.phase=REV169_UNDONE;assert(rev170_save(&fs,u,snap(),&r,REV169_UNDO_INTENT)==PO64_OK);
+ cold();assert(rev170_load(&fs,u,snap(),&r,&out)==PO64_OK&&out.phase==REV169_UNDONE);
+ struct sd64_key sys=key(1,"System");struct po64_row system=find(&sys);
+ struct sd64_key hist=key(system.entry.target,"Reverse.v1");assert(find(&hist).entry.kind==SD64_DIRECTORY);
+ assert(po132_restrict_profile(&fs,profile,parent,account,sid)==PO64_OK);
+ assert(po159_lookup(&fs,snap(),&hist,&row)==PO64_DENIED);
+ assert(rev170_load(&fs,u,snap(),&r,&out)==PO64_DENIED);
+ row=find(&a);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ puts("REVERSE170 protected StyleFS journal: phase publication, cold remount, immutable identity, profile refusal PASS");
+}
 static void reverse_file_test(struct usr_runtime *u,uint64_t profile){
  bool deny=false;struct rev133_service reverse={.memory={&deny,reverse_test_alloc,reverse_test_release}};
  struct sd64_key a=key(profile,"Reverse-original.txt"),b=key(profile,"Reverse-renamed.txt");
@@ -1636,6 +1668,7 @@ static void workspace_independent_import_test(void){
  puts("SPACE133 independent workspace import: blank StyleFS, new user/runtime, carrier only, missing packages and protected settings, file and saved space after cold restart PASS");
  reverse_broker_test(u,identity.profile_id);
  reverse_journal_test(u,identity.profile_id);
+ reverse_store_test(u,identity.profile_id);
  reverse_file_test(u,identity.profile_id);
 }
 static uint8_t explorer_packet[EX153_STATE_BYTES],explorer_scratch[EX153_STATE_BYTES];
