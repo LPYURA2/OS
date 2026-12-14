@@ -1201,6 +1201,36 @@ static bool stream_read(void *ctx,uint64_t at,uint8_t *p,size_t n){
  return !f->fail_read&&at<=LONG_MAX&&!fseek(f->file,(long)at,SEEK_SET)&&fread(p,1,n,f->file)==n;
 }
 static void stream_discard(void *ctx){struct stream_fixture *f=ctx;assert(f->file&&!fclose(f->file));f->file=0;f->sealed=false;f->closes++;}
+/* Record the actual selected metadata, not a guess based on disk bytes.
+ * Use separate read-only workspaces so the diagnostic does not replace
+ * the object service's live scratch or alter its transaction. */
+static void report_fixture_capacity(void)
+{
+    struct dc64_state directory = {0};
+    struct dc64_workspace directory_work;
+    struct ir64_state inode = {0};
+    struct ip64_workspace inode_work;
+    struct sfs64_run inode_runs[128];
+
+    const enum dc64_status directory_status = dc64_mount_epoch(
+        &directory, &b, l.owner, l.dir, l.dir_sectors,
+        &directory_work, fs.pair.dir_epoch);
+    const enum ip64_status inode_status = ir64_mount_epoch(
+        &inode, &b, l.owner, l.inode, l.inode_sectors,
+        l.data_sectors, l.data_start, fs.pair.inode_epoch,
+        &inode_work, inode_runs, 128);
+    fprintf(stderr,
+        "CAPSULE fixture before stream commit: directory status=%d "
+        "entries=%llu bank_pages=%llu inode status=%d files=%llu "
+        "pages=%llu bank_pages=%llu data_sectors=%llu\n",
+        (int)directory_status, (unsigned long long)directory.count,
+        (unsigned long long)((l.dir_sectors - 2) / 16),
+        (int)inode_status, (unsigned long long)inode.root.files,
+        (unsigned long long)inode.root.pages,
+        (unsigned long long)((l.inode_sectors - 2) / 16),
+        (unsigned long long)l.data_sectors);
+}
+
 static void stream_import_test(struct usr_runtime *u,const struct po64_row *source,const struct po64_row *foreign){
  struct stream_fixture f={0};struct sc133_stream_storage storage={&f,stream_open,stream_append,stream_seal,stream_read,stream_discard};
  struct sc133_stream_ticket t={0};struct sc133_package_review rows[2];struct sc133_package_list list={0};
@@ -1225,6 +1255,7 @@ static void stream_import_test(struct usr_runtime *u,const struct po64_row *sour
  assert(usr_lock(u)==USR_OK&&usr_select(u,sid)==USR_OK&&SC(true)==PO64_STALE&&!f.file);expect_empty(u);
  assert(writes==before);
  assert(SP(source,capsule_key,0,0)==PO64_OK&&list.count==2&&!memcmp(list.manifest.digest,exported_manifest.digest,64));
+ report_fixture_capacity();
  enum po64_status commit_status=SC(true);
  if(commit_status!=PO64_OK){
   fprintf(stderr,"CAPSULE stream commit status=%d active=%d opens=%zu closes=%zu writes=%u\n",
@@ -1798,6 +1829,89 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  puts("REVERSE184 competing requests: deferred restoration, one durable move, stale peer receipt, undo PASS");
  puts("REVERSE179 outer queue handoff: deferred admission, durable rename/undo, two windows, terminal receipt exactly once PASS");
 }
+/* Exhaust the small fixture's actual directory bank with empty
+ * directories. Data sectors remain free. The failed operation may retire
+ * the mount, so check the durable selected pair after a cold login rather
+ * than assuming the service can immediately be reused. */
+static void reverse_metadata_pressure_test(
+    struct usr_runtime *users, struct ac132_gate *gate,
+    const struct ac132_login *login, uint64_t profile)
+{
+    assert(l.dir_sectors == small_metadata_sectors);
+    struct sd64_key survivor = key(profile, "Reverse-pressure-survivor.txt");
+    struct po64_row original;
+    assert(po64_create_file(&fs, snap(), &survivor, 5, read_pkg, 0,
+                            &original) == PO64_OK);
+
+    struct sp133_catalog_binding binding;
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    struct rev173_summary history;
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(),
+                                 &history) == PO64_OK);
+    assert(history.last_id && history.barrier_id && !history.pending.id);
+
+    struct dc64_state directory = {0};
+    struct dc64_workspace directory_work;
+    assert(dc64_mount_epoch(&directory, &b, l.owner, l.dir, l.dir_sectors,
+                            &directory_work, fs.pair.dir_epoch) == DC64_OK);
+
+    const uint64_t bank_pages = (l.dir_sectors - 2) / 16;
+    /* This fixture has eight pages per bank: one internal root and
+     * seven leaves. Each leaf holds SD64_FANOUT records. */
+    assert(bank_pages == 8);
+    const uint64_t max_entries = (bank_pages - 1) * SD64_FANOUT;
+    assert(directory.count < max_entries && max_entries < fs.node_cap);
+
+    for (uint64_t entry = directory.count; entry < max_entries; ++entry) {
+        char name[64];
+        int length = snprintf(name, sizeof name, "Reverse-pressure-%llu",
+                              (unsigned long long)entry);
+        assert(length > 0 && (size_t)length < sizeof name);
+        struct sd64_key path = key(profile, name);
+        assert(po64_mkdir(&fs, snap(), &path, 0) == PO64_OK);
+    }
+
+    struct sfs64_space space;
+    assert(po116_space(&fs, snap(), 0, &space) == PO64_OK);
+    assert(space.free_sectors > 0);
+    const struct po64_snapshot full = snap();
+    const uint64_t id_floor = fs.pair.id_floor;
+    struct sd64_key rejected = key(profile, "Reverse-pressure-rejected");
+    assert(po64_mkdir(&fs, full, &rejected, 0) == PO64_FULL);
+
+    assert(usr_lock(users) == USR_OK);
+    cold();
+    uint32_t session;
+    assert(ac132_enter_session(&fs, users, gate, 2, 0, login,
+                               &session) == PO64_OK);
+    assert(fs.pair.sequence == full.sequence && fs.pair.id_floor == id_floor);
+    struct po64_row absent;
+    assert(po159_lookup(&fs, snap(), &rejected, &absent) == PO64_END);
+    struct po64_row retained = find(&survivor);
+    assert(retained.entry.target == original.entry.target &&
+           retained.revision == original.revision &&
+           retained.bytes == original.bytes);
+    uint64_t token = 0;
+    struct exact data_check = {pkg, 5, 0};
+    assert(po64_grant(&fs, 77, &survivor, retained.entry.target,
+                      retained.revision, &token) == PO64_OK);
+    assert(po64_read(&fs, 77, token, check_data, &data_check) == PO64_OK &&
+           data_check.seen == 5 && po64_revoke(&fs, 77, token) == PO64_OK);
+
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    struct rev173_summary recovered;
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(),
+                                 &recovered) == PO64_OK);
+    assert(recovered.last_id == history.last_id &&
+           recovered.barrier_id == history.barrier_id &&
+           recovered.latest.id == history.latest.id &&
+           recovered.pending.id == history.pending.id);
+    printf("REVERSE190 metadata pressure: %llu entries, %llu free data "
+           "sectors, FULL, cold file and protected history preserved PASS\n",
+           (unsigned long long)max_entries,
+           (unsigned long long)space.free_sectors);
+}
+
 /* A separate installation for the extended Reverse workload. Retain all
  * journal records during its assertions, without consuming the shared
  * catalog/Capsule fixture's finite metadata and data space. */
@@ -1862,9 +1976,11 @@ static void reverse_extended_installation_test(void)
     assert(pr_transition(&processes, first_pid, 16, PR_EXITED) == PR_OK);
     assert(pr_transition(&processes, second_pid, 17, PR_EXITED) == PR_OK);
     (void)usr_reconcile(&users);
+    puts("REVERSE188 extended installation: complete journal and independent fixture PASS");
+    reverse_metadata_pressure_test(&users, &gate, &login,
+                                   identity.profile_id);
     assert(usr_lock(&users) == USR_OK);
     assert(po64_unmount(&fs) == PO64_OK);
-    puts("REVERSE188 extended installation: complete journal and independent fixture PASS");
 }
 
 static void reverse_broker_test(struct usr_runtime *u,uint64_t profile){
