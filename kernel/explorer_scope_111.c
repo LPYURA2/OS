@@ -175,10 +175,22 @@ enum po64_status ex119_refresh(struct ex111_scope *s,uint32_t pid,uint64_t handl
  s->snapshot=now;s->clip_op=0;s->clip=(struct po64_row){0};
  s->current=s->directory_root;s->depth=1;return PO64_OK;
 }
-enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
+static enum po64_status plan_regular(struct ex111_scope *s,const struct po64_row *row,
+ const struct sd64_key *dest,struct ex178_move_plan *out){
+ if(row->entry.kind!=SD64_FILE)return PO64_END;
+ if(!sd64_compare(&row->entry.key,dest))return PO64_INVALID;
+ struct po64_row occupied;enum po64_status rc=po159_lookup(s->fs,s->snapshot,dest,&occupied);
+ if(rc!=PO64_END)return rc==PO64_OK?PO64_DENIED:rc;
+ if(!po64_snapshot_available(s->fs,s->snapshot))return PO64_STALE;
+ *out=(struct ex178_move_plan){.at=s->snapshot,.owner=s->owner,.source=*row,.destination=*dest};
+ return PO64_OK;
+}
+static enum po64_status edit_start(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
- unsigned ancestor,const uint8_t *name,size_t name_bytes,struct po131_tree *job,struct pp131_copy *file,bool replace){
+ unsigned ancestor,const uint8_t *name,size_t name_bytes,struct po131_tree *job,struct pp131_copy *file,bool replace,
+ struct ex178_move_plan *plan){
  if(op<EX119_FILE||op>EX131_PASTE)return PO64_INVALID;
+ if(plan&&op!=EX119_RENAME&&op!=EX119_MOVE_UP&&op!=EX131_PASTE)return PO64_END;
  if(replace&&(!file||!expected_revision||(op!=EX131_COPY_FILE&&op!=EX131_PASTE)))return PO64_INVALID;
  enum po64_status rc=check(s,pid,handle,root);
  if(rc!=PO64_OK)return rc;
@@ -225,6 +237,7 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
      row.bytes!=s->clip.bytes||row.entry.key.length!=s->clip.entry.key.length)return PO64_STALE;
   for(unsigned i=0;i<row.entry.key.length;++i)if(row.entry.key.name[i]!=s->clip.entry.key.name[i])return PO64_STALE;
   if(replace&&(row.entry.kind!=SD64_FILE||s->clip_op!=EX131_MARK_COPY))return PO64_DENIED;
+  if(plan)return s->clip_op==EX131_MARK_MOVE?plan_regular(s,&row,&dest,plan):PO64_END;
   if(row.entry.kind==SD64_DIRECTORY){
    rc=s->clip_op==EX131_MARK_COPY?(job?(file?po131_tree_stream_begin(s->fs,s->snapshot,&row,&dest,job):po131_tree_begin(s->fs,s->snapshot,&row,&dest,job)):po131_copy_tree(s->fs,s->snapshot,&row,&dest)):
       po64_change_directory(s->fs,s->snapshot,&row,&dest);
@@ -239,6 +252,7 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
   rc=ex111_row(s,pid,handle,root,ordinal,&row);
   if(rc!=PO64_OK)return rc;
   if(row.entry.target!=expected_id||row.revision!=expected_revision)return PO64_STALE;
+  if(plan)return plan_regular(s,&row,&dest,plan);
   if(op==EX131_COPY_FILE){
    if(row.entry.kind!=SD64_FILE)return PO64_DENIED;
    rc=file?(replace?po131_file_replace_begin(s->fs,s->snapshot,&row,&dest,file):po131_file_begin(s->fs,s->snapshot,&row,&dest,file)):po64_copy_file(s->fs,s->snapshot,&row,&dest,0);
@@ -251,6 +265,17 @@ enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t ha
   * No extra I/O that could turn a durable success into an apparent failure. */
  if(rc==PO64_OK){s->snapshot.sequence=s->fs->pair.sequence;s->clip_op=0;s->clip=(struct po64_row){0};}
  return rc;
+}
+enum po64_status ex131_edit_start(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
+ unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
+ unsigned ancestor,const uint8_t *name,size_t name_bytes,struct po131_tree *job,struct pp131_copy *file,bool replace){
+ return edit_start(s,pid,handle,root,op,ordinal,expected_id,expected_revision,ancestor,name,name_bytes,job,file,replace,0);
+}
+enum po64_status ex178_plan_move(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
+ unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
+ unsigned ancestor,const uint8_t *name,size_t name_bytes,struct ex178_move_plan *out){
+ if(!out)return PO64_INVALID;
+ return edit_start(s,pid,handle,root,op,ordinal,expected_id,expected_revision,ancestor,name,name_bytes,0,0,false,out);
 }
 enum po64_status ex119_edit(struct ex111_scope *s,uint32_t pid,uint64_t handle,uint64_t root,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,

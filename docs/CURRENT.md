@@ -1,5 +1,13 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.178 — read-only подготовка штатного Explorer move (кандидат)
+
+База `78c90adc8f96ae102cc476b461a095a45ae32652`. [133.173 CI 7/7 PASS](https://github.com/LPYURA2/OS/actions/runs/49255626970); [133.174](https://github.com/LPYURA2/OS/actions/runs/49256185060) 6/7 PASS, installed ещё выполнялся; [133.176](https://github.com/LPYURA2/OS/actions/runs/49257402204) EFI build и broker-host PASS, guest ещё выполнялись; [133.177](https://github.com/LPYURA2/OS/actions/runs/49258028283) make system PASS, CI ещё выполнялся. 133.175 прежний EFI failure исправлен 176. Новый CI не подтверждён.
+
+ex178_plan_move / ex178_queue_plan: существующие авторизация, точные row/ordinal/revision, destination/ancestor, CUT clipboard checks переиспользуются в read-only branch того же edit_start, без повторного парсера или I/O mutation/provider call. Возвращают только exact copied receipt с owner/snapshot/source/destination; очередь остаётся pending, clipboard не потребляется. Unsupported/cross-volume/directory/copy не выдаются за tracked move; нет fallback после uncertain. Старый ex131_edit_start вызывает тот же internal edit_start без plan, штатное поведение не изменено. Тесты rename/CUT-paste, queued packet, stale ID, отсутствие записей/callback. Штатный routing ещё не включён: потребуется внешний supervisor gate, не remount из busy broker, парковка точного request и clip, rebind/terminal receipt, invalidate old capabilities, unsupported barrier. Не считать глобальную отмену готовой; hotkey/UI не подключены. Main, Alpha, Setup, дизайн и фундамент не менять.
+
+Точка 133.179: сверить CI 133.174/176–178; завершить внешний supervisor handoff и terminal receipt, затем подключить штатный move/undo, проверить multiple windows, reboot/login и барьеры unsupported действий. Далее Управление/shortcut с существующим Figma. GitHub-only, без force push.
+
 ## 133.177 — специализированный защищённый маршрут мутаций Reverse (кандидат)
 
 База `9aae5dcf3a3ae8ad693702fcb49eee26bbc9fbdd`. [133.176 installed-regression](https://github.com/LPYURA2/OS/actions/runs/49257402204/job/151542469923): make system PASS, QEMU ещё выполнялся. [133.173](https://github.com/LPYURA2/OS/actions/runs/49255626970) и [133.174](https://github.com/LPYURA2/OS/actions/runs/49256185060): 6/7 PASS, installed-regression ещё выполнялся при сверке. Не считать полную приёмку закрытой. Новый CI не подтверждён.

@@ -118,6 +118,11 @@ enum po64_status ex160_submit_lookup(struct ex112_queue *,uint32_t,uint64_t,uint
 enum po64_status ex161_submit_path(struct ex112_queue *,uint32_t,uint64_t,uint64_t,unsigned,const uint8_t *,size_t,uint64_t *);
 enum po64_status ex154_submit_places(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t *);
 enum po64_status ex153_submit_state(struct ex112_queue *,uint32_t,uint64_t,uint64_t,bool,const uint8_t *,size_t,uint64_t *);
+/* Extract a pending same-volume move only from the copied, authenticated
+ * edit packet. Request remains pending and unconsumed; no remount here.
+ * Caller must revalidate exact request ID/owner and serialized admission
+ * before committing, and must never fall back after an uncertain result. */
+enum po64_status ex178_queue_plan(struct ex112_queue *,uint64_t,struct ex178_move_plan *);
 bool ex112_pump(struct ex112_queue *);
 enum po64_status ex112_take(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
 /* True for the exact live owner of a pending worker or its terminal

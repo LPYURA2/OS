@@ -45,6 +45,16 @@ enum po64_status ex119_allow_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_
 enum po64_status ex119_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
  unsigned op,uint64_t ordinal,uint64_t expected_id,uint64_t expected_revision,
  unsigned ancestor,const uint8_t *name,size_t name_bytes);
+/* Read-only exact move receipt for the external serialized supervisor.
+ * No filesystem mutation, callback, grant or clipboard consumption.
+ * END means the operation is not a supported regular-file move.
+ * No application-supplied receipt is accepted. */
+struct ex178_move_plan {
+ struct po64_snapshot at;struct nf85_owner owner;
+ struct po64_row source;struct sd64_key destination;
+};
+enum po64_status ex178_plan_move(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
+ unsigned,uint64_t,uint64_t,uint64_t,unsigned,const uint8_t *,size_t,struct ex178_move_plan *);
 enum po64_status ex131_edit_start(struct ex111_scope *,uint32_t,uint64_t,uint64_t,
  unsigned,uint64_t,uint64_t,uint64_t,unsigned,const uint8_t *,size_t,struct po131_tree *,struct pp131_copy *,bool);
 /* Revalidate same mount and explicit root; discard old path and ordinals.

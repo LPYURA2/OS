@@ -813,6 +813,21 @@ static void encode_row(uint8_t *wire,const struct po64_row *row){
  put(wire+16,row->entry.target,8);put(wire+24,row->bytes,8);put(wire+32,row->revision,8);
  for(unsigned i=0;i<row->entry.key.length;++i)wire[40+i]=row->entry.key.name[i];
 }
+enum po64_status ex178_queue_plan(struct ex112_queue *q,uint64_t expected,struct ex178_move_plan *out){
+ if(!q||!expected||!out)return PO64_INVALID;
+ if(q->state!=1||q->id!=expected)return PO64_STALE;
+ const struct nf85_owner o=q->scope.owner;
+ if(!authorized(q,o.pid,o.handle,o.root))return PO64_DENIED;
+ if(!external(q,out,sizeof *out))return PO64_INVALID;
+ if(q->op!=5||q->cross_request||q->volume_selected||q->file_request||q->replace_request)return PO64_END;
+ if(q->tree.active||q->file.writer.active||q->cross.active||q->preview_token||q->search_poll||q->paused||q->file_cancel)return PO64_BUSY;
+ const uint8_t *p=q->edit;
+ if(get(p,4)!=1||get(p+16,8)!=q->scope.snapshot.mount||
+    get(p+24,8)!=q->scope.snapshot.sequence||get(p+32,8)!=q->scope.current)return PO64_STALE;
+ unsigned len=(unsigned)get(p+12,4);if(len>SD64_NAME)return PO64_INVALID;
+ return ex178_plan_move(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
+  get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,out);
+}
 bool ex112_pump(struct ex112_queue *q){
  if(!q||q->state!=1)return false;
  struct nf85_owner o=q->scope.owner;
