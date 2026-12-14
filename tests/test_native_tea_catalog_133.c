@@ -2,6 +2,7 @@
 #include <styleos/style_reverse_journal_169.h>
 #include <styleos/style_reverse_store_170.h>
 #include <styleos/style_reverse_transaction_171.h>
+#include <styleos/style_reverse_history_173.h>
 #include <styleos/native_tea_catalog_133.h>
 #include <styleos/native_tea_session_133.h>
 #include <styleos/style_space_package_133.h>
@@ -1593,18 +1594,32 @@ static void reverse_transaction_test(struct usr_runtime *u,uint64_t profile){
  assert(rev171_execute(&fs,u,snap(),&r,7,20,false)==PO64_STALE&&writes==before);
  struct rev169_record outside=r;outside.after=key(1,"Reverse-outside.txt");
  assert(rev171_execute(&fs,u,snap(),&outside,7,19,false)==PO64_DENIED&&writes==before);
- assert(rev171_execute(&fs,u,snap(),&r,7,19,false)==PO64_OK);
+ struct rev173_summary history;struct rev169_record listed;
+ assert(rev173_scan(&fs,u,snap(),account,profile,&history)==PO64_OK&&history.count==1&&history.last_id==1&&!history.latest.id&&!history.pending.id);
+ assert(rev173_move_next(&fs,u,snap(),&r,7,19)==PO64_OK);
  cold();assert(rev171_inspect(&fs,u,snap(),&r,7,19,&phase,&pos)==PO64_OK&&phase==REV169_COMMITTED&&pos==REV169_AT_AFTER);
  assert(find(&b).entry.target==r.object);
+ assert(rev173_scan(&fs,u,snap(),account,profile,&history)==PO64_OK&&history.count==2&&history.latest.id==2);
+ assert(rev173_at(&fs,u,snap(),account,profile,0,&listed)==PO64_OK&&listed.id==1&&listed.phase==REV169_UNDONE);
+ assert(rev173_at(&fs,u,snap(),account,profile,1,&listed)==PO64_OK&&listed.id==2&&listed.phase==REV169_COMMITTED);
+ struct rev169_record third=r;third.id=3;third.before=b;third.after=key(profile,"Reverse-txn-third.txt");
+ assert(rev173_move_next(&fs,u,snap(),&third,7,19)==PO64_OK);
+ cold();assert(rev173_scan(&fs,u,snap(),account,profile,&history)==PO64_OK&&history.latest.id==3);
+ before=writes;
+ assert(rev173_undo_latest(&fs,u,snap(),account,profile,2,7,19)==PO64_STALE&&writes==before);
+ assert(rev173_undo_latest(&fs,u,snap(),account,profile,3,7,20)==PO64_STALE&&writes==before);
+ assert(rev173_undo_latest(&fs,u,snap(),account,profile,3,7,19)==PO64_OK);
+ cold();assert(rev173_scan(&fs,u,snap(),account,profile,&history)==PO64_OK&&history.last_id==3&&history.latest.id==2);
  r.phase=REV169_COMMITTED;
  assert(po64_create_empty(&fs,snap(),&a,0)==PO64_OK);
  before=writes;assert(rev171_execute(&fs,u,snap(),&r,7,19,true)==PO64_STALE&&writes==before);
  row=find(&a);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
- assert(rev171_execute(&fs,u,snap(),&r,7,19,true)==PO64_OK);
+ assert(rev173_undo_latest(&fs,u,snap(),account,profile,2,7,19)==PO64_OK);
  cold();assert(rev171_inspect(&fs,u,snap(),&r,7,19,&phase,&pos)==PO64_OK&&phase==REV169_UNDONE&&pos==REV169_AT_BEFORE);
  assert(find(&a).entry.target==r.object);
  /* Two distinct cold interruption boundaries; inspection never replays. */
- r.id=3;r.phase=REV169_INTENT;
+ assert(rev173_scan(&fs,u,snap(),account,profile,&history)==PO64_OK&&history.last_id==3&&!history.latest.id);
+ r.id=4;r.phase=REV169_INTENT;
  assert(rev171_begin(&fs,u,snap(),&r,7,19,false)==PO64_OK);
  cold();before=writes;
  assert(rev171_inspect(&fs,u,snap(),&r,7,19,&phase,&pos)==PO64_OK&&phase==REV169_INTENT&&pos==REV169_AT_BEFORE&&writes==before);
@@ -1612,13 +1627,24 @@ static void reverse_transaction_test(struct usr_runtime *u,uint64_t profile){
  /* Separate operation, separate file: the unfinished record is NOT resumed. */
  struct sd64_key c=key(profile,"Reverse-txn-c.txt"),d=key(profile,"Reverse-txn-d.txt");
  assert(po64_create_file(&fs,snap(),&c,5,read_pkg,0,&row)==PO64_OK);
- struct rev169_record second=r;second.id=4;second.before=c;second.after=d;
+ struct rev169_record second=r;second.id=5;second.before=c;second.after=d;
  second.object=row.entry.target;second.revision=row.revision;second.bytes=row.bytes;
+ before=writes;assert(rev173_move_next(&fs,u,snap(),&second,7,19)==PO64_UNCERTAIN&&writes==before);
+ assert(rev173_undo_latest(&fs,u,snap(),account,profile,2,7,19)==PO64_UNCERTAIN&&writes==before);
+ /* Lower-level fixture deliberately injects a second unfinished record. */
  assert(rev171_begin(&fs,u,snap(),&second,7,19,false)==PO64_OK);
  assert(rev171_apply_live(&fs,u,&second,7,19,false)==PO64_OK);
  cold();before=writes;
  assert(rev171_inspect(&fs,u,snap(),&second,7,19,&phase,&pos)==PO64_OK&&phase==REV169_INTENT&&pos==REV169_AT_AFTER&&writes==before);
  assert(find(&d).entry.target==second.object);
+ assert(rev173_scan(&fs,u,snap(),account,profile,&history)==PO64_OK&&history.count==5&&history.pending.id==5&&!history.latest.id);
+ uint64_t journal_dir;struct po64_snapshot at=snap();
+ assert(rev170_profile_dir(&fs,&at,account,profile,false,&journal_dir)==PO64_OK);
+ struct sd64_key malformed=key(journal_dir,"not-a-record");assert(po64_create_empty(&fs,snap(),&malformed,0)==PO64_OK);
+ assert(rev173_scan(&fs,u,snap(),account,profile,&history)==PO64_CORRUPT);
+ row=find(&malformed);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);
+ assert(rev173_scan(&fs,u,snap(),account,profile^UINT64_C(0x100000000),&history)==PO64_DENIED);
+ puts("REVERSE173 durable history: ordered undo, next ID, all pending barrier, foreign volume/profile, malformed row PASS");
  assert(po132_restrict_profile(&fs,profile,parent,account,sid)==PO64_OK);
  assert(rev171_inspect(&fs,u,snap(),&second,7,19,&phase,&pos)==PO64_DENIED);
  row=find(&a);assert(po64_change_file(&fs,snap(),&row,0)==PO64_OK);

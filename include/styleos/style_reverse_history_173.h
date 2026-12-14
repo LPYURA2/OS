@@ -1,0 +1,77 @@
+#ifndef STYLEOS_STYLE_REVERSE_HISTORY_173_H
+#define STYLEOS_STYLE_REVERSE_HISTORY_173_H
+#include <styleos/style_reverse_transaction_171.h>
+/* Trusted serialized supervisor. Entire history is verified at the same
+ * snapshot; no hard count quota, no history deletion or redo policy.
+ * All unfinished/uncertain operations are barriers, even older ones.
+ * Records for other admitted volumes participate in the ordering. */
+struct rev173_summary {
+ uint64_t count,last_id;
+ struct rev169_record latest,pending;
+};
+static inline enum po64_status rev173_checked_row(struct po64_service *fs,struct po64_snapshot at,
+ const struct po64_row *row,uint64_t account,uint64_t profile,struct rev169_record *out){
+ struct rev169_record r;
+ enum po64_status rc=rev170_read_row(fs,at,row,&r);if(rc!=PO64_OK)return rc;
+ struct sd64_key expected={.parent=row->entry.key.parent,.length=16};rev170_hex(expected.name,r.id);
+ if(r.account!=account||r.profile!=profile||sd64_compare(&expected,&row->entry.key))return PO64_CORRUPT;
+ *out=r;return PO64_OK;
+}
+static inline enum po64_status rev173_scan(struct po64_service *fs,const struct usr_runtime *u,
+ struct po64_snapshot at,uint64_t account,uint64_t profile,struct rev173_summary *out){
+ if(!out)return PO64_INVALID;
+ enum po64_status rc=rev170_authorize_profile(fs,u,at,account,profile);if(rc!=PO64_OK)return rc;
+ uint64_t dir;struct rev173_summary result={0};
+ rc=rev170_profile_dir(fs,&at,account,profile,false,&dir);
+ if(rc==PO64_END){*out=result;return PO64_OK;}
+ if(rc!=PO64_OK)return rc;
+ for(;;){
+  struct po64_row row;rc=po64_child_at(fs,at,dir,result.count,&row);
+  if(rc==PO64_END)break;
+  if(rc!=PO64_OK)return rc;
+  struct rev169_record r;rc=rev173_checked_row(fs,at,&row,account,profile,&r);if(rc!=PO64_OK)return rc;
+  if(result.count==UINT64_MAX)return PO64_FULL;
+  ++result.count;if(r.id>result.last_id)result.last_id=r.id;
+  if(r.phase==REV169_COMMITTED&&r.id>result.latest.id)result.latest=r;
+  if((r.phase==REV169_INTENT||r.phase==REV169_UNDO_INTENT||r.phase==REV169_UNCERTAIN)&&r.id>result.pending.id)result.pending=r;
+ }
+ /* Canonical names guarantee distinct nonzero IDs. Until an explicit
+  * retention policy exists, missing history must not be silently skipped. */
+ if(result.last_id!=result.count)return PO64_CORRUPT;
+ if(!po64_snapshot_available(fs,at))return PO64_STALE;
+ *out=result;return PO64_OK;
+}
+/* Read one record for eventual paged history UI. No dispatch or write.
+ * Snapshot receipt required across calls; output unchanged on error. */
+static inline enum po64_status rev173_at(struct po64_service *fs,const struct usr_runtime *u,
+ struct po64_snapshot at,uint64_t account,uint64_t profile,uint64_t ordinal,struct rev169_record *out){
+ if(!out)return PO64_INVALID;
+ enum po64_status rc=rev170_authorize_profile(fs,u,at,account,profile);if(rc!=PO64_OK)return rc;
+ uint64_t dir;rc=rev170_profile_dir(fs,&at,account,profile,false,&dir);if(rc!=PO64_OK)return rc;
+ struct po64_row row;rc=po64_child_at(fs,at,dir,ordinal,&row);if(rc!=PO64_OK)return rc;
+ return rev173_checked_row(fs,at,&row,account,profile,out);
+}
+/* Production candidate entry: no lower-ID undo and no skipping a missing
+ * volume/conflict/pending operation. Trusted caller still owns stable
+ * volume admission and the exclusive mount lifecycle. */
+static inline enum po64_status rev173_undo_latest(struct po64_service *fs,const struct usr_runtime *u,
+ struct po64_snapshot at,uint64_t account,uint64_t profile,uint64_t expected,uint64_t hi,uint64_t lo){
+ if(!expected)return PO64_INVALID;
+ struct rev173_summary s;enum po64_status rc=rev173_scan(fs,u,at,account,profile,&s);if(rc!=PO64_OK)return rc;
+ if(s.pending.id)return PO64_UNCERTAIN;
+ if(!s.latest.id)return PO64_END;
+ if(s.latest.id!=expected)return PO64_STALE;
+ return rev171_execute(fs,u,at,&s.latest,hi,lo,true);
+}
+/* Require next durable operation ID, no reuse after reboot. Refuse all
+ * new tracked mutations until the unfinished history is reviewed. */
+static inline enum po64_status rev173_move_next(struct po64_service *fs,const struct usr_runtime *u,
+ struct po64_snapshot at,const struct rev169_record *r,uint64_t hi,uint64_t lo){
+ if(!rev169_valid(r)||r->phase!=REV169_INTENT)return PO64_INVALID;
+ struct rev173_summary s;enum po64_status rc=rev173_scan(fs,u,at,r->account,r->profile,&s);if(rc!=PO64_OK)return rc;
+ if(s.pending.id)return PO64_UNCERTAIN;
+ if(s.last_id==UINT64_MAX)return PO64_FULL;
+ if(r->id!=s.last_id+1)return PO64_STALE;
+ return rev171_execute(fs,u,at,r,hi,lo,false);
+}
+#endif

@@ -7,21 +7,26 @@
  * Never exposed through IPC. This module does not widen mounts itself.
  * Stable volume identity is supplied by the future authenticated admission
  * layer. CRC detects damage, not hostile offline modification. */
-struct rev170_match {const struct rev169_record *r;bool found;};
+struct rev170_match {uint64_t account,profile;bool found;};
 static inline bool rev170_account(void *ctx,const struct ac132_summary *a){
  struct rev170_match *m=ctx;
- if(a->ready&&a->identity.account_id==m->r->account&&a->identity.profile_id==m->r->profile)m->found=true;
+ if(a->ready&&a->identity.account_id==m->account&&a->identity.profile_id==m->profile)m->found=true;
  return true;
+}
+static inline enum po64_status rev170_authorize_profile(struct po64_service *fs,const struct usr_runtime *u,
+ struct po64_snapshot at,uint64_t account,uint64_t profile){
+ if(!fs||!u||!account||!profile)return PO64_INVALID;
+ if(fs->namespace_root||fs->namespace_account||fs->namespace_session||!u->ready)return PO64_DENIED;
+ const struct usr_session *s=usr_find(u,u->selected_session);
+ if(!s||s->state!=USR_ACTIVE||s->account_id!=account)return PO64_DENIED;
+ if(!po64_snapshot_available(fs,at))return PO64_STALE;
+ struct rev170_match m={account,profile,false};enum po64_status rc=ac132_scan(fs,at,rev170_account,&m);
+ return rc==PO64_OK&&!m.found?PO64_DENIED:rc;
 }
 static inline enum po64_status rev170_authorize(struct po64_service *fs,const struct usr_runtime *u,
  struct po64_snapshot at,const struct rev169_record *r){
- if(!fs||!u||!rev169_valid(r))return PO64_INVALID;
- if(fs->namespace_root||fs->namespace_account||fs->namespace_session||!u->ready)return PO64_DENIED;
- const struct usr_session *s=usr_find(u,u->selected_session);
- if(!s||s->state!=USR_ACTIVE||s->account_id!=r->account)return PO64_DENIED;
- if(!po64_snapshot_available(fs,at))return PO64_STALE;
- struct rev170_match m={r,false};enum po64_status rc=ac132_scan(fs,at,rev170_account,&m);
- return rc==PO64_OK&&!m.found?PO64_DENIED:rc;
+ if(!rev169_valid(r))return PO64_INVALID;
+ return rev170_authorize_profile(fs,u,at,r->account,r->profile);
 }
 static inline struct sd64_key rev170_name(uint64_t parent,const char *name){
  struct sd64_key k={.parent=parent};while(name[k.length]){k.name[k.length]=(uint8_t)name[k.length];++k.length;}return k;
@@ -40,14 +45,20 @@ static inline enum po64_status rev170_directory(struct po64_service *fs,struct p
  if(row.entry.kind!=SD64_DIRECTORY)return PO64_CORRUPT;
  *id=row.entry.target;return PO64_OK;
 }
-static inline enum po64_status rev170_path(struct po64_service *fs,struct po64_snapshot *at,
- const struct rev169_record *r,bool create,struct sd64_key *out){
+static inline enum po64_status rev170_profile_dir(struct po64_service *fs,struct po64_snapshot *at,
+ uint64_t account,uint64_t profile_id,bool create,uint64_t *out){
  uint64_t system,history,profile;struct sd64_key k=rev170_name(1,"System");
  enum po64_status rc=rev170_directory(fs,at,&k,false,&system);if(rc!=PO64_OK)return rc;
  k=rev170_name(system,"Reverse.v1");rc=rev170_directory(fs,at,&k,create,&history);if(rc!=PO64_OK)return rc;
- k=(struct sd64_key){.parent=history,.length=33};rev170_hex(k.name,r->account);k.name[16]='-';rev170_hex(k.name+17,r->profile);
+ k=(struct sd64_key){.parent=history,.length=33};rev170_hex(k.name,account);k.name[16]='-';rev170_hex(k.name+17,profile_id);
  rc=rev170_directory(fs,at,&k,create,&profile);if(rc!=PO64_OK)return rc;
- k=(struct sd64_key){.parent=profile,.length=16};rev170_hex(k.name,r->id);*out=k;return PO64_OK;
+ *out=profile;return PO64_OK;
+}
+static inline enum po64_status rev170_path(struct po64_service *fs,struct po64_snapshot *at,
+ const struct rev169_record *r,bool create,struct sd64_key *out){
+ uint64_t profile;enum po64_status rc=rev170_profile_dir(fs,at,r->account,r->profile,create,&profile);
+ if(rc!=PO64_OK)return rc;
+ struct sd64_key k={.parent=profile,.length=16};rev170_hex(k.name,r->id);*out=k;return PO64_OK;
 }
 struct rev170_buffer {uint8_t bytes[REV169_BYTES];size_t seen;};
 static inline bool rev170_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
