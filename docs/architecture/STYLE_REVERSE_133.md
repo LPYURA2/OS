@@ -1,5 +1,13 @@
 # Style Reverse — блок 133
 
+## 133.197 — штатное выключение до и после холодной отмены (кандидат)
+
+База `ba59c9e5e02f9b7abb8918d5839a369dbe4d3aae`. [133.193 CI](https://github.com/LPYURA2/OS/actions/runs/49270407372) 7/7 PASS; [133.194 CI](https://github.com/LPYURA2/OS/actions/runs/49271532230) 8/8 PASS; [133.195 CI](https://github.com/LPYURA2/OS/actions/runs/49272306505) 7/8, единственный отказ — неверный helper Deep Drop. [133.196 reverse job](https://github.com/LPYURA2/OS/actions/runs/49272987857/job/151595769826) имеет тот же отказ после точного FILE object=44 revision=1 bytes=3, до cold undo. [133.196.1 CI](https://github.com/LPYURA2/OS/actions/runs/49273287027) 7/8 PASS, installed-regression ещё выполнялся при проверке. [Журнал 133.196.1 Reverse](https://github.com/LPYURA2/OS/actions/runs/49273287027/job/151596820368) подтвердил два профиля, durable boundary, native rename, cold journal, exact undo, исходные bytes abc, прежние ID/revision/length и запрет replay. Полная регрессия не объявлена завершённой.
+
+В tools/test_reverse_installed_194.py вместо закрытия гостя контекстным менеджером после rename и после undo вызывается существующий проверенный poweroff_live_desktop из test_space_lifecycle_guest_133.py без активных выбранных окон. Через реальный Пуск → Питание → Выключение требуется новый кадр подтверждения, отсутствие преждевременного выхода, отсутствие запуска приложения/выхода из сеанса вместо питания, фактический guest POWEROFF REQUEST Q35 и exit 0. Затем прежние независимые read-only проверки обоих имён, exact object ID/revision/bytes и подписанной установки остаются неизменными. Добавлены отдельные REVERSE197 markers. Это усиление штатного сценария; отдельный сценарий внезапного обрыва питания не добавлен. Производственный код, права, формат, shipping build, CI workflow и прежние assertions не изменены. Локальная сборка/QEMU не выполнялись; новый guest PASS только после CI.
+
+Точка 133.198: сверить CI 196.1 и 197, при FAIL локализовать точный этап и не ослаблять проверку. При PASS проверить отдельный cold login другого пользователя, невозможность отмены чужой операции и последующее успешное восстановление владельцем; далее ordinary mutations/native saves и защищённые границы. Не включать глобальную отмену до покрытия источников изменений и приёмки UI. Ctrl+Alt+Z только испытательное сочетание. Main, Alpha, фундамент, дизайн и план закрытой Beta сохранить. GitHub-only, без force push.
+
 Требование владельца: глобальная отмена последнего действия горячей клавишей и история/состояние в «Управлении». Ctrl+Alt+Z предложено; Ctrl+Z остаётся локальным. См. STYLEOS_FUNCTIONAL_CONCEPT.md.
 
 ## Первый провайдер 133.167

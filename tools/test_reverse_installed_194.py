@@ -12,6 +12,7 @@ from install_stylefs import helper, install_signed_pool, run_image
 from sign_installed_generation import sign
 from system_update import raw_public
 from test_installed_stylefs_guest import complete_serial_lines, require, wait
+from test_space_lifecycle_guest_133 import poweroff_live_desktop
 from test_users_guest_132 import (
     DISK_BYTES, SESSION, fresh, guest, initial_welcome, keys, private_file,
     open_idle_explorer, session, verify,
@@ -235,6 +236,10 @@ def main(efi, output):
               "before native create, cold duplicate refusal, new create PASS",
               flush=True)
         object_id = rename_document(desktop, alice[1])
+        # The editor and Explorer have already retired. Exercise the normal
+        # desktop power menu and require a clean guest exit before cold read.
+        poweroff_live_desktop(desktop, desktop.screen("reverse-before-poweroff"), ())
+        print("REVERSE197 normal guest poweroff after rename PASS", flush=True)
     verify(program, disk, public, package)
     expected = output / "expected-document.txt"
     expected.write_bytes(b"abc")
@@ -247,12 +252,16 @@ def main(efi, output):
 
     with guest(output / "cold-undo", disk) as desktop:
         cold_undo_document(desktop, alice, object_id)
+        poweroff_live_desktop(desktop, desktop.screen("reverse-after-undo"), ())
+        print("REVERSE197 normal guest poweroff after undo PASS", flush=True)
     verify(program, disk, public, package)
     check_document(program, disk, public, expected, alice[1],
                    original_name, object_id)
     absent_document(program, disk, public, expected, alice[1], "reverse195.txt")
     print("REVERSE196 installed candidate: cold journal, exact undo, "
           "original document bytes and no replay PASS", flush=True)
+    print("REVERSE197 clean shutdown, cold undo and durable restored document PASS",
+          flush=True)
 
 
 if __name__ == "__main__":
