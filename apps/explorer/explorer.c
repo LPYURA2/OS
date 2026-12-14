@@ -254,6 +254,7 @@ static struct folder_label current_folder(void){
  const struct path_entry *p=&v.path[v.depth-1];
  return folder_label(p->name,p->len);
 }
+static bool accept_rebound_edit_receipt(const struct sty_ex_receipt *receipt);
 #include "edit_dialog_131.inc"
 #include "search_131.inc"
 /* Session quick access. A shortcut is metadata, never a capability.
@@ -340,6 +341,37 @@ static bool profile_places_rebind(const struct sty_ex_places *places){
  for(unsigned i=0;i<count;++i){v.rows[i]=search_page[i];if(i<v.count&&v.rows[i].id==selected)v.selected=i;}
  if(v.graph)v.deep=path;
  thumbnails_reset();return true;
+}
+/* A successful protected edit can advance the mount as well as the
+ * sequence. Accept that change only after a fresh primary-profile proof.
+ * The terminal response belongs to the exact consumed broker request;
+ * places, page and path must independently describe its destination. */
+static bool accept_rebound_edit_receipt(const struct sty_ex_receipt *receipt)
+{
+    if (!state_profile || v.computer || v.scope_uncertain || v.active_volume ||
+        transfer_id || state_root != v.root_id ||
+        state_mount != edit.at.mount || v.location.mount != edit.at.mount ||
+        v.location.directory != edit.at.directory ||
+        v.location.sequence != edit.at.sequence ||
+        receipt->directory != edit.at.directory ||
+        receipt->mount == edit.at.mount ||
+        receipt->sequence <= edit.at.sequence ||
+        edit.op == STY_EX_MARK_COPY || edit.op == STY_EX_MARK_MOVE) {
+        return false;
+    }
+
+    struct sty_ex_places places;
+    if (state_take(sty_ex_places_submit(), STY_EXPLORER_ROW_BYTES) != STY_F_OK ||
+        !sty_ex_places_decode(packets.snapshot, STY_EXPLORER_ROW_BYTES, &places) ||
+        places.root != state_root || places.mount != receipt->mount ||
+        places.sequence != receipt->sequence) {
+        return false;
+    }
+
+    /* The completed edit consumed its clipboard ticket. Never carry the
+     * old capability across a protected mount change. */
+    clipboard = (struct edit_dialog){0};
+    return profile_places_rebind(&places);
 }
 static bool known_show(void){
  if(v.scope_uncertain||v.properties||edit.op||search.active||v.status!=STY_F_OK)return false;

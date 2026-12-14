@@ -993,6 +993,36 @@ int main(void){
  assert(known_show()&&known_profile&&known[0].id==29&&state_mount==3);
  assert(pins[0].mount==3&&pins[1].mount==1&&recent[0].mount==3);
  assert(known_open(0)&&v.status==STY_F_OK&&v.depth==1&&v.location.directory==29);
+ /* A protected edit receipt alone must not authorize a new mount.
+  * Require the matching profile, current page and root proof. */
+ dir=0;v=(struct view){.root_id=28,.location={3,1,28}};
+ state_mount=3;state_root=28;state_profile=true;
+ quick=quick_known=quick_recent=false;
+ rebind_page_mount=rebind_places_mount=4;rebind_path_root=31;
+ edit=(struct edit_dialog){.op=STY_EX_RENAME,.at=v.location};
+ memset(wire,0,STY_EX_RECEIPT_BYTES);
+ sty_ex_put64(wire,4);sty_ex_put64(wire+8,2);sty_ex_put64(wire+16,28);
+ assert(edit_finish(STY_F_OK,true)&&edit.result==STY_F_UNCERTAIN);
+ assert(state_mount==3&&pins[0].mount==3&&recent[0].mount==3);
+
+ /* No sequence advance means no evidence of a protected edit. */
+ v=(struct view){.root_id=28,.location={3,2,28}};
+ rebind_path_root=28;
+ edit=(struct edit_dialog){.op=STY_EX_RENAME,.at=v.location};
+ memset(wire,0,STY_EX_RECEIPT_BYTES);
+ sty_ex_put64(wire,4);sty_ex_put64(wire+8,2);sty_ex_put64(wire+16,28);
+ assert(edit_finish(STY_F_OK,true)&&edit.result==STY_F_UNCERTAIN);
+ assert(state_mount==3&&pins[0].mount==3);
+
+ /* Exact matching proof preserves successful native edit semantics and
+  * updates only the primary profile's cached locators. */
+ v=(struct view){.root_id=28,.location={3,1,28}};
+ edit=(struct edit_dialog){.op=STY_EX_RENAME,.at=v.location};
+ memset(wire,0,STY_EX_RECEIPT_BYTES);
+ sty_ex_put64(wire,4);sty_ex_put64(wire+8,2);sty_ex_put64(wire+16,28);
+ assert(edit_finish(STY_F_OK,true)&&edit.result==STY_F_OK);
+ assert(v.location.mount==4&&state_mount==4&&pins[0].mount==4&&
+        recent[0].mount==4&&pins[1].mount==1);
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

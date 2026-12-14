@@ -1,5 +1,13 @@
 # Style Reverse — блок 133
 
+## 133.206 — подтверждение результата Reverse после защищённого remount (кандидат)
+
+База `bbef97ff70f1b665c2d9905af28da0b0791adca8` (непринятая 205.1), ветка `feature/styleos-reverse-206-explorer-receipt`. [CI 203](https://github.com/LPYURA2/OS/actions/runs/49318818924) 7/8 PASS, один host FAIL; [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) broker-host SUCCESS, 5/8 PASS, остальные выполняются. Исправление fixture подтверждено хостовой регрессией.
+
+При ревью native Explorer выявлено: edit_finish ранее требовал прежний mount даже для успешного exact terminal receipt после protected Reverse publication. Это превращало durable успех в пользовательское UNCERTAIN. Введён accept_rebound_edit_receipt: новый mount допустим только для primary authenticated profile, того же каталога и прежнего view, при строгом advance sequence, не для clipboard mark. Свежие places/page/path должны подтвердить точный новый mount/sequence и прежний root/current directory. Переиспользуется profile_places_rebind; старый clipboard не переносится, cached locators обновляются только для primary profile. При несогласованности остаётся UNCERTAIN, без автоматического повторения операции. Обычная same-mount ветка и ABI сохранены.
+
+Добавлены host controller tests: неверный path root, неизменная sequence (отказ), точное согласование receipts (успешный edit и обновление только primary locators). Не выполнены локальная сборка/санитайзеры/QEMU, новый PASS не заявляется. Требуется гостевой тест пользовательского результата и отдельная реальная отмена перемещения/остальных действий. Это исправление UX и согласования receipts, не новый inverse provider. Рабочую ветку не продвигать до PASS 203.1; затем последовательная приёмка 204/205/205.1/206. Main, Style Kernel Alpha, принятая Alpha системы и форматы сохранены.
+
 ## 133.205.1 — читаемость admission и проверка данных при замене (кандидат)
 
 База `648f1a1674d0eea646dd463438648661e7b2ae2a` (непринятая 205), ветка `feature/styleos-reverse-205-1-review`. [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) ещё выполняется. Новый код не переносится в рабочую ветку до регрессии предыдущих кандидатов.

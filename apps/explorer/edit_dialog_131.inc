@@ -137,9 +137,11 @@ static bool edit_finish(uint64_t result,bool admitted){
  if(result==STY_F_OK){
   struct sty_ex_receipt receipt;
   if(!sty_ex_receipt_decode(wire,STY_EX_RECEIPT_BYTES,&receipt)||
-     receipt.mount!=edit.at.mount||receipt.directory!=edit.at.directory||
-     receipt.sequence<edit.at.sequence)result=STY_F_UNCERTAIN;
-  else v.location=receipt;
+     receipt.directory!=edit.at.directory||receipt.sequence<edit.at.sequence){
+   result=STY_F_UNCERTAIN;
+  }else if(receipt.mount!=edit.at.mount){
+   if(!accept_rebound_edit_receipt(&receipt))result=STY_F_UNCERTAIN;
+  }else v.location=receipt;
  }
  /* No automatic retry. A transaction receipt is not a fresh listing. */
  if(admitted&&result==STY_F_DENIED&&edit_conflict()){
