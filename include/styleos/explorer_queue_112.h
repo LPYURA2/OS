@@ -148,6 +148,12 @@ enum po64_status explorer_dispatch_barrier_create(
  * installed desktop until all mutation routes are covered. */
 bool explorer_pump_with_tracking(struct ex112_queue *,
                                   explorer_tracked_move_handler, void *);
+/* Extended candidate: independent trusted move and boundary callbacks.
+ * The boundary callback must defer while other brokers cannot be parked;
+ * unsupported mutations still fail closed. No installed activation. */
+bool explorer_pump_with_history(struct ex112_queue *,
+    explorer_tracked_move_handler, void *,
+    explorer_history_barrier_handler, void *);
 bool ex112_pump(struct ex112_queue *);
 enum po64_status ex112_take(struct ex112_queue *,uint32_t,uint64_t,uint64_t,uint64_t,uint8_t *,size_t);
 /* True for the exact live owner of a pending worker or its terminal

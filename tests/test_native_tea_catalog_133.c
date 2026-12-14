@@ -1829,6 +1829,87 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
  puts("REVERSE184 competing requests: deferred restoration, one durable move, stale peer receipt, undo PASS");
  puts("REVERSE179 outer queue handoff: deferred admission, durable rename/undo, two windows, terminal receipt exactly once PASS");
 }
+/* Test the actual candidate scheduler route rather than calling the
+ * create dispatcher directly. The second queue is idle; competing
+ * ordinary writes are deliberately not admitted by this test callback. */
+static void reverse_scheduled_directory_test(
+    struct ex112_queue *first, struct ex112_queue *second)
+{
+    const struct nf85_owner owner = first->scope.owner;
+    const struct nf85_owner peer = second->scope.owner;
+    struct ex111_scope *scope = &first->scope;
+    assert(ex119_refresh(scope, owner.pid, owner.handle, owner.root) ==
+           PO64_OK);
+    assert(ex119_refresh(&second->scope, peer.pid, peer.handle,
+                         peer.root) == PO64_OK);
+    assert(ex119_allow_edit(scope, owner.pid, owner.handle, owner.root) ==
+           PO64_OK);
+
+    struct sp133_catalog_binding binding;
+    assert(sp133_catalog_bind(&fs, scope->users, &binding) == PO64_OK);
+    struct rev173_summary before_history;
+    struct po64_snapshot old = snap();
+    assert(rev175_scoped_summary(&fs, scope->users, &binding, old,
+                                 &before_history) == PO64_OK);
+    assert(ex133_catalog_rebind(first, &volume, old) == PO64_OK);
+    assert(ex133_catalog_rebind(second, &volume, old) == PO64_OK);
+
+    struct ex133_contexts contexts = {0};
+    struct ex133_context first_node = {0}, second_node = {0};
+    assert(ex133_context_attach(&contexts, &second_node, second));
+    assert(ex133_context_attach(&contexts, &first_node, first));
+    struct reverse179_fixture fixture = {first, second, 0, true};
+    struct sd64_key path = key(scope->current, "Reverse-scheduled-directory");
+    uint8_t packet[EX120_EDIT_BYTES] = {0};
+    uint8_t receipt[EX120_RECEIPT_BYTES];
+    put(packet, 1, 4);
+    put(packet + 4, EX119_DIRECTORY, 4);
+    put(packet + 12, path.length, 4);
+    put(packet + 16, scope->snapshot.mount, 8);
+    put(packet + 24, scope->snapshot.sequence, 8);
+    put(packet + 32, scope->current, 8);
+    memcpy(packet + 64, path.name, path.length);
+    uint64_t request;
+    assert(ex120_submit_edit(first, owner.pid, owner.handle, owner.root,
+                             packet, sizeof packet, &request) == PO64_OK);
+    const unsigned before_writes = writes;
+    assert(!explorer_context_pump_with_history(
+        &contexts, false, reverse179_dispatch, reverse_create_barrier,
+        &fixture));
+    assert(first->state == 1 && first->id == request &&
+           fixture.calls == 1 && writes == before_writes);
+    assert(!memcmp(first->edit, packet, sizeof packet));
+    struct po64_row missing;
+    assert(po159_lookup(&fs, snap(), &path, &missing) == PO64_END);
+
+    fixture.defer = false;
+    assert(explorer_context_pump_with_history(
+        &contexts, false, reverse179_dispatch, reverse_create_barrier,
+        &fixture));
+    assert(first->state == 2 && fixture.calls == 2 &&
+           !memcmp(first->edit, packet, sizeof packet));
+    assert(!explorer_context_pump_with_history(
+        &contexts, false, reverse179_dispatch, reverse_create_barrier,
+        &fixture));
+    assert(ex112_take(first, owner.pid, owner.handle, owner.root,
+                      request, receipt, sizeof receipt) == PO64_OK);
+    assert(ex112_take(first, owner.pid, owner.handle, owner.root,
+                      request, receipt, sizeof receipt) == PO64_DENIED);
+    assert(find(&path).entry.kind == SD64_DIRECTORY);
+
+    struct rev173_summary after_history;
+    old = snap();
+    assert(rev175_scoped_summary(&fs, scope->users, &binding, old,
+                                 &after_history) == PO64_OK);
+    assert(ex133_catalog_rebind(first, &volume, old) == PO64_OK);
+    assert(ex133_catalog_rebind(second, &volume, old) == PO64_OK);
+    assert(after_history.last_id == before_history.last_id + 1 &&
+           after_history.barrier_id == after_history.last_id &&
+           !after_history.latest.id && !after_history.pending.id);
+    puts("REVERSE192 scheduled directory: defer, durable boundary, "
+         "ordinary create, exact receipt and no replay PASS");
+}
+
 /* Exhaust the small fixture's actual directory bank with empty
  * directories. Data sectors remain free. The failed operation may retire
  * the mount, so check the durable selected pair after a cold login rather
@@ -2018,6 +2099,7 @@ static void reverse_extended_installation_test(void)
     assert(ex153_bind_state(&second, identity.profile_id) == PO64_OK);
 
     reverse179_handoff_test(&first, &second, true);
+    reverse_scheduled_directory_test(&first, &second);
     ex112_discard(&first);
     ex112_discard(&second);
     assert(pr_transition(&processes, first_pid, 16, PR_EXITED) == PR_OK);

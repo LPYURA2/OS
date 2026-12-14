@@ -1073,9 +1073,10 @@ enum po64_status explorer_dispatch_barrier_create(
     return PO64_OK;
 }
 
-bool explorer_pump_with_tracking(
+bool explorer_pump_with_history(
     struct ex112_queue *queue, explorer_tracked_move_handler handler,
-    void *context)
+    void *context, explorer_history_barrier_handler barrier,
+    void *barrier_context)
 {
     if (!queue || queue->state != 1) {
         return false;
@@ -1102,10 +1103,16 @@ bool explorer_pump_with_tracking(
             return ex112_pump(queue);
         }
 
-        /* END from the move planner is not permission to change files.
-         * Until the durable barrier route is connected, reject unsupported
-         * edits rather than silently making an older undo unsafe. */
-        status = PO64_DENIED;
+        /* A planner END does not authorize an ordinary write. The
+         * creation dispatcher separately validates the original packet
+         * and records the durable boundary before calling the editor. */
+        if (barrier) {
+            status = explorer_dispatch_barrier_create(
+                queue, request_id, barrier, barrier_context);
+        }
+        if (status == PO64_END) {
+            status = PO64_DENIED;
+        }
     }
     if (status == PO64_BUSY) {
         return false;
@@ -1123,6 +1130,14 @@ bool explorer_pump_with_tracking(
     queue->state = 2;
     queue->paused = queue->pause_seen = false;
     return true;
+}
+
+/* Preserve the earlier candidate and all installed callers. */
+bool explorer_pump_with_tracking(
+    struct ex112_queue *queue, explorer_tracked_move_handler handler,
+    void *context)
+{
+    return explorer_pump_with_history(queue, handler, context, 0, 0);
 }
 
 bool ex112_pump(struct ex112_queue *q){
