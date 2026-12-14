@@ -518,8 +518,8 @@ def main(efi, output):
         )
     verify(program, disk, public, package)
 
-    # Separate cold boots prove that a later ordinary delete fences a
-    # previously reversible rename, without altering the earlier scenarios.
+    # Separate cold boots prove that retained deletion restores the exact
+    # original object and leaves the preceding rename in the history.
     expected_delete = output / "expected-delete-document.txt"
     expected_delete.write_bytes(b"abc")
     with guest(output / "cold-delete-prepare", disk) as desktop:
