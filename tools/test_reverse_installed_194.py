@@ -15,7 +15,7 @@ from test_installed_stylefs_guest import complete_serial_lines, require, wait
 from test_space_lifecycle_guest_133 import poweroff_live_desktop
 from test_users_guest_132 import (
     DISK_BYTES, SESSION, fresh, guest, initial_welcome, keys, private_file,
-    open_idle_explorer, session, verify,
+    open_idle_explorer, session, verify, welcome_ordinal,
 )
 
 BARRIER = b"STYLEOS REVERSE194 BARRIER"
@@ -132,6 +132,45 @@ def initialize_login_pointer(desktop, name):
     """Match the cursor origin established by normal session admission."""
     frame = desktop.screen(name)
     desktop.x, desktop.y = frame.w // 2, frame.h * 3 // 4
+
+
+def cold_other_profile_refusal(desktop, alice, bob):
+    """Bob's own boundary must not expose or undo Alice's latest move."""
+    initial_welcome(desktop)
+    keys(desktop, "down")
+    welcome_ordinal(desktop, 2, 1)
+    keys(desktop, "ret")
+    actual = session(wait(desktop, SESSION, seconds=120))
+    require(actual[:2] == bob[:2] and actual[0] != alice[0]
+            and actual[1] != alice[1], "wrong distinct undo actor")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, "reverse-other-profile-login")
+    keys(desktop, "ctrl-alt-z")
+    summary = wait(desktop, b"STYLEOS REVERSE196 SUMMARY ", seconds=120)
+    fields = re.fullmatch(
+        rb"STYLEOS REVERSE196 SUMMARY latest=0x([0-9a-f]+)"
+        rb" barrier=0x([0-9a-f]+) pending=0x([0-9a-f]+)"
+        rb" profile=0x([0-9a-f]+) object=0x([0-9a-f]+)"
+        rb" bytes=0x([0-9a-f]+)", summary,
+    )
+    require(fields, "malformed other-profile history summary")
+    latest, barrier, pending, profile, obj, size = (
+        int(value, 16) for value in fields.groups()
+    )
+    require(barrier > 0 and (latest, pending, profile, obj, size) ==
+            (0, 0, 0, 0, 0), "other-profile history exposed a record")
+    wait(desktop, b"STYLEOS REVERSE196 NO UNDO", seconds=120)
+    poweroff_live_desktop(desktop, desktop.screen("reverse-other-profile-refused"), ())
+    lines = complete_serial_lines(desktop.uart.read_bytes())
+    require(not any(line.startswith((b"STYLEOS REVERSE196 UNDO ",
+                                     b"STYLEOS REVERSE196 AFTER ",
+                                     b"STYLEOS REVERSE196 SUMMARY FAILED",
+                                     BARRIER, b"STYLEOS REVERSE195 MOVE"))
+                    for line in lines), "unexpected mutation or failed history query")
+    require(sum(line == b"STYLEOS REVERSE196 NO UNDO" for line in lines) == 1,
+            "wrong other-profile refusal count")
+    print("REVERSE199 distinct cold profile, own boundary and no undo PASS",
+          flush=True)
 
 
 def cold_undo_document(desktop, alice, object_id):
@@ -258,6 +297,15 @@ def main(efi, output):
     print("REVERSE195 installed candidate: native rename receipt, "
           "independent cold document bytes PASS", flush=True)
 
+    with guest(output / "cold-other-profile", disk) as desktop:
+        cold_other_profile_refusal(desktop, alice, bob)
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1],
+                   "reverse195.txt", object_id)
+    absent_document(program, disk, public, expected, alice[1], original_name)
+    print("REVERSE199 owner document unchanged after other-profile refusal PASS",
+          flush=True)
+
     with guest(output / "cold-undo", disk) as desktop:
         cold_undo_document(desktop, alice, object_id)
         poweroff_live_desktop(desktop, desktop.screen("reverse-after-undo"), ())
@@ -269,6 +317,8 @@ def main(efi, output):
     print("REVERSE196 installed candidate: cold journal, exact undo, "
           "original document bytes and no replay PASS", flush=True)
     print("REVERSE197 clean shutdown, cold undo and durable restored document PASS",
+          flush=True)
+    print("REVERSE199 other-profile refusal followed by exact owner undo PASS",
           flush=True)
 
 
