@@ -1,7 +1,7 @@
 name: StyleOS 133 Deep Drop stream
 on:
   push:
-    branches: [feature/styleos-signature-functions-133, feature/styleos-reverse-213-permanent-delete-guest]
+    branches: [feature/styleos-signature-functions-133, feature/styleos-reverse-216-management-view]
   workflow_dispatch:
 permissions:
   contents: read

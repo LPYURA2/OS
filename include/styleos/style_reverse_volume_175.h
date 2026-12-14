@@ -136,6 +136,29 @@ enum po64_status reverse_scoped_history_entry(
     const struct sp133_catalog_binding *, struct po64_snapshot,
     struct rev175_volume_id, uint64_t expected_last, uint64_t expected_clear,
     uint64_t newest_offset, struct reverse_history_entry *);
+/* Presentation-only data for the existing management interface. No
+ * filesystem keys, object IDs, profile IDs or protected path components.
+ * Names are length-delimited; render as literal text, never markup.
+ * A generic boundary does not identify which unsupported action occurred. */
+enum reverse_display_kind {
+    REVERSE_DISPLAY_FILE_ACTION,
+    REVERSE_DISPLAY_MOVE,
+    REVERSE_DISPLAY_DELETE,
+    REVERSE_DISPLAY_BOUNDARY,
+};
+struct reverse_history_display {
+    uint64_t id, bytes;
+    enum rev169_phase phase;
+    enum reverse_display_kind kind;
+    bool undo_candidate;
+    uint16_t before_length, after_length;
+    uint8_t before_name[SD64_NAME], after_name[SD64_NAME];
+};
+enum po64_status reverse_scoped_history_display(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, uint64_t expected_last, uint64_t expected_clear,
+    uint64_t newest_offset, struct reverse_history_display *);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);

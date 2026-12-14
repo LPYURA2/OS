@@ -2289,7 +2289,28 @@ static void reverse_retained_delete_test(struct usr_runtime *users)
     assert(reverse_scoped_history_entry(&fs, users, &wrong, snap(),
         volume_id, history.last_id, history.clear_id, 0, &entry) == PO64_STALE);
     assert(writes == unchanged && entry.record.id == UINT64_MAX);
+    struct reverse_history_display display;
+    assert(reverse_scoped_history_display(&fs, users, &binding, snap(),
+        volume_id, history.last_id, history.clear_id, 0, &display) == PO64_OK);
+    assert(display.id == next && display.kind == REVERSE_DISPLAY_DELETE &&
+           display.undo_candidate && display.bytes == original.bytes &&
+           display.before_length == name.length &&
+           !memcmp(display.before_name, name.name, name.length) &&
+           !display.after_length);
+    for (size_t i = 0; i < sizeof display.after_name; ++i) {
+        assert(!display.after_name[i]);
+    }
+    assert(reverse_scoped_history_display(&fs, users, &binding, snap(),
+        other_volume, history.last_id, history.clear_id, 0, &display) == PO64_OK);
+    assert(display.kind == REVERSE_DISPLAY_FILE_ACTION && !display.undo_candidate &&
+           !display.before_length && !display.after_length);
+    display.id = UINT64_MAX;
+    assert(reverse_scoped_history_display(&fs, users, &binding, snap(),
+        volume_id, history.last_id, history.clear_id, history.count,
+        &display) == PO64_END);
+    assert(writes == unchanged && display.id == UINT64_MAX);
     puts("REVERSE215 newest-first history: identity, stale review, volume and read-only PASS");
+    puts("REVERSE216 management history: user names only, no protected key PASS");
 
     cold();
     enum rev169_phase phase;

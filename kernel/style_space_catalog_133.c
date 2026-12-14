@@ -822,7 +822,63 @@ struct reverse_history_request {
     struct rev175_volume_id volume;
     uint64_t last, clear, offset;
     struct reverse_history_entry entry;
+    struct reverse_history_display *display;
 };
+
+/* Classify only destinations proven to be either the canonical retained
+ * key or a directory in this profile. Unknown historical routes remain
+ * generic; in particular never copy a protected destination name. */
+static __attribute__((noinline)) enum po64_status reverse_project_history(
+    struct po64_service *fs, struct po64_snapshot at,
+    const struct sp133_catalog_binding *binding,
+    const struct reverse_history_entry *entry, struct rev175_volume_id volume,
+    struct reverse_history_display *out)
+{
+    const struct rev169_record *record = &entry->record;
+    struct reverse_history_display result = {
+        .id = record->id, .bytes = record->bytes, .phase = record->phase,
+        .kind = REVERSE_DISPLAY_FILE_ACTION,
+        .undo_candidate = entry->undo_candidate,
+    };
+    if (record->phase == REV169_BARRIER || record->phase == REV169_CLEAR) {
+        result.kind = REVERSE_DISPLAY_BOUNDARY;
+    } else if (record->volume_hi == volume.hi && record->volume_lo == volume.lo) {
+        struct sd64_key retained;
+        enum po64_status status = reverse_retained_key(fs, &at,
+            binding->account, binding->profile, record->id, false, &retained);
+        if (status != PO64_OK && status != PO64_END) {
+            return status;
+        }
+        if (status == PO64_OK && !sd64_compare(&record->after, &retained)) {
+            result.kind = REVERSE_DISPLAY_DELETE;
+        } else {
+            struct po132_route route;
+            status = po132_directory_route(fs, at, binding->profile,
+                                            record->after.parent, 0, &route);
+            if (status == PO64_OK) {
+                result.kind = REVERSE_DISPLAY_MOVE;
+                result.after_length = record->after.length;
+                for (uint16_t i = 0; i < result.after_length; ++i) {
+                    result.after_name[i] = record->after.name[i];
+                }
+            } else if (status != PO64_DENIED && status != PO64_END &&
+                       status != PO64_STALE) {
+                return status;
+            }
+        }
+        /* The original name was authenticated when the operation was
+         * recorded. It is not a full path or a protected storage key. */
+        result.before_length = record->before.length;
+        for (uint16_t i = 0; i < result.before_length; ++i) {
+            result.before_name[i] = record->before.name[i];
+        }
+    }
+    if (!po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    *out = result;
+    return PO64_OK;
+}
 
 static __attribute__((noinline)) enum po64_status reverse_read_history_entry(
     struct po64_service *fs, const struct usr_runtime *users,
@@ -872,6 +928,10 @@ static __attribute__((noinline)) enum po64_status reverse_read_history_entry(
         history.latest.id == id && record->phase == REV169_COMMITTED &&
         record->volume_hi == request->volume.hi &&
         record->volume_lo == request->volume.lo;
+    if (request->display) {
+        return reverse_project_history(fs, at, binding, &request->entry,
+                                       request->volume, request->display);
+    }
     return PO64_OK;
 }
 
@@ -896,6 +956,32 @@ enum po64_status reverse_scoped_history_entry(
                                       reverse_read_history_entry, &request);
     if (status == PO64_OK) {
         *out = request.entry;
+    }
+    return status;
+}
+
+enum po64_status reverse_scoped_history_display(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, uint64_t expected_last,
+    uint64_t expected_clear, uint64_t newest_offset,
+    struct reverse_history_display *out)
+{
+    if (!out || expected_clear > expected_last || (!volume.hi && !volume.lo)) {
+        return PO64_INVALID;
+    }
+    if (!po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    struct reverse_history_display display;
+    struct reverse_history_request request = {
+        .volume = volume, .last = expected_last,
+        .clear = expected_clear, .offset = newest_offset, .display = &display,
+    };
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                      reverse_read_history_entry, &request);
+    if (status == PO64_OK) {
+        *out = display;
     }
     return status;
 }
