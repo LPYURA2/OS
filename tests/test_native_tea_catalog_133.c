@@ -26,8 +26,31 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <string.h>
-enum {D=2+16*8,I=2+16*8,F=4096,N=2+D+I+F};
-static uint8_t disk[N][512],durable[N][512];
+/* Host fixture geometry only. Keep the original small-volume regression,
+ * and exercise the complete combined workload on a separate larger disk.
+ * Neither geometry changes an installed StyleFS limit. */
+enum {
+    small_metadata_sectors = 2 + 16 * 8,
+    small_data_sectors = 4096,
+    combined_metadata_sectors = 2 + 32 * 8,
+    combined_data_sectors = 8192,
+    fixture_max_sectors = 2 + 2 * combined_metadata_sectors +
+                          combined_data_sectors
+};
+static uint64_t D = small_metadata_sectors;
+static uint64_t I = small_metadata_sectors;
+static uint64_t F = small_data_sectors;
+static uint64_t N = 2 + 2 * small_metadata_sectors + small_data_sectors;
+static uint8_t disk[fixture_max_sectors][512];
+static uint8_t durable[fixture_max_sectors][512];
+
+static void select_combined_geometry(void)
+{
+    D = combined_metadata_sectors;
+    I = combined_metadata_sectors;
+    F = combined_data_sectors;
+    N = 2 + D + I + F;
+}
 struct space_wire_fixture {uint8_t bytes[131256];bool reject_write;};
 static bool space_wire_access(void *ctx,uint64_t at,void *buffer,size_t n,bool write){
  struct space_wire_fixture *v=ctx;
@@ -2703,7 +2726,14 @@ static void state_flat_test(const struct ac132_identity *a,const struct ac132_id
  #undef STATE_READ
 }
 int main(int argc,char **argv){
- assert(argc==3||argc==4);FILE *f=fopen(argv[1],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
+ assert(argc==3||argc==4);
+ const bool combined=argc==4&&!strcmp(argv[3],"--reverse-capsule");
+ if(combined){
+  select_combined_geometry();
+  printf("REVERSE189 combined host fixture: directory=%llu inode=%llu data=%llu sectors\n",
+   (unsigned long long)D,(unsigned long long)I,(unsigned long long)F);
+ }
+ FILE *f=fopen(argv[1],"rb");assert(f);bytes=fread(pkg,1,sizeof pkg,f);assert(bytes&&!ferror(f)&&fgetc(f)==EOF&&!fclose(f));
  struct nta133_review review;assert(nta133_review_local(pkg,bytes,&review)==NTA133_OK);
  attach();assert(dc64_provision(&b,7,l.dir,D)==DC64_OK);assert(ir64_provision(&b,7,l.inode,I,F,1)==IP64_OK);assert(pp64_provision_ids(&b,&l,&w.pair,nodes,128,current,128,&pair)==PP64_OK);mount();
  uint64_t system=mkdir(1,"System"),data=mkdir(1,"Data"),users=mkdir(data,"Users");
@@ -2714,7 +2744,7 @@ int main(int argc,char **argv){
  struct sd64_key src=key(a.profile_id,"External.tea");struct po64_row row;
  assert(po64_create_file(&fs,snap(),&src,bytes,read_pkg,0,&row)==PO64_OK);row=find(&src);
  if(argc==4&&!strcmp(argv[3],"--explorer-state")){explorer_provider_test(&a,&buser);explorer_independent_installation_test(&a);return 0;}
- if(argc==4){assert(!strcmp(argv[3],"--state-only"));explorer_provider_test(&a,&buser);assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)==PO64_OK);state_flat_test(&a,&buser,review.package_sha,&src,argv[2]);return 0;}
+ if(argc==4&&!combined){assert(!strcmp(argv[3],"--state-only"));explorer_provider_test(&a,&buser);assert(nac133_install(&fs,&a,&row,review.package_sha,true,true,scratch,bytes)==PO64_OK);state_flat_test(&a,&buser,review.package_sha,&src,argv[2]);return 0;}
  struct nta133_review loaded={0};size_t n=999;
  assert(nac133_load(&fs,&a,review.package_sha,scratch,bytes,&loaded,&n)==PO64_END&&n==999);zeroed();
  assert(nac133_install(&fs,&a,&row,review.package_sha,true,false,scratch,bytes)==PO64_DENIED);
@@ -2791,7 +2821,7 @@ int main(int argc,char **argv){
  assert(stale.scope.snapshot.mount==fs.mount_id&&!po64_snapshot_available(&fs,stale.scope.snapshot));
  assert(ex133_context_capture(&explorer,&park)==PO64_OK&&ex133_context_capture(&stale,&park)==PO64_OK);
  assert(ex133_catalog_rebind(&explorer,&volume,prior)==PO64_DENIED);
- reverse179_handoff_test(&explorer,&stale,false);
+ reverse179_handoff_test(&explorer,&stale,combined);
  ex112_discard(&explorer);ex112_discard(&stale);
  assert(pr_transition(&processes,pid,16,PR_EXITED)==PR_OK&&pr_transition(&processes,other_pid,17,PR_EXITED)==PR_OK);(void)usr_reconcile(&u);
  assert(nas133_install(&fs,&u,&ticket,true,true,scratch,bytes)==PO64_STALE);
@@ -2866,9 +2896,10 @@ int main(int argc,char **argv){
  assert(po64_revoke(&fs,77,token)==PO64_OK);assert(usr_lock(&u)==USR_OK);
  assert(nas133_page(&fs,&u,0,page,2,&count,&more,page_acquire,page_release)==PO64_DENIED&&!count&&!more);
  capsule_test(&u,&gate,&alice,&bob,&a,&review,&second,argv[1]);
+ if(combined)puts("REVERSE189 combined durable history and Capsule catalog/import on the same volume PASS");
  independent_installation_test();
  workspace_independent_import_test();
- reverse_extended_installation_test();
+ if(!combined)reverse_extended_installation_test();
  puts("TEA133 signed envelope: signature/key/weak-key/magic/payload/truncation refusal, exact kind consent, durable signed catalog PASS");
  puts("TEA133 catalog page: two packages, one remount per page, no lookahead payload read, exact identities, allocation/busy/locked refusal PASS");
  puts("TEA133 session catalog: review, exact consent, protected remount, busy refusal, stale ticket, enumeration, cold load, lock/switch isolation and removal PASS");

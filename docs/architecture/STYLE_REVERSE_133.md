@@ -223,3 +223,11 @@ explorer_pump_with_tracking / explorer_context_pump: единый планиро
 
 Точка 133.189: сверить CI 184–188, сначала устранить регрессию и подтвердить shared и independent fixtures. После — продолжить ordinary barrier, installed QEMU и UI. Reverse штатно не включён. Main, Alpha, фундамент, дизайн не менять. GitHub-only, без force push.
 
+## 133.189 — совместное испытание Reverse + Capsule (кандидат, регрессия не закрыта)
+
+База `d25c51bef31d557cc98b2171a69c7afba0e028c8`. [133.184](https://github.com/LPYURA2/OS/actions/runs/49264311109) 7/7 PASS; [133.185](https://github.com/LPYURA2/OS/actions/runs/49264997365) 6/7 PASS, installed pending; [133.186](https://github.com/LPYURA2/OS/actions/runs/49265643985) 5 PASS, broker-host FAIL, installed pending; [133.187](https://github.com/LPYURA2/OS/actions/runs/49266170146) 2 PASS, broker-host FAIL, остальные выполнялись; [133.188](https://github.com/LPYURA2/OS/actions/runs/49266857626) выполнялся. Не объявлять устранение регрессии.
+
+В host catalog test добавлен режим --reverse-capsule. Исходная геометрия малого fixture остаётся 130+130+4096 sectors (без двух секторов receipt); default сохраняет shared workload 133.185 и отдельную extended установку 133.188. Новый режим использует 258+258+8192 sectors, выполняет полный extended Reverse 186–187 на том же профиле и диске, затем оригинальные catalog/Capsule tests, без очистки history между ними. Сохраняет независимые transfer/workspace сценарии. Оба режима входят в прежний broker-host GCC/Clang ASAN/UBSAN. Производственный код, права, формат StyleFS и проверочные assertions не изменены. Это дополнительное испытание гипотезы о ресурсах fixture, не замена теста малого диска и не доказательство причины FAIL.
+
+Точка 133.190: получить результаты 188/189, проверить точный status stream commit; при FAIL диагностировать source (capacity/fragmentation/authority/other) и исправить без ослабления assertions. При PASS совместного теста ещё подтвердить поведение при исчерпании ресурсов и штатный installed маршрут; до этого Reverse не активировать. Не продолжать функциональные изменения затронутого компонента до закрытия регрессии. План закрытой Beta сохраняется. Main, Alpha, фундамент, дизайн не менять. GitHub-only, без force push.
+
