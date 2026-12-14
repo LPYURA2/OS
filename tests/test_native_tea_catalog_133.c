@@ -2857,6 +2857,82 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
         REVERSE_RETENTION_WEEK, REVERSE_RETENTION_UNLIMITED, true) == PO64_OK);
     puts("REVERSE226 read-only expiry review: policy, week, fresh, unknown and clock refusal PASS");
+
+    /* Establish a clean boundary after the clock-refusal fixture, then
+     * exercise actual retained payload cleanup with a fresh undo target. */
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    uint64_t reset;
+    assert(reverse_scoped_clear_history(&fs, users, &binding, snap(), volume_id,
+        history.last_id, true, &reset) == PO64_OK);
+    uint64_t reclaimed;
+    enum po64_status cleanup;
+    do {
+        cleanup = reverse_scoped_clear_step(&fs, users, &binding, snap(),
+            volume_id, reset, &reclaimed);
+    } while (cleanup == PO64_OK);
+    assert(cleanup == PO64_END);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_UNLIMITED, REVERSE_RETENTION_WEEK, true) == PO64_OK);
+    const struct sd64_key old = key(profile, "Reverse227-old.txt");
+    const struct sd64_key fresh = key(profile, "Reverse227-fresh.txt");
+    const struct sd64_key moved = key(profile, "Reverse227-moved.txt");
+    assert(po64_create_file(&fs, snap(), &old, 5, read_pkg, 0, &row) == PO64_OK);
+    assert(reverse_scoped_retain_file_at(&fs, users, &binding, snap(),
+        volume_id, &row, created_at) == PO64_OK);
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    const struct rev169_record old_record = history.latest;
+    assert(po64_create_file(&fs, snap(), &fresh, 5, read_pkg, 0, &row) == PO64_OK);
+    const uint64_t fresh_object = row.entry.target;
+    assert(reverse_scoped_move_at(&fs, users, &binding, snap(),
+        volume_id, &row, &moved, now) == PO64_OK);
+    assert(reverse_scoped_expiry_review(&fs, users, &binding, snap(),
+        volume_id, true, now, &expiry) == PO64_OK);
+    assert(expiry.through_id == reset + 1 && expiry.eligible_count == 1);
+    uint64_t retired = UINT64_MAX;
+    unchanged = writes;
+    assert(reverse_scoped_expiry_commit(&fs, users, &binding, snap(),
+        volume_id, false, now, &expiry, &retired) == PO64_DENIED);
+    struct reverse_expiry_review stale = expiry;
+    ++stale.eligible_count;
+    assert(reverse_scoped_expiry_commit(&fs, users, &binding, snap(),
+        volume_id, true, now, &stale, &retired) == PO64_STALE);
+    assert(writes == unchanged && retired == UINT64_MAX);
+    assert(reverse_scoped_expiry_commit(&fs, users, &binding, snap(),
+        volume_id, true, now, &expiry, &retired) == PO64_OK);
+    assert(retired == reset + 1);
+    cold();
+    assert(rev173_scan(&fs, users, snap(), account, profile, &history) == PO64_OK);
+    assert(history.clear_id == retired && history.clear_inclusive &&
+           history.last_id == reset + 3 && history.latest.id == reset + 2 &&
+           history.count == 2);
+    assert(po159_lookup(&fs, snap(), &old_record.after, &row) == PO64_OK);
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
+        volume_id, &usage) == PO64_OK);
+    assert(usage.cleanup_records == 2 && usage.expired_bytes == 5);
+    assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
+        volume_id, retired, &reclaimed) == PO64_OK && reclaimed == 0);
+    assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
+        volume_id, retired, &reclaimed) == PO64_OK && reclaimed == 5);
+    cold();
+    assert(rev173_scan(&fs, users, snap(), account, profile, &history) == PO64_OK);
+    assert(history.first_id == retired + 1 && history.latest.id == reset + 2);
+    assert(po159_lookup(&fs, snap(), &old_record.after, &row) == PO64_END);
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
+        volume_id, retired, &reclaimed) == PO64_END);
+    assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
+        volume_id, &usage) == PO64_OK && !usage.cleanup_records && !usage.retained_bytes);
+    assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id,
+        reset + 2) == PO64_OK);
+    row = find(&fresh);
+    assert(row.entry.target == fresh_object);
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_WEEK, REVERSE_RETENTION_UNLIMITED, true) == PO64_OK);
+    puts("REVERSE227 durable prefix: cold restart, exact reclamation, fresh undo PASS");
 }
 
 /* A separate installation for the extended Reverse workload. Retain all

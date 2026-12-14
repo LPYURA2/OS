@@ -135,7 +135,7 @@ static __attribute__((noinline,unused)) enum po64_status rev170_save(struct po64
  struct po64_snapshot at,const struct rev169_record *r,enum rev169_phase expected){
  if (!rev169_valid(r) ||
      (!expected ? (r->phase != REV169_INTENT && r->phase != REV169_BARRIER &&
-                    r->phase != REV169_CLEAR)
+                    r->phase != REV169_CLEAR && r->phase != REV169_EXPIRE)
                 : !rev169_transition(expected, r->phase))) {
      return PO64_INVALID;
  }

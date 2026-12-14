@@ -9,7 +9,8 @@
  * publication are separate requirements. No write or recovery replay here. */
 enum { REV169_BYTES=624 };
 enum rev169_phase { REV169_INTENT=1,REV169_COMMITTED,REV169_UNDO_INTENT,
- REV169_UNDONE,REV169_CANCELLED,REV169_UNCERTAIN,REV169_BARRIER,REV169_CLEAR };
+ REV169_UNDONE,REV169_CANCELLED,REV169_UNCERTAIN,REV169_BARRIER,REV169_CLEAR,
+ REV169_EXPIRE };
 struct rev169_record {
  uint64_t id,account,profile,volume_hi,volume_lo,object,revision,bytes;
  enum rev169_phase phase;
@@ -50,6 +51,14 @@ static inline bool rev169_valid(const struct rev169_record *r)
     if (!r || !r->id || !r->account || !r->profile ||
         (!r->volume_hi && !r->volume_lo)) {
         return false;
+    }
+    /* EXPIRE is an append-only prefix boundary. The object slot holds
+     * the last retired operation ID, not a file identity. It is always
+     * dated, so older journal readers refuse rather than misinterpret it. */
+    if (r->phase == REV169_EXPIRE) {
+        return r->created_at && r->object && r->object < r->id &&
+               !r->revision && !r->bytes && reverse_empty_key(&r->before) &&
+               reverse_empty_key(&r->after);
     }
     if (r->phase == REV169_BARRIER || r->phase == REV169_CLEAR) {
         return !r->object && !r->revision && !r->bytes &&
@@ -127,7 +136,7 @@ static inline bool rev169_exact(const struct rev169_record *r,const struct po64_
  * No writes, no retry, no grants and no automatic phase transition. */
 static inline enum po64_status rev169_observe(const struct rev169_record *r,struct po64_service *fs,
  const struct usr_runtime *u,uint64_t volume_hi,uint64_t volume_lo,enum rev169_position *out){
- if(!out||!rev169_valid(r)||(r->phase==REV169_BARRIER||r->phase==REV169_CLEAR))return PO64_INVALID;
+ if(!out||!rev169_valid(r)||(r->phase==REV169_BARRIER||r->phase==REV169_CLEAR||r->phase==REV169_EXPIRE))return PO64_INVALID;
  if(volume_hi!=r->volume_hi||volume_lo!=r->volume_lo)return PO64_STALE;
  struct sp133_catalog_binding a;enum po64_status rc=sp133_catalog_bind(fs,u,&a);if(rc!=PO64_OK)return rc;
  if(a.account!=r->account||a.profile!=r->profile)return PO64_DENIED;

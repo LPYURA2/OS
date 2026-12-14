@@ -597,7 +597,8 @@ static __attribute__((noinline)) enum po64_status reverse_clear_oldest(
     if (history.clear_id != request->expected) {
         return PO64_STALE;
     }
-    if (history.first_id >= history.clear_id) {
+    if (history.first_id > history.clear_id ||
+        (history.first_id == history.clear_id && !history.clear_inclusive)) {
         return PO64_END;
     }
 
@@ -618,7 +619,8 @@ static __attribute__((noinline)) enum po64_status reverse_clear_oldest(
     if (status != PO64_OK) {
         return status;
     }
-    if (record.id != history.first_id || record.id >= history.clear_id ||
+    if (record.id != history.first_id || record.id > history.clear_id ||
+        (record.id == history.clear_id && !history.clear_inclusive) ||
         record.volume_hi != request->volume.hi ||
         record.volume_lo != request->volume.lo) {
         return PO64_STALE;
@@ -820,8 +822,9 @@ static __attribute__((noinline)) enum po64_status reverse_read_storage_usage(
     request->usage.journal_records = history.physical_count;
     request->usage.journal_bytes = history.physical_count * REV169_BYTES;
     request->usage.clear_id = history.clear_id;
-    if (history.clear_id) {
-        request->usage.cleanup_records = history.clear_id - history.first_id;
+    if (history.clear_id && history.first_id <= history.clear_id) {
+        request->usage.cleanup_records = history.clear_id - history.first_id +
+                                         (uint64_t)history.clear_inclusive;
     }
 
     status = reverse_read_payload_usage(fs, at, binding, &history, request);
@@ -877,7 +880,8 @@ static __attribute__((noinline)) enum po64_status reverse_project_history(
         .kind = REVERSE_DISPLAY_FILE_ACTION,
         .undo_candidate = entry->undo_candidate,
     };
-    if (record->phase == REV169_BARRIER || record->phase == REV169_CLEAR) {
+    if (record->phase == REV169_BARRIER || record->phase == REV169_CLEAR ||
+        record->phase == REV169_EXPIRE) {
         result.kind = REVERSE_DISPLAY_BOUNDARY;
     } else if (record->volume_hi == volume.hi && record->volume_lo == volume.lo) {
         struct sd64_key retained;
@@ -1323,6 +1327,87 @@ enum po64_status reverse_scoped_expiry_review(
                                     reverse_expiry_scan, &review);
     if (status == PO64_OK) {
         *out = review;
+    }
+    return status;
+}
+
+struct reverse_expiry_commit_request {
+    struct reverse_expiry_review current;
+    const struct reverse_expiry_review *expected;
+    uint64_t retired_through;
+};
+
+static __attribute__((noinline)) enum po64_status reverse_commit_expiry(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    struct reverse_expiry_commit_request *request = context;
+    struct reverse_expiry_review *current = &request->current;
+    const struct reverse_expiry_review *expected = request->expected;
+    enum po64_status status = reverse_expiry_scan(fs, users, binding, at, current);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (current->history.last_id != expected->history.last_id ||
+        current->history.clear_id != expected->history.clear_id ||
+        current->through_id != expected->through_id ||
+        current->eligible_count != expected->eligible_count) {
+        return PO64_STALE;
+    }
+    if (!current->eligible_count) {
+        return PO64_END;
+    }
+    if (current->history.last_id == UINT64_MAX) {
+        return PO64_FULL;
+    }
+
+    /* Publishing the boundary precedes reclaiming any bytes. The marker's
+     * own ID does not fence fresh actions between the target and the tail. */
+    const struct rev169_record marker = {
+        .id = current->history.last_id + 1,
+        .account = binding->account,
+        .profile = binding->profile,
+        .volume_hi = current->history.volume.hi,
+        .volume_lo = current->history.volume.lo,
+        .object = current->through_id,
+        .phase = REV169_EXPIRE,
+        .created_at = current->now,
+    };
+    status = rev170_save(fs, users, at, &marker, 0);
+    if (status == PO64_OK) {
+        request->retired_through = current->through_id;
+    }
+    return status;
+}
+
+enum po64_status reverse_scoped_expiry_commit(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, bool trusted_utc, uint64_t now,
+    const struct reverse_expiry_review *review, uint64_t *retired_through)
+{
+    if (!review || !retired_through || !binding || (!volume.hi && !volume.lo)) {
+        return PO64_INVALID;
+    }
+    if (!trusted_utc || !now) {
+        return PO64_DENIED;
+    }
+    if (now < review->now || !review->now ||
+        !po64_snapshot_available(fs, at) ||
+        !reverse_management_review_matches(&review->history, binding,
+                                           volume, at.sequence)) {
+        return PO64_STALE;
+    }
+    const struct reverse_expiry_review expected = *review;
+    struct reverse_expiry_commit_request request = {
+        .current = {.history = {.binding = *binding, .volume = volume}, .now = now},
+        .expected = &expected,
+    };
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                    reverse_commit_expiry, &request);
+    if (status == PO64_OK) {
+        *retired_through = request.retired_through;
     }
     return status;
 }

@@ -1,5 +1,11 @@
 # Style Reverse — блок 133
 
+## 133.227 — durable expiry prefix (кандидат)
+
+База `d8cb8e18bed35dd7bc4832e10576ec70c5b61242`, ветка `feature/styleos-reverse-227-expiry-boundary`. [CI 224](https://github.com/LPYURA2/OS/actions/runs/49370917663): 7 PASS, installed-regression cancelled, не принят. Рабочая ветка остаётся 222 (8/8 и повтор 8/8). Workflow настроен на полный combined 223–227; не заявлять PASS до получения точного CI.
+
+REV169_EXPIRE is a dated append-only marker: object slot holds retired-through ID, not a file. Strict canonical validation, older readers refuse v2; marker itself does not fence fresh suffix. Scanner derives inclusive retirement boundary, allows only missing prefix, preserves monotonic IDs, pending refusal and fresh latest undo. Exact protected review is recomputed under stored WEEK mode at trusted now before marker publication; changed review/snapshot or backwards clock refused. Existing bounded clear steps reclaim only exact protected payload, then journal entry, including final retired target; manual clear remains exclusive of its own marker. Usage and existing boundary label updated, no new UI design. Host fixture covers stale/untrusted refusal, cold restart before and after cleanup, exact payload reclamation, fresh undo. No automatic scheduler or installed clock authority; unknown dates still stop prefix. No local build; candidate unaccepted. Next: verify combined CI, complete disabled transition, trusted time and UI; run fault/guest tests before shipping. Alpha, main and StyleFS unchanged.
+
 ## 133.226 — безопасный предварительный отбор недельной истории (кандидат)
 
 База `b75e7e11b26c144d13d2461ed78a6821bb9bf5d7`, ветка `feature/styleos-reverse-226-expiry-review`. [CI 224](https://github.com/LPYURA2/OS/actions/runs/49370917663) 7/8 PASS, installed-regression выполняется при сверке. [Повтор CI 222](https://github.com/LPYURA2/OS/actions/runs/49370619785) 8/8 PASS. Рабочая ветка сохраняет принятую 222. Новый полный CI пока не дублировать.

@@ -11,6 +11,7 @@
 struct rev173_summary {
  uint64_t count,last_id,barrier_id;
  uint64_t clear_id,physical_count,first_id;
+ bool clear_inclusive; /* expiry retires its target; manual clear retains its marker */
  struct rev169_record latest,pending;
 };
 static __attribute__((noinline,unused)) enum po64_status rev173_checked_row(struct po64_service *fs,struct po64_snapshot at,
@@ -40,14 +41,18 @@ static __attribute__((noinline,unused)) enum po64_status rev173_scan(struct po64
   ++result.physical_count;result.last_id=r.id;
   if(r.phase==REV169_COMMITTED&&r.id>result.latest.id)result.latest=r;
   if(r.phase==REV169_BARRIER||r.phase==REV169_CLEAR)result.barrier_id=r.id;
-  if(r.phase==REV169_CLEAR)result.clear_id=r.id;
+  if(r.phase==REV169_CLEAR){result.clear_id=r.id;result.clear_inclusive=false;}
+  if(r.phase==REV169_EXPIRE){
+   if(r.object<=result.clear_id)return PO64_CORRUPT;
+   result.clear_id=r.object;result.clear_inclusive=true;
+   if(result.barrier_id<r.object)result.barrier_id=r.object;
+  }
   if((r.phase==REV169_INTENT||r.phase==REV169_UNDO_INTENT||r.phase==REV169_UNCERTAIN)&&r.id>result.pending.id)result.pending=r;
  }
- /* Only an explicit durable clear permits a missing prefix. Cleanup
-  * removes oldest records first; missing entries inside the suffix are
-  * still corruption. A pending transaction must never be hidden. */
+ /* A durable boundary permits a missing prefix, never a missing entry
+  * inside the suffix. The expiry marker stays in the suffix itself. */
  if(result.physical_count&&result.first_id!=1&&
-    (!result.clear_id||result.first_id>result.clear_id))return PO64_CORRUPT;
+    (!result.clear_id||result.first_id>result.clear_id+(uint64_t)result.clear_inclusive))return PO64_CORRUPT;
  if(result.pending.id&&result.pending.id<=result.clear_id)return PO64_CORRUPT;
  result.count=result.last_id-result.clear_id;
  /* Keep older records visible in history, but never offer an undo across

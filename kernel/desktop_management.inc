@@ -127,7 +127,7 @@ static const char *management_phase(enum rev169_phase phase)
     case REV169_COMMITTED: return "Выполнено";
     case REV169_UNDONE: return "Отменено";
     case REV169_CANCELLED: return "Не выполнено";
-    case REV169_BARRIER: case REV169_CLEAR: return "Без отмены";
+    case REV169_BARRIER: case REV169_CLEAR: case REV169_EXPIRE: return "Без отмены";
     default: return "Требуется проверка";
     }
 }

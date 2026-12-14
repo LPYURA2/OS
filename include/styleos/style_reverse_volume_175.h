@@ -293,6 +293,14 @@ enum po64_status reverse_scoped_expiry_review(
     const struct sp133_catalog_binding *, struct po64_snapshot,
     struct rev175_volume_id, bool trusted_utc, uint64_t now,
     struct reverse_expiry_review *);
+/* Revalidate an exact review at the current trusted UTC time and publish
+ * one durable prefix boundary. It does not erase payloads; the existing
+ * bounded clear-step route can resume reclamation using the returned ID. */
+enum po64_status reverse_scoped_expiry_commit(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, bool trusted_utc, uint64_t now,
+    const struct reverse_expiry_review *, uint64_t *retired_through);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);

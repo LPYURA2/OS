@@ -7,7 +7,7 @@
  * Exact operation provider only, NOT global latest-history policy. */
 static __attribute__((noinline,unused)) enum po64_status rev171_position(struct po64_service *fs,const struct usr_runtime *u,
  struct po64_snapshot at,const struct rev169_record *r,uint64_t hi,uint64_t lo,enum rev169_position *out){
- if(!out||!rev169_valid(r)||(r->phase==REV169_BARRIER||r->phase==REV169_CLEAR))return PO64_INVALID;
+ if(!out||!rev169_valid(r)||(r->phase==REV169_BARRIER||r->phase==REV169_CLEAR||r->phase==REV169_EXPIRE))return PO64_INVALID;
  if(hi!=r->volume_hi||lo!=r->volume_lo)return PO64_STALE;
  enum po64_status rc=rev170_authorize(fs,u,at,r);if(rc!=PO64_OK)return rc;
  struct po132_route route;
