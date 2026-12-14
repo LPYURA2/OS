@@ -948,10 +948,9 @@ enum po64_status explorer_dispatch_tracked_move(
      * operation status belongs to ex112_take, not this return value. */
     return PO64_OK;
 }
-/* A create has no source ticket or streaming cursor. After the protected
- * excursion, use the existing scoped editor under the fresh restricted
- * mount, without rewriting the application's observed snapshot. */
-enum po64_status explorer_dispatch_barrier_create(
+/* Synchronous ordinary create/delete. Retain the application's packet;
+ * the protected excursion publishes history only, never the mutation. */
+static enum po64_status explorer_dispatch_barrier_edit(
     struct ex112_queue *queue, uint64_t request_id,
     explorer_history_barrier_handler record_barrier, void *context)
 {
@@ -962,8 +961,9 @@ enum po64_status explorer_dispatch_barrier_create(
         return PO64_STALE;
     }
     const unsigned operation = (unsigned)get(queue->edit + 4, 4);
+    const bool remove = operation == EX119_DELETE;
     if (queue->op != 5 ||
-        (operation != EX119_FILE && operation != EX119_DIRECTORY)) {
+        (!remove && operation != EX119_FILE && operation != EX119_DIRECTORY)) {
         return PO64_END;
     }
 
@@ -993,9 +993,12 @@ enum po64_status explorer_dispatch_barrier_create(
 
     const uint8_t *packet = queue->edit;
     const uint64_t length = get(packet + 12, 4);
+    const uint64_t ordinal = get(packet + 40, 8);
+    const uint64_t object = get(packet + 48, 8);
+    const uint64_t revision = get(packet + 56, 8);
     if (get(packet, 4) != 1 || get(packet + 8, 4) ||
-        get(packet + 40, 8) || get(packet + 48, 8) ||
-        get(packet + 56, 8) || !length || length > SD64_NAME ||
+        (remove ? (length || object < 2) :
+                  (ordinal || object || revision || !length || length > SD64_NAME)) ||
         queue->file_request || queue->cross_request || queue->replace_request) {
         return PO64_INVALID;
     }
@@ -1012,13 +1015,30 @@ enum po64_status explorer_dispatch_barrier_create(
     for (size_t i = 0; i < length; ++i) {
         destination.name[i] = packet[64 + i];
     }
-    if (!sd64_key_valid(&destination) || po134_stage_name(&destination)) {
-        return PO64_INVALID;
-    }
     struct po64_row existing;
-    enum po64_status status = po159_lookup(fs, before, &destination, &existing);
-    if (status != PO64_END) {
-        return status == PO64_OK ? PO64_DENIED : status;
+    struct po64_row source = {0};
+    enum po64_status status;
+    if (remove) {
+        status = ex111_row(scope, owner.pid, owner.handle, owner.root,
+                           ordinal, &source);
+        if (status != PO64_OK) {
+            return status == PO64_END ? PO64_STALE : status;
+        }
+        if (source.entry.target != object || source.revision != revision ||
+            source.entry.key.parent != directory) {
+            return PO64_STALE;
+        }
+        if (source.entry.kind != SD64_FILE && source.entry.kind != SD64_DIRECTORY) {
+            return PO64_DENIED;
+        }
+    } else {
+        if (!sd64_key_valid(&destination) || po134_stage_name(&destination)) {
+            return PO64_INVALID;
+        }
+        status = po159_lookup(fs, before, &destination, &existing);
+        if (status != PO64_END) {
+            return status == PO64_OK ? PO64_DENIED : status;
+        }
     }
 
     queue->state = 0;
@@ -1045,9 +1065,27 @@ enum po64_status explorer_dispatch_barrier_create(
         if (!rebound || scope->snapshot.mount == before.mount ||
             scope->snapshot.sequence <= before.sequence) {
             status = PO64_UNCERTAIN;
+        } else if (remove) {
+            /* An ordinal alone is not a ticket. Recheck the complete
+             * visible source identity in the restored restricted mount. */
+            status = ex111_row(scope, owner.pid, owner.handle, owner.root,
+                               ordinal, &existing);
+            if (status == PO64_OK) {
+                if (existing.entry.target != source.entry.target ||
+                    existing.entry.kind != source.entry.kind ||
+                    existing.revision != source.revision ||
+                    existing.bytes != source.bytes ||
+                    sd64_compare(&existing.entry.key, &source.entry.key)) {
+                    status = PO64_STALE;
+                } else {
+                    status = ex119_edit(scope, owner.pid, owner.handle, owner.root,
+                        operation, ordinal, object, revision, 0, 0, 0);
+                }
+            } else if (status == PO64_END) {
+                status = PO64_STALE;
+            }
         } else {
-            /* The callback owns the history publication only. Recheck the
-             * destination after remount before invoking the ordinary editor. */
+            /* Recheck the vacant name after remount. */
             status = po159_lookup(fs, scope->snapshot, &destination, &existing);
             if (status == PO64_END) {
                 status = ex119_edit(scope, owner.pid, owner.handle, owner.root,
@@ -1071,6 +1109,25 @@ enum po64_status explorer_dispatch_barrier_create(
     queue->result = status;
     queue->state = 2;
     return PO64_OK;
+}
+
+/* Retain the existing create-only entry point for its callers and tests. */
+enum po64_status explorer_dispatch_barrier_create(
+    struct ex112_queue *queue, uint64_t request_id,
+    explorer_history_barrier_handler record_barrier, void *context)
+{
+    if (!queue || !request_id || !record_barrier || !context) {
+        return PO64_INVALID;
+    }
+    if (queue->state != 1 || queue->id != request_id) {
+        return PO64_STALE;
+    }
+    const unsigned operation = (unsigned)get(queue->edit + 4, 4);
+    if (queue->op != 5 ||
+        (operation != EX119_FILE && operation != EX119_DIRECTORY)) {
+        return PO64_END;
+    }
+    return explorer_dispatch_barrier_edit(queue, request_id, record_barrier, context);
 }
 
 bool explorer_pump_with_history(
@@ -1103,11 +1160,10 @@ bool explorer_pump_with_history(
             return ex112_pump(queue);
         }
 
-        /* A planner END does not authorize an ordinary write. The
-         * creation dispatcher separately validates the original packet
-         * and records the durable boundary before calling the editor. */
+        /* A planner END does not authorize an ordinary write. Validate
+         * the packet and publish a boundary before supported ordinary edits. */
         if (barrier) {
-            status = explorer_dispatch_barrier_create(
+            status = explorer_dispatch_barrier_edit(
                 queue, request_id, barrier, barrier_context);
         }
         if (status == PO64_END) {

@@ -1908,6 +1908,85 @@ static void reverse_scheduled_directory_test(
            !after_history.latest.id && !after_history.pending.id);
     puts("REVERSE192 scheduled directory: defer, durable boundary, "
          "ordinary create, exact receipt and no replay PASS");
+
+    /* Delete the actual directory made above and the file from the
+     * independent extended create test. Neither operation is an undo. */
+    const struct sd64_key targets[] = {
+        path, key(scope->current, "Reverse-barrier-created.txt")
+    };
+    for (unsigned index = 0; index < sizeof targets / sizeof targets[0]; ++index) {
+        assert(ex119_refresh(scope, owner.pid, owner.handle, owner.root) == PO64_OK);
+        assert(ex119_refresh(&second->scope, peer.pid, peer.handle, peer.root) == PO64_OK);
+        const struct po64_row source = find(&targets[index]);
+        assert(source.entry.kind == (index ? SD64_FILE : SD64_DIRECTORY));
+        memset(packet, 0, sizeof packet);
+        put(packet, 1, 4);
+        put(packet + 4, EX119_DELETE, 4);
+        put(packet + 16, scope->snapshot.mount, 8);
+        put(packet + 24, scope->snapshot.sequence, 8);
+        put(packet + 32, scope->current, 8);
+        put(packet + 40, reverse_broker_ordinal(scope, &targets[index]), 8);
+        put(packet + 48, source.entry.target, 8);
+        put(packet + 56, source.revision, 8);
+
+        /* The original ordinal cannot authorize a different object or
+         * revision. Reject both before calling the history publisher. */
+        const unsigned rejected_writes = writes;
+        const unsigned rejected_calls = fixture.calls;
+        for (unsigned wrong = 0; wrong < 2; ++wrong) {
+            const size_t field_offset = wrong ? 56 : 48;
+            const uint64_t expected = wrong ? source.revision : source.entry.target;
+            const uint64_t invalid = expected == UINT64_MAX ? expected - 1 : expected + 1;
+            put(packet + field_offset, invalid, 8);
+            assert(ex120_submit_edit(first, owner.pid, owner.handle, owner.root,
+                                     packet, sizeof packet, &request) == PO64_OK);
+            assert(explorer_context_pump_with_history(
+                &contexts, false, reverse179_dispatch, reverse_create_barrier, &fixture));
+            assert(ex112_take(first, owner.pid, owner.handle, owner.root,
+                              request, receipt, sizeof receipt) == PO64_STALE);
+            assert(writes == rejected_writes && fixture.calls == rejected_calls &&
+                   find(&targets[index]).entry.target == source.entry.target);
+            put(packet + field_offset, expected, 8);
+        }
+
+        assert(ex120_submit_edit(first, owner.pid, owner.handle, owner.root,
+                                 packet, sizeof packet, &request) == PO64_OK);
+        unsigned unchanged_writes = writes;
+        assert(explorer_context_pump_with_history(
+            &contexts, false, reverse179_dispatch, reverse_false_barrier, &fixture));
+        assert(ex112_take(first, owner.pid, owner.handle, owner.root,
+                          request, receipt, sizeof receipt) == PO64_UNCERTAIN);
+        assert(writes == unchanged_writes &&
+               find(&targets[index]).entry.target == source.entry.target);
+
+        assert(ex120_submit_edit(first, owner.pid, owner.handle, owner.root,
+                                 packet, sizeof packet, &request) == PO64_OK);
+        fixture.defer = true;
+        assert(!explorer_context_pump_with_history(
+            &contexts, false, reverse179_dispatch, reverse_create_barrier, &fixture));
+        assert(first->state == 1 && first->id == request &&
+               writes == unchanged_writes && !memcmp(first->edit, packet, sizeof packet));
+        fixture.defer = false;
+        assert(explorer_context_pump_with_history(
+            &contexts, false, reverse179_dispatch, reverse_create_barrier, &fixture));
+        assert(first->state == 2 && !memcmp(first->edit, packet, sizeof packet));
+        assert(ex112_take(first, owner.pid, owner.handle, owner.root,
+                          request, receipt, sizeof receipt) == PO64_OK);
+        assert(ex112_take(first, owner.pid, owner.handle, owner.root,
+                          request, receipt, sizeof receipt) == PO64_DENIED);
+        assert(po159_lookup(&fs, snap(), &targets[index], &missing) == PO64_END);
+
+        old = snap();
+        struct rev173_summary removed;
+        assert(rev175_scoped_summary(&fs, scope->users, &binding, old, &removed) == PO64_OK);
+        assert(ex133_catalog_rebind(first, &volume, old) == PO64_OK);
+        assert(ex133_catalog_rebind(second, &volume, old) == PO64_OK);
+        assert(removed.last_id == after_history.last_id + 1 &&
+               removed.barrier_id == removed.last_id &&
+               !removed.latest.id && !removed.pending.id);
+        after_history = removed;
+    }
+    puts("REVERSE203 scheduled delete: stale identity, file/directory, false success, defer, durable barrier, exact receipt PASS");
 }
 
 /* Exhaust the small fixture's actual directory bank with empty
