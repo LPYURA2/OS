@@ -1,3 +1,11 @@
+## 133.211 — точный учёт занятого пространства Reverse (кандидат)
+
+База `4280599e7dd992a8786b0be3b4cc14e5c520e75f` (непринятая 210), ветка `feature/styleos-reverse-211-storage-usage`. [CI 204](https://github.com/LPYURA2/OS/actions/runs/49326455217) завершён 8/8 PASS. Рабочая ветка fast-forward до 205.1 `bbef97ff70f1b665c2d9905af28da0b0791adca8` вместе с parent 205: не проверять заведомо известную ошибку pause без её исправления. Новый CI требуется подтвердить. Последующие кандидаты не интегрированы.
+
+Добавлен read-only reverse_scoped_storage_usage через существующий protected gate. Считает retained files/bytes по фактическим объектам, сверяя canonical operation name, journal, account/profile, volume, exact ID/revision/bytes/key. Разделяет expired и pending bytes, сообщает visible history count, physical journal count/bytes, clear ID, remaining cleanup records и реальный allocator free_sectors. Логические байты не равны выделенным секторам; журнал 624 bytes/record плюс файловые метаданные/выравнивание. Не обещать точный прирост свободного места по logical bytes. Орфанные/несогласованные retained rows не скрываются, output unchanged on error. Нет записей, автоматической очистки, UI или изменения публичного ABI. Только current admitted primary volume; journal bytes account-wide.
+
+Host fixture 210 расширена: read-only live 5 bytes, foreign volume refusal with untouched output, cold clear marker with 5 expired bytes, after cleanup zero retained and one internal marker, exact free sector query. Локальная сборка/санитайзеры/QEMU не выполнены, новый PASS не заявляется. Требуются pending/orphan/overflow tests, guest acceptance, UI and explicit permanent delete, remaining inverse operations. Не активировать автоматическое удаление без решения владельца. Main, Style Kernel Alpha и принятые контрольные точки сохраняются.
+
 ## 133.210 — подтверждаемая пользователем очистка истории и данных (кандидат)
 
 База `cece8c381fe97f7e8277c10497ec485546b6dedd` (непринятая 209), ветка `feature/styleos-reverse-210-clear-history`. [CI 204](https://github.com/LPYURA2/OS/actions/runs/49326455217): 7/8 PASS, installed-regression ещё выполняется. Владелец утвердил возможность очистки истории и данных: пользователь управляет системой, а не наоборот. Политика автоматической очистки не утверждена и не активируется.

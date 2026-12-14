@@ -2461,6 +2461,20 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
     const struct rev169_record retained = history.latest;
     const uint64_t last = history.last_id;
+    struct reverse_storage_usage usage;
+    unsigned usage_writes = writes;
+    assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
+                                        volume_id, &usage) == PO64_OK);
+    assert(writes == usage_writes && usage.retained_files == 1 &&
+           usage.retained_bytes == 5 && !usage.expired_bytes &&
+           !usage.pending_bytes && usage.history_entries == history.count &&
+           usage.journal_records == history.physical_count &&
+           usage.journal_bytes == history.physical_count * REV169_BYTES);
+    const struct rev175_volume_id wrong_volume = {7, 20};
+    usage.retained_bytes = UINT64_MAX;
+    assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
+                                        wrong_volume, &usage) == PO64_STALE);
+    assert(writes == usage_writes && usage.retained_bytes == UINT64_MAX);
     uint64_t clear = UINT64_MAX;
     unsigned unchanged = writes;
     assert(reverse_scoped_clear_history(&fs, users, &binding, snap(),
@@ -2483,6 +2497,13 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(find(&retained.after).entry.target == retained.object);
     assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
     assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    usage_writes = writes;
+    assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
+                                        volume_id, &usage) == PO64_OK);
+    assert(writes == usage_writes && usage.retained_bytes == 5 &&
+           usage.expired_bytes == 5 && !usage.history_entries &&
+           usage.clear_id == clear &&
+           usage.cleanup_records == history.physical_count - 1);
     uint64_t released = 0, total = 0;
     unchanged = writes;
     assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
@@ -2505,6 +2526,18 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(find(&survivor).entry.target == live.entry.target);
     assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
     assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    usage_writes = writes;
+    assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
+                                        volume_id, &usage) == PO64_OK);
+    assert(writes == usage_writes && !usage.retained_files &&
+           !usage.retained_bytes && !usage.expired_bytes &&
+           !usage.pending_bytes && !usage.history_entries &&
+           !usage.cleanup_records && usage.journal_records == 1 &&
+           usage.journal_bytes == REV169_BYTES);
+    struct sfs64_space available;
+    assert(po116_space(&fs, snap(), 0, &available) == PO64_OK);
+    assert(usage.free_sectors == available.free_sectors);
+    puts("REVERSE211 exact usage: live, expired and cleared accounting, read-only PASS");
     const struct sd64_key renamed = key(profile, "Reverse210-renamed.txt");
     row = find(&survivor);
     assert(rev177_scoped_move(&fs, users, &binding, snap(), volume_id,

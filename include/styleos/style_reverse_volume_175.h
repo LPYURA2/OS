@@ -110,6 +110,17 @@ enum po64_status reverse_scoped_clear_step(
     struct po64_service *, const struct usr_runtime *,
     const struct sp133_catalog_binding *, struct po64_snapshot,
     struct rev175_volume_id, uint64_t clear_id, uint64_t *payload_bytes);
+/* Exact logical payload accounting, separate from allocator free sectors.
+ * Pending data is never counted as eligible for cleanup. Read-only gate. */
+struct reverse_storage_usage {
+    uint64_t retained_files, retained_bytes, expired_bytes, pending_bytes;
+    uint64_t history_entries, journal_records, journal_bytes;
+    uint64_t clear_id, cleanup_records, free_sectors;
+};
+enum po64_status reverse_scoped_storage_usage(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, struct reverse_storage_usage *);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);

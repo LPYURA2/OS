@@ -630,3 +630,191 @@ enum po64_status reverse_scoped_clear_step(
     }
     return status;
 }
+
+struct reverse_usage_request {
+    struct rev175_volume_id volume;
+    struct reverse_storage_usage usage;
+};
+
+/* Parse only canonical 16-digit operation names. Reject malformed or
+ * orphaned objects instead of displaying a misleading zero-byte total. */
+static bool reverse_retained_operation(const struct sd64_key *key, uint64_t *id)
+{
+    if (key->length != 16) {
+        return false;
+    }
+    uint64_t value = 0;
+    for (unsigned index = 0; index < 16; ++index) {
+        const uint8_t c = key->name[index];
+        unsigned digit;
+        if (c >= '0' && c <= '9') {
+            digit = c - '0';
+        } else if (c >= 'a' && c <= 'f') {
+            digit = c - 'a' + 10;
+        } else {
+            return false;
+        }
+        value = (value << 4) | digit;
+    }
+    if (!value) {
+        return false;
+    }
+    *id = value;
+    return true;
+}
+
+static __attribute__((noinline)) enum po64_status reverse_account_payload(
+    struct po64_service *fs, struct po64_snapshot at,
+    const struct sp133_catalog_binding *binding, uint64_t journal,
+    const struct po64_row *payload, const struct rev173_summary *history,
+    struct reverse_usage_request *request)
+{
+    uint64_t id;
+    if (!reverse_retained_operation(&payload->entry.key, &id)) {
+        return PO64_CORRUPT;
+    }
+    struct sd64_key key = {.parent = journal, .length = 16};
+    rev170_hex(key.name, id);
+    struct po64_row entry;
+    enum po64_status status = po159_lookup(fs, at, &key, &entry);
+    if (status != PO64_OK) {
+        return status == PO64_END ? PO64_CORRUPT : status;
+    }
+    struct rev169_record record;
+    status = rev173_checked_row(fs, at, &entry, binding->account,
+                                binding->profile, &record);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (record.volume_hi != request->volume.hi ||
+        record.volume_lo != request->volume.lo) {
+        return PO64_STALE;
+    }
+    if (record.id != id || !rev169_exact(&record, payload, &record.after)) {
+        return PO64_CORRUPT;
+    }
+    const bool pending = record.phase == REV169_INTENT ||
+                         record.phase == REV169_UNDO_INTENT ||
+                         record.phase == REV169_UNCERTAIN;
+    if (!pending && record.phase != REV169_COMMITTED) {
+        return PO64_CORRUPT;
+    }
+
+    struct reverse_storage_usage *usage = &request->usage;
+    if (usage->retained_files == UINT64_MAX ||
+        record.bytes > UINT64_MAX - usage->retained_bytes) {
+        return PO64_FULL;
+    }
+    ++usage->retained_files;
+    usage->retained_bytes += record.bytes;
+    /* All categories are disjoint subsets of retained_bytes. */
+    if (pending) {
+        usage->pending_bytes += record.bytes;
+    } else if (record.id <= history->barrier_id) {
+        usage->expired_bytes += record.bytes;
+    }
+    return PO64_OK;
+}
+
+static __attribute__((noinline)) enum po64_status reverse_read_payload_usage(
+    struct po64_service *fs, struct po64_snapshot at,
+    const struct sp133_catalog_binding *binding,
+    const struct rev173_summary *history, struct reverse_usage_request *request)
+{
+    struct sd64_key retained;
+    enum po64_status status = reverse_retained_key(fs, &at, binding->account,
+                                  binding->profile, 1, false, &retained);
+    if (status == PO64_END) {
+        return PO64_OK;
+    }
+    if (status != PO64_OK) {
+        return status;
+    }
+    uint64_t journal;
+    status = rev170_profile_dir(fs, &at, binding->account,
+                                binding->profile, false, &journal);
+    if (status != PO64_OK) {
+        /* An empty retained directory may precede the first journal
+         * publication. A non-empty one without a journal is corrupt. */
+        if (status != PO64_END) {
+            return status;
+        }
+        struct po64_row row;
+        status = po64_child_at(fs, at, retained.parent, 0, &row);
+        return status == PO64_END ? PO64_OK :
+               status == PO64_OK ? PO64_CORRUPT : status;
+    }
+    for (uint64_t ordinal = 0;; ++ordinal) {
+        struct po64_row row;
+        status = po64_child_at(fs, at, retained.parent, ordinal, &row);
+        if (status == PO64_END) {
+            return PO64_OK;
+        }
+        if (status != PO64_OK) {
+            return status;
+        }
+        status = reverse_account_payload(fs, at, binding, journal, &row,
+                                         history, request);
+        if (status != PO64_OK) {
+            return status;
+        }
+        if (ordinal == UINT64_MAX) {
+            return PO64_FULL;
+        }
+    }
+}
+
+static __attribute__((noinline)) enum po64_status reverse_read_storage_usage(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    struct reverse_usage_request *request = context;
+    struct rev173_summary history;
+    enum po64_status status = rev173_scan(
+        fs, users, at, binding->account, binding->profile, &history);
+    if (status != PO64_OK) {
+        return status;
+    }
+    if (history.physical_count > UINT64_MAX / REV169_BYTES) {
+        return PO64_FULL;
+    }
+    request->usage.history_entries = history.count;
+    request->usage.journal_records = history.physical_count;
+    request->usage.journal_bytes = history.physical_count * REV169_BYTES;
+    request->usage.clear_id = history.clear_id;
+    if (history.clear_id) {
+        request->usage.cleanup_records = history.clear_id - history.first_id;
+    }
+
+    status = reverse_read_payload_usage(fs, at, binding, &history, request);
+    if (status != PO64_OK) {
+        return status;
+    }
+    struct sfs64_space space;
+    status = po116_space(fs, at, 0, &space);
+    if (status == PO64_OK) {
+        request->usage.free_sectors = space.free_sectors;
+    }
+    return status;
+}
+
+enum po64_status reverse_scoped_storage_usage(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, struct reverse_storage_usage *out)
+{
+    if (!out || (!volume.hi && !volume.lo)) {
+        return PO64_INVALID;
+    }
+    if (!po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    struct reverse_usage_request request = {.volume = volume};
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                      reverse_read_storage_usage, &request);
+    if (status == PO64_OK) {
+        *out = request.usage;
+    }
+    return status;
+}
