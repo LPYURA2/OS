@@ -39,7 +39,7 @@ bool ex111_authorized(const struct ex111_scope *,uint32_t,uint64_t,uint64_t);
  * targets only the current admitted directory. Single-use, no overwrite.
  * Explicit deletion of a selected directory removes its subtree in one
  * paired commit. No raw block or file-data grant. */
-enum ex119_op { EX119_FILE=1, EX119_DIRECTORY, EX119_RENAME, EX119_DELETE, EX119_MOVE_UP, EX131_COPY_FILE, EX131_MARK_COPY, EX131_MARK_MOVE, EX131_PASTE, EX131_CROSS_PASTE };
+enum ex119_op { EX119_FILE=1, EX119_DIRECTORY, EX119_RENAME, EX119_DELETE, EX119_MOVE_UP, EX131_COPY_FILE, EX131_MARK_COPY, EX131_MARK_MOVE, EX131_PASTE, EX131_CROSS_PASTE, EX212_DELETE_PERMANENT };
 enum po64_status ex168_bind_move_provider(struct ex111_scope *,ex168_move_provider,void *);
 enum po64_status ex119_allow_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t);
 enum po64_status ex119_edit(struct ex111_scope *,uint32_t,uint64_t,uint64_t,

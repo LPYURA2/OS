@@ -1,3 +1,11 @@
+## 133.212 — явное удаление без восстановления (кандидат)
+
+База `2170d5f6e1914aea0ca327a5cc2a0e78e8a3fb48` (непринятая 211), ветка `feature/styleos-reverse-212-permanent-delete`. Рабочая ветка на 205.1; [CI 205.1](https://github.com/LPYURA2/OS/actions/runs/49330575512) выполняется, [204](https://github.com/LPYURA2/OS/actions/runs/49326455217) 8/8 PASS. Не продвигать последующие кандидаты до приёмки.
+
+В Explorer Shift+Delete и переключение из ordinary Delete confirmation создают отдельный explicit irreversible confirmation. Enter/button submits only after confirmation; Esc cancels; no change of name allowed. Новая команда EX212_DELETE_PERMANENT / STY_EX_DELETE_PERMANENT appended to existing enum, existing command numbers and 320-byte packet unchanged. Older brokers reject unknown op; no silent fallback. Candidate planner excludes permanent deletion from retained-file route; authenticated barrier dispatcher validates exact row then invokes existing ordinary deletion. Ordinary worker maps explicit op to existing delete implementation, no duplicate FS code, no retained payload. Не считать безопасным стиранием с носителя; свободные сектора зависят от StyleFS recoverable pair. Обычный Delete сохраняет файл только в acceptance mode; directory undo ещё не готов.
+
+Host UI test: confirmation, cancellation without submit, distinct opcode. Scheduler fixture: restores retained file then explicit deletion, boundary, exact one-shot receipt, no extra retained bytes. No local build/sanitizers/QEMU, no PASS for 212. Need live guest permanent-delete test and free-sector acceptance, global history management UI and remaining inverse providers. Main and accepted Alpha untouched. No automatic cleanup without owner decision.
+
 ## 133.211 — точный учёт занятого пространства Reverse (кандидат)
 
 База `4280599e7dd992a8786b0be3b4cc14e5c520e75f` (непринятая 210), ветка `feature/styleos-reverse-211-storage-usage`. [CI 204](https://github.com/LPYURA2/OS/actions/runs/49326455217) завершён 8/8 PASS. Рабочая ветка fast-forward до 205.1 `bbef97ff70f1b665c2d9905af28da0b0791adca8` вместе с parent 205: не проверять заведомо известную ошибку pause без её исправления. Новый CI требуется подтвердить. Последующие кандидаты не интегрированы.

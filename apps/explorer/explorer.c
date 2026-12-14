@@ -1626,7 +1626,7 @@ static bool render(void){
   label(388,302,220,t->fg,t->body,transfer_paused?"Продолжить (Ctrl+P)":"Пауза (Ctrl+P)");
  }else if(edit.op){
   rect(184,110,446,248,t->panel);
-  label(196,122,420,t->fg,t->panel,edit.replace?"Заменить существующий файл?":edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_CROSS_PASTE?(clipboard.op==STY_EX_MARK_MOVE?"Перенести с другого тома":"Копировать с другого тома"):edit.op==STY_EX_PASTE?"Вставить в текущую папку":edit.revision?"Удалить файл?":"Удалить папку и всё содержимое?");
+  label(196,122,420,t->fg,t->panel,edit.replace?"Заменить существующий файл?":edit.op==STY_EX_NEW_FILE?"Создать файл":edit.op==STY_EX_NEW_DIR?"Создать папку":edit.op==STY_EX_RENAME?"Переименовать":edit.op==STY_EX_MOVE_UP?"Переместить объект?":edit.op==STY_EX_COPY_FILE?"Копировать под новым именем":edit.op==STY_EX_CROSS_PASTE?(clipboard.op==STY_EX_MARK_MOVE?"Перенести с другого тома":"Копировать с другого тома"):edit.op==STY_EX_PASTE?"Вставить в текущую папку":edit.op==STY_EX_DELETE_PERMANENT?"Удалить без восстановления?":edit.revision?"Удалить файл?":"Удалить папку и всё содержимое?");
   uint32_t name_bg=edit.select_all&&edit.len?t->selection:t->body;
   rect(196,157,420,32,name_bg);
   struct sty_text_run *r=line(204,165,402,t->fg,name_bg);
@@ -1639,7 +1639,7 @@ static bool render(void){
    if(edit.ancestor&&v.graph)dest->count=literal(dest,dest->count,"родительская папка");
    else if(edit.ancestor){const struct path_entry *p=&v.path[edit.ancestor-1];dest->count=clipped(dest,dest->count,p->name,p->len);}
    else dest->count=literal(dest,dest->count,"корень доступного каталога");
-  }else label(196,205,420,t->fg,t->panel,edit.replace?"Старые данные будут заменены":edit.op==STY_EX_DELETE?"Удаление требует подтверждения":copy_transfer()?"Enter: начать / Ctrl+Enter: с паузой":"Enter: подтвердить / Esc: отменить");
+  }else label(196,205,420,t->fg,t->panel,edit.replace?"Старые данные будут заменены":edit.op==STY_EX_DELETE_PERMANENT?"Отменить это удаление будет нельзя":edit.op==STY_EX_DELETE?"Удаление требует подтверждения":copy_transfer()?"Enter: начать / Ctrl+Enter: с паузой":"Enter: подтвердить / Esc: отменить");
   if(conflict_replace_available()){
    rect(196,250,144,32,t->selection);rect(348,250,132,32,t->body);rect(488,250,128,32,t->body);
    label(204,258,128,t->fg,t->selection,"Сохранить оба");
@@ -1648,9 +1648,10 @@ static bool render(void){
    label(196,299,420,t->fg,t->panel,"Ctrl+R: заменить / Enter: оба / Esc: пропустить");
   }else{
    rect(196,250,176,32,t->selection);rect(380,250,176,32,t->body);
-   label(204,258,160,t->fg,t->selection,conflict_choices()?"Сохранить оба":"Подтвердить");
+   label(204,258,160,t->fg,t->selection,conflict_choices()?"Сохранить оба":edit.op==STY_EX_DELETE_PERMANENT?"Удалить навсегда":"Подтвердить");
    label(388,258,160,t->fg,t->body,conflict_choices()?"Пропустить":"Отмена");
    if(conflict_choices())label(196,299,420,t->fg,t->panel,"Enter: новое имя / Esc: пропустить");
+   else if(edit.op==STY_EX_DELETE)label(196,299,420,t->fg,t->panel,"Shift+Delete: удалить без восстановления");
   }
  }else if(v.properties&&v.status==STY_F_OK&&v.count&&v.selected<v.count){
   /* Keep the actual directory visible beside the selected object's details.
@@ -1819,7 +1820,10 @@ static bool key(uint32_t code, uint32_t modifiers)
     if(code==0x1f&&modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT))return sort_open();
     if(code==0x21&&modifiers==STY_MOD_CTRL)return search_open();
     if(edit.op){
-        if(code==0x1e&&modifiers==STY_MOD_CTRL&&edit.op!=STY_EX_DELETE&&edit.op!=STY_EX_MOVE_UP){
+        if(code==0x153&&modifiers==STY_MOD_SHIFT&&edit.op==STY_EX_DELETE){
+            edit.op=STY_EX_DELETE_PERMANENT;return true;
+        }
+        if(code==0x1e&&modifiers==STY_MOD_CTRL&&!edit_is_removal(edit.op)&&edit.op!=STY_EX_MOVE_UP){
             edit.select_all=true;return true;
         }
         if(code==0x13&&modifiers==STY_MOD_CTRL&&conflict_replace_available())return conflict_replace();
@@ -1843,6 +1847,7 @@ static bool key(uint32_t code, uint32_t modifiers)
     if(code==0x2d&&modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT))return begin_move(false);
     if(code==0x31&&(modifiers==STY_MOD_CTRL||modifiers==(STY_MOD_CTRL|STY_MOD_SHIFT)))
         return begin_edit(modifiers==STY_MOD_CTRL?STY_EX_NEW_FILE:STY_EX_NEW_DIR);
+    if(code==0x153&&modifiers==STY_MOD_SHIFT)return begin_edit(STY_EX_DELETE_PERMANENT);
     if(!modifiers&&(code==0x3c||code==0x153))
         return begin_edit(code==0x3c?STY_EX_RENAME:STY_EX_DELETE);
     edit.notice=false;

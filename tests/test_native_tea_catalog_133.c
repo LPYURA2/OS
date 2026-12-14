@@ -2365,8 +2365,53 @@ static void reverse_scheduled_retained_delete_test(
     assert(ex133_catalog_rebind(second, &volume, old) == PO64_OK);
     row = find(&path);
     assert(rev169_exact(&history.latest, &row, &path));
-    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
     puts("REVERSE208 scheduled retained delete and undo PASS");
+
+    /* Permanent deletion must publish a boundary, not another retained
+     * file. It uses the same reviewed object and the original packet. */
+    old = snap();
+    struct reverse_storage_usage usage_before, usage_after;
+    assert(reverse_scoped_storage_usage(&fs, scope->users, &binding, old,
+                                        identity, &usage_before) == PO64_OK);
+    assert(ex133_catalog_rebind(first, &volume, old) == PO64_OK);
+    assert(ex133_catalog_rebind(second, &volume, old) == PO64_OK);
+    assert(ex119_refresh(scope, owner.pid, owner.handle, owner.root) == PO64_OK);
+    assert(ex119_refresh(&second->scope, peer.pid, peer.handle, peer.root) == PO64_OK);
+    row = find(&path);
+    memset(packet, 0, sizeof packet);
+    put(packet, 1, 4);
+    put(packet + 4, EX212_DELETE_PERMANENT, 4);
+    put(packet + 16, scope->snapshot.mount, 8);
+    put(packet + 24, scope->snapshot.sequence, 8);
+    put(packet + 32, scope->current, 8);
+    put(packet + 40, reverse_broker_ordinal(scope, &path), 8);
+    put(packet + 48, row.entry.target, 8);
+    put(packet + 56, row.revision, 8);
+    const unsigned calls = fixture.calls;
+    assert(ex120_submit_edit(first, owner.pid, owner.handle, owner.root,
+                             packet, sizeof packet, &request) == PO64_OK);
+    assert(explorer_context_pump_with_reverse(
+        &contexts, false, reverse179_dispatch, reverse_create_barrier, &fixture));
+    assert(first->state == 2 && fixture.calls == calls + 1 &&
+           !memcmp(first->edit, packet, sizeof packet));
+    assert(ex112_take(first, owner.pid, owner.handle, owner.root,
+                      request, receipt, sizeof receipt) == PO64_OK);
+    assert(ex112_take(first, owner.pid, owner.handle, owner.root,
+                      request, receipt, sizeof receipt) == PO64_DENIED);
+    assert(po159_lookup(&fs, snap(), &path, &row) == PO64_END);
+    old = snap();
+    assert(reverse_scoped_storage_usage(&fs, scope->users, &binding, old,
+                                        identity, &usage_after) == PO64_OK);
+    assert(ex133_catalog_rebind(first, &volume, old) == PO64_OK);
+    assert(ex133_catalog_rebind(second, &volume, old) == PO64_OK);
+    assert(usage_after.retained_files == usage_before.retained_files &&
+           usage_after.retained_bytes == usage_before.retained_bytes);
+    old = snap();
+    assert(rev175_scoped_summary(&fs, scope->users, &binding, old, &history) == PO64_OK);
+    assert(ex133_catalog_rebind(first, &volume, old) == PO64_OK);
+    assert(ex133_catalog_rebind(second, &volume, old) == PO64_OK);
+    assert(history.barrier_id == history.last_id && !history.latest.id);
+    puts("REVERSE212 permanent deletion: boundary, no retained payload, exact receipt PASS");
 }
 
 /* A fenced retained file is no longer an undo candidate. Reclaim only

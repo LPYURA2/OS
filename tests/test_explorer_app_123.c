@@ -1023,6 +1023,22 @@ int main(void){
  assert(edit_finish(STY_F_OK,true)&&edit.result==STY_F_OK);
  assert(v.location.mount==4&&state_mount==4&&pins[0].mount==4&&
         recent[0].mount==4&&pins[1].mount==1);
+ /* Separate permanent deletion intent: neither Shift+Delete nor changing
+  * the ordinary confirmation submits the operation until confirmation. */
+ rebind_mock=known_mock=false;dir=0;deep_mock=false;bad_receipt=false;
+ quick=quick_known=quick_recent=false;state_profile=false;edit=(struct edit_dialog){0};
+ v=(struct view){0};load();v.selected=1;allow_edit=true;edit_response=0;
+ const unsigned prior_submissions=edit_submissions;
+ assert(key(0x153,STY_MOD_SHIFT)&&edit.op==STY_EX_DELETE_PERMANENT);
+ assert(render()&&has_text("Удалить без восстановления?"));
+ assert(!edit_text((const uint8_t *)"x",1)&&!edit_backspace());
+ assert(key(0x01,0)&&!edit.op&&edit_submissions==prior_submissions);
+ assert(key(0x153,0)&&edit.op==STY_EX_DELETE);
+ assert(key(0x153,STY_MOD_SHIFT)&&edit.op==STY_EX_DELETE_PERMANENT);
+ assert(edit_submissions==prior_submissions&&key(0x1c,0));
+ assert(!edit.op&&edit.result==STY_F_OK&&edit_submissions==prior_submissions+1);
+ assert(sty_le32(last_edit)==1&&sty_le32(last_edit+4)==STY_EX_DELETE_PERMANENT&&
+        !sty_le32(last_edit+12));
  nr=16;overflow=false;rect(0,0,1,1,0);assert(overflow&&nr==16);
  nt=STY_TEXT_RUNS;overflow=false;label(0,0,10,0,0,"a");assert(overflow&&nt==STY_TEXT_RUNS);
  return 0;

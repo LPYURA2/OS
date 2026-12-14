@@ -13,9 +13,14 @@ static uint64_t transfer_id;
 static struct sty_ex_progress transfer_progress;
 static bool transfer_cancelling,transfer_paused;
 static uint8_t progress_wire[STY_EX_PROGRESS_BYTES];
+static bool edit_is_removal(unsigned operation)
+{
+    return operation == STY_EX_DELETE || operation == STY_EX_DELETE_PERMANENT;
+}
+
 static bool begin_edit(unsigned op){
  if(edit.op||v.computer||v.properties||v.status!=STY_F_OK||
-    op<STY_EX_NEW_FILE||op>STY_EX_MARK_MOVE||(op==STY_EX_MOVE_UP&&!v.depth)||
+    op<STY_EX_NEW_FILE||(op>STY_EX_MARK_MOVE&&op!=STY_EX_DELETE_PERMANENT)||(op==STY_EX_MOVE_UP&&!v.depth)||
     !v.location.mount||!v.location.sequence||!v.location.directory)return false;
  bool create=op<=STY_EX_NEW_DIR;
  if(!create&&(v.selected>=v.count||v.first>UINT64_MAX-v.selected))return false;
@@ -42,7 +47,7 @@ static bool begin_paste(void){
  edit=clipboard;edit.at=v.location;edit.op=cross?STY_EX_CROSS_PASTE:STY_EX_PASTE;edit.notice=false;return true;
 }
 static bool edit_text(const uint8_t *p,size_t n){
- if(!edit.op||(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)||!n||n>sizeof edit.name-(edit.select_all?0:edit.len))return false;
+ if(!edit.op||(edit_is_removal(edit.op)||edit.op==STY_EX_MOVE_UP)||!n||n>sizeof edit.name-(edit.select_all?0:edit.len))return false;
  for(size_t i=0;i<n;){
   uint32_t cp;size_t k;
   if(!sty_utf8_next(p+i,n-i,&cp,&k)||cp<32||(cp>=127&&cp<=159)||cp=='/'||cp==92)return false;
@@ -53,7 +58,7 @@ static bool edit_text(const uint8_t *p,size_t n){
  edit.notice=false;edit.replace=false;return true;
 }
 static bool edit_backspace(void){
- if(!edit.op||(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP)||!edit.len)return false;
+ if(!edit.op||(edit_is_removal(edit.op)||edit.op==STY_EX_MOVE_UP)||!edit.len)return false;
  if(edit.select_all){edit.len=0;edit.select_all=false;}
  else do{--edit.len;}while(edit.len&&(edit.name[edit.len]&0xc0)==0x80);
  edit.notice=false;edit.replace=false;return true;
@@ -75,7 +80,7 @@ static uint64_t edit_name_lookup(const uint8_t *name,unsigned len,unsigned *kind
  return STY_F_OK;
 }
 static bool edit_conflict(void){
- if(edit.op==STY_EX_DELETE||edit.op==STY_EX_MOVE_UP||edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)return false;
+ if(edit_is_removal(edit.op)||edit.op==STY_EX_MOVE_UP||edit.op==STY_EX_MARK_COPY||edit.op==STY_EX_MARK_MOVE)return false;
  edit.conflict_kind=0;edit.replace=false;
  return edit_name_lookup(edit.name,edit.len,&edit.conflict_kind)==STY_F_OK;
 }
@@ -205,7 +210,7 @@ static unsigned transfer_fill(uint64_t done,uint64_t total,unsigned width){
 }
 static bool edit_confirm_mode(bool paused){
  if(!edit.op||(paused&&!copy_transfer()))return false;
- const bool remove=edit.op==STY_EX_DELETE;
+ const bool remove=edit_is_removal(edit.op);
  bool encoded=edit.replace?sty_ex_edit_encode_replace(edit_wire,sizeof edit_wire,edit.op,edit.ancestor,edit.at,
     edit.ordinal,edit.id,edit.revision,edit.name,edit.len,paused):
     (paused?sty_ex_edit_encode_paused:sty_ex_edit_encode)(edit_wire,sizeof edit_wire,edit.op,edit.ancestor,edit.at,

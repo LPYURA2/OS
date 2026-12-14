@@ -550,7 +550,7 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
  if(q->search_poll)return PO64_DENIED;
  unsigned version=(unsigned)get(packet,4),op=(unsigned)get(packet+4,4),ancestor=(unsigned)get(packet+8,4),len=(unsigned)get(packet+12,4);
  uint64_t ordinal=get(packet+40,8),object=get(packet+48,8),revision=get(packet+56,8);
- if((version<1||version>4)||op<1||op>EX131_CROSS_PASTE||len>SD64_NAME)return PO64_INVALID;
+ if((version<1||version>4)||op<1||op>EX212_DELETE_PERMANENT||len>SD64_NAME)return PO64_INVALID;
  if(!q->scope.edit_allowed&&op!=EX131_MARK_COPY)return PO64_DENIED;
  const bool copy=op==EX131_COPY_FILE||op==EX131_CROSS_PASTE||
   (op==EX131_PASTE&&q->scope.clip_op==EX131_MARK_COPY);
@@ -560,7 +560,7 @@ enum po64_status ex120_submit_edit(struct ex112_queue *q,uint32_t p,uint64_t h,u
     get(packet+32,8)!=q->scope.current)return PO64_STALE;
  if(op<=2?(ordinal||object||revision):object<2)return PO64_INVALID;
  if(op==EX119_MOVE_UP?ancestor>=q->scope.depth-1:ancestor!=0)return PO64_INVALID;
- if(op==EX119_DELETE?len!=0:len==0)return PO64_INVALID;
+ if((op==EX119_DELETE||op==EX212_DELETE_PERMANENT)?len!=0:len==0)return PO64_INVALID;
  for(unsigned i=len;i<256;++i)if(packet[64+i])return PO64_INVALID;
  if(len){
   struct sd64_key key={.parent=1,.length=(uint16_t)len};
@@ -826,6 +826,8 @@ static enum po64_status explorer_plan_edit(struct ex112_queue *q,
  if(get(p,4)!=1||get(p+16,8)!=q->scope.snapshot.mount||
     get(p+24,8)!=q->scope.snapshot.sequence||get(p+32,8)!=q->scope.current)return PO64_STALE;
  unsigned len=(unsigned)get(p+12,4);if(len>SD64_NAME)return PO64_INVALID;
+ /* Permanent deletion is never admitted to the retained-file provider. */
+ if(get(p+4,4)==EX212_DELETE_PERMANENT)return PO64_END;
  if(retain_files && get(p+4,4)==EX119_DELETE){
   if(len||get(p+8,4)||get(p+48,8)<2)return PO64_INVALID;
   if(!q->scope.edit_allowed||!q->scope.fs->writable)return PO64_DENIED;
@@ -1040,7 +1042,7 @@ static bool reverse_edit_packet_valid(const struct ex112_queue *queue,
     if (version != 1 || queue->replace_request) {
         return false;
     }
-    if (operation == EX119_DELETE) {
+    if (operation == EX119_DELETE || operation == EX212_DELETE_PERMANENT) {
         return !length && object >= 2;
     }
     return !ordinal && !object && !revision && length && length <= SD64_NAME;
@@ -1059,7 +1061,8 @@ static enum po64_status explorer_dispatch_barrier_edit(
         return PO64_STALE;
     }
     const unsigned operation = (unsigned)get(queue->edit + 4, 4);
-    const bool remove = operation == EX119_DELETE;
+    const bool remove = operation == EX119_DELETE ||
+                        operation == EX212_DELETE_PERMANENT;
     const bool copy = operation == EX131_COPY_FILE;
     const bool replace = copy && queue->replace_request;
     if (queue->op != 5 ||
@@ -1211,7 +1214,7 @@ static enum po64_status explorer_dispatch_barrier_edit(
                 }
             } else if (status == PO64_OK) {
                 status = ex119_edit(scope, owner.pid, owner.handle, owner.root,
-                    operation, ordinal, object, revision, 0, 0, 0);
+                    EX119_DELETE, ordinal, object, revision, 0, 0, 0);
             }
         } else {
             /* Recheck the vacant name after remount. */
@@ -1429,7 +1432,8 @@ bool ex112_pump(struct ex112_queue *q){
     rc=po131_file_commit(q->scope.fs,&q->file);
     if(rc==PO64_OK)q->scope.snapshot.sequence=q->scope.fs->pair.sequence;
    }else rc=po131_file_step(q->scope.fs,&q->file,&q->file_staged);
-  }else rc=ex131_edit_start(&q->scope,o.pid,o.handle,o.root,(unsigned)get(p+4,4),
+  }else rc=ex131_edit_start(&q->scope,o.pid,o.handle,o.root,
+   get(p+4,4)==EX212_DELETE_PERMANENT?EX119_DELETE:(unsigned)get(p+4,4),
    get(p+40,8),get(p+48,8),get(p+56,8),(unsigned)get(p+8,4),len?p+64:0,len,&q->tree,&q->file,q->replace_request);
   if(rc==PO64_OK&&(q->tree.active||q->file.writer.active))return true;
   const unsigned edit_op=(unsigned)get(p+4,4);
