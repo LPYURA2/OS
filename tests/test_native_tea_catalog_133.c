@@ -2495,8 +2495,11 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     const struct rev175_volume_id volume_id = {7, 19};
     const struct sd64_key removed = key(profile, "Reverse210-deleted.txt");
     const struct sd64_key survivor = key(profile, "Reverse210-live.txt");
+    static uint8_t payload[64 * 1024];
+    memset(payload, 0x6d, sizeof payload);
     struct po64_row row, live;
-    assert(po64_create_file(&fs, snap(), &removed, 5, read_pkg, 0, &row) == PO64_OK);
+    assert(po64_create_file(&fs, snap(), &removed, sizeof payload,
+                            read_selected, payload, &row) == PO64_OK);
     assert(po64_create_file(&fs, snap(), &survivor, 5, read_pkg, 0, &live) == PO64_OK);
     struct sp133_catalog_binding binding;
     assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
@@ -2511,7 +2514,7 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
                                         volume_id, &usage) == PO64_OK);
     assert(writes == usage_writes && usage.retained_files == 1 &&
-           usage.retained_bytes == 5 && !usage.expired_bytes &&
+           usage.retained_bytes == sizeof payload && !usage.expired_bytes &&
            !usage.pending_bytes && usage.history_entries == history.count &&
            usage.journal_records == history.physical_count &&
            usage.journal_bytes == history.physical_count * REV169_BYTES);
@@ -2545,21 +2548,44 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     usage_writes = writes;
     assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
                                         volume_id, &usage) == PO64_OK);
-    assert(writes == usage_writes && usage.retained_bytes == 5 &&
-           usage.expired_bytes == 5 && !usage.history_entries &&
+    assert(writes == usage_writes && usage.retained_bytes == sizeof payload &&
+           usage.expired_bytes == sizeof payload && !usage.history_entries &&
            usage.clear_id == clear &&
            usage.cleanup_records == history.physical_count - 1);
+    const uint64_t free_before_cleanup = usage.free_sectors;
+    const uint64_t cleanup_records = usage.cleanup_records;
+    assert(cleanup_records > 1);
     uint64_t released = 0, total = 0;
     unchanged = writes;
     assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
         volume_id, clear - 1, &released) == PO64_STALE);
     assert(writes == unchanged);
-    for (uint64_t step = 0; step < history.physical_count - 1; ++step) {
+    for (uint64_t step = 0; step < cleanup_records; ++step) {
         assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
             volume_id, clear, &released) == PO64_OK);
+        assert(released <= sizeof payload - total);
         total += released;
+
+        /* Reopen the durable disk between cleanup steps. No in-memory
+         * cursor may be necessary to resume the confirmed operation. */
+        cold();
+        assert(rev173_scan(&fs, users, snap(), account, profile, &history) == PO64_OK);
+        assert(history.clear_id == clear && history.last_id == clear &&
+               !history.count && !history.latest.id && !history.pending.id &&
+               history.physical_count == cleanup_records - step);
+        assert(find(&survivor).entry.target == live.entry.target);
+        assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+        assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+        usage_writes = writes;
+        assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
+                                            volume_id, &usage) == PO64_OK);
+        assert(writes == usage_writes &&
+               usage.cleanup_records == cleanup_records - step - 1 &&
+               usage.retained_bytes == sizeof payload - total &&
+               usage.expired_bytes == usage.retained_bytes &&
+               !usage.pending_bytes && !usage.history_entries);
     }
-    assert(total == 5);
+    assert(total == sizeof payload);
     assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
         volume_id, clear, &released) == PO64_END);
 
@@ -2592,9 +2618,25 @@ static void reverse_user_clear_test(struct usr_runtime *users)
            history.latest.id == clear + 1);
     assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id,
                              history.latest.id) == PO64_OK);
+    /* A later move and undo retire the previous recoverable pair. Only
+     * then require actual allocator space to increase. Keep the survivor
+     * present during the measurement so its deletion cannot inflate it. */
+    cold();
+    row = find(&survivor);
+    assert(row.entry.target == live.entry.target && row.revision == live.revision &&
+           row.bytes == live.bytes);
+    assert(po159_lookup(&fs, snap(), &retained.after, &row) == PO64_END);
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(po116_space(&fs, snap(), 0, &available) == PO64_OK);
+    assert(available.free_sectors > free_before_cleanup);
+    printf("REVERSE214 clear allocator: before=%llu after=%llu retained_bytes=%llu\n",
+           (unsigned long long)free_before_cleanup,
+           (unsigned long long)available.free_sectors,
+           (unsigned long long)total);
     row = find(&survivor);
     assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
     puts("REVERSE210 confirmed clear: cold marker, bounded cleanup, preserved live files and monotonic IDs PASS");
+    puts("REVERSE214 cold cleanup resume, exact retained bytes and allocator space PASS");
 }
 
 /* A separate installation for the extended Reverse workload. Retain all
