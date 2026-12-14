@@ -1,5 +1,13 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.207 — обратимое удаление обычного файла, protected provider (кандидат)
+
+База `5a84dacc873677836bfbb2f710d0479a78f5a522` (непринятая 206), ветка `feature/styleos-reverse-207-retained-delete`. [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) завершён 8/8 PASS; рабочая ветка fast-forward до 204 `0fd4c7b8e4d93a9101dbce56fb4d500dfe8ad96f`, новый CI требуется подтвердить. 205/205.1/206/207 отдельно, не продвигать до приёмки.
+
+Введён trusted reverse_scoped_retain_file для regular file на admitted primary volume. Вместо физического удаления провайдер переносит тот же объект в System/ReverseFiles.v1/<account-profile>/<operation-id>. Журнал остаётся прежнего формата, protected storage отделено от каталога записей. Существующая двухфазная rev171 transaction пишет intent, переносит объект с сохранением ID/revision/bytes, проверяет итог и публикует committed. Latest undo возвращает тот же объект в исходный каталог; при занятом имени не перезаписывает ничего. rev171_position допускает protected after только по точному canonical key из account/profile/operation; обычный scoped move отдельно проверяет обе profile routes и не принимает protected path от вызывающего кода. Restricted mounts не расширены. Нет нового публичного IPC, автоматического replay, очистки истории или изменения формата StyleFS.
+
+Новый host provider test: stale source/no write, protected file invisible to restricted profile, cold inspection committed, exact content readback, occupied original name refusal, successful undo, cold exact ID/revision/bytes and absence retained key. Не выполнены локальная сборка/санитайзеры/QEMU, новый PASS не заявляется. Требуются fault matrix, проверка чужого protected key, долговременная политика retention/free space, отдельная интеграция native Explorer Delete и guest acceptance. Старые 204 deletion-boundary сценарии должны оставаться валидными до подключения нового provider. Не считать обратимыми директории, replace/write и другие маршруты. Не объявлять Reverse готовой. Main, Style Kernel Alpha, принятая Alpha системы, ABI и форматы сохраняются.
+
 ## 133.206 — подтверждение результата Reverse после защищённого remount (кандидат)
 
 База `bbef97ff70f1b665c2d9905af28da0b0791adca8` (непринятая 205.1), ветка `feature/styleos-reverse-206-explorer-receipt`. [CI 203](https://github.com/LPYURA2/OS/actions/runs/49318818924) 7/8 PASS, один host FAIL; [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) broker-host SUCCESS, 5/8 PASS, остальные выполняются. Исправление fixture подтверждено хостовой регрессией.

@@ -74,6 +74,13 @@ static __attribute__((noinline,unused)) enum po64_status rev175_scoped_summary(s
 enum po64_status rev177_scoped_move(struct po64_service *,const struct usr_runtime *,
  const struct sp133_catalog_binding *,struct po64_snapshot,struct rev175_volume_id,
  const struct po64_row *,const struct sd64_key *);
+/* Retain a regular file under the operation's private system key. The
+ * original identity and bytes remain intact; normal latest undo restores it.
+ * Same trusted admission/rebind contract as rev177_scoped_move. */
+enum po64_status reverse_scoped_retain_file(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, const struct po64_row *);
 enum po64_status rev177_scoped_undo(struct po64_service *,const struct usr_runtime *,
  const struct sp133_catalog_binding *,struct po64_snapshot,struct rev175_volume_id,uint64_t expected);
 /* Persist a conservative undo boundary BEFORE an unsupported mutation.

@@ -2224,6 +2224,82 @@ static void reverse_metadata_pressure_test(
            (int)barrier_status);
 }
 
+/* Exercise the protected provider independently of the Explorer route.
+ * Keep the original data and ID, including across a cold mount. */
+static void reverse_retained_delete_test(struct usr_runtime *users)
+{
+    const uint64_t profile = fs.namespace_root;
+    const uint64_t parent = fs.namespace_parent;
+    const uint64_t account = fs.namespace_account;
+    const uint32_t session = fs.namespace_session;
+    const struct rev175_volume_id volume_id = {7, 19};
+    const struct sd64_key name = key(profile, "Reverse-retained-file.txt");
+    struct po64_row original, row;
+    assert(po64_create_file(&fs, snap(), &name, 5, read_pkg, 0, &original) == PO64_OK);
+
+    struct sp133_catalog_binding binding;
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    struct rev173_summary history;
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    const uint64_t next = history.last_id + 1;
+
+    struct po64_row stale = original;
+    ++stale.revision;
+    unsigned unchanged = writes;
+    assert(reverse_scoped_retain_file(&fs, users, &binding, snap(),
+                                      volume_id, &stale) == PO64_STALE);
+    assert(writes == unchanged && find(&name).entry.target == original.entry.target);
+    assert(reverse_scoped_retain_file(&fs, users, &binding, snap(),
+                                      volume_id, &original) == PO64_OK);
+    assert(fs.namespace_root == profile && fs.namespace_account == account);
+    assert(po159_lookup(&fs, snap(), &name, &row) == PO64_END);
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    assert(history.latest.id == next && history.latest.object == original.entry.target &&
+           history.latest.revision == original.revision && !history.pending.id);
+    struct rev169_record record = history.latest;
+    assert(po159_lookup(&fs, snap(), &record.after, &row) == PO64_DENIED);
+
+    cold();
+    enum rev169_phase phase;
+    enum rev169_position position;
+    assert(rev171_inspect(&fs, users, snap(), &record, 7, 19,
+                          &phase, &position) == PO64_OK);
+    assert(phase == REV169_COMMITTED && position == REV169_AT_AFTER);
+    row = find(&record.after);
+    assert(rev169_exact(&record, &row, &record.after));
+    uint64_t token = 0;
+    struct exact data = {pkg, 5, 0};
+    assert(po64_grant(&fs, 77, &record.after, row.entry.target, row.revision, &token) == PO64_OK);
+    assert(po64_read(&fs, 77, token, check_data, &data) == PO64_OK &&
+           data.seen == 5 && po64_revoke(&fs, 77, token) == PO64_OK);
+
+    /* A replacement at the old name is not overwritten by undo. */
+    assert(po64_create_empty(&fs, snap(), &name, 0) == PO64_OK);
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    unchanged = writes;
+    assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id, next) == PO64_STALE);
+    assert(writes == unchanged && find(&name).entry.target != original.entry.target);
+    row = find(&name);
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+
+    assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id, next) == PO64_OK);
+    cold();
+    assert(rev171_inspect(&fs, users, snap(), &record, 7, 19,
+                          &phase, &position) == PO64_OK);
+    assert(phase == REV169_UNDONE && position == REV169_AT_BEFORE);
+    assert(po159_lookup(&fs, snap(), &record.after, &row) == PO64_END);
+    row = find(&name);
+    assert(rev169_exact(&record, &row, &record.before));
+    data = (struct exact){pkg, 5, 0};
+    assert(po64_grant(&fs, 77, &name, row.entry.target, row.revision, &token) == PO64_OK);
+    assert(po64_read(&fs, 77, token, check_data, &data) == PO64_OK &&
+           data.seen == 5 && po64_revoke(&fs, 77, token) == PO64_OK);
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    puts("REVERSE207 retained delete: cold restore, exact bytes and identity, conflict and private storage PASS");
+}
+
 /* A separate installation for the extended Reverse workload. Retain all
  * journal records during its assertions, without consuming the shared
  * catalog/Capsule fixture's finite metadata and data space. */
@@ -2289,6 +2365,7 @@ static void reverse_extended_installation_test(void)
     assert(pr_transition(&processes, first_pid, 16, PR_EXITED) == PR_OK);
     assert(pr_transition(&processes, second_pid, 17, PR_EXITED) == PR_OK);
     (void)usr_reconcile(&users);
+    reverse_retained_delete_test(&users);
     puts("REVERSE188 extended installation: complete journal and independent fixture PASS");
     reverse_metadata_pressure_test(&users, &gate, &login,
                                    identity.profile_id);

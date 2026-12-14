@@ -12,7 +12,14 @@ static __attribute__((noinline,unused)) enum po64_status rev171_position(struct 
  enum po64_status rc=rev170_authorize(fs,u,at,r);if(rc!=PO64_OK)return rc;
  struct po132_route route;
  rc=po132_directory_route(fs,at,r->profile,r->before.parent,0,&route);if(rc!=PO64_OK)return rc;
- rc=po132_directory_route(fs,at,r->profile,r->after.parent,0,&route);if(rc!=PO64_OK)return rc;
+ rc=po132_directory_route(fs,at,r->profile,r->after.parent,0,&route);
+ if(rc==PO64_DENIED){
+  struct sd64_key retained;
+  rc=reverse_retained_key(fs,&at,r->account,r->profile,r->id,false,&retained);
+  if(rc==PO64_END)return PO64_DENIED;
+  if(rc!=PO64_OK)return rc;
+  if(sd64_compare(&retained,&r->after))return PO64_DENIED;
+ }else if(rc!=PO64_OK)return rc;
  struct po64_row b,a;
  enum po64_status x=po159_lookup(fs,at,&r->before,&b);if(x!=PO64_OK&&x!=PO64_END)return x;
  enum po64_status y=po159_lookup(fs,at,&r->after,&a);if(y!=PO64_OK&&y!=PO64_END)return y;

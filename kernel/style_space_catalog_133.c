@@ -186,6 +186,7 @@ struct rev177_request {
  uint64_t expected;
  const struct po64_row *row;
  const struct sd64_key *destination;
+ bool retain;
 };
 static __attribute__((noinline)) enum po64_status reverse177_commit(struct po64_service *fs,const struct usr_runtime *u,
  const struct sp133_catalog_binding *b,struct po64_snapshot at,void *opaque){
@@ -201,9 +202,27 @@ static __attribute__((noinline)) enum po64_status reverse177_commit(struct po64_
  }
  if(s.last_id==UINT64_MAX)return PO64_FULL;
  const struct po64_row *row=q->row;
+ struct po132_route route;
+ rc=po132_directory_route(fs,at,b->profile,row->entry.key.parent,0,&route);
+ if(rc!=PO64_OK)return rc;
+ struct sd64_key destination;
+ if(q->retain){
+  /* Prove the exact source before allocating protected metadata. */
+  struct po64_row actual;
+  rc=po159_lookup(fs,at,&row->entry.key,&actual);
+  if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+  if(!same_row(row,&actual))return PO64_STALE;
+  rc=reverse_retained_key(fs,&at,b->account,b->profile,s.last_id+1,true,&destination);
+  if(rc!=PO64_OK)return rc;
+ }else{
+  destination=*q->destination;
+  /* Ordinary move callers never select a protected destination. */
+  rc=po132_directory_route(fs,at,b->profile,destination.parent,0,&route);
+  if(rc!=PO64_OK)return rc;
+ }
  struct rev169_record r={.id=s.last_id+1,.account=b->account,.profile=b->profile,
   .volume_hi=q->volume.hi,.volume_lo=q->volume.lo,.object=row->entry.target,
-  .revision=row->revision,.bytes=row->bytes,.phase=REV169_INTENT,.before=row->entry.key,.after=*q->destination};
+  .revision=row->revision,.bytes=row->bytes,.phase=REV169_INTENT,.before=row->entry.key,.after=destination};
  return rev171_execute(fs,u,at,&r,q->volume.hi,q->volume.lo,false);
 }
 enum po64_status rev177_scoped_move(struct po64_service *fs,const struct usr_runtime *u,
@@ -219,6 +238,28 @@ enum po64_status rev177_scoped_move(struct po64_service *fs,const struct usr_run
  struct rev177_request q={.volume=volume,.row=&before,.destination=&after};
  return scoped(fs,u,b,at.sequence,reverse177_commit,&q);
 }
+enum po64_status reverse_scoped_retain_file(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, const struct po64_row *row)
+{
+    if (!row || row->entry.kind != SD64_FILE || !row->revision ||
+        row->entry.target <= 1 || !valid_name(&row->entry.key) ||
+        (!volume.hi && !volume.lo)) {
+        return PO64_INVALID;
+    }
+    if (!po64_snapshot_available(fs, at)) {
+        return PO64_STALE;
+    }
+    const struct po64_row reviewed = *row;
+    struct rev177_request request = {
+        .volume = volume,
+        .row = &reviewed,
+        .retain = true,
+    };
+    return scoped(fs, users, binding, at.sequence, reverse177_commit, &request);
+}
+
 enum po64_status rev177_scoped_undo(struct po64_service *fs,const struct usr_runtime *u,
  const struct sp133_catalog_binding *b,struct po64_snapshot at,struct rev175_volume_id volume,uint64_t expected){
  if(!expected||(!volume.hi&&!volume.lo))return PO64_INVALID;

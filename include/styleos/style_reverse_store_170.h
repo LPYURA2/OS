@@ -60,6 +60,39 @@ static inline enum po64_status rev170_path(struct po64_service *fs,struct po64_s
  if(rc!=PO64_OK)return rc;
  struct sd64_key k={.parent=profile,.length=16};rev170_hex(k.name,r->id);*out=k;return PO64_OK;
 }
+/* Retained files live outside the journal directory, so the existing
+ * history scanner continues to see only canonical operation records.
+ * The key is derived from the authenticated account/profile and record ID,
+ * never from a caller-selected protected path. */
+static __attribute__((noinline,unused)) enum po64_status reverse_retained_key(
+    struct po64_service *fs, struct po64_snapshot *at,
+    uint64_t account, uint64_t profile, uint64_t operation,
+    bool create, struct sd64_key *out)
+{
+    uint64_t system, retained, owner;
+    struct sd64_key name = rev170_name(1, "System");
+    enum po64_status status = rev170_directory(fs, at, &name, false, &system);
+    if (status != PO64_OK) {
+        return status;
+    }
+    name = rev170_name(system, "ReverseFiles.v1");
+    status = rev170_directory(fs, at, &name, create, &retained);
+    if (status != PO64_OK) {
+        return status;
+    }
+    name = (struct sd64_key){.parent = retained, .length = 33};
+    rev170_hex(name.name, account);
+    name.name[16] = '-';
+    rev170_hex(name.name + 17, profile);
+    status = rev170_directory(fs, at, &name, create, &owner);
+    if (status != PO64_OK) {
+        return status;
+    }
+    *out = (struct sd64_key){.parent = owner, .length = 16};
+    rev170_hex(out->name, operation);
+    return PO64_OK;
+}
+
 struct rev170_buffer {uint8_t bytes[REV169_BYTES];size_t seen;};
 static inline bool rev170_sink(void *ctx,uint64_t at,const uint8_t *p,size_t n){
  struct rev170_buffer *b=ctx;if(at!=b->seen||at>REV169_BYTES||n>REV169_BYTES-at)return false;
