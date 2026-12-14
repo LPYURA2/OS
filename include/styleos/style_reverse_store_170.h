@@ -97,7 +97,8 @@ static inline enum po64_status rev170_save(struct po64_service *fs,const struct 
  if(!expected){
   if(rc==PO64_OK)return PO64_DENIED;
   if(rc!=PO64_END)return rc;
-  return po64_create_file(fs,at,&k,sizeof wire,rev170_source,wire,0);
+  /* po64_create_file requires a non-null disjoint publication receipt. */
+  return po64_create_file(fs,at,&k,sizeof wire,rev170_source,wire,&row);
  }
  if(rc!=PO64_OK)return rc;
  struct rev169_record old;rc=rev170_read_row(fs,at,&row,&old);if(rc!=PO64_OK)return rc;

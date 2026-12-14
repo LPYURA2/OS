@@ -1,5 +1,11 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.172 — исправление создания записи Reverse (кандидат)
+
+[133.170 broker-host FAIL](https://github.com/LPYURA2/OS/actions/runs/49251126806/job/151521177914): GCC assertion reverse_store_test, first rev170_save(create INTENT). Точная причина в исходниках: rev170_save передавал NULL как out в po64_create_file, но create_file требует span(s,out,sizeof *out) и возвращает PO64_INVALID при NULL. Исправлен вызов: передаёт локальную disjoint po64_row receipt. Добавлено немедленное чтение опубликованной записи и диагностический код статуса на отказе. Не изменены StyleFS, ядро, ранее принятые функции или их проверки. Существующий тест cold remount/transaction сохранён без ослабления. База `36a8c6600745d86469f9e86f62c373a829d34f32`. [133.171 CI](https://github.com/LPYURA2/OS/actions/runs/49251672111) при проверке выполнялся; исправление требует повторной полной приёмки. Последняя принятая база [133.169 7/7](https://github.com/LPYURA2/OS/actions/runs/49246485858).
+
+Точка 133.173: проверить новый CI, не объявлять 170/171 принятыми до успешного результата. Далее protected history enumeration + latest operation/pending barrier, durable volume admission, supervisor lifecycle/rebind и write/flush failure tests. Штатный Reverse и UI только после функциональной готовности. Недостающие UI элементы предварительно в существующем Figma. Main, Alpha, Setup не менять. GitHub-only, без force push.
+
 ## 133.171 — согласование файловой операции и долговременного журнала (кандидат)
 
 База `24321860df26e68916932de140a36b6aa99d476c`. [CI 133.170](https://github.com/LPYURA2/OS/actions/runs/49251126806) выполнялся при сверке, не считать PASS; [133.169 принят 7/7](https://github.com/LPYURA2/OS/actions/runs/49246485858).

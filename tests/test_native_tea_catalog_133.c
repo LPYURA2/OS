@@ -1556,7 +1556,10 @@ static void reverse_store_test(struct usr_runtime *u,uint64_t profile){
  assert(rev170_save(&fs,u,snap(),&r,0)==PO64_DENIED);
  cold(); /* test-only supervisor has no live app brokers at this boundary */
  assert(rev170_load(&fs,u,snap(),&r,&out)==PO64_END);
- assert(rev170_save(&fs,u,snap(),&r,0)==PO64_OK);
+ enum po64_status created=rev170_save(&fs,u,snap(),&r,0);
+ if(created!=PO64_OK)fprintf(stderr,"REVERSE170 create intent status=%d active=%d\\n",(int)created,(int)fs.active);
+ assert(created==PO64_OK);
+ assert(rev170_load(&fs,u,snap(),&r,&out)==PO64_OK&&out.phase==REV169_INTENT);
  assert(rev170_save(&fs,u,snap(),&r,0)==PO64_DENIED);
  cold();
  assert(rev170_load(&fs,u,snap(),&r,&out)==PO64_OK&&out.phase==REV169_INTENT);
