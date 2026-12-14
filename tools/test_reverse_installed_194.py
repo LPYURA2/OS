@@ -244,6 +244,91 @@ def cold_create_after_move(desktop, alice, object_id):
     print("REVERSE200 later create published a durable boundary PASS", flush=True)
 
 
+def cold_delete_after_move(desktop, alice):
+    """Delete the sole document through Explorer after a durable rename."""
+    initial_welcome(desktop)
+    keys(desktop, "ret")
+    require(session(wait(desktop, SESSION, seconds=120))[:2] ==
+            alice[:2], "wrong deletion-test owner")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, "reverse-delete-login")
+
+    pid = open_idle_explorer(desktop, alice[1])
+    prefix = EDIT + b" pid=" + pid
+    park = b"STYLEOS TEA70 PARK pid=" + pid + b" "
+
+    def action(operation, *names):
+        marker = prefix + f" op=0x{operation:016x} status=0x{0:016x}".encode()
+        before = complete_serial_lines(desktop.uart.read_bytes())
+        count = sum(line.startswith(marker) for line in before)
+        keys(desktop, *names)
+        receipt = wait(desktop, marker, seconds=120, occurrence=count + 1)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            lines = complete_serial_lines(desktop.uart.read_bytes())[len(before):]
+            if receipt in lines:
+                index = lines.index(receipt)
+                if any(line.startswith(park) for line in lines[index + 1:]):
+                    return lines, receipt
+            if desktop.proc.poll() is not None:
+                break
+            time.sleep(.05)
+        raise RuntimeError("Explorer did not park after deletion-test receipt")
+
+    action(0xc, "ctrl-j")
+    _, entered = action(2, "1")
+    directory = re.search(rb" directory=0x([0-9a-f]+)$", entered)
+    require(directory and int(directory[1], 16) != alice[1],
+            "deletion test did not enter Documents")
+
+    # The disposable profile has exactly one document at this point.
+    # Cancel an ordinary confirmation before allowing the actual mutation.
+    start = len(complete_serial_lines(desktop.uart.read_bytes()))
+
+    def input_and_park(name):
+        before = complete_serial_lines(desktop.uart.read_bytes())
+        count = sum(line.startswith(park) for line in before)
+        keys(desktop, name)
+        wait(desktop, park, seconds=120, occurrence=count + 1)
+
+    input_and_park("home")
+    input_and_park("delete")
+    desktop.screen("reverse-delete-confirmation")
+    input_and_park("esc")
+    cancelled = complete_serial_lines(desktop.uart.read_bytes())[start:]
+    require(not any(line.startswith((BARRIER,
+                                     prefix + b" op=0x0000000000000005",
+                                     b"STYLEOS REVERSE195 MOVE"))
+                    for line in cancelled),
+            "cancelled confirmation published a mutation or history")
+    desktop.screen("reverse-delete-cancelled")
+    lines, receipt = action(5, "delete", "ret")
+    barriers = [(index, re.fullmatch(
+        BARRIER + rb" pid=0x([0-9a-f]+) profile=0x([0-9a-f]+)"
+        rb" session=0x([0-9a-f]+) before=0x([0-9a-f]+)"
+        rb" after=0x([0-9a-f]+)", line,
+    )) for index, line in enumerate(lines) if line.startswith(BARRIER)]
+    require(len(barriers) == 1 and barriers[0][1],
+            "missing or duplicate deletion boundary")
+    index, match = barriers[0]
+    owner, profile, sid, before, after = (
+        int(value, 16) for value in match.groups()
+    )
+    require(owner == int(pid, 16) and profile == alice[1] and sid
+            and before < after, "wrong deletion boundary identity")
+    require(index < lines.index(receipt) and
+            receipt.endswith(b" directory=0x" + directory[1]),
+            "deletion receipt did not follow its own boundary")
+    require(sum(line.startswith(prefix + b" op=0x0000000000000005")
+                for line in lines) == 1, "duplicate native edit receipt")
+    require(not any(line.startswith(b"STYLEOS REVERSE195 MOVE")
+                    for line in lines), "deletion recorded as a tracked move")
+    desktop.screen("reverse-after-delete")
+    keys(desktop, "esc")
+    wait(desktop, b"STYLEOS TEA69 RETIRED pid=" + pid + b" ", seconds=120)
+    poweroff_live_desktop(desktop, desktop.screen("reverse-delete-poweroff"), ())
+
+
 def cold_owner_boundary_refusal(desktop, alice):
     initial_welcome(desktop)
     keys(desktop, "ret")
@@ -420,6 +505,37 @@ def main(efi, output):
             [alice[1], bob[1]],
         )
     verify(program, disk, public, package)
+
+    # Separate cold boots prove that a later ordinary delete fences a
+    # previously reversible rename, without altering the earlier scenarios.
+    expected_delete = output / "expected-delete-document.txt"
+    expected_delete.write_bytes(b"abc")
+    with guest(output / "cold-delete-prepare", disk) as desktop:
+        initial_welcome(desktop)
+        keys(desktop, "ret")
+        require(session(wait(desktop, SESSION, seconds=120))[:2] ==
+                alice[:2], "wrong deletion-fixture owner")
+        wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+        initialize_login_pointer(desktop, "reverse-delete-prepare-login")
+        deleted_object = rename_document(desktop, alice[1])
+        poweroff_live_desktop(desktop, desktop.screen("reverse-delete-prepare-poweroff"), ())
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected_delete, alice[1],
+                   "reverse195.txt", deleted_object)
+    with guest(output / "cold-delete", disk) as desktop:
+        cold_delete_after_move(desktop, alice)
+    verify(program, disk, public, package)
+    absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
+    absent_document(program, disk, public, expected_delete, alice[1],
+                    f"Документ-{deleted_object}.txt")
+    with guest(output / "cold-delete-boundary-refusal", disk) as desktop:
+        cold_owner_boundary_refusal(desktop, alice)
+    verify(program, disk, public, package)
+    absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
+    absent_document(program, disk, public, expected_delete, alice[1],
+                    f"Документ-{deleted_object}.txt")
+    print("REVERSE204 installed delete boundary, cold absence and older undo refusal PASS",
+          flush=True)
 
     with guest(output / "cold", disk) as desktop:
         initial_welcome(desktop)

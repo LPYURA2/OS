@@ -1,5 +1,13 @@
 # Style Reverse — блок 133
 
+## 133.204 — интеграционный кандидат гостевого удаления и отмены подтверждения
+
+База `b9e21b23951386a65e9610e4bdda81a3221e7ef1` (133.203.1). [CI 203](https://github.com/LPYURA2/OS/actions/runs/49318818924): guest Reverse SUCCESS, broker-host FAIL; [CI 203.1](https://github.com/LPYURA2/OS/actions/runs/49320173308) выполняется, новой приёмки пока нет. [Исходный 204](https://github.com/LPYURA2/OS/commit/5b632be6bcacfd88cd6aee01e7b2bfd1b3dbfe44) сохранён, его guest tests перенесены на точную исправленную базу в `feature/styleos-reverse-204-integration`; рабочую ветку не изменять до PASS 203.1.
+
+Сценарии: обычное создание и tracked rename документа, чистое выключение и independent check точного ID/revision/bytes; холодная загрузка, native Explorer Delete, Esc (без edit receipt/history), повторный Delete/Enter с единственной durable boundary до exact edit receipt, штатное выключение; independent absence check старого и нового имён, ещё один cold login с отказом older undo и повторной проверкой отсутствия. Все прежние сценарии 202 и исправление host fixture 203.1 сохранены. Production code не изменён. Локальная сборка/QEMU не выполнены, никаких новых PASS не заявляется. Это защита истории, а не восстановление удалённых данных.
+
+Далее: после полного CI 203.1 fast-forward 204 только при неизменном parent и запустить точный CI. При FAIL исправить точный источник без ослабления assertions. Затем copy/replace и оставшиеся write routes, обратимые операции, UI/shortcut и Style Link. Style Kernel — Alpha; main, принятая Alpha системы, форматы и макеты неизменны.
+
 ## 133.203 — объединённый кандидат защищённой границы удаления
 
 База `d2dff50bab677771046b09326d953c0ee4e72b7c` (133.202, перенесена в рабочую ветку). [CI 201](https://github.com/LPYURA2/OS/actions/runs/49286147148) 8/8 PASS. [CI 202](https://github.com/LPYURA2/OS/actions/runs/49289282132): isolated Reverse build SUCCESS, guest/full CI ещё выполняется на момент подготовки. Подготовленный ранее [код 203](https://github.com/LPYURA2/OS/commit/f4a747aa8234ee7f4938335c8603f03b3d5f5789) перенесён на точный parent 202 в отдельной ветке feature/styleos-reverse-203-integration. Рабочая ветка пока остаётся на 202; отдельные исторические ветки сохранены. Нет новой приёмки.
