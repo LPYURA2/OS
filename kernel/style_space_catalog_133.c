@@ -1423,6 +1423,11 @@ struct reverse_expiry_commit_request {
     uint64_t retired_through;
 };
 
+static enum po64_status reverse_publish_expiry(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    const struct reverse_expiry_review *, uint64_t *);
+
 static __attribute__((noinline)) enum po64_status reverse_commit_expiry(
     struct po64_service *fs, const struct usr_runtime *users,
     const struct sp133_catalog_binding *binding, struct po64_snapshot at,
@@ -1441,6 +1446,15 @@ static __attribute__((noinline)) enum po64_status reverse_commit_expiry(
         current->eligible_count != expected->eligible_count) {
         return PO64_STALE;
     }
+    return reverse_publish_expiry(fs, users, binding, at, current,
+                                  &request->retired_through);
+}
+
+static __attribute__((noinline)) enum po64_status reverse_publish_expiry(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    const struct reverse_expiry_review *current, uint64_t *retired_through)
+{
     if (!current->eligible_count) {
         return PO64_END;
     }
@@ -1460,9 +1474,9 @@ static __attribute__((noinline)) enum po64_status reverse_commit_expiry(
         .phase = REV169_EXPIRE,
         .created_at = current->now,
     };
-    status = rev170_save(fs, users, at, &marker, 0);
+    enum po64_status status = rev170_save(fs, users, at, &marker, 0);
     if (status == PO64_OK) {
-        request->retired_through = current->through_id;
+        *retired_through = current->through_id;
     }
     return status;
 }
@@ -1495,5 +1509,70 @@ enum po64_status reverse_scoped_expiry_commit(
     if (status == PO64_OK) {
         *retired_through = request.retired_through;
     }
+    return status;
+}
+
+/* No queued destructive authority survives a policy/session change.
+ * A caller may invoke this at a later safe point with a fresh snapshot
+ * and a new trusted time sample, including after a cold boot. */
+struct reverse_maintenance_request {
+    struct rev175_volume_id volume;
+    uint64_t now;
+    struct reverse_maintenance_result result;
+};
+
+static __attribute__((noinline)) enum po64_status reverse_weekly_step(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    struct reverse_maintenance_request *request = context;
+    struct reverse_expiry_review review = {
+        .history = {.binding = *binding, .volume = request->volume},
+        .now = request->now,
+    };
+    enum po64_status status = reverse_expiry_scan(fs, users, binding, at, &review);
+    if (status != PO64_OK) return status;
+
+    struct rev173_summary history;
+    status = rev173_scan(fs, users, at, binding->account, binding->profile, &history);
+    if (status != PO64_OK) return status;
+    const bool cleanup_pending = history.first_id &&
+        (history.first_id < history.clear_id ||
+         (history.first_id == history.clear_id && history.clear_inclusive));
+    if (cleanup_pending) {
+        /* Do not silently resume an explicitly stopped manual clear.
+         * Only a dated automatic expiry marker authorizes this route. */
+        if (!history.clear_inclusive) return PO64_BUSY;
+        struct reverse_clear_request clear = {
+            .volume = request->volume, .expected = history.clear_id,
+        };
+        status = reverse_clear_oldest(fs, users, binding, at, &clear);
+        if (status == PO64_OK) {
+            request->result.retired_through = history.clear_id;
+            request->result.reclaimed_bytes = clear.result;
+        }
+        return status;
+    }
+
+    status = reverse_publish_expiry(fs, users, binding, at, &review,
+                                    &request->result.retired_through);
+    if (status == PO64_OK) request->result.boundary_published = true;
+    return status;
+}
+
+enum po64_status reverse_scoped_weekly_step(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, bool trusted_utc, uint64_t now,
+    struct reverse_maintenance_result *out)
+{
+    if (!out || !binding || (!volume.hi && !volume.lo)) return PO64_INVALID;
+    if (!trusted_utc || !now) return PO64_DENIED;
+    if (!po64_snapshot_available(fs, at)) return PO64_STALE;
+    struct reverse_maintenance_request request = {.volume = volume, .now = now};
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                    reverse_weekly_step, &request);
+    if (status == PO64_OK) *out = request.result;
     return status;
 }

@@ -307,6 +307,19 @@ enum po64_status reverse_scoped_expiry_commit(
     const struct sp133_catalog_binding *, struct po64_snapshot,
     struct rev175_volume_id, bool trusted_utc, uint64_t now,
     const struct reverse_expiry_review *, uint64_t *retired_through);
+/* One serialized weekly maintenance operation: either publish an expiry
+ * boundary or reclaim one already retired record. No manual-clear resume,
+ * no action outside WEEK mode, no trust in application-supplied time.
+ * The caller still owns clock admission and broker parking/rebind. */
+struct reverse_maintenance_result {
+    uint64_t retired_through, reclaimed_bytes;
+    bool boundary_published;
+};
+enum po64_status reverse_scoped_weekly_step(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, bool trusted_utc, uint64_t now,
+    struct reverse_maintenance_result *);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);

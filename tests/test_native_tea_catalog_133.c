@@ -3005,10 +3005,27 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
         volume_id, &usage) == PO64_OK);
     assert(usage.cleanup_records == 2 && usage.expired_bytes == 5);
-    assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
-        volume_id, retired, &reclaimed) == PO64_OK && reclaimed == 0);
-    assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
-        volume_id, retired, &reclaimed) == PO64_OK && reclaimed == 5);
+    struct reverse_maintenance_result maintenance = {.retired_through = UINT64_MAX};
+    unchanged = writes;
+    assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
+        volume_id, false, now, &maintenance) == PO64_DENIED);
+    assert(writes == unchanged && maintenance.retired_through == UINT64_MAX);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_WEEK, REVERSE_RETENTION_UNLIMITED, true) == PO64_OK);
+    unchanged = writes;
+    assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
+        volume_id, true, now, &maintenance) == PO64_DENIED);
+    assert(writes == unchanged && maintenance.retired_through == UINT64_MAX);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_UNLIMITED, REVERSE_RETENTION_WEEK, true) == PO64_OK);
+    assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
+        volume_id, true, now, &maintenance) == PO64_OK);
+    assert(maintenance.retired_through == retired && !maintenance.boundary_published &&
+           maintenance.reclaimed_bytes == 0);
+    assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
+        volume_id, true, now, &maintenance) == PO64_OK);
+    assert(maintenance.retired_through == retired && !maintenance.boundary_published &&
+           maintenance.reclaimed_bytes == 5);
     cold();
     assert(rev173_scan(&fs, users, snap(), account, profile, &history) == PO64_OK);
     assert(history.first_id == retired + 1 && history.latest.id == reset + 2);
@@ -3017,6 +3034,10 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
     assert(reverse_scoped_clear_step(&fs, users, &binding, snap(),
         volume_id, retired, &reclaimed) == PO64_END);
+    unchanged = writes;
+    assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
+        volume_id, true, now, &maintenance) == PO64_END);
+    assert(writes == unchanged);
     assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
         volume_id, &usage) == PO64_OK && !usage.cleanup_records && !usage.retained_bytes);
     assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id,
@@ -3027,6 +3048,7 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
         REVERSE_RETENTION_WEEK, REVERSE_RETENTION_UNLIMITED, true) == PO64_OK);
     puts("REVERSE227 durable prefix: cold restart, exact reclamation, fresh undo PASS");
+    puts("REVERSE233 weekly resume: policy pause, untrusted refusal, bounded reclamation PASS");
 }
 
 /* A separate installation for the extended Reverse workload. Retain all
