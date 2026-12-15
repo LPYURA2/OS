@@ -47,16 +47,41 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def verify_installed_release(verifier, disk, public, package, esp):
+    """Independently verify the signed release, empty user pool and loader."""
+    with disk.open("rb") as installed:
+        run_image(verifier, "verify-pool-signed", installed, public, package)
+        run_image(verifier, "verify-pool-empty-user", installed)
+        installed.seek(make_disk.ESP_START_LBA * 512)
+        with esp.open("rb") as expected:
+            for chunk in iter(lambda: expected.read(1024 * 1024), b""):
+                require(installed.read(len(chunk)) == chunk, "durable ESP mismatch")
+
+
+def check_second_release(program, verifier, output, compiler, package, esp, public):
+    """Use the same compiled installer and trust key for another signed build."""
+    disk = output / f"{compiler}-second-release.raw"
+    blank(disk, 192 * 1024 * 1024)
+    subprocess.run([program, "install", disk, package, esp, public], check=True)
+    verify_installed_release(verifier, disk, public, package, esp)
+    disk.unlink()
+    print(f"INSTALL250 {compiler} second signed release, unchanged installer, "
+          "different disk geometry PASS", flush=True)
+
+
 def main(efi, output):
     output.mkdir(parents=True, exist_ok=False)
     public = output / "public.bin"
     package = output / "generation.supdate"
+    next_package = output / "next-generation.supdate"
     with tempfile.TemporaryDirectory(dir=output, prefix="signing-") as directory:
         secret = Path(directory) / "key.pem"
         subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", secret],
                        check=True)
         public.write_bytes(raw_public(secret))
         sign(efi, package, 13226, secret)
+        sign(efi, next_package, 13227, secret)
+    require(digest(package) != digest(next_package), "signed releases must differ")
     loader = build(public, output / "loader", single_pool=True)
     raw = make_disk.create_disk(loader, output / "loader-carrier.raw")
     esp = output / "esp.img"
@@ -97,16 +122,11 @@ def main(efi, output):
                 with disk.open("rb") as f:
                     require(f.read(512) == bytes(512), "early failure published MBR")
             else:
-                with disk.open("rb") as f:
-                    run_image(verifier, "verify-pool-signed", f, public, package)
-                    run_image(verifier, "verify-pool-empty-user", f)
-                    f.seek(make_disk.ESP_START_LBA * 512)
-                    with esp.open("rb") as expected:
-                        for chunk in iter(lambda: expected.read(1024 * 1024), b""):
-                            require(f.read(len(chunk)) == chunk, "durable ESP mismatch")
+                verify_installed_release(verifier, disk, public, package, esp)
                 print(f"INSTALL245 {cc} signed generation, roots, ESP independent verification PASS",
                       flush=True)
             disk.unlink()
+        check_second_release(program, verifier, output, cc, next_package, esp, public)
     print("INSTALL245 actual blank-disk provisioning core PASS; ISO not yet tested", flush=True)
 
 

@@ -1,7 +1,7 @@
 name: StyleOS 245 standalone installer core
 on:
   push:
-    branches: [feature/styleos-245-installer-core]
+    branches: [feature/styleos-245-installer-core, feature/styleos-250-installer-release-independence]
   workflow_dispatch:
 permissions:
   contents: read
