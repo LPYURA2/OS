@@ -319,6 +319,7 @@ enum po64_status rev177_scoped_undo(struct po64_service *fs,const struct usr_run
 struct reverse_barrier_request {
     struct rev175_volume_id volume;
     uint64_t created_at;
+    bool history_disabled;
 };
 
 static enum po64_status reverse_record_barrier(
@@ -326,11 +327,14 @@ static enum po64_status reverse_record_barrier(
     const struct sp133_catalog_binding *binding, struct po64_snapshot at,
     void *context)
 {
-    const struct reverse_barrier_request *request = context;
+    struct reverse_barrier_request *request = context;
     enum reverse_retention_mode mode;
     enum po64_status policy_status = reverse_read_policy(fs, users, binding, at, &mode);
     if (policy_status != PO64_OK) return policy_status;
-    if (mode == REVERSE_RETENTION_DISABLED) return PO64_OK;
+    if (mode == REVERSE_RETENTION_DISABLED) {
+        request->history_disabled = true;
+        return PO64_OK;
+    }
     const struct rev175_volume_id *volume = &request->volume;
     struct rev173_summary history;
     enum po64_status status = rev173_scan(
@@ -356,20 +360,31 @@ static enum po64_status reverse_record_barrier(
     return rev170_save(fs, users, at, &barrier, 0);
 }
 
-enum po64_status reverse_scoped_record_barrier_at(
+enum po64_status reverse_scoped_boundary(
     struct po64_service *fs, const struct usr_runtime *users,
     const struct sp133_catalog_binding *binding, struct po64_snapshot at,
-    struct rev175_volume_id volume, uint64_t created_at)
+    struct rev175_volume_id volume, uint64_t created_at, bool *history_disabled)
 {
-    if (!volume.hi && !volume.lo) {
+    if (!history_disabled || (!volume.hi && !volume.lo)) {
         return PO64_INVALID;
     }
     if (!po64_snapshot_available(fs, at)) {
         return PO64_STALE;
     }
-    struct reverse_barrier_request request = {volume, created_at};
-    return scoped(fs, users, binding, at.sequence,
-                  reverse_record_barrier, &request);
+    struct reverse_barrier_request request = {.volume = volume, .created_at = created_at};
+    enum po64_status status = scoped(fs, users, binding, at.sequence,
+                                      reverse_record_barrier, &request);
+    if (status == PO64_OK) *history_disabled = request.history_disabled;
+    return status;
+}
+
+enum po64_status reverse_scoped_record_barrier_at(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, uint64_t created_at)
+{
+    bool disabled;
+    return reverse_scoped_boundary(fs, users, binding, at, volume, created_at, &disabled);
 }
 
 enum po64_status reverse_scoped_record_barrier(

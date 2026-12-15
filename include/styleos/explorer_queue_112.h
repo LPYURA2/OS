@@ -135,9 +135,11 @@ enum po64_status explorer_dispatch_tracked_move(struct ex112_queue *,uint64_t,ex
  * The synchronous supervisor callback records only the boundary and
  * restores every restricted scope. No application execution or queue
  * pumping may occur inside it. The original edit packet is never changed.
- * END means not a creation; BUSY means deferred only before publication. */
+ * END means not a creation; BUSY means deferred only before publication.
+ * history_disabled is an explicit trusted receipt, set only on success
+ * after policy admission and a no-write restricted remount. */
 typedef enum po64_status (*explorer_history_barrier_handler)(
-    void *, struct nf85_owner, struct po64_snapshot);
+    void *, struct nf85_owner, struct po64_snapshot, bool *history_disabled);
 enum po64_status explorer_dispatch_barrier_create(
     struct ex112_queue *, uint64_t, explorer_history_barrier_handler, void *);
 /* Supervisor scheduling adapter. A deferred tracked edit stays pending.

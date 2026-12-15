@@ -103,6 +103,12 @@ enum po64_status rev177_scoped_undo(struct po64_service *,const struct usr_runti
 /* Persist a conservative undo boundary BEFORE an unsupported mutation.
  * A failed/cancelled mutation may leave the boundary; never remove it
  * without proof. The caller must order it with actual ordinary actions. */
+/* Reports a policy-authorized no-write boundary only after the protected
+ * excursion has completed. The caller must still verify restricted rebind. */
+enum po64_status reverse_scoped_boundary(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, uint64_t created_at, bool *history_disabled);
 enum po64_status reverse_scoped_record_barrier(
     struct po64_service *, const struct usr_runtime *,
     const struct sp133_catalog_binding *, struct po64_snapshot,

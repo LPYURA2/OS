@@ -1,5 +1,11 @@
 # Style Reverse — блок 133
 
+## 133.230 — исправление штатного маршрута при отключённой истории (кандидат)
+
+База `c3ba1ffa9a44697fd385859fb74182548b155536`, ветка `feature/styleos-reverse-230-disabled-dispatch`. Принятая 227: 8/8 PASS; 228/229 выполняются. Объём Reverse заморожен, Style Shield через Управление после Link.
+
+Исправлен блокер 228: trusted boundary callback now returns explicit history_disabled receipt only after protected stored-policy check and scope rebind. Ordinary Explorer create/copy/permanent-delete boundary dispatcher requires a different restricted mount and exact unchanged sequence for disabled, strictly advanced sequence for enabled; generic OK without remount still refused. Text save boundary uses same explicit receipt. No new public ABI or feature. Host fixture checks actual disabled create through queue, unchanged journal ID and re-enable; existing false-success test kept. Recoverable delete while disabled remains denied; explicit permanent delete still requires its own consent. No installed activation beyond existing acceptance routes; other mutation routes and real UTC/scheduler still require integration. Local build not run, CI configured. No new screens; main/Alpha/StyleFS unchanged. Next: verify cumulative CI, finish agreed routes and time/cleanup, then Link; no scope expansion.
+
 ## 133.229 — настройки Reverse в существующем Управлении (кандидат)
 
 База `8a479ad918115f91f3b4d91abaa4ba5491254242`, ветка `feature/styleos-reverse-229-management-policy`. Рабочая принятая 227 (8/8 PASS). CI 228 [49532144044](https://github.com/LPYURA2/OS/actions/runs/49532144044) ещё выполняется. Новый кандидат включает 228 и проверяется целиком.

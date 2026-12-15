@@ -1553,7 +1553,7 @@ static enum po64_status reverse179_dispatch(void *opaque,const struct ex178_move
  return PO64_OK;
 }
 static enum po64_status reverse_create_barrier(
-    void *opaque, struct nf85_owner owner, struct po64_snapshot at)
+    void *opaque, struct nf85_owner owner, struct po64_snapshot at, bool *history_disabled)
 {
     struct reverse179_fixture *fixture = opaque;
     ++fixture->calls;
@@ -1570,16 +1570,17 @@ static enum po64_status reverse_create_barrier(
     struct sp133_catalog_binding binding;
     assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
     const struct rev175_volume_id identity = {7, 19};
-    enum po64_status status = reverse_scoped_record_barrier(
-        &fs, users, &binding, at, identity);
+    enum po64_status status = reverse_scoped_boundary(
+        &fs, users, &binding, at, identity, 0, history_disabled);
     assert(ex133_catalog_rebind(fixture->first, &volume, at) == PO64_OK);
     assert(ex133_catalog_rebind(fixture->second, &volume, at) == PO64_OK);
     return status;
 }
 
 static enum po64_status reverse_false_barrier(
-    void *context, struct nf85_owner owner, struct po64_snapshot at)
+    void *context, struct nf85_owner owner, struct po64_snapshot at, bool *history_disabled)
 {
+    (void)history_disabled;
     (void)context;
     (void)owner;
     (void)at;
@@ -1826,6 +1827,36 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
   struct po64_row created_row=find(&created);
   assert(po64_change_file(&fs,snap(),&created_row,0)==PO64_OK);
   puts("REVERSE186 idle clipboard: CUT/COPY restored on defer, invalidated after exact source move PASS");
+  /* The real queue must accept a policy-authorized no-write boundary,
+   * but still reject an OK-only callback without a restricted remount. */
+  old=snap();
+  assert(reverse_scoped_retention_set(&fs,s->users,&binding,old,
+      REVERSE_RETENTION_UNLIMITED,REVERSE_RETENTION_DISABLED,true)==PO64_OK);
+  assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+  old=snap();
+  assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK);
+  const uint64_t last=summary.last_id;
+  assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+  uint8_t disabled_packet[EX120_EDIT_BYTES]={0};
+  put(disabled_packet,1,4);put(disabled_packet+4,EX119_FILE,4);
+  put(disabled_packet+12,created.length,4);put(disabled_packet+16,s->snapshot.mount,8);
+  put(disabled_packet+24,s->snapshot.sequence,8);put(disabled_packet+32,s->current,8);
+  memcpy(disabled_packet+64,created.name,created.length);
+  assert(ex120_submit_edit(first,o.pid,o.handle,o.root,disabled_packet,sizeof disabled_packet,&request)==PO64_OK);
+  assert(explorer_dispatch_barrier_create(first,request,reverse_create_barrier,&x)==PO64_OK);
+  assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
+  created_row=find(&created);
+  assert(created_row.entry.kind==SD64_FILE);
+  old=snap();
+  assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK&&summary.last_id==last);
+  assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+  old=snap();
+  assert(reverse_scoped_retention_set(&fs,s->users,&binding,old,
+      REVERSE_RETENTION_DISABLED,REVERSE_RETENTION_UNLIMITED,true)==PO64_OK);
+  assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
+  created_row=find(&created);
+  assert(po64_change_file(&fs,snap(),&created_row,0)==PO64_OK);
+  puts("REVERSE230 disabled ordinary create: exact rebound, no journal entry PASS");
  }
  puts("REVERSE185 competing CUT: exact ticket restored on defer, invalidated after remount, no replay PASS");
  puts("REVERSE184 competing requests: deferred restoration, one durable move, stale peer receipt, undo PASS");

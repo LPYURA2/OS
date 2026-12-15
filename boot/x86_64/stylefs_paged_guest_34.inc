@@ -628,7 +628,7 @@ static void installed_refresh(uint64_t parent,uint64_t first){
 static enum po64_status reverse_commit_explorer_move(
     void *, const struct ex178_move_plan *);
 static enum po64_status reverse_commit_explorer_barrier(
-    void *, struct nf85_owner, struct po64_snapshot);
+    void *, struct nf85_owner, struct po64_snapshot, bool *history_disabled);
 #endif
 
 /* Only the safe supervisor poll may run one bounded request. No user
@@ -2794,16 +2794,20 @@ static __attribute__((noinline)) bool reverse_text_boundary(struct po64_snapshot
     if (status != PO64_OK) {
         return false;
     }
-    status = reverse_scoped_record_barrier(fs, users, &binding, before, volume);
+    bool history_disabled = false;
+    status = reverse_scoped_boundary(fs, users, &binding, before, volume, 0,
+                                     &history_disabled);
     status = tea133_rebound_mode(before, binding.session, status, true);
     if (status != PO64_OK ||
         sp133_catalog_bind(fs, users, &restored) != PO64_OK ||
         restored.account != binding.account || restored.profile != binding.profile ||
         restored.session != binding.session || restored.epoch != binding.epoch ||
         po64_snapshot(fs, &after) != PO64_OK ||
-        after.mount == before.mount || after.sequence <= before.sequence) {
+        after.mount == before.mount ||
+        (history_disabled ? after.sequence != before.sequence : after.sequence <= before.sequence)) {
         return false;
     }
+    if (history_disabled) return true;
     arch_puts("STYLEOS REVERSE201 TEXT BARRIER");
     field("profile", binding.profile);
     field("session", binding.session);
@@ -3136,7 +3140,7 @@ reverse_commit_explorer_move(void *context, const struct ex178_move_plan *plan)
  * Neither callback is enabled in the installed worker yet. */
 static __attribute__((unused,noinline)) enum po64_status
 reverse_commit_explorer_barrier(void *context, struct nf85_owner actor,
-                               struct po64_snapshot expected)
+                               struct po64_snapshot expected, bool *history_disabled)
 {
     struct reverse_explorer_admission admission;
     enum po64_status status = reverse_admit_explorer_action(
@@ -3144,13 +3148,15 @@ reverse_commit_explorer_barrier(void *context, struct nf85_owner actor,
     if (status != PO64_OK) {
         return status;
     }
-    status = reverse_scoped_record_barrier(
+    bool disabled = false;
+    status = reverse_scoped_boundary(
         &s34_work.volume.objects, usr_global(), &admission.binding,
-        admission.snapshot, admission.volume);
+        admission.snapshot, admission.volume, 0, &disabled);
     status = tea133_rebound(admission.snapshot, admission.binding.session,
                             status);
+    if (status == PO64_OK) *history_disabled = disabled;
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
-    if (status == PO64_OK) {
+    if (status == PO64_OK && !disabled) {
         arch_puts("STYLEOS REVERSE194 BARRIER");
         field("pid", actor.pid);
         field("profile", admission.binding.profile);

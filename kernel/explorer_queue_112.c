@@ -1156,7 +1156,8 @@ static enum po64_status explorer_dispatch_barrier_edit(
     }
 
     queue->state = 0;
-    status = record_barrier(context, owner, before);
+    bool history_disabled = false;
+    status = record_barrier(context, owner, before, &history_disabled);
 
     if (queue->id != request_id || queue->state || queue->op != 5 ||
         scope->fs != fs || scope->current != directory ||
@@ -1177,7 +1178,8 @@ static enum po64_status explorer_dispatch_barrier_edit(
     }
     if (status == PO64_OK) {
         if (!rebound || scope->snapshot.mount == before.mount ||
-            scope->snapshot.sequence <= before.sequence) {
+            (history_disabled ? scope->snapshot.sequence != before.sequence :
+                                scope->snapshot.sequence <= before.sequence)) {
             status = PO64_UNCERTAIN;
         } else if (remove || copy) {
             /* An ordinal alone is not a ticket. Recheck the complete
