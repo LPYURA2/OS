@@ -1279,7 +1279,10 @@ static __attribute__((noinline)) enum po64_status reverse_commit_recovery(
     if (status != PO64_OK) return status;
     if (po64_snapshot(fs, &at) != PO64_OK) return PO64_UNCERTAIN;
     status = po64_change_file(fs, at, &plan.retained, &request->destination);
-    if (status != PO64_OK) return status;
+    /* Once the history boundary is durable, the operation has crossed its
+     * publication point. Never describe a failed move as a no-write refusal.
+     * Require a fresh cold review on any failure rather than retrying. */
+    if (status != PO64_OK) return PO64_UNCERTAIN;
     return reverse_verify_recovery(fs, &plan, &request->destination);
 }
 

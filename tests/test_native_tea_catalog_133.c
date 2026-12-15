@@ -2412,6 +2412,95 @@ static void reverse_retained_delete_test(struct usr_runtime *users)
     puts("REVERSE207 retained delete: cold restore, exact bytes and identity, conflict and private storage PASS");
 }
 
+/* Recover-as publishes a conservative barrier and then an atomic move.
+ * Exercise every flush and the first/last sector write of the successful
+ * path. A cold mount must contain exactly one copy of the deleted object,
+ * with unchanged identity and bytes, and never replace the newer file. */
+static void reverse_recovery_fault_matrix(
+    struct usr_runtime *users, const struct reverse_management_review *review,
+    const struct rev169_record *deletion, const struct po64_row *replacement,
+    const struct sd64_key *destination, const uint8_t *replacement_bytes)
+{
+    const uint64_t profile = fs.namespace_root, parent = fs.namespace_parent;
+    const uint64_t account = fs.namespace_account;
+    const uint32_t session = fs.namespace_session;
+    uint8_t *baseline = malloc(sizeof durable);
+    assert(baseline);
+    memcpy(baseline, durable, sizeof durable);
+
+    /* Measure the actual write/flush boundaries, not assumptions about
+     * allocator layout. This successful run is an independent test case. */
+    unsigned first_write = writes, first_flush = flushes;
+    assert(reverse_reviewed_recover_as(&fs, users, &review->binding, snap(),
+        review->volume, review, deletion->id, destination, true) == PO64_OK);
+    const unsigned write_count = writes - first_write;
+    const unsigned flush_count = flushes - first_flush;
+    assert(write_count > 1 && flush_count > 1);
+
+    for (unsigned attempt = 0; attempt < flush_count + 2; ++attempt) {
+        if (fs.active) assert(po64_unmount(&fs) == PO64_OK);
+        memcpy(durable, baseline, sizeof durable);
+        cold();
+        assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+        struct reverse_management_review current_review = *review;
+        assert(sp133_catalog_bind(&fs, users, &current_review.binding) == PO64_OK);
+        assert(snap().sequence == review->sequence);
+        if (attempt < flush_count)
+            fail_flush = flushes + attempt + 1;
+        else
+            fail = writes + (attempt == flush_count ? 1 : write_count);
+
+        const enum po64_status result = reverse_reviewed_recover_as(
+            &fs, users, &current_review.binding, snap(), review->volume,
+            &current_review, deletion->id, destination, true);
+        assert(result != PO64_OK);
+        assert(fail_flush ? flushes == fail_flush : writes == fail);
+
+        /* The next boot sees only durable sectors at the injected fault.
+         * No fixture rollback or operation replay occurs during inspection. */
+        cold();
+        struct po64_row stored, restored, live;
+        const enum po64_status retained_status =
+            po159_lookup(&fs, snap(), &deletion->after, &stored);
+        const enum po64_status restored_status =
+            po159_lookup(&fs, snap(), destination, &restored);
+        assert((retained_status == PO64_OK && restored_status == PO64_END) ||
+               (retained_status == PO64_END && restored_status == PO64_OK));
+        const struct po64_row *original =
+            retained_status == PO64_OK ? &stored : &restored;
+        const struct sd64_key *original_key =
+            retained_status == PO64_OK ? &deletion->after : destination;
+        assert(rev169_exact(deletion, original, original_key));
+        struct exact data = {pkg, 5, 0};
+        assert(po132_read_record(&fs, snap(), original, check_data, &data) == PO64_OK &&
+               data.seen == 5);
+        assert(po159_lookup(&fs, snap(), &deletion->before, &live) == PO64_OK);
+        assert(live.entry.target == replacement->entry.target &&
+               live.revision == replacement->revision &&
+               live.bytes == replacement->bytes);
+        data = (struct exact){replacement_bytes, (size_t)replacement->bytes, 0};
+        assert(po132_read_record(&fs, snap(), &live, check_data, &data) == PO64_OK &&
+               data.seen == replacement->bytes);
+        struct rev173_summary history;
+        assert(rev173_scan(&fs, users, snap(), account, profile, &history) == PO64_OK);
+        assert(!history.pending.id && !history.latest.id);
+        assert(history.last_id == review->last_id ||
+               history.last_id == review->last_id + 1);
+        if (restored_status == PO64_OK)
+            assert(history.barrier_id == review->last_id + 1);
+        assert(!writes && !flushes);
+    }
+
+    /* Restore the isolated pre-test fixture for the existing success test. */
+    if (fs.active) assert(po64_unmount(&fs) == PO64_OK);
+    memcpy(durable, baseline, sizeof durable);
+    free(baseline);
+    cold();
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    printf("REVERSE257 recover-as faults: %u flushes, first/last write, "
+           "cold exact original and replacement PASS\n", flush_count);
+}
+
 /* Conflict recovery is a separate, explicitly reviewed action, never an
  * older global undo. Check both identities and contents after a cold mount. */
 static void reverse_conflict_recovery_test(struct usr_runtime *users)
@@ -2469,6 +2558,11 @@ static void reverse_conflict_recovery_test(struct usr_runtime *users)
     assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id,
                              deletion.id) == PO64_DENIED);
     assert(writes == before);
+    reverse_recovery_fault_matrix(users, &review, &deletion, &replacement,
+                                  &recovery_name, other_bytes);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    review.binding = binding;
+    assert(review.sequence == snap().sequence);
     assert(reverse_reviewed_recover_as(&fs, users, &binding, snap(), volume_id,
         &review, deletion.id, &recovery_name, true) == PO64_OK);
     assert(reverse_reviewed_recover_as(&fs, users, &binding, snap(), volume_id,
