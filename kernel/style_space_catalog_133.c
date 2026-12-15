@@ -1070,6 +1070,140 @@ enum po64_status reverse_scoped_history_display(
     return status;
 }
 
+/* Explicit recovery is deliberately distinct from latest-action undo.
+ * Never rewrite the immutable original deletion record. Publish a fresh
+ * history boundary, then atomically move the exact retained file. */
+struct reverse_recovery_request {
+    struct rev175_volume_id volume;
+    uint64_t last, clear, operation;
+    struct sd64_key destination;
+};
+
+struct reverse_recovery_plan {
+    struct rev169_record record;
+    struct po64_row retained, replacement;
+};
+
+static __attribute__((noinline)) enum po64_status reverse_plan_recovery(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    const struct reverse_recovery_request *request,
+    struct reverse_recovery_plan *plan)
+{
+    struct rev173_summary history;
+    enum po64_status status = rev173_scan(fs, users, at, binding->account,
+                                         binding->profile, &history);
+    if (status != PO64_OK) return status;
+    if (history.last_id != request->last || history.clear_id != request->clear)
+        return PO64_STALE;
+    if (history.pending.id) return PO64_BUSY;
+    if (history.last_id == UINT64_MAX) return PO64_FULL;
+
+    enum reverse_retention_mode mode;
+    status = reverse_read_policy(fs, users, binding, at, &mode);
+    if (status != PO64_OK) return status;
+    if (mode == REVERSE_RETENTION_DISABLED) return PO64_DENIED;
+
+    status = rev173_at(fs, users, at, binding->account, binding->profile,
+                       request->operation - history.clear_id - 1, &plan->record);
+    if (status != PO64_OK) return status;
+    const struct rev169_record *record = &plan->record;
+    if (record->id != request->operation || record->phase != REV169_COMMITTED)
+        return PO64_DENIED;
+    if (record->volume_hi != request->volume.hi ||
+        record->volume_lo != request->volume.lo) return PO64_STALE;
+
+    struct sd64_key retained;
+    status = reverse_retained_key(fs, &at, binding->account, binding->profile,
+                                  record->id, false, &retained);
+    if (status != PO64_OK) return status;
+    if (sd64_compare(&record->after, &retained)) return PO64_DENIED;
+    status = po159_lookup(fs, at, &retained, &plan->retained);
+    if (status != PO64_OK) return status;
+    if (!rev169_exact(record, &plan->retained, &retained)) return PO64_STALE;
+
+    const struct sd64_key *destination = &request->destination;
+    if (destination->parent != record->before.parent ||
+        !sd64_compare(destination, &record->before)) return PO64_DENIED;
+    struct po132_route route;
+    status = po132_directory_route(fs, at, binding->profile,
+                                    destination->parent, 0, &route);
+    if (status != PO64_OK) return status;
+
+    status = po159_lookup(fs, at, &record->before, &plan->replacement);
+    if (status != PO64_OK) return status == PO64_END ? PO64_DENIED : status;
+    if (plan->replacement.entry.kind != SD64_FILE ||
+        plan->replacement.entry.target == record->object) return PO64_DENIED;
+    struct po64_row occupied;
+    status = po159_lookup(fs, at, destination, &occupied);
+    return status == PO64_END ? PO64_OK :
+           status == PO64_OK ? PO64_STALE : status;
+}
+
+static __attribute__((noinline)) enum po64_status reverse_verify_recovery(
+    struct po64_service *fs, const struct reverse_recovery_plan *plan,
+    const struct sd64_key *destination)
+{
+    struct po64_snapshot at;
+    struct po64_row restored, replacement;
+    if (po64_snapshot(fs, &at) != PO64_OK ||
+        po159_lookup(fs, at, destination, &restored) != PO64_OK ||
+        !rev169_exact(&plan->record, &restored, destination) ||
+        po159_lookup(fs, at, &plan->record.before, &replacement) != PO64_OK ||
+        !same_row(&plan->replacement, &replacement) ||
+        po159_lookup(fs, at, &plan->record.after, &restored) != PO64_END)
+        return PO64_UNCERTAIN;
+    return PO64_OK;
+}
+
+static __attribute__((noinline)) enum po64_status reverse_commit_recovery(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    void *context)
+{
+    const struct reverse_recovery_request *request = context;
+    struct reverse_recovery_plan plan;
+    enum po64_status status = reverse_plan_recovery(fs, users, binding, at,
+                                                    request, &plan);
+    if (status != PO64_OK) return status;
+
+    /* If the subsequent move fails, the conservative boundary remains.
+     * The old file is still retained unless the move itself committed.
+     * No retry or replay is performed automatically. */
+    const struct rev169_record barrier = {
+        .id = request->last + 1,
+        .account = binding->account, .profile = binding->profile,
+        .volume_hi = request->volume.hi, .volume_lo = request->volume.lo,
+        .phase = REV169_BARRIER,
+    };
+    status = rev170_save(fs, users, at, &barrier, 0);
+    if (status != PO64_OK) return status;
+    if (po64_snapshot(fs, &at) != PO64_OK) return PO64_UNCERTAIN;
+    status = po64_change_file(fs, at, &plan.retained, &request->destination);
+    if (status != PO64_OK) return status;
+    return reverse_verify_recovery(fs, &plan, &request->destination);
+}
+
+enum po64_status reverse_reviewed_recover_as(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    struct rev175_volume_id volume, const struct reverse_management_review *review,
+    uint64_t operation, const struct sd64_key *destination, bool confirmed)
+{
+    if (!review || !destination || !valid_name(destination) ||
+        !operation || operation <= review->clear_id || operation > review->last_id ||
+        (!volume.hi && !volume.lo)) return PO64_INVALID;
+    if (!confirmed) return PO64_CANCELLED;
+    if (!reverse_management_review_matches(review, binding, volume, at.sequence) ||
+        !po64_snapshot_available(fs, at)) return PO64_STALE;
+
+    struct reverse_recovery_request request = {
+        .volume = volume, .last = review->last_id, .clear = review->clear_id,
+        .operation = operation, .destination = *destination,
+    };
+    return scoped(fs, users, binding, at.sequence, reverse_commit_recovery, &request);
+}
+
 /* Controller review is not an authorization token: the protected gate
  * still authenticates the binding and checks the exact durable journal. */
 enum po64_status reverse_reviewed_clear(

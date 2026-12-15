@@ -2411,6 +2411,86 @@ static void reverse_retained_delete_test(struct usr_runtime *users)
     puts("REVERSE207 retained delete: cold restore, exact bytes and identity, conflict and private storage PASS");
 }
 
+/* Conflict recovery is a separate, explicitly reviewed action, never an
+ * older global undo. Check both identities and contents after a cold mount. */
+static void reverse_conflict_recovery_test(struct usr_runtime *users)
+{
+    const uint64_t profile = fs.namespace_root, parent = fs.namespace_parent;
+    const uint64_t account = fs.namespace_account;
+    const uint32_t session = fs.namespace_session;
+    const struct rev175_volume_id volume = {7, 19};
+    const struct sd64_key original_name = key(profile, "Reverse254.txt");
+    const struct sd64_key recovery_name = key(profile, "Reverse254-restored.txt");
+    const struct sd64_key occupied_name = key(profile, "Reverse254-occupied.txt");
+    const struct sd64_key foreign_name = key(1, "Reverse254-foreign.txt");
+    struct po64_row original, replacement, row;
+    assert(po64_create_file(&fs, snap(), &original_name, 5,
+                            read_pkg, 0, &original) == PO64_OK);
+    struct sp133_catalog_binding binding;
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    assert(reverse_scoped_retain_file(&fs, users, &binding, snap(),
+                                      volume, &original) == PO64_OK);
+    struct rev173_summary history;
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    const struct rev169_record deletion = history.latest;
+    assert(reverse_scoped_record_barrier(&fs, users, &binding, snap(),
+                                         volume) == PO64_OK);
+    static uint8_t other_bytes[3] = {0x64, 0x65, 0x66};
+    assert(po64_create_file(&fs, snap(), &original_name, sizeof other_bytes,
+                            read_selected, other_bytes, &replacement) == PO64_OK);
+    assert(po64_create_empty(&fs, snap(), &occupied_name, 0) == PO64_OK);
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    struct reverse_management_review review = {
+        .binding = binding, .volume = volume, .sequence = snap().sequence,
+        .last_id = history.last_id, .clear_id = history.clear_id,
+    };
+    unsigned before = writes;
+    assert(reverse_reviewed_recover_as(&fs, users, &binding, snap(), volume,
+        &review, deletion.id, &recovery_name, false) == PO64_CANCELLED);
+    assert(reverse_reviewed_recover_as(&fs, users, &binding, snap(), volume,
+        &review, deletion.id, &occupied_name, true) == PO64_STALE);
+    assert(reverse_reviewed_recover_as(&fs, users, &binding, snap(), volume,
+        &review, deletion.id, &foreign_name, true) == PO64_DENIED);
+    struct reverse_management_review stale = review;
+    ++stale.sequence;
+    assert(reverse_reviewed_recover_as(&fs, users, &binding, snap(), volume,
+        &stale, deletion.id, &recovery_name, true) == PO64_STALE);
+    assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume,
+                             deletion.id) == PO64_DENIED);
+    assert(writes == before);
+    assert(reverse_reviewed_recover_as(&fs, users, &binding, snap(), volume,
+        &review, deletion.id, &recovery_name, true) == PO64_OK);
+    assert(reverse_reviewed_recover_as(&fs, users, &binding, snap(), volume,
+        &review, deletion.id, &recovery_name, true) == PO64_STALE);
+    cold();
+    assert(po159_lookup(&fs, snap(), &deletion.after, &row) == PO64_END);
+    row = find(&recovery_name);
+    assert(rev169_exact(&deletion, &row, &recovery_name));
+    uint64_t token;
+    struct exact data = {pkg, 5, 0};
+    assert(po64_grant(&fs, 77, &recovery_name, row.entry.target, row.revision, &token) == PO64_OK);
+    assert(po64_read(&fs, 77, token, check_data, &data) == PO64_OK &&
+           data.seen == 5 && po64_revoke(&fs, 77, token) == PO64_OK);
+    row = find(&original_name);
+    assert(row.entry.target == replacement.entry.target &&
+           row.revision == replacement.revision && row.bytes == sizeof other_bytes);
+    data = (struct exact){other_bytes, sizeof other_bytes, 0};
+    assert(po64_grant(&fs, 77, &original_name, row.entry.target, row.revision, &token) == PO64_OK);
+    assert(po64_read(&fs, 77, token, check_data, &data) == PO64_OK &&
+           data.seen == sizeof other_bytes && po64_revoke(&fs, 77, token) == PO64_OK);
+    assert(rev173_scan(&fs, users, snap(), account, profile, &history) == PO64_OK);
+    assert(history.barrier_id == review.last_id + 1 &&
+           !history.latest.id && !history.pending.id);
+    row = find(&recovery_name);
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+    row = find(&original_name);
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+    row = find(&occupied_name);
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    puts("REVERSE254 explicit recovery: conflict, consent, stale, scope and cold exact files PASS");
+}
+
 /* Exercise the exact pending Explorer request and keep the original
  * packet intact while the protected operation owns the transaction. */
 static void reverse_scheduled_retained_delete_test(
@@ -3160,6 +3240,7 @@ static void reverse_extended_installation_test(void)
     assert(pr_transition(&processes, second_pid, 17, PR_EXITED) == PR_OK);
     (void)usr_reconcile(&users);
     reverse_retained_delete_test(&users);
+    reverse_conflict_recovery_test(&users);
     reverse_expired_storage_test(&users);
     reverse_user_clear_test(&users);
     reverse_retention_policy_test(&users);

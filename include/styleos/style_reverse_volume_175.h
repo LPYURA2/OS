@@ -212,6 +212,18 @@ static inline bool reverse_management_review_matches(
         review->binding.epoch == binding->epoch &&
         review->volume.hi == volume.hi && review->volume.lo == volume.lo;
 }
+/* Explicit recovery of a retained deletion with an occupied original name.
+ * The reviewed destination must be absent and in the original directory.
+ * This is a new non-undoable action, not a way to skip the undo boundary.
+ * A durable barrier precedes the atomic same-volume move; an interrupted
+ * attempt may leave that barrier, but never overwrites a live file.
+ * Trusted controller only; park and rebind all brokers as for other gates. */
+enum po64_status reverse_reviewed_recover_as(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    struct rev175_volume_id, const struct reverse_management_review *,
+    uint64_t operation, const struct sd64_key *destination, bool confirmed);
+
 /* Confirm only the reviewed history, and advance a previously confirmed
  * cleanup by one durable record. Refresh the review after every success.
  * No background policy or automatic cleanup is installed by these APIs. */
