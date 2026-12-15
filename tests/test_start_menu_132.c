@@ -18,7 +18,17 @@ static bool s132_power_available(void){return power;}
 static bool s865_shell_submit_command(unsigned c){if(!allow)return false;command=c;return true;}
 static void open_window(int id){opened=(unsigned)id;}
 static void shell_reboot_request(void){session_action132=3;}
-static void arch_puts(const char *s){(void)s;}
+static bool capture_serial;
+static char serial_evidence[1024];
+static size_t serial_length;
+static void arch_puts(const char *s)
+{
+    if (!capture_serial) return;
+    const size_t length = strlen(s);
+    assert(length < sizeof serial_evidence - serial_length);
+    memcpy(serial_evidence + serial_length, s, length + 1);
+    serial_length += length;
+}
 #include <styleos/start_apps_132.h>
 static size_t installed_count;static unsigned launched,removed;
 static bool catalog_ok=true,local_catalog;
@@ -126,7 +136,22 @@ static void test_management_controller(void)
     management_tick();
     assert(management.policy_confirm&&!management.presented&&!policy_changes);
     size_t policy_writes=desk_present(&(struct desk_damage){.all=true},management_scene);
+    serial_length = 0;
+    serial_evidence[0] = 0;
+    capture_serial = true;
+    management_presented(policy_writes - 1, true);
+    management_presented(policy_writes, false);
+    assert(!serial_length && !management.presented);
     management_presented(policy_writes,true);
+    capture_serial = false;
+    assert(!strcmp(serial_evidence,
+        "STYLEOS MANAGEMENT221 FRAME valid=1 status=0 history=2 retained=8192"
+        " remaining=0 clear=0 confirm=0 cleaning=0 entry=1 kind=2\n"
+        "STYLEOS MANAGEMENT239 STORAGE valid=1 free=0\n"
+        "STYLEOS MANAGEMENT231 POLICY valid=1 mode=1 confirm=1 desired=2\n"));
+    char max_decimal[24];
+    management_decimal(max_decimal, UINT64_MAX);
+    assert(!strcmp(max_decimal, "18446744073709551615"));
     assert(management_key(1,0)&&!policy_changes);
     management_click(week.x+1,week.y+1);
     policy_writes=desk_present(&(struct desk_damage){.all=true},management_scene);

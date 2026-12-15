@@ -168,15 +168,22 @@ static const char *management_phase(enum rev169_phase phase)
     }
 }
 
-static void management_number(int x, int y, int right, const char *label, uint64_t value)
+/* One decimal representation for rendered totals and numeric evidence.
+ * Management depends on the shell's string output, not the task panel. */
+static void management_decimal(char buf[24], uint64_t value)
 {
-    char buf[24];
     unsigned n = 0;
     do { buf[n++] = (char)('0' + value % 10); value /= 10; } while (value);
     for (unsigned i = 0; i < n / 2; ++i) {
         const char a = buf[i]; buf[i] = buf[n - i - 1]; buf[n - i - 1] = a;
     }
     buf[n] = 0;
+}
+
+static void management_number(int x, int y, int right, const char *label, uint64_t value)
+{
+    char buf[24];
+    management_decimal(buf, value);
     const int pos = desk_text(x, y, right, label, MUTED);
     desk_text(pos, y, right, buf, LIGHT);
 }
@@ -319,36 +326,43 @@ static bool management_key(unsigned key, unsigned mods)
     return false;
 }
 
+static void management_field(const char *key, uint64_t value)
+{
+    char buf[24];
+    management_decimal(buf, value);
+    arch_puts(key);
+    arch_puts(buf);
+}
+
 static void management_presented(size_t writes, bool full)
 {
     if (!management_foreground() || !full ||
         writes != (size_t)width * (size_t)height) return;
     if (management.confirm || management.policy_confirm) management.presented = true;
     /* Numeric evidence from an actual completed frame in either build.
-     * No file names, protected
-     * paths or account identifiers in the guest test log. */
+     * No file names, protected paths or account identifiers. */
     arch_puts("STYLEOS MANAGEMENT221 FRAME");
-    process_field(" valid=", management.valid);
-    process_field(" status=", management.status);
-    process_field(" history=", management.valid ? management.usage.history_entries : 0);
-    process_field(" retained=", management.valid ? management.usage.retained_bytes : 0);
-    process_field(" remaining=", management.valid ? management.usage.cleanup_records : 0);
-    process_field(" clear=", management.valid ? management.review.clear_id : 0);
-    process_field(" confirm=", management.confirm);
-    process_field(" cleaning=", management.cleaning);
-    process_field(" entry=", management.has_entry);
-    process_field(" kind=", management.has_entry ? management.entry.kind : 0);
-    arch_putc('\n');
+    management_field(" valid=", management.valid);
+    management_field(" status=", management.status);
+    management_field(" history=", management.valid ? management.usage.history_entries : 0);
+    management_field(" retained=", management.valid ? management.usage.retained_bytes : 0);
+    management_field(" remaining=", management.valid ? management.usage.cleanup_records : 0);
+    management_field(" clear=", management.valid ? management.review.clear_id : 0);
+    management_field(" confirm=", management.confirm);
+    management_field(" cleaning=", management.cleaning);
+    management_field(" entry=", management.has_entry);
+    management_field(" kind=", management.has_entry ? management.entry.kind : 0);
+    arch_puts("\n");
     /* Keep the established frame schema intact. The policy evidence is
      * independent and emitted only after actual foreground presentation. */
     arch_puts("STYLEOS MANAGEMENT239 STORAGE");
-    process_field(" valid=", management.valid);
-    process_field(" free=", management.valid ? management.usage.free_sectors : 0);
-    arch_putc('\n');
+    management_field(" valid=", management.valid);
+    management_field(" free=", management.valid ? management.usage.free_sectors : 0);
+    arch_puts("\n");
     arch_puts("STYLEOS MANAGEMENT231 POLICY");
-    process_field(" valid=", management.valid);
-    process_field(" mode=", management.valid ? management.mode : 0);
-    process_field(" confirm=", management.policy_confirm);
-    process_field(" desired=", management.policy_confirm ? management.desired : 0);
-    arch_putc('\n');
+    management_field(" valid=", management.valid);
+    management_field(" mode=", management.valid ? management.mode : 0);
+    management_field(" confirm=", management.policy_confirm);
+    management_field(" desired=", management.policy_confirm ? management.desired : 0);
+    arch_puts("\n");
 }

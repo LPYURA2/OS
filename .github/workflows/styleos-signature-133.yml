@@ -1,7 +1,7 @@
 name: StyleOS 133 Deep Drop stream
 on:
   push:
-    branches: [feature/styleos-signature-functions-133, feature/styleos-reverse-234-weekly-acceptance, feature/styleos-reverse-235-installed-maintenance, feature/styleos-reverse-236-calendar-evidence, feature/styleos-reverse-237-dated-installed-operations, feature/styleos-reverse-238-installed-weekly-idle, feature/styleos-reverse-239-installed-expiry, feature/styleos-reverse-240-production-delete]
+    branches: [feature/styleos-signature-functions-133, feature/styleos-reverse-234-weekly-acceptance, feature/styleos-reverse-235-installed-maintenance, feature/styleos-reverse-236-calendar-evidence, feature/styleos-reverse-237-dated-installed-operations, feature/styleos-reverse-238-installed-weekly-idle, feature/styleos-reverse-239-installed-expiry, feature/styleos-reverse-240-production-delete, feature/styleos-reverse-241-management-host]
   workflow_dispatch:
 permissions:
   contents: read
