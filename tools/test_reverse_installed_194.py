@@ -157,6 +157,7 @@ def cold_other_profile_refusal(desktop, alice, bob):
 def refuse_at_boundary(desktop, screenshot):
     """An authenticated profile with a boundary has no undoable latest."""
     keys(desktop, "ctrl-alt-z")
+    wait(desktop, b"STYLEOS REVERSE235 CLOCK REFUSAL", seconds=120)
     summary = wait(desktop, b"STYLEOS REVERSE196 SUMMARY ", seconds=120)
     fields = re.fullmatch(
         rb"STYLEOS REVERSE196 SUMMARY latest=0x([0-9a-f]+)"
@@ -192,6 +193,7 @@ def cold_undo_document(desktop, alice, object_id, previous_id=0):
     wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
     initialize_login_pointer(desktop, "reverse-undo-login")
     keys(desktop, "ctrl-alt-z")
+    wait(desktop, b"STYLEOS REVERSE235 CLOCK REFUSAL", seconds=120)
     summary = wait(desktop, b"STYLEOS REVERSE196 SUMMARY ", seconds=120)
     fields = re.fullmatch(
         rb"STYLEOS REVERSE196 SUMMARY latest=0x([0-9a-f]+)"

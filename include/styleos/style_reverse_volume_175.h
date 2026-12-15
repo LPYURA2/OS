@@ -322,6 +322,9 @@ enum po64_status reverse_scoped_weekly_step(
     struct reverse_maintenance_result *);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 /* Trusted desktop-only entries. Not application syscalls. */
+/* Internal installed adapter; no scheduling or clock authority is implied. */
+enum po64_status s133_reverse_weekly_maintenance(
+    bool trusted_utc, uint64_t now, struct reverse_maintenance_result *);
 enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_summary *);
 enum po64_status s133_reverse_undo(uint64_t expected);
 enum po64_status s133_reverse_management_review(

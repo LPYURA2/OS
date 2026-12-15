@@ -2854,6 +2854,39 @@ static enum po64_status reverse_management_admit(
     return sp133_catalog_bind(fs, usr_global(), binding);
 }
 
+/* Installed supervisor boundary for weekly maintenance. The caller must
+ * obtain a fresh, admitted UTC sample; a display clock is not sufficient.
+ * Reuse the same storage admission and rebind as Management. */
+enum po64_status s133_reverse_weekly_maintenance(
+    bool trusted_utc, uint64_t now, struct reverse_maintenance_result *out)
+{
+    if (!out) {
+        return PO64_INVALID;
+    }
+    if (!trusted_utc || !now) {
+        return PO64_DENIED;
+    }
+
+    struct po64_snapshot snapshot;
+    struct sp133_catalog_binding binding;
+    struct rev175_volume_id volume;
+    enum po64_status status = reverse_management_admit(
+        &snapshot, &binding, &volume);
+    if (status != PO64_OK) {
+        return status;
+    }
+
+    struct reverse_maintenance_result result;
+    status = reverse_scoped_weekly_step(
+        &s34_work.volume.objects, usr_global(), &binding, snapshot,
+        volume, trusted_utc, now, &result);
+    status = tea133_rebound(snapshot, binding.session, status);
+    if (status == PO64_OK) {
+        *out = result;
+    }
+    return status;
+}
+
 /* Review captures the history IDs and actual storage usage at the same
  * durable sequence. Each protected read may change the mount identity. */
 __attribute__((noinline)) enum po64_status s133_reverse_management_review(
@@ -3184,11 +3217,40 @@ enum po64_status s133_reverse_undo(uint64_t expected){
  return tea133_rebound(old,binding.session,rc);
 }
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
+/* The installed adapter must reject missing clock authority before opening
+ * the protected storage gate. Check the actual mounted snapshot and output. */
+static bool reverse_acceptance_clock_refusal(void)
+{
+    struct po64_service *fs = &s34_work.volume.objects;
+    struct po64_snapshot before, after;
+    struct reverse_maintenance_result result = {
+        .retired_through = UINT64_MAX,
+        .reclaimed_bytes = UINT64_MAX,
+        .boundary_published = true,
+    };
+    if (po64_snapshot(fs, &before) != PO64_OK ||
+        s133_reverse_weekly_maintenance(false, 1, &result) != PO64_DENIED ||
+        s133_reverse_weekly_maintenance(true, 0, &result) != PO64_DENIED ||
+        s133_reverse_weekly_maintenance(false, 0, 0) != PO64_INVALID ||
+        po64_snapshot(fs, &after) != PO64_OK ||
+        before.mount != after.mount || before.sequence != after.sequence ||
+        result.retired_through != UINT64_MAX ||
+        result.reclaimed_bytes != UINT64_MAX || !result.boundary_published) {
+        return false;
+    }
+    arch_puts("STYLEOS REVERSE235 CLOCK REFUSAL\n");
+    return true;
+}
+
 /* CI-only trusted shell action. Never expose a raw history ID or a
  * mutation capability to applications. Read the protected latest record
  * and use exactly that ID through the ordinary candidate undo entry. */
 void reverse_acceptance_undo(void)
 {
+    if (!reverse_acceptance_clock_refusal()) {
+        arch_puts("STYLEOS REVERSE235 CLOCK REFUSAL FAILED\n");
+        return;
+    }
     struct rev175_volume_id volume;
     struct rev173_summary before;
     enum po64_status status = s133_reverse_summary(&volume, &before);

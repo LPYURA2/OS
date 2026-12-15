@@ -1,5 +1,9 @@
 ## 133.227 — durable expiry prefix (кандидат)
 
+## 133.235 — штатная граница обслуживания Reverse (кандидат)
+
+База `c105d581691018fdf33ad68d38c49f11a955f5a7`, ветка `feature/styleos-reverse-235-installed-maintenance`. [CI 234](https://github.com/LPYURA2/OS/actions/runs/49562293587) на последней сверке 4/8 SUCCESS, четыре задания выполняются; 234/235 ещё не приняты. Добавлен внутренний installed supervisor adapter `s133_reverse_weekly_maintenance`: отказ до storage gate при отсутствии доверенного UTC, затем существующие authenticated admission, policy-checked weekly step и обязательный rebind; результат публикуется только при успешном завершении. Guest acceptance checks missing clock authority and zero time, unchanged mount/sequence/output, using the existing diagnostic undo chord; Python requires the refusal marker. No fake UTC, no actual periodic activation, no new user API, no UI change. Shipping time source, actual scheduling, dated ordinary mutation routes and full fencing/shortcut acceptance remain open. Local build/QEMU not run; full exact CI required. Reverse scope frozen; Link then Shield through Управление. Main/Alpha/StyleFS unchanged.
+
 ## 133.234 — приёмка объединённого недельного обслуживания (кандидат)
 
 База `53e2ee34647b5a5dbb692e49825896c099d38515`, ветка `feature/styleos-reverse-234-weekly-acceptance`. [CI 228](https://github.com/LPYURA2/OS/actions/runs/49532144044) 8/8, [CI 229](https://github.com/LPYURA2/OS/actions/runs/49532631816) 8/8; 230/231 7/8 (один и тот же stale fixture); [CI 232](https://github.com/LPYURA2/OS/actions/runs/49534362762) 8/8 PASS, исправление подтверждено, repeat 227 8/8. Рабочая ветка fast-forward до 232 `cfbe1d92d9db6de5f0f3275e4d4b0ca0cd2f51ee`, behind 0, без force. Guest log 152506650766 подтверждает REVERSE231 cold disabled preference and explicit re-enable PASS дважды, REVERSE221 PASS. Scope Reverse frozen; Shield opens via Управление after Link.
