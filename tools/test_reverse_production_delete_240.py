@@ -10,10 +10,10 @@ import tempfile
 from install_stylefs import helper, install_signed_pool
 from sign_installed_generation import sign
 from system_update import raw_public
-from test_installed_stylefs_guest import require, wait
+from test_installed_stylefs_guest import complete_serial_lines, require, wait
 from test_reverse_installed_194 import (
     absent_document, check_document, cold_delete_after_move,
-    management_close, management_frames, management_open, policy_wait,
+    management_close, management_frames, management_open, management_wait, policy_wait,
     rename_document, rename_existing_document, weekly_login,
 )
 from test_space_lifecycle_guest_133 import poweroff_live_desktop
@@ -43,15 +43,21 @@ def main(efi, output):
     verify_recoverable_delete(output, disk, public, package, program, alice)
 
 
-def undo_reviewed_action(desktop, screenshot_label):
-    """Click the existing reviewed action, then require a successful commit."""
-    screen = desktop.screen(screenshot_label)
+def management_bounds(screen):
     work_height = screen.h - 54
     height = min(work_height - 24, 430)
     width = min(screen.w - 24, 620)
-    top = (work_height - height) // 2
-    left = (screen.w - width) // 2
+    return (screen.w - width) // 2, (work_height - height) // 2, width, height
+
+
+def click_reviewed_action(desktop, screenshot_label):
+    left, top, width, _ = management_bounds(desktop.screen(screenshot_label))
     desktop.click(left + width - 96, top + 287)
+
+
+def undo_reviewed_action(desktop, screenshot_label):
+    """Click the existing reviewed action, then require a successful commit."""
+    click_reviewed_action(desktop, screenshot_label)
     receipt = wait(desktop, b"STYLEOS MANAGEMENT242 RESTORE ", seconds=120)
     require(receipt == b"STYLEOS MANAGEMENT242 RESTORE status=0 retained=0",
             "ordinary Management undo did not commit")
@@ -132,6 +138,73 @@ def verify_recoverable_delete(output, disk, public, package, program, alice):
     check_document(program, disk, public, expected, alice[1], "audit.txt", identity)
     print("REVERSE242 ordinary Management restore: cold exact identity and bytes PASS",
           flush=True)
+
+    verify_conflicting_name_refusal(output, disk, public, package, program,
+                                    alice, expected, identity)
+
+
+def verify_conflicting_name_refusal(output, disk, public, package, program,
+                                    alice, original_bytes, original_identity):
+    """An older deletion cannot overwrite a newer document with the same name."""
+    with guest(output / "delete-audit-again", disk) as desktop:
+        cold_delete_after_move(desktop, alice, original_identity)
+    verify(program, disk, public, package)
+    absent_document(program, disk, public, original_bytes, alice[1], "audit.txt")
+
+    replacement_bytes = output / "expected-replacement.txt"
+    replacement_bytes.write_bytes(b"def")
+    with guest(output / "create-replacement", disk) as desktop:
+        weekly_login(desktop, alice, "replacement-login")
+        replacement_identity = rename_document(desktop, alice[1], "audit.txt", text="def")
+        require(replacement_identity != original_identity, "replacement reused old identity")
+        poweroff_live_desktop(desktop, desktop.screen("replacement-created"), ())
+    verify(program, disk, public, package)
+    check_document(program, disk, public, replacement_bytes, alice[1],
+                   "audit.txt", replacement_identity)
+
+    with guest(output / "cold-conflict-refusal", disk) as desktop:
+        weekly_login(desktop, alice, "conflict-login")
+        frame = management_open(desktop)
+        require(frame[9] == 1 and frame[3] == original_bytes.stat().st_size,
+                "replacement move or retained original missing from history")
+        left, top, width, height = management_bounds(desktop.screen("conflict-history"))
+        button_width = (width - 48) // 3
+        older_x = left + 16 + 2 * (button_width + 8) + button_width // 2
+        older_y = top + height - 90 + 17
+        # Find the newest deletion behind the replacement's newer action.
+        for _ in range(frame[2] - 1):
+            start = len(management_frames(desktop))
+            desktop.click(older_x, older_y)
+            frame = management_wait(desktop, start, lambda item: item[0] == 1)
+            if frame[9] == 2:
+                break
+        require(frame[9] == 2 and frame[3] == original_bytes.stat().st_size,
+                "could not present the retained deletion")
+        receipt_prefix = b"STYLEOS MANAGEMENT242 RESTORE "
+        count = sum(line.startswith(receipt_prefix) for line in
+                    complete_serial_lines(desktop.uart.read_bytes()))
+        click_reviewed_action(desktop, "conflict-restore-refused")
+        management_close(desktop)
+        poweroff_live_desktop(desktop, desktop.screen("conflict-poweroff"), ())
+        require(sum(line.startswith(receipt_prefix) for line in
+                    complete_serial_lines(desktop.uart.read_bytes())) == count,
+                "an ineligible older deletion reached the undo controller")
+    verify(program, disk, public, package)
+    check_document(program, disk, public, replacement_bytes, alice[1],
+                   "audit.txt", replacement_identity)
+
+    with guest(output / "cold-retained-conflict", disk) as desktop:
+        weekly_login(desktop, alice, "retained-conflict-login")
+        frame = management_open(desktop)
+        require(frame[3] == original_bytes.stat().st_size and frame[9] == 1,
+                "refusal discarded original retained bytes or changed the history tail")
+        management_close(desktop)
+        poweroff_live_desktop(desktop, desktop.screen("retained-conflict-poweroff"), ())
+    verify(program, disk, public, package)
+    check_document(program, disk, public, replacement_bytes, alice[1],
+                   "audit.txt", replacement_identity)
+    print("REVERSE253 newer same-name file preserved, older deletion refused, "
+          "retained bytes still present after cold boot PASS", flush=True)
 
 
 if __name__ == "__main__":

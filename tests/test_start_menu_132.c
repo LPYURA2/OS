@@ -151,6 +151,45 @@ static void test_management_controller(void)
     assert(restore_calls==1 && management.restore_reported &&
            management.restore_status==PO64_STALE && mock_left==2);
     management_opened();management_tick();
+    restore_writes = desk_present(&(struct desk_damage){.all=true}, management_scene);
+    management_presented(restore_writes, true);
+    assert(management.restore_presented);
+    management_read_entry();
+    assert(!management.restore_presented);
+    management_click(restore.x + 1, restore.y + 1);
+    management_tick();
+    assert(restore_calls == 1);
+
+    /* A previous entry cannot inherit the last completed frame's consent. */
+    const struct desk_box older = management_button(win[MANAGEMENT].box, 2);
+    management_click(older.x + 1, older.y + 1);
+    management_tick();
+    assert(management.offset == 1 && management.has_entry);
+    restore_writes = desk_present(&(struct desk_damage){.all=true}, management_scene);
+    management_presented(restore_writes, true);
+    assert(!management.restore_presented && !management_can_restore());
+    management_click(restore.x + 1, restore.y + 1);
+    management_tick();
+    assert(restore_calls == 1 && mock_left == 2);
+
+    /* Eligibility is fail-closed for every noncommitted phase and kind. */
+    struct reverse_history_display candidate = {
+        .id = 1, .kind = REVERSE_DISPLAY_MOVE, .phase = REV169_COMMITTED,
+        .undo_candidate = true,
+    };
+    assert(reverse_history_can_undo(&candidate));
+    candidate.kind = REVERSE_DISPLAY_DELETE;
+    assert(reverse_history_can_undo(&candidate));
+    candidate.kind = REVERSE_DISPLAY_BOUNDARY;
+    assert(!reverse_history_can_undo(&candidate));
+    candidate.kind = REVERSE_DISPLAY_MOVE;
+    candidate.phase = REV169_UNDONE;
+    assert(!reverse_history_can_undo(&candidate));
+    candidate.phase = REV169_COMMITTED;
+    candidate.undo_candidate = false;
+    assert(!reverse_history_can_undo(&candidate));
+
+    management_opened();management_tick();
     struct desk_box week=management_policy_button(win[MANAGEMENT].box,1);
     management_click(week.x+1,week.y+1);
     management_click(week.x+1,week.y+1);

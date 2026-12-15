@@ -49,6 +49,9 @@ static void management_queue(enum management_request request)
 
 static void management_read_entry(void)
 {
+    /* A completed frame authorizes only the entry it actually displayed.
+     * Invalidate that presentation even for an internal refresh. */
+    management.restore_presented = false;
     management.has_entry = false;
     if (!management.usage.history_entries) return;
     if (management.offset >= management.usage.history_entries)

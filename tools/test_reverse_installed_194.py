@@ -63,7 +63,7 @@ def assert_barrier_receipts(lines, expected_profiles):
                 "create receipt did not follow its own boundary")
 
 
-def rename_document(desktop, profile, name="reverse195.txt"):
+def rename_document(desktop, profile, name="reverse195.txt", *, text="abc"):
     """Use the native editor and Explorer, then check the exact move receipt.
 
     This candidate does not yet record native editor saves. The editor
@@ -72,7 +72,8 @@ def rename_document(desktop, profile, name="reverse195.txt"):
     close = b"STYLEOS DESKTOP WINDOW CLOSE"
     lines = complete_serial_lines(desktop.uart.read_bytes())
     closed = sum(line.startswith(close) for line in lines)
-    keys(desktop, "f3", "ctrl-n", "a", "b", "c", "ctrl-s")
+    require(re.fullmatch(r"[a-z]+", text), "unsupported editor fixture text")
+    keys(desktop, "f3", "ctrl-n", *text, "ctrl-s")
     wait(desktop, b"SFS129 DOCUMENT SAVE PASS", seconds=180)
     keys(desktop, "alt-f4")
     wait(desktop, close, seconds=120, occurrence=closed + 1)
