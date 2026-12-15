@@ -1,7 +1,7 @@
 name: StyleOS 133 Deep Drop stream
 on:
   push:
-    branches: [feature/styleos-signature-functions-133, feature/styleos-reverse-234-weekly-acceptance, feature/styleos-reverse-235-installed-maintenance, feature/styleos-reverse-236-calendar-evidence, feature/styleos-reverse-237-dated-installed-operations, feature/styleos-reverse-238-installed-weekly-idle, feature/styleos-reverse-239-installed-expiry]
+    branches: [feature/styleos-signature-functions-133, feature/styleos-reverse-234-weekly-acceptance, feature/styleos-reverse-235-installed-maintenance, feature/styleos-reverse-236-calendar-evidence, feature/styleos-reverse-237-dated-installed-operations, feature/styleos-reverse-238-installed-weekly-idle, feature/styleos-reverse-239-installed-expiry, feature/styleos-reverse-240-production-delete]
   workflow_dispatch:
 permissions:
   contents: read
@@ -128,6 +128,35 @@ jobs:
             build/drop-133-system/x86_64/BOOTX64.EFI
             build/drop-133-system/x86_64/styleos.img
             build/drop-133-system/x86_64/system-explorer/Explorer.tea
+  reverse-production-delete:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install ordinary guest dependencies
+        run: |
+          set -euo pipefail
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_opts=(-o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
+      - name: Build the normal installed image without Reverse acceptance flags
+        run: make system SYSTEM_OUT=build/reverse-production-system
+      - name: Ordinary recoverable delete and cold history
+        run: |
+          python3 tools/test_reverse_production_delete_240.py --efi build/reverse-production-system/x86_64/BOOTX64.EFI --output build/reverse-production-guest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reverse-production-delete-evidence
+          path: |
+            build/reverse-production-guest/**/*.log
+            build/reverse-production-guest/**/command.json
+            build/reverse-production-guest/**/*.ppm
+            build/reverse-production-guest/qemu-version.txt
+            build/reverse-production-system/x86_64/owned-shell-compiler.json
   reverse-installed-candidate:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

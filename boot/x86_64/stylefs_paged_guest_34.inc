@@ -624,7 +624,7 @@ static void installed_refresh(uint64_t parent,uint64_t first){
 }
 #endif
 #endif
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
+#ifdef STYLEOS_CLEAN_INSTALLED_130
 static enum po64_status reverse_commit_explorer_move(
     void *, const struct ex178_move_plan *);
 static enum po64_status reverse_commit_explorer_barrier(
@@ -645,17 +645,28 @@ void s90_native_file_pump(void){
 #endif
   /* The Explorer cursor exclusively owns the object workspace until
    * commit/cancel. It must still be pumped while the volume is busy. */
-  if(ex133_context_has_cursor(&s133_contexts)){
-   if(!ex133_context_pump(&s133_contexts,true))(void)ex133_context_pump(&s133_contexts,false);
-  }
-  else{
-   (void)nf102_pump(&s34_work.native_streams);
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
-   (void)explorer_context_pump_with_reverse(
-       &s133_contexts, false, reverse_commit_explorer_move,
-       reverse_commit_explorer_barrier, &s34_work.volume);
+  if (ex133_context_has_cursor(&s133_contexts)) {
+      if (!ex133_context_pump(&s133_contexts, true)) {
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+          /* An unrelated queued edit is not an already admitted cursor. */
+          (void)explorer_context_pump_with_reverse(
+              &s133_contexts, false, reverse_commit_explorer_move,
+              reverse_commit_explorer_barrier, &s34_work.volume);
 #else
-   (void)ex133_context_pump(&s133_contexts,false);
+          (void)ex133_context_pump(&s133_contexts, false);
+#endif
+      }
+  } else {
+      (void)nf102_pump(&s34_work.native_streams);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+      /* Recoverable delete and the ordinary history barrier are production
+       * semantics. Acceptance flags may add observations, never select
+       * whether an ordinary delete preserves its data. */
+      (void)explorer_context_pump_with_reverse(
+          &s133_contexts, false, reverse_commit_explorer_move,
+          reverse_commit_explorer_barrier, &s34_work.volume);
+#else
+      (void)ex133_context_pump(&s133_contexts, false);
 #endif
   }
   native_drop_file_pump(&s133_contexts,&s34_work.native_files);
@@ -1237,7 +1248,7 @@ static bool s44_source(void *ctx,uint64_t at,uint8_t *out,size_t n){
  for(size_t i=0;i<n;i++)out[i]=(uint8_t)c->text[(size_t)at+i];
  return true;
 }
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
+#ifdef STYLEOS_CLEAN_INSTALLED_130
 static bool reverse_text_boundary(struct po64_snapshot expected);
 static bool reverse_text_row_matches(struct po64_service *fs,
                                      struct po64_snapshot at,
@@ -1265,7 +1276,7 @@ bool s44_save_text(struct po64_row *row,const char *text,size_t bytes){
  if(!s44_writable()||!row||!text||bytes>64u*1024u||
     !s43_text_supported(row)||row->revision==UINT64_MAX)return false;
  struct po64_service *s=&s34_work.volume.objects;
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
+#ifdef STYLEOS_CLEAN_INSTALLED_130
  struct po64_snapshot before, after;
  if(po64_snapshot(s,&before)!=PO64_OK||
     !reverse_text_row_matches(s,before,row)||
@@ -1286,7 +1297,7 @@ bool s44_save_text(struct po64_row *row,const char *text,size_t bytes){
  /* A durable commit invalidates every old token. Reauthorize the independent
   * diagnostic object and rebuild the Explorer snapshot, never reuse a grant. */
  row->revision++;row->bytes=bytes;
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
+#ifdef STYLEOS_CLEAN_INSTALLED_130
  reverse_text_saved(row,false);
 #endif
 #ifdef STYLEOS_INSTALLED_STYLEFS
@@ -1359,7 +1370,7 @@ bool s129_new_text(bool note,const char *text,size_t bytes,struct po64_row *out,
   if(draft129_find(s,snap,parent,path[i],&row)!=PO64_OK||row.entry.kind!=SD64_DIRECTORY)return false;
   parent=row.entry.target;
  }
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
+#ifdef STYLEOS_CLEAN_INSTALLED_130
  /* Revalidate the actual Documents directory after the protected publication.
   * Allocate the name from the fresh id_floor, never the pre-barrier snapshot. */
  struct sd64_key directory_key=row.entry.key;
@@ -1393,7 +1404,7 @@ bool s129_new_text(bool note,const char *text,size_t bytes,struct po64_row *out,
  struct s44_source_ctx source={text,bytes};
  if(po64_create_file(s,snap,&key,bytes,bytes?s44_source:0,bytes?&source:0,&row)!=PO64_OK)return false;
  *out=row;*mount=snap.mount;
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
+#ifdef STYLEOS_CLEAN_INSTALLED_130
  reverse_text_saved(&row,true);
 #endif
  installed_refresh(s34_work.root_view.parent,s34_work.root_view.first);
@@ -2746,7 +2757,7 @@ static enum po64_status tea133_rebound_mode(struct po64_snapshot old,uint32_t si
    (void)nf85_reconcile(&s34_work.native_files);
    installed_refresh(s34_work.root_view.parent,s34_work.root_view.first);
    extern bool desk132_storage_rebound(void);
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
+#ifdef STYLEOS_CLEAN_INSTALLED_130
    extern bool desk133_text_save_rebind(uint64_t,bool);
    ok=s34_work.root_view.valid&&(text_save?
       desk133_text_save_rebind(old.mount,true):desk132_storage_rebound());
@@ -2784,7 +2795,7 @@ static uint64_t reverse_operation_time(void)
     return 0;
 }
 
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
+#ifdef STYLEOS_CLEAN_INSTALLED_130
 /* This path is synchronous and trusted: no application callback, no draft
  * modification, no grant or ordinary mutation while the private mount is open. */
 static __attribute__((noinline)) bool reverse_text_boundary(struct po64_snapshot expected)
@@ -3082,7 +3093,7 @@ __attribute__((noinline)) enum po64_status s133_reverse_management_clear_step(
     return status;
 }
 
-/* Both candidate Explorer callbacks share the existing installed
+/* Both Explorer callbacks share the existing installed
  * storage admission. They are entered only with an exact parked request;
  * no application execution or queue pumping is permitted until rebound. */
 struct reverse_explorer_admission {
@@ -3144,7 +3155,7 @@ static enum po64_status reverse_admit_explorer_action(
     return PO64_OK;
 }
 
-/* Candidate move callback: only the reviewed operation is executed by
+/* Move and retained-delete callback: only the reviewed operation is executed by
  * the protected gate. Every remount must restore the restricted profile. */
 static __attribute__((unused,noinline)) enum po64_status
 reverse_commit_explorer_move(void *context, const struct ex178_move_plan *plan)
@@ -3171,7 +3182,7 @@ reverse_commit_explorer_move(void *context, const struct ex178_move_plan *plan)
     }
     status = tea133_rebound(admission.snapshot, admission.binding.session,
                             status);
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
+    /* Report the completed production operation, without names or contents. */
     if (status == PO64_OK) {
         arch_puts(plan->retain_file ? "STYLEOS REVERSE208 DELETE" :
                                       "STYLEOS REVERSE195 MOVE");
@@ -3185,14 +3196,12 @@ reverse_commit_explorer_move(void *context, const struct ex178_move_plan *plan)
         field("after", s34_work.volume.objects.pair.sequence);
         arch_putc('\n');
     }
-#endif
     return status;
 }
 
 /* This callback publishes history only. The queue dispatcher rechecks
  * the rebound scope before the ordinary editor can run. In particular,
- * BUSY, FULL or UNCERTAIN cannot authorize an unjournaled mutation.
- * Neither callback is enabled in the installed worker yet. */
+ * BUSY, FULL or UNCERTAIN cannot authorize an unjournaled mutation. */
 static __attribute__((unused,noinline)) enum po64_status
 reverse_commit_explorer_barrier(void *context, struct nf85_owner actor,
                                struct po64_snapshot expected, bool *history_disabled)
@@ -3210,7 +3219,6 @@ reverse_commit_explorer_barrier(void *context, struct nf85_owner actor,
     status = tea133_rebound(admission.snapshot, admission.binding.session,
                             status);
     if (status == PO64_OK) *history_disabled = disabled;
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
     if (status == PO64_OK && !disabled) {
         arch_puts("STYLEOS REVERSE194 BARRIER");
         field("pid", actor.pid);
@@ -3220,7 +3228,6 @@ reverse_commit_explorer_barrier(void *context, struct nf85_owner actor,
         field("after", s34_work.volume.objects.pair.sequence);
         arch_putc('\n');
     }
-#endif
     return status;
 }
 

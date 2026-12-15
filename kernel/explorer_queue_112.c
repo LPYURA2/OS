@@ -837,7 +837,8 @@ static enum po64_status explorer_plan_edit(struct ex112_queue *q,
   if(status!=PO64_OK)return status==PO64_END?PO64_STALE:status;
   if(row.entry.target!=get(p+48,8)||row.revision!=get(p+56,8)||
      row.entry.key.parent!=q->scope.current)return PO64_STALE;
-  if(row.entry.kind==SD64_DIRECTORY)return PO64_END;
+  /* A directory is not supported by the retained-file provider. Refuse
+   * recoverable deletion rather than falling through to permanent delete. */
   if(row.entry.kind!=SD64_FILE||!row.revision)return PO64_DENIED;
   *out=(struct ex178_move_plan){.at=q->scope.snapshot,.owner=o,
       .source=row,.retain_file=true};

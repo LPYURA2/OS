@@ -324,8 +324,8 @@ static void management_presented(size_t writes, bool full)
     if (!management_foreground() || !full ||
         writes != (size_t)width * (size_t)height) return;
     if (management.confirm || management.policy_confirm) management.presented = true;
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
-    /* Evidence from an actual completed frame. No file names, protected
+    /* Numeric evidence from an actual completed frame in either build.
+     * No file names, protected
      * paths or account identifiers in the guest test log. */
     arch_puts("STYLEOS MANAGEMENT221 FRAME");
     process_field(" valid=", management.valid);
@@ -351,5 +351,4 @@ static void management_presented(size_t writes, bool full)
     process_field(" confirm=", management.policy_confirm);
     process_field(" desired=", management.policy_confirm ? management.desired : 0);
     arch_putc('\n');
-#endif
 }

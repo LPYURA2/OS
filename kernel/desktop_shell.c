@@ -2713,7 +2713,6 @@ bool desk132_storage_rebound(void){
     if(paged_note_open&&!s132_rebind_text(&paged_note_row,&paged_note_mount))return false;
     return true;
 }
-#ifdef STYLEOS_REVERSE_ACCEPTANCE
 /* Both open documents must retain their exact identities. Validate both
  * before changing either mount reference; dirty buffers remain untouched. */
 bool desk133_text_save_rebind(uint64_t expected_mount,bool update)
@@ -2736,7 +2735,6 @@ bool desk133_text_save_rebind(uint64_t expected_mount,bool update)
     if (paged_note_open) paged_note_mount=note_mount;
     return true;
 }
-#endif
 void desk132_end_profile(void){
         start132_reset();menu=false;session_notice132=0;
         if(!desk_sessions_end_profile(desk_sessions_global()))arch_halt();
