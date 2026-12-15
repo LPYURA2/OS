@@ -1,7 +1,7 @@
 name: StyleOS 246 actual ISO installation
 on:
   push:
-    branches: [feature/styleos-246-install-iso, feature/styleos-247-installer-hardware, feature/styleos-248-installer-serial-receipt, feature/styleos-249-firmware-inventory]
+    branches: [feature/styleos-246-install-iso, feature/styleos-247-installer-hardware, feature/styleos-248-installer-serial-receipt, feature/styleos-249-firmware-inventory, feature/styleos-251-iso-reverse-integration]
   workflow_dispatch:
 permissions:
   contents: read

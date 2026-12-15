@@ -19,6 +19,7 @@ from system_update import raw_public
 from test_installed_stylefs_guest import complete_serial_lines, require, wait
 from test_users_guest_132 import fresh, guest, private_file, verify
 from test_reverse_installed_194 import weekly_login
+from test_reverse_production_delete_240 import verify_recoverable_delete
 from test_space_lifecycle_guest_133 import poweroff_live_desktop
 
 
@@ -143,9 +144,16 @@ def main(efi, output):
         private_file(desktop, alice[1], True, "installed-cold-file")
         poweroff_live_desktop(desktop, desktop.screen("installed-poweroff"), ())
     verify(program, disk, public, package)
-    disk.unlink()
     print("INSTALL246 ISO -> blank disk -> poweroff -> no ISO -> ordinary OOBE "
           "-> account and file cold entry PASS", flush=True)
+
+    # Reuse the production Reverse scenario on the actual ISO-installed disk.
+    # No host reformat, provisioning or replacement of this disk is allowed.
+    reverse_output = output / "installed-reverse"
+    reverse_output.mkdir()
+    verify_recoverable_delete(reverse_output, disk, public, package, program, alice)
+    print("INSTALL251 ISO-installed ordinary Reverse cold restore PASS", flush=True)
+    disk.unlink()
 
 
 if __name__ == "__main__":

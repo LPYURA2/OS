@@ -37,11 +37,20 @@ def main(efi, output):
     install_signed_pool(package, public, disk, DISK_BYTES)
     program = helper(output)
 
-    expected = output / "expected-audit.txt"
-    expected.write_bytes(b"abc")
     with guest(output / "fresh", disk) as desktop:
         alice, _ = fresh(desktop)
     verify(program, disk, public, package)
+    verify_recoverable_delete(output, disk, public, package, program, alice)
+
+
+def verify_recoverable_delete(output, disk, public, package, program, alice):
+    """Exercise ordinary UI on an already configured disposable system.
+
+    All mutations occur inside the guest; independent host checks read only.
+    Caller must provide a fresh profile with an empty Documents directory.
+    """
+    expected = output / "expected-audit.txt"
+    expected.write_bytes(b"abc")
 
     with guest(output / "create-audit", disk) as desktop:
         weekly_login(desktop, alice, "production-audit-login")
