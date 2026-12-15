@@ -17,7 +17,7 @@ from test_reverse_installed_194 import (
     rename_document, rename_existing_document, weekly_login,
 )
 from test_space_lifecycle_guest_133 import poweroff_live_desktop
-from test_users_guest_132 import DISK_BYTES, fresh, guest, verify
+from test_users_guest_132 import DISK_BYTES, fresh, guest, open_idle_explorer, verify
 
 
 def main(efi, output):
@@ -113,6 +113,39 @@ def verify_recoverable_delete(output, disk, public, package, program, alice):
     check_document(program, disk, public, expected, alice[1], original_name, identity)
     absent_document(program, disk, public, expected, alice[1], "audit.txt")
     print("REVERSE258 normal image: global chord cold exact rename undo PASS", flush=True)
+
+    # Keep the idle-desktop case above. This second case exercises a real
+    # native process and requires its ordinary Escape input after global undo.
+    with guest(output / "native-focus-setup", disk) as desktop:
+        weekly_login(desktop, alice, "native-focus-setup-login")
+        require(rename_existing_document(desktop, alice[1], "audit.txt") == identity,
+                "native-focus fixture changed identity")
+        poweroff_live_desktop(desktop, desktop.screen("native-focus-setup"), ())
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1], "audit.txt", identity)
+
+    with guest(output / "native-focus-undo", disk) as desktop:
+        weekly_login(desktop, alice, "native-focus-login")
+        explorer_pid = open_idle_explorer(desktop, alice[1])
+        desktop.screen("native-focus-before-undo")
+        global_receipt = b"STYLEOS REVERSE258 GLOBAL "
+        desktop.key("ctrl-alt-z")
+        receipt = wait(desktop, global_receipt, seconds=120)
+        require(receipt == global_receipt + b"status=0",
+                "global undo refused with native Explorer active")
+        desktop.screen("native-focus-after-undo")
+        desktop.key("esc")
+        wait(desktop, b"STYLEOS TEA69 RETIRED pid=" + explorer_pid + b" ",
+             seconds=120)
+        poweroff_live_desktop(desktop, desktop.screen("native-focus-poweroff"), ())
+        lines = complete_serial_lines(desktop.uart.read_bytes())
+        require(sum(line.startswith(global_receipt) for line in lines) == 1,
+                "unexpected additional global undo request")
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1], original_name, identity)
+    absent_document(program, disk, public, expected, alice[1], "audit.txt")
+    print("REVERSE259 normal image: global undo with native Explorer focus PASS",
+          flush=True)
 
     with guest(output / "rename-audit-again", disk) as desktop:
         weekly_login(desktop, alice, "production-rename-again-login")
