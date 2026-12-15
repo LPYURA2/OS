@@ -1,0 +1,35 @@
+name: StyleOS 245 standalone installer core
+on:
+  push:
+    branches: [feature/styleos-245-installer-core]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installer-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_opts=(-o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y clang lld openssl dosfstools mtools xorriso
+      - name: Ordinary signed generation source
+        run: make system SYSTEM_OUT=build/installer-245-system
+      - name: Blank disks, pre-write refusals, verified single pool (GCC and Clang sanitizers)
+        run: |
+          set -euo pipefail
+          python3 tools/test_installer_core_245.py --efi build/installer-245-system/x86_64/BOOTX64.EFI --output build/installer-245-core | tee build/installer-245-core.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: styleos-installer-core-245-evidence
+          path: |
+            build/installer-245-core.log
+            build/installer-245-system/x86_64/owned-shell-compiler.json

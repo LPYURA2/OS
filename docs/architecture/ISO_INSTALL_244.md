@@ -15,3 +15,7 @@
 
 ## Acceptance
 No successful claim until the test drives actual user-visible installer confirmation with an initially blank disk; guest itself writes and verifies the signed system; ISO is physically absent from the next QEMU command; first setup succeeds on disk-only boot; an independent cold check verifies the signed installed pool. No use of install_signed_pool on the target disk in this end-to-end test.
+
+## 133.245 — standalone provisioning core (candidate)
+
+The new installer/install_core.c implements the portable storage transaction; include/styleos/installer_245.h defines the private provider contract. It requires a real stable exclusive target and trusted read-only media, checks the entire disk is blank, verifies the signed generation and expected ESP digest before writes, creates real pool roots and generation, reopens and compares bytes, publishes redundant GPT and initializes the existing CONTROL journal. The firmware adapter and ISO medium still need to be implemented. The host test exercises only regular disposable files; do not treat it as an ISO or hardware result. See CURRENT for exact state.
