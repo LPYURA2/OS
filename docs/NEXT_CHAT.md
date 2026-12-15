@@ -1,5 +1,11 @@
 ## 133.227 — durable expiry prefix (кандидат)
 
+## 133.231 — гостевая проверка согласованных настроек Reverse (кандидат)
+
+База `c5ee531ebdbe67bad58efb77c6013a9cc5d5ec38`, ветка `feature/styleos-reverse-231-policy-cold-guest`. Рабочая принятая 227 (8/8 PASS). CI 228–230 ещё выполняются/в очереди; 231 не принят. Функциональный объём заморожен, Style Shield через Управление после Link.
+
+Добавлена обязательная реальная QEMU проверка существующего интерфейса в прежних cold-management boots: отмена перехода на 7 дней, подтверждение и возврат без потери retained history, отключение после очистки, cold reboot с сохранённым режимом, повторное включение без изменения границы. Separate numeric policy frame only from completed foreground presentation; прежняя grammar MANAGEMENT221 сохранена. No extra boots, no test-only setter, no weakened assertions. Уточнено подтверждение срока хранения. RTC найден только в диагностическом контуре (RTC_GUEST_863/DESKTOP_TIME_855); не считать его trusted production UTC, не запускать автоматическое удаление на guessed time. Real UTC/scheduler and comprehensive ordinary-route acceptance still open; do not extend feature scope. Local build/QEMU not run, full CI configured. Main/Alpha/StyleFS unchanged; no new screens or Figma generation.
+
 ## 133.230 — исправление штатного маршрута при отключённой истории (кандидат)
 
 База `c3ba1ffa9a44697fd385859fb74182548b155536`, ветка `feature/styleos-reverse-230-disabled-dispatch`. Принятая 227: 8/8 PASS; 228/229 выполняются. Объём Reverse заморожен, Style Shield через Управление после Link.

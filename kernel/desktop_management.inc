@@ -212,7 +212,7 @@ static void management_draw(struct desk_box b)
     }
     if (management.policy_confirm)
         desk_text(x, b.y + b.h - 118, r,
-            management.desired == REVERSE_RETENTION_WEEK ? "7 дней: старые данные будут удалены. Подтвердить?" :
+            management.desired == REVERSE_RETENTION_WEEK ? "Хранить 7 дней? Подтвердить очистку старых данных." :
             management.desired == REVERSE_RETENTION_DISABLED ? "Выключить Reverse? История сохранится." :
             "Хранить историю без ограничения? Подтвердить?", GOLD);
     else if (management.confirm)
@@ -319,6 +319,14 @@ static void management_presented(size_t writes, bool full)
     process_field(" cleaning=", management.cleaning);
     process_field(" entry=", management.has_entry);
     process_field(" kind=", management.has_entry ? management.entry.kind : 0);
+    arch_putc('\n');
+    /* Keep the established frame schema intact. The policy evidence is
+     * independent and emitted only after actual foreground presentation. */
+    arch_puts("STYLEOS MANAGEMENT231 POLICY");
+    process_field(" valid=", management.valid);
+    process_field(" mode=", management.valid ? management.mode : 0);
+    process_field(" confirm=", management.policy_confirm);
+    process_field(" desired=", management.policy_confirm ? management.desired : 0);
     arch_putc('\n');
 #endif
 }

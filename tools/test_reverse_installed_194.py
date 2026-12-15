@@ -563,6 +563,54 @@ def management_open(desktop):
     return management_wait(desktop, start, lambda f: f[0] == 1)
 
 
+POLICY_FRAME = b"STYLEOS MANAGEMENT231 POLICY"
+
+
+def policy_frames(desktop):
+    result = []
+    for line in complete_serial_lines(desktop.uart.read_bytes()):
+        if not line.startswith(POLICY_FRAME + b" "):
+            continue
+        match = re.fullmatch(
+            POLICY_FRAME + rb" valid=(\d+) mode=(\d+) confirm=(\d+) desired=(\d+)",
+            line,
+        )
+        require(match, "malformed Management policy frame")
+        result.append(tuple(int(value) for value in match.groups()))
+    return result
+
+
+def policy_wait(desktop, start, predicate):
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        for frame in policy_frames(desktop)[start:]:
+            if predicate(frame):
+                return frame
+        if desktop.proc.poll() is not None:
+            break
+        time.sleep(.05)
+    raise RuntimeError("expected Management policy frame not presented")
+
+
+def management_policy_choose(desktop, current, desired, confirm):
+    """Use the ordinary rendered controls; no test-only policy setter."""
+    frame = desktop.screen("management-policy-selection")
+    work = frame.h - 54
+    height = min(work - 24, 430)
+    width = min(frame.w - 24, 620)
+    top = (work - height) // 2
+    left = (frame.w - width) // 2
+    button_width = (width - 166 - 12) // 3
+    x = left + 150 + (desired - 1) * (button_width + 6) + button_width // 2
+    start = len(policy_frames(desktop))
+    desktop.click(x, top + 61)
+    policy_wait(desktop, start, lambda f: f == (1, current, 1, desired))
+    start = len(policy_frames(desktop))
+    keys(desktop, "ret" if confirm else "esc")
+    mode = desired if confirm else current
+    policy_wait(desktop, start, lambda f: f == (1, mode, 0, 0))
+
+
 def management_clear_button(desktop):
     frame = desktop.screen("management-panel")
     # Same centered ordinary window and button bounds as initial_windows.
@@ -598,6 +646,11 @@ def cold_management_cancel(desktop, alice):
     keys(desktop, "esc")
     cancelled = management_wait(desktop, start, lambda f: f[0] == 1 and not f[6])
     require(cancelled == initial, "cancel changed review or storage totals")
+    management_policy_choose(desktop, 1, 2, False)
+    management_policy_choose(desktop, 1, 2, True)
+    management_policy_choose(desktop, 2, 1, True)
+    require(management_frames(desktop)[-1] == initial,
+            "changing retention preference altered retained history")
     management_close(desktop)
     poweroff_live_desktop(desktop, desktop.screen("management-cancel-poweroff"), ())
 
@@ -622,6 +675,9 @@ def cold_management_clear(desktop, alice, expected_retained=0):
         lambda f: f[0] == 1 and not any(f[2:5]) and f[5] > initial[5]
         and not f[6] and not f[7] and not f[8])
     desktop.screen("management-cleared")
+    management_policy_choose(desktop, 1, 3, True)
+    require(management_frames(desktop)[-1] == cleared,
+            "disabling empty history changed its durable boundary")
     management_close(desktop)
     poweroff_live_desktop(desktop, desktop.screen("management-cleared-poweroff"), ())
     return cleared[5]
@@ -634,9 +690,16 @@ def cold_management_verify(desktop, alice, clear_id):
             "wrong cold Management profile")
     wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
     initialize_login_pointer(desktop, "management-cleared-cold-login")
+    start = len(policy_frames(desktop))
     frame = management_open(desktop)
+    policy_wait(desktop, start, lambda f: f == (1, 3, 0, 0))
     require(not any(frame[2:5]) and frame[5] == clear_id
             and not frame[8], "cleared history reappeared after cold boot")
+    management_policy_choose(desktop, 3, 1, True)
+    require(management_frames(desktop)[-1] == frame,
+            "re-enabling history altered the cleared boundary")
+    print("REVERSE231 Management: cold disabled preference and explicit re-enable PASS",
+          flush=True)
     management_close(desktop)
     refuse_at_boundary(desktop, "management-cleared-no-undo")
 
