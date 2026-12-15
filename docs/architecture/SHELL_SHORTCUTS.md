@@ -19,6 +19,7 @@ Independent implementation, no Microsoft source, icons, manual text or brand ass
 | Super+Space | Optional alternative language shortcut | not assigned by default; future Settings |
 | Super+L | Lock session | planned, requires proper authentication |
 | Ctrl+C/X/V/A/Z/S | Standard application actions | per-app support, clipboard/undo not yet universal |
+| Ctrl+Alt+Z | Style Reverse: latest supported action, separate from app undo | 133.258 candidate; reserved chord, one request per Z press, guarded storage review |
 | Super+Ctrl+Shift+B | Recover display subsystem | planned, requires graphics recovery mechanism; not a synonym for F10 |
 | Ctrl+Alt+F10 | Recovery supervisor command | proposed, separate from ordinary app shortcuts |
 

@@ -1,5 +1,9 @@
 #include <styleos/desktop_v0.h>
 #include <styleos/arch.h>
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+#include <styleos/desktop_reverse_shortcut.h>
+static struct desk_reverse_key_state reverse_key_state;
+#endif
 #ifdef STYLEOS_DESKTOP_UPDATE
 #include <styleos/system_update.h>
 #endif
@@ -120,8 +124,14 @@ bool desk_input_next(struct desk_event *event)
         else if (!e && key == 0x36) shift_r = down;
         else if (key == 0x1d) { if (e) ctrl_r = down; else ctrl_l = down; }
         else if (key == 0x38) { if (e) alt_r = down; else alt_l = down; }
-        else if (down) {
-            *event = (struct desk_event){.key = key | (e ? 0x100 : 0), .modifiers = modifiers};
+        else {
+            const unsigned scan = key | (e ? 0x100u : 0u);
+#ifdef STYLEOS_CLEAN_INSTALLED_130
+            if (!desk_reverse_key_emit(&reverse_key_state, scan, modifiers, down)) continue;
+#else
+            if (!down) continue;
+#endif
+            *event = (struct desk_event){.key = scan, .modifiers = modifiers};
             return true;
         }
         uint8_t previous = modifiers;

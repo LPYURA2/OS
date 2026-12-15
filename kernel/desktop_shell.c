@@ -16,6 +16,7 @@
 #include <styleos/desktop_text_app.h>
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 #include <styleos/style_reverse_volume_175.h>
+#include <styleos/desktop_reverse_shortcut.h>
 #endif
 #include <styleos/native_desktop_bridge.h>
 #ifdef STYLEOS_OWNED_SHELL_865
@@ -101,6 +102,10 @@ static char paged_note_name[SD64_NAME+1];
 static bool russian, shell_refreshed;
 #ifdef STYLEOS_CLEAN_INSTALLED_130
 static unsigned session_action132;
+#ifndef STYLEOS_REVERSE_ACCEPTANCE
+static bool reverse_global_requested;
+static const char *reverse_global_notice;
+#endif
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
 static bool reverse_acceptance_requested;
 extern void reverse_acceptance_undo(void);
@@ -1395,6 +1400,41 @@ static bool management_foreground(void)
         ;
 }
 #endif
+#if defined(STYLEOS_CLEAN_INSTALLED_130) && !defined(STYLEOS_REVERSE_ACCEPTANCE)
+static bool reverse_global_allowed(void)
+{
+    /* Ordinary native focus is allowed. Active modal reviews, mouse
+     * gestures, dirty legacy drafts and session transitions are not. */
+    return !menu && !close133_waiting && !session_action132 &&
+        !mouse_down && drag < 0 && !desk_sessions_has_unsaved(desk_sessions_global()) &&
+        !management.confirm && !management.policy_confirm && !management.recovery_confirm &&
+        !management.cleaning && management.request == MANAGEMENT_IDLE
+#ifdef STYLEOS_INSTALLED_STYLEFS
+        && !update_visible && !update_capture
+#endif
+#ifdef STYLEOS_OWNED_SHELL_865
+        && !native_input.capture && !native_drag_armed && !process_pending &&
+        !space133_visible && !space133_mouse_capture && !space133_context && !space133_quick &&
+        !ce133_ui.token && !ce133_capture && !drop_picker_id && !drop_picker_capture &&
+        !tea133_modal && !tea133_waiting && !tea133_capture && !capsule133_id && !capsule133_capture
+#endif
+        ;
+}
+
+static void reverse_global_finish(enum po64_status status)
+{
+    reverse_global_notice = status == PO64_OK ? "Style Reverse: действие отменено" :
+        status == PO64_BUSY ? "Style Reverse: завершите текущую операцию" :
+        status == PO64_STALE ? "Style Reverse: данные изменились" :
+        status == PO64_UNCERTAIN || status == PO64_CORRUPT ? "Style Reverse: требуется проверка" :
+        "Style Reverse: отмена недоступна";
+    arch_puts("STYLEOS REVERSE258 GLOBAL");
+    management_field(" status=", status);
+    arch_puts("\n");
+    if (status != PO64_BUSY && win[MANAGEMENT].open) management_opened();
+    shell_refreshed = true;
+}
+#endif
 static bool keyboard(unsigned key, unsigned mods)
 {
     last_file_click.at = 0;
@@ -1414,6 +1454,15 @@ static bool keyboard(unsigned key, unsigned mods)
         session_action132=key==0x26?1:key==0x10?2:4;return true;
     }
     if(menu&&start132_key(key,mods))return true;
+#ifndef STYLEOS_REVERSE_ACCEPTANCE
+    /* Reserve the chord before native keyboard dispatch. A modal may
+     * consume it above, but must never trigger an underlying undo. */
+    if (desk_reverse_shortcut(key, mods)) {
+        if (reverse_global_allowed()) reverse_global_requested = true;
+        else reverse_global_finish(PO64_BUSY);
+        return true;
+    }
+#endif
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
     /* Temporary acceptance chord, not the shipping global shortcut.
      * Only request from the idle desktop; execute after input dispatch. */
@@ -2299,6 +2348,15 @@ static void draw(void)
     desk_text(width - 59, panel.y + 16, width - 4, clock_text, LIGHT);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     start132_draw();
+#ifndef STYLEOS_REVERSE_ACCEPTANCE
+    /* Same existing system notice rectangle and theme; no new window or
+     * change of application focus. Dismiss on the next ordinary input. */
+    if (reverse_global_notice && !close133_waiting && !menu) {
+        const struct desk_box b = close133_box();
+        desk_round(b, PANEL); desk_outline(b, GOLD);
+        desk_text(b.x + 10, b.y + 8, b.x + b.w - 8, reverse_global_notice, LIGHT);
+    }
+#endif
     if(close133_waiting){struct desk_box b=close133_box(),a=close133_cancel_box();desk_round(b,PANEL);desk_outline(b,GOLD);
         desk_text(b.x+10,b.y+8,a.x-4,"Сохраните данные",LIGHT);desk_round(a,0x34455e);desk_text(a.x+8,a.y+5,a.x+a.w-4,"Отмена",LIGHT);}
 #else
@@ -2755,6 +2813,10 @@ static void session_transition132(void){
 #endif
     if(close133_waiting)close133_cancel_ui();
     management_reset();
+#ifndef STYLEOS_REVERSE_ACCEPTANCE
+    reverse_global_requested = false;
+    reverse_global_notice = 0;
+#endif
     if (win[MANAGEMENT].open) win[MANAGEMENT].open=false;
     unsigned action=session_action132;session_action132=0;
     bool reboot=action==LC133_RESTART,logout=action==LC133_LOGOUT,switching=action==LC133_SWITCH,poweroff=action==LC133_POWEROFF;
@@ -2897,17 +2959,33 @@ static void desktop_shell_step(void *opaque)
 #if (defined(STYLEOS_TEST_DESKTOP_INTERACTIVE_863) || defined(STYLEOS_OWNED_SHELL_865))
         observed863=e;batch863++;
 #endif
+#if defined(STYLEOS_CLEAN_INSTALLED_130) && !defined(STYLEOS_REVERSE_ACCEPTANCE)
+        if (reverse_global_notice) {
+            reverse_global_notice = 0;
+            shell_refreshed = true;
+        }
+#endif
         if (e.mouse) editor |= mouse(&e) &&
                       (active() == NOTES || active() == NOTE_WINDOW);
         else editor |= keyboard(e.key, e.modifiers) &&
                        (active() == NOTES || active() == NOTE_WINDOW);
 #ifdef STYLEOS_CLEAN_INSTALLED_130
         if(session_action132)break;
+#ifndef STYLEOS_REVERSE_ACCEPTANCE
+        if(reverse_global_requested)break;
+#endif
 #endif
     }
 #ifdef STYLEOS_CLEAN_INSTALLED_130
     if(session_action132){session_transition132();return;}
     management_tick();
+#ifndef STYLEOS_REVERSE_ACCEPTANCE
+    if (reverse_global_requested) {
+        reverse_global_requested = false;
+        reverse_global_finish(reverse_global_allowed() ?
+            s133_reverse_global_undo() : PO64_BUSY);
+    }
+#endif
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
     if(reverse_acceptance_requested){
         reverse_acceptance_requested=false;

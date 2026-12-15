@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <styleos/desktop_v0.h>
+#include <styleos/desktop_reverse_shortcut.h>
 #include "../sdk/native/include/styleos/theme_v1.h"
 enum { WINDOW=STY_THEME_WINDOW,LIGHT=STY_THEME_TEXT,MUTED=STY_THEME_MUTED,GOLD=STY_THEME_ACCENT,STROKE=0x586272,PANEL=STY_THEME_PANEL,NOTE_WINDOW=4, MANAGEMENT=5 };
 static int width,height,mx,my;
@@ -145,8 +146,29 @@ enum po64_status s133_reverse_management_clear_step(const struct reverse_managem
 }
 #include "../kernel/desktop_management.inc"
 static void management_scene(void){desk_wallpaper();management_draw(win[MANAGEMENT].box);}
+static void test_reverse_chord_repeat(void)
+{
+    struct desk_reverse_key_state state = {0};
+    const unsigned chord = DESK_CTRL | DESK_ALT;
+    assert(desk_reverse_shortcut(0x2c, chord));
+    assert(!desk_reverse_shortcut(0x2c, DESK_CTRL));
+    assert(!desk_reverse_shortcut(0x2c, chord | DESK_SHIFT));
+    assert(desk_reverse_key_emit(&state, 0x2c, chord, true));
+    assert(!desk_reverse_key_emit(&state, 0x2c, chord, true));
+    assert(!desk_reverse_key_emit(&state, 0x2c, 0, true));
+    assert(!desk_reverse_key_emit(&state, 0x2c, 0, false));
+    assert(desk_reverse_key_emit(&state, 0x2c, chord, true));
+    assert(!desk_reverse_key_emit(&state, 0x2c, chord, false));
+    assert(desk_reverse_key_emit(&state, 0x2c, DESK_CTRL, true));
+    assert(desk_reverse_key_emit(&state, 0x2c, DESK_CTRL, true));
+    assert(!desk_reverse_key_emit(&state, 0x2c, chord, true));
+    assert(!desk_reverse_key_emit(&state, 0x2c, chord, false));
+    assert(desk_reverse_key_emit(&state, 0x30, chord, true));
+    assert(!desk_reverse_key_emit(&state, 0x30, chord, false));
+}
 static void test_management_controller(void)
 {
+    test_reverse_chord_repeat();
     menu=false;management_focus=true;close133_waiting=false;
     win[MANAGEMENT].box=(struct desk_box){40,20,620,430};
     mock_sequence=1;mock_clear=0;mock_left=2;mock_history=2;

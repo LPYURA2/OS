@@ -373,6 +373,9 @@ enum po64_status s133_reverse_management_set_policy(
 enum po64_status s133_reverse_management_entry(
     const struct reverse_management_review *, uint64_t newest_offset,
     struct reverse_history_display *);
+/* Trusted shell chord. Capture the latest operation in a fresh authenticated
+ * review, then use the same guarded mutation as the Management controller. */
+enum po64_status s133_reverse_global_undo(void);
 /* Trusted UI: only an exact reviewed latest committed move or retained deletion. */
 enum po64_status s133_reverse_management_restore(
     const struct reverse_management_review *, uint64_t expected_id);

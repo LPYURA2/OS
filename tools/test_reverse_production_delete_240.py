@@ -94,6 +94,26 @@ def verify_recoverable_delete(output, disk, public, package, program, alice):
     absent_document(program, disk, public, expected, alice[1], "audit.txt")
     print("REVERSE252 normal image: cold reviewed rename undo PASS", flush=True)
 
+    # A separate normal-image chord case, without replacing the existing
+    # Management evidence. The editor/Explorer operations remain ordinary.
+    with guest(output / "global-rename-setup", disk) as desktop:
+        weekly_login(desktop, alice, "global-rename-setup-login")
+        require(rename_existing_document(desktop, alice[1], "audit.txt") == identity,
+                "global fixture changed identity")
+        poweroff_live_desktop(desktop, desktop.screen("global-rename-setup"), ())
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1], "audit.txt", identity)
+    with guest(output / "global-undo-rename", disk) as desktop:
+        weekly_login(desktop, alice, "global-undo-login")
+        desktop.key("ctrl-alt-z")
+        receipt = wait(desktop, b"STYLEOS REVERSE258 GLOBAL ", seconds=120)
+        require(receipt == b"STYLEOS REVERSE258 GLOBAL status=0", "global undo refused")
+        poweroff_live_desktop(desktop, desktop.screen("global-undo-result"), ())
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1], original_name, identity)
+    absent_document(program, disk, public, expected, alice[1], "audit.txt")
+    print("REVERSE258 normal image: global chord cold exact rename undo PASS", flush=True)
+
     with guest(output / "rename-audit-again", disk) as desktop:
         weekly_login(desktop, alice, "production-rename-again-login")
         require(rename_existing_document(desktop, alice[1], "audit.txt") == identity,

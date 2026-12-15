@@ -3071,6 +3071,28 @@ enum po64_status s133_reverse_management_restore(
     return tea133_rebound(snapshot, binding.session, status);
 }
 
+/* A global request owns one supervisor turn. Do not select an arbitrary
+ * older operation, and do not route through the acceptance-only helper. */
+__attribute__((noinline)) enum po64_status s133_reverse_global_undo(void)
+{
+    struct reverse_management_review review = {0};
+    struct po64_snapshot snapshot;
+    enum po64_status status = reverse_management_admit(
+        &snapshot, &review.binding, &review.volume);
+    if (status != PO64_OK) return status;
+    review.sequence = snapshot.sequence;
+    struct rev173_summary summary;
+    status = rev175_scoped_summary(&s34_work.volume.objects, usr_global(),
+                                    &review.binding, snapshot, &summary);
+    status = tea133_rebound(snapshot, review.binding.session, status);
+    if (status != PO64_OK) return status;
+    if (summary.pending.id) return PO64_BUSY;
+    if (!summary.latest.id) return summary.barrier_id ? PO64_DENIED : PO64_END;
+    review.last_id = summary.last_id;
+    review.clear_id = summary.clear_id;
+    return s133_reverse_management_restore(&review, summary.latest.id);
+}
+
 /* The shell passes only the name displayed in its confirmed review.
  * Derive the parent from the authenticated deletion record, never the UI.
  * Each protected read must rebind the restricted mount before admission. */
