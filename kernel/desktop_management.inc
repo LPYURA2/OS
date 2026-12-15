@@ -257,7 +257,16 @@ static void management_draw(struct desk_box b)
             desk_text(x, b.y + 204, r, kind, GOLD);
             management_name(x, b.y + 228, r, e->before_name, e->before_length);
             management_name(x, b.y + 252, r, e->after_name, e->after_length);
-            desk_text(x, b.y + 276, r, management_phase(e->phase), MUTED);
+            const char *state = management_phase(e->phase);
+            if (e->kind == REVERSE_DISPLAY_DELETE && e->phase == REV169_COMMITTED) {
+                switch (e->retained_state) {
+                case REVERSE_RETAINED_AVAILABLE: state = "Данные сохранены"; break;
+                case REVERSE_RETAINED_NAME_CONFLICT: state = "Имя занято"; break;
+                case REVERSE_RETAINED_MISSING: state = "Данных больше нет"; break;
+                default: state = "Восстановление недоступно"; break;
+                }
+            }
+            desk_text(x, b.y + 276, b.x + b.w - 184, state, MUTED);
         } else {
             desk_text(x, b.y + 204, r, "История пуста", MUTED);
         }

@@ -911,6 +911,45 @@ struct reverse_history_request {
 /* Classify only destinations proven to be either the canonical retained
  * key or a directory in this profile. Unknown historical routes remain
  * generic; in particular never copy a protected destination name. */
+/* Read-only check of the actual retained file and original directory.
+ * This is display evidence, not a mutation grant. The commit provider
+ * independently checks the exact source, destination and current review. */
+static __attribute__((noinline)) enum po64_status reverse_inspect_retained_file(
+    struct po64_service *fs, struct po64_snapshot at,
+    const struct sp133_catalog_binding *binding, const struct rev169_record *record,
+    const struct sd64_key *retained, enum reverse_retained_state *out)
+{
+    struct po64_row row;
+    enum po64_status status = po159_lookup(fs, at, retained, &row);
+    if (status == PO64_END) {
+        *out = REVERSE_RETAINED_MISSING;
+        return PO64_OK;
+    }
+    if (status != PO64_OK) return status;
+    if (!rev169_exact(record, &row, retained)) return PO64_CORRUPT;
+    if (record->phase != REV169_COMMITTED) {
+        *out = REVERSE_RETAINED_UNAVAILABLE;
+        return PO64_OK;
+    }
+    struct po132_route route;
+    status = po132_directory_route(fs, at, binding->profile,
+                                    record->before.parent, 0, &route);
+    if (status == PO64_DENIED || status == PO64_END || status == PO64_STALE) {
+        *out = REVERSE_RETAINED_UNAVAILABLE;
+        return PO64_OK;
+    }
+    if (status != PO64_OK) return status;
+    status = po159_lookup(fs, at, &record->before, &row);
+    if (status == PO64_END) {
+        *out = REVERSE_RETAINED_AVAILABLE;
+        return PO64_OK;
+    }
+    if (status != PO64_OK) return status;
+    *out = row.entry.kind == SD64_FILE && row.entry.target != record->object
+        ? REVERSE_RETAINED_NAME_CONFLICT : REVERSE_RETAINED_UNAVAILABLE;
+    return PO64_OK;
+}
+
 static __attribute__((noinline)) enum po64_status reverse_project_history(
     struct po64_service *fs, struct po64_snapshot at,
     const struct sp133_catalog_binding *binding,
@@ -935,6 +974,9 @@ static __attribute__((noinline)) enum po64_status reverse_project_history(
         }
         if (status == PO64_OK && !sd64_compare(&record->after, &retained)) {
             result.kind = REVERSE_DISPLAY_DELETE;
+            status = reverse_inspect_retained_file(fs, at, binding, record,
+                                                   &retained, &result.retained_state);
+            if (status != PO64_OK) return status;
         } else {
             struct po132_route route;
             status = po132_directory_route(fs, at, binding->profile,

@@ -169,10 +169,20 @@ enum reverse_display_kind {
     REVERSE_DISPLAY_DELETE,
     REVERSE_DISPLAY_BOUNDARY,
 };
+/* Actual retained-file availability is distinct from the historical
+ * COMMITTED phase. An older deletion may have been recovered or reclaimed. */
+enum reverse_retained_state {
+    REVERSE_RETAINED_NOT_APPLICABLE,
+    REVERSE_RETAINED_MISSING,
+    REVERSE_RETAINED_AVAILABLE,
+    REVERSE_RETAINED_NAME_CONFLICT,
+    REVERSE_RETAINED_UNAVAILABLE,
+};
 struct reverse_history_display {
     uint64_t id, bytes;
     enum rev169_phase phase;
     enum reverse_display_kind kind;
+    enum reverse_retained_state retained_state;
     bool undo_candidate;
     uint16_t before_length, after_length;
     uint8_t before_name[SD64_NAME], after_name[SD64_NAME];
@@ -184,7 +194,9 @@ static inline bool reverse_history_can_undo(const struct reverse_history_display
 {
     return entry && entry->id && entry->undo_candidate &&
         entry->phase == REV169_COMMITTED &&
-        (entry->kind == REVERSE_DISPLAY_MOVE || entry->kind == REVERSE_DISPLAY_DELETE);
+        (entry->kind == REVERSE_DISPLAY_MOVE ||
+         (entry->kind == REVERSE_DISPLAY_DELETE &&
+          entry->retained_state == REVERSE_RETAINED_AVAILABLE));
 }
 
 enum po64_status reverse_scoped_history_display(

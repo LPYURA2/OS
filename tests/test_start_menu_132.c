@@ -100,6 +100,7 @@ enum po64_status s133_reverse_management_entry(const struct reverse_management_r
     if(offset>=mock_history)return PO64_END;
     *e=(struct reverse_history_display){.id=mock_history-offset,
         .kind=REVERSE_DISPLAY_DELETE,.phase=REV169_COMMITTED,.undo_candidate=offset==0,.before_length=1,
+        .retained_state=REVERSE_RETAINED_AVAILABLE,
         .before_name={'a'}};
     return PO64_OK;
 }
@@ -179,7 +180,12 @@ static void test_management_controller(void)
     };
     assert(reverse_history_can_undo(&candidate));
     candidate.kind = REVERSE_DISPLAY_DELETE;
+    candidate.retained_state = REVERSE_RETAINED_AVAILABLE;
     assert(reverse_history_can_undo(&candidate));
+    candidate.retained_state = REVERSE_RETAINED_NAME_CONFLICT;
+    assert(!reverse_history_can_undo(&candidate));
+    candidate.retained_state = REVERSE_RETAINED_MISSING;
+    assert(!reverse_history_can_undo(&candidate));
     candidate.kind = REVERSE_DISPLAY_BOUNDARY;
     assert(!reverse_history_can_undo(&candidate));
     candidate.kind = REVERSE_DISPLAY_MOVE;

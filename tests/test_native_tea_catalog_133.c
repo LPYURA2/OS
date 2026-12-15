@@ -2348,7 +2348,8 @@ static void reverse_retained_delete_test(struct usr_runtime *users)
     assert(reverse_scoped_history_display(&fs, users, &binding, snap(),
         volume_id, history.last_id, history.clear_id, 0, &display) == PO64_OK);
     assert(display.id == next && display.kind == REVERSE_DISPLAY_DELETE &&
-           display.undo_candidate && display.bytes == original.bytes &&
+           display.undo_candidate && display.retained_state == REVERSE_RETAINED_AVAILABLE &&
+           reverse_history_can_undo(&display) && display.bytes == original.bytes &&
            display.before_length == name.length &&
            !memcmp(display.before_name, name.name, name.length) &&
            !display.after_length);
@@ -2445,6 +2446,13 @@ static void reverse_conflict_recovery_test(struct usr_runtime *users)
         .last_id = history.last_id, .clear_id = history.clear_id,
     };
     unsigned before = writes;
+    struct reverse_history_display conflict_display;
+    assert(reverse_scoped_history_display(&fs, users, &binding, snap(), volume,
+        history.last_id, history.clear_id, history.last_id - deletion.id,
+        &conflict_display) == PO64_OK);
+    assert(conflict_display.kind == REVERSE_DISPLAY_DELETE &&
+           conflict_display.retained_state == REVERSE_RETAINED_NAME_CONFLICT &&
+           !reverse_history_can_undo(&conflict_display) && writes == before);
     assert(reverse_reviewed_recover_as(&fs, users, &binding, snap(), volume,
         &review, deletion.id, &recovery_name, false) == PO64_CANCELLED);
     assert(reverse_reviewed_recover_as(&fs, users, &binding, snap(), volume,
@@ -2481,6 +2489,16 @@ static void reverse_conflict_recovery_test(struct usr_runtime *users)
     assert(rev173_scan(&fs, users, snap(), account, profile, &history) == PO64_OK);
     assert(history.barrier_id == review.last_id + 1 &&
            !history.latest.id && !history.pending.id);
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    before = writes;
+    assert(reverse_scoped_history_display(&fs, users, &binding, snap(), volume,
+        history.last_id, history.clear_id, history.last_id - deletion.id,
+        &conflict_display) == PO64_OK);
+    assert(conflict_display.kind == REVERSE_DISPLAY_DELETE &&
+           conflict_display.retained_state == REVERSE_RETAINED_MISSING &&
+           !reverse_history_can_undo(&conflict_display) && writes == before);
+    cold();
     row = find(&recovery_name);
     assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
     row = find(&original_name);
