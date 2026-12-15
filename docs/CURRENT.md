@@ -1,5 +1,11 @@
 # StyleOS — актуальная контрольная точка
 
+## 133.228 — отключение Reverse в защищённом маршруте (кандидат)
+
+База `0a867489493fb174712444cf61fb557acfb65727`, ветка `feature/styleos-reverse-228-disable-policy`. [CI 227](https://github.com/LPYURA2/OS/actions/runs/49378337001) 8/8 PASS; рабочая ветка fast-forward до 227 без force. Объём Reverse заморожен по решению владельца. Style Shield открывается через Управление, после Link; без новых макетов.
+
+Stored retention policy enforced in scoped move/retain/undo and barrier provider. Disabled ordinary reviewed moves perform no journal write; undo and recoverable delete refuse, rather than silently deleting permanently. Explicit permanent-delete path remains separate. Switching into/out of disabled refuses pending transactions, publishes a conservative durable barrier before policy commit if old undo claims exist, preserves history/payloads. A failed preference commit may leave a safe barrier. Host fixture checks cold persistence, no journal changes while disabled, previous history and fresh undo after re-enable. No UI or clock scheduler connection in this revision; ordinary Explorer disabled mode still needs explicit UI routing and acceptance. Full CI configured, not yet verified; no local build. Main/Alpha/StyleFS unchanged. Next: finish existing settings in Управление, verify installed operation routes and trusted clock; no feature additions, proceed Link then Shield.
+
 ## 133.227 — durable expiry prefix (кандидат)
 
 База `d8cb8e18bed35dd7bc4832e10576ec70c5b61242`, ветка `feature/styleos-reverse-227-expiry-boundary`. [CI 224](https://github.com/LPYURA2/OS/actions/runs/49370917663): 7 PASS, installed-regression cancelled, не принят. Рабочая ветка остаётся 222 (8/8 и повтор 8/8). Workflow настроен на полный combined 223–227; не заявлять PASS до получения точного CI.

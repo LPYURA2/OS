@@ -181,6 +181,12 @@ enum po64_status sp133_catalog_scoped_update(struct po64_service *fs,const struc
 /* Reverse uses the same exclusive mount lifecycle, with a specific mutation
  * callback rather than exposing the protected mount or widening the public
  * read-only catalog query contract. */
+/* Policy lookup inside the already authenticated protected excursion. */
+static enum po64_status reverse_read_policy(
+    struct po64_service *, const struct usr_runtime *,
+    const struct sp133_catalog_binding *, struct po64_snapshot,
+    enum reverse_retention_mode *);
+
 struct rev177_request {
  struct rev175_volume_id volume;
  uint64_t expected, created_at;
@@ -195,6 +201,24 @@ static __attribute__((noinline)) enum po64_status reverse177_commit(struct po64_
  /* Already persisted incomplete history is not a new uncertain IO. Keep
   * the user's restricted mount available, but refuse another mutation. */
  if(s.pending.id)return PO64_BUSY;
+ enum reverse_retention_mode mode;
+ rc=reverse_read_policy(fs,u,b,at,&mode);if(rc!=PO64_OK)return rc;
+ if(mode==REVERSE_RETENTION_DISABLED){
+  if(q->expected||q->retain)return PO64_DENIED;
+  /* Disabling history never turns a recoverable-delete request into a
+   * permanent deletion. Ordinary reviewed moves still work without it. */
+  const struct po64_row *row=q->row;
+  struct po132_route route;
+  rc=po132_directory_route(fs,at,b->profile,row->entry.key.parent,0,&route);
+  if(rc!=PO64_OK)return rc;
+  rc=po132_directory_route(fs,at,b->profile,q->destination->parent,0,&route);
+  if(rc!=PO64_OK)return rc;
+  struct po64_row actual;
+  rc=po159_lookup(fs,at,&row->entry.key,&actual);
+  if(rc!=PO64_OK)return rc==PO64_END?PO64_STALE:rc;
+  if(!same_row(row,&actual))return PO64_STALE;
+  return po64_change_file(fs,at,&actual,q->destination);
+ }
  if(q->expected){
   if(!s.latest.id)return s.barrier_id?PO64_DENIED:PO64_END;
   if(s.latest.id!=q->expected)return PO64_STALE;
@@ -303,6 +327,10 @@ static enum po64_status reverse_record_barrier(
     void *context)
 {
     const struct reverse_barrier_request *request = context;
+    enum reverse_retention_mode mode;
+    enum po64_status policy_status = reverse_read_policy(fs, users, binding, at, &mode);
+    if (policy_status != PO64_OK) return policy_status;
+    if (mode == REVERSE_RETENTION_DISABLED) return PO64_OK;
     const struct rev175_volume_id *volume = &request->volume;
     struct rev173_summary history;
     enum po64_status status = rev173_scan(
@@ -1169,6 +1197,38 @@ static __attribute__((noinline)) enum po64_status reverse_policy_query(
     if (current != request->expected) return PO64_STALE;
     if (current == request->desired) return PO64_OK;
 
+    /* Before crossing a disabled interval, retire old undo claims with
+     * an ordinary durable barrier, but preserve all history and payloads.
+     * If publishing the setting fails afterwards, the conservative
+     * barrier remains; never allow an unsafe undo on recovery. */
+    if (current == REVERSE_RETENTION_DISABLED ||
+        request->desired == REVERSE_RETENTION_DISABLED) {
+        struct rev173_summary history;
+        status = rev173_scan(fs, users, at, binding->account,
+                             binding->profile, &history);
+        if (status != PO64_OK) return status;
+        if (history.pending.id) return PO64_BUSY;
+        if (history.latest.id) {
+            if (history.last_id == UINT64_MAX) return PO64_FULL;
+            const struct rev169_record marker = {
+                .id = history.last_id + 1,
+                .account = binding->account, .profile = binding->profile,
+                .volume_hi = history.latest.volume_hi,
+                .volume_lo = history.latest.volume_lo,
+                .phase = REV169_BARRIER,
+            };
+            status = rev170_save(fs, users, at, &marker, 0);
+            if (status != PO64_OK) return status;
+            if (po64_snapshot(fs, &at) != PO64_OK) return PO64_UNCERTAIN;
+            if (present) {
+                struct po64_row actual;
+                status = po159_lookup(fs, at, &name, &actual);
+                if (status != PO64_OK || !same_row(&row, &actual))
+                    return PO64_UNCERTAIN;
+            }
+        }
+    }
+
     struct reverse_policy_wire wire = {0};
     const char magic[] = "STYRPOL1";
     for (unsigned i = 0; i < 8; ++i) wire.bytes[i] = (uint8_t)magic[i];
@@ -1190,6 +1250,17 @@ static __attribute__((noinline)) enum po64_status reverse_policy_query(
     status = po64_write(fs, principal, token, REVERSE_POLICY_BYTES,
                         reverse_policy_source, &wire);
     if (status != PO64_OK) (void)po64_revoke(fs, principal, token);
+    return status;
+}
+
+static enum po64_status reverse_read_policy(
+    struct po64_service *fs, const struct usr_runtime *users,
+    const struct sp133_catalog_binding *binding, struct po64_snapshot at,
+    enum reverse_retention_mode *out)
+{
+    struct reverse_policy_request request = {0};
+    enum po64_status status = reverse_policy_query(fs, users, binding, at, &request);
+    if (status == PO64_OK) *out = request.result;
     return status;
 }
 

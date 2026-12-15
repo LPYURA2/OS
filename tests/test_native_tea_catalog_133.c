@@ -2618,6 +2618,57 @@ static void reverse_retention_policy_test(struct usr_runtime *users)
     assert(!reverse_retention_expired(REVERSE_RETENTION_UNLIMITED, 1, UINT64_MAX));
     assert(!reverse_retention_expired(REVERSE_RETENTION_DISABLED, 1, UINT64_MAX));
     puts("REVERSE223 retention preference: cold persistence, consent, stale refusal and week boundary PASS");
+
+    const struct rev175_volume_id volume_id = {7, 19};
+    const struct sd64_key original = key(profile, "Reverse228-original.txt");
+    const struct sd64_key moved = key(profile, "Reverse228-moved.txt");
+    const struct sd64_key disabled_move = key(profile, "Reverse228-disabled.txt");
+    struct po64_row row;
+    assert(po64_create_file(&fs, snap(), &original, 5, read_pkg, 0, &row) == PO64_OK);
+    const uint64_t object = row.entry.target;
+    assert(rev177_scoped_move(&fs, users, &binding, snap(), volume_id,
+        &row, &moved) == PO64_OK);
+    struct rev173_summary history;
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    const uint64_t prior = history.latest.id;
+    assert(prior && prior == history.last_id);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_UNLIMITED, REVERSE_RETENTION_DISABLED, true) == PO64_OK);
+    cold();
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    assert(history.last_id == prior + 1 && history.barrier_id == prior + 1 &&
+           !history.latest.id && history.count >= 2);
+    unchanged = writes;
+    assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id,
+        prior) == PO64_DENIED);
+    row = find(&moved);
+    assert(reverse_scoped_retain_file(&fs, users, &binding, snap(),
+        volume_id, &row) == PO64_DENIED);
+    assert(reverse_scoped_record_barrier(&fs, users, &binding, snap(),
+        volume_id) == PO64_OK);
+    assert(writes == unchanged);
+    assert(rev177_scoped_move(&fs, users, &binding, snap(), volume_id,
+        &row, &disabled_move) == PO64_OK);
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    assert(history.last_id == prior + 1 && !history.latest.id);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_DISABLED, REVERSE_RETENTION_UNLIMITED, true) == PO64_OK);
+    row = find(&disabled_move);
+    assert(row.entry.target == object);
+    assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id,
+        prior) == PO64_DENIED);
+    assert(rev177_scoped_move(&fs, users, &binding, snap(), volume_id,
+        &row, &original) == PO64_OK);
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    assert(history.latest.id == prior + 2);
+    assert(rev177_scoped_undo(&fs, users, &binding, snap(), volume_id,
+        history.latest.id) == PO64_OK);
+    row = find(&disabled_move);
+    assert(row.entry.target == object);
+    assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
+    puts("REVERSE228 disabled interval: retained history, ordinary move, safe re-enable PASS");
 }
 
 static void reverse_user_clear_test(struct usr_runtime *users)
