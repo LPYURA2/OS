@@ -3,7 +3,7 @@
  * operations are deferred until after input dispatch, never from drawing. */
 enum management_request {
     MANAGEMENT_IDLE, MANAGEMENT_REFRESH, MANAGEMENT_ENTRY,
-    MANAGEMENT_CLEAR, MANAGEMENT_RESUME
+    MANAGEMENT_CLEAR, MANAGEMENT_RESUME, MANAGEMENT_POLICY
 };
 struct management_state {
     struct reverse_management_review review;
@@ -11,8 +11,9 @@ struct management_state {
     struct reverse_history_display entry;
     uint64_t offset, cleanup_id;
     enum management_request request;
+    enum reverse_retention_mode mode, desired;
     enum po64_status status;
-    bool valid, has_entry, confirm, presented, cleaning;
+    bool valid, has_entry, confirm, presented, cleaning, policy_confirm;
 };
 static struct management_state management;
 
@@ -32,7 +33,7 @@ static void management_queue(enum management_request request)
 {
     if (management.request != MANAGEMENT_IDLE || management.cleaning) return;
     management.request = request;
-    management.confirm = management.presented = false;
+    management.confirm = management.presented = management.policy_confirm = false;
     shell_refreshed = true;
 }
 
@@ -54,14 +55,18 @@ static void management_refresh(void)
     management.status = s133_reverse_management_review(
         &management.review, &management.usage);
     management.valid = management.status == PO64_OK;
+    if (management.valid) {
+        management.status = s133_reverse_management_policy(&management.review, &management.mode);
+        management.valid = management.status == PO64_OK;
+    }
     if (management.valid) management_read_entry();
 }
 
 static void management_tick(void)
 {
     if (!management_foreground() || close133_waiting) {
-        if (management.cleaning || management.confirm || management.request) {
-            management.cleaning = management.confirm = management.presented = false;
+        if (management.cleaning || management.confirm || management.policy_confirm || management.request) {
+            management.cleaning = management.confirm = management.presented = management.policy_confirm = false;
             management.request = MANAGEMENT_IDLE;
             management.valid = false;
             management.has_entry = false;
@@ -76,6 +81,11 @@ static void management_tick(void)
         management_refresh();
     } else if (request == MANAGEMENT_ENTRY && management.valid) {
         management_read_entry();
+    } else if (request == MANAGEMENT_POLICY && management.valid) {
+        management.status = s133_reverse_management_set_policy(&management.review,
+            management.mode, management.desired, true);
+        management.valid = management.has_entry = false;
+        if (management.status == PO64_OK) management_refresh();
     } else if (request == MANAGEMENT_CLEAR && management.valid) {
         uint64_t id;
         management.status = s133_reverse_management_clear(&management.review, true, &id);
@@ -121,6 +131,13 @@ static struct desk_box management_button(struct desk_box b, unsigned index)
                              b.y + b.h - 90, w, 34};
 }
 
+static struct desk_box management_policy_button(struct desk_box b, unsigned index)
+{
+    const int left = b.x + 150, available = b.w - 166;
+    const int w = (available - 12) / 3;
+    return (struct desk_box){left + (int)index * (w + 6), b.y + 48, w, 26};
+}
+
 static const char *management_phase(enum rev169_phase phase)
 {
     switch (phase) {
@@ -157,7 +174,17 @@ static void management_name(int x, int y, int right, const uint8_t *name, uint16
 static void management_draw(struct desk_box b)
 {
     const int x = b.x + 16, r = b.x + b.w - 16;
-    desk_text(x, b.y + 53, r, "Style Reverse", GOLD);
+    desk_text(x, b.y + 53, b.x + 146, "Style Reverse", GOLD);
+    const char *modes[] = {"Без срока", "7 дней", "Выключено"};
+    for (unsigned i = 0; i < 3; ++i) {
+        const enum reverse_retention_mode mode = (enum reverse_retention_mode)(i + 1);
+        const struct desk_box button = management_policy_button(b, i);
+        desk_round(button, PANEL);
+        if (management.valid && (mode == management.mode ||
+            (management.policy_confirm && mode == management.desired))) desk_outline(button, GOLD);
+        desk_text(button.x + 5, button.y + 5, button.x + button.w - 5,
+                  modes[i], management.valid && !management.cleaning ? LIGHT : MUTED);
+    }
     if (management.valid) {
         management_number(x, b.y + 79, r, "Записей в истории: ", management.usage.history_entries);
         management_number(x, b.y + 103, r, "Сохранённые данные, байт: ", management.usage.retained_bytes);
@@ -183,7 +210,12 @@ static void management_draw(struct desk_box b)
             management.status == PO64_UNCERTAIN ? "Состояние не подтверждено" :
             "Обновите историю", MUTED);
     }
-    if (management.confirm)
+    if (management.policy_confirm)
+        desk_text(x, b.y + b.h - 118, r,
+            management.desired == REVERSE_RETENTION_WEEK ? "7 дней: старые данные будут удалены. Подтвердить?" :
+            management.desired == REVERSE_RETENTION_DISABLED ? "Выключить Reverse? История сохранится." :
+            "Хранить историю без ограничения? Подтвердить?", GOLD);
+    else if (management.confirm)
         desk_text(x, b.y + b.h - 118, r, "Восстановление очищенных данных невозможно", GOLD);
     else if (management.cleaning)
         desk_text(x, b.y + b.h - 118, r, "Очистка подтверждённых данных...", GOLD);
@@ -208,6 +240,23 @@ static void management_draw(struct desk_box b)
 static void management_click(int x, int y)
 {
     const struct desk_box b = win[MANAGEMENT].box;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (!contains(management_policy_button(b, i), x, y)) continue;
+        if (!management.valid || management.cleaning || management.request != MANAGEMENT_IDLE) return;
+        const enum reverse_retention_mode desired = (enum reverse_retention_mode)(i + 1);
+        if (desired == management.mode) {
+            management.policy_confirm = management.presented = false;
+        } else if (management.policy_confirm && management.presented &&
+                   management.desired == desired) {
+            management_queue(MANAGEMENT_POLICY);
+        } else {
+            management.desired = desired;
+            management.confirm = management.presented = false;
+            management.policy_confirm = true;
+        }
+        shell_refreshed = true;
+        return;
+    }
     for (unsigned i = 0; i < 4; ++i) {
         if (!contains(management_button(b, i), x, y)) continue;
         if (i == 0) management_queue(MANAGEMENT_REFRESH);
@@ -224,7 +273,7 @@ static void management_click(int x, int y)
             } else if (management.valid && management.usage.history_entries) {
                 if (management.confirm && management.presented)
                     management_queue(MANAGEMENT_CLEAR);
-                else { management.confirm = true; management.presented = false; }
+                else { management.confirm = true; management.policy_confirm = management.presented = false; }
             }
         }
         shell_refreshed = true;
@@ -236,12 +285,15 @@ static bool management_key(unsigned key, unsigned mods)
 {
     if (mods) return false;
     if (key == 1) {
-        management.confirm = management.presented = management.cleaning = false;
+        management.confirm = management.presented = management.cleaning = management.policy_confirm = false;
         management.request = MANAGEMENT_IDLE;
         shell_refreshed = true;
         return true;
     }
     if (key == 0x3f) { management_queue(MANAGEMENT_REFRESH); return true; }
+    if (key == 0x1c && management.policy_confirm && management.presented) {
+        management_queue(MANAGEMENT_POLICY); return true;
+    }
     if (key == 0x1c && management.confirm && management.presented) {
         management_queue(MANAGEMENT_CLEAR); return true;
     }
@@ -252,7 +304,7 @@ static void management_presented(size_t writes, bool full)
 {
     if (!management_foreground() || !full ||
         writes != (size_t)width * (size_t)height) return;
-    if (management.confirm) management.presented = true;
+    if (management.confirm || management.policy_confirm) management.presented = true;
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
     /* Evidence from an actual completed frame. No file names, protected
      * paths or account identifiers in the guest test log. */

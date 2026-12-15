@@ -2902,6 +2902,45 @@ __attribute__((noinline)) enum po64_status s133_reverse_management_review(
     return PO64_OK;
 }
 
+enum po64_status s133_reverse_management_policy(
+    const struct reverse_management_review *review, enum reverse_retention_mode *out)
+{
+    if (!review || !out) return PO64_INVALID;
+    struct po64_snapshot snapshot;
+    struct sp133_catalog_binding binding;
+    struct rev175_volume_id volume;
+    enum po64_status status = reverse_management_admit(&snapshot, &binding, &volume);
+    if (status != PO64_OK) return status;
+    if (!reverse_management_review_matches(review, &binding, volume,
+                                           snapshot.sequence)) return PO64_STALE;
+    enum reverse_retention_mode mode;
+    status = reverse_scoped_retention_get(&s34_work.volume.objects,
+        usr_global(), &binding, snapshot, &mode);
+    status = tea133_rebound(snapshot, binding.session, status);
+    if (status == PO64_OK) *out = mode;
+    return status;
+}
+
+enum po64_status s133_reverse_management_set_policy(
+    const struct reverse_management_review *review,
+    enum reverse_retention_mode expected, enum reverse_retention_mode desired,
+    bool confirmed)
+{
+    if (!review || !reverse_retention_valid(expected) ||
+        !reverse_retention_valid(desired)) return PO64_INVALID;
+    if (!confirmed) return PO64_CANCELLED;
+    struct po64_snapshot snapshot;
+    struct sp133_catalog_binding binding;
+    struct rev175_volume_id volume;
+    enum po64_status status = reverse_management_admit(&snapshot, &binding, &volume);
+    if (status != PO64_OK) return status;
+    if (!reverse_management_review_matches(review, &binding, volume,
+                                           snapshot.sequence)) return PO64_STALE;
+    status = reverse_scoped_retention_set(&s34_work.volume.objects,
+        usr_global(), &binding, snapshot, expected, desired, true);
+    return tea133_rebound(snapshot, binding.session, status);
+}
+
 __attribute__((noinline)) enum po64_status s133_reverse_management_entry(
     const struct reverse_management_review *review, uint64_t newest_offset,
     struct reverse_history_display *out)

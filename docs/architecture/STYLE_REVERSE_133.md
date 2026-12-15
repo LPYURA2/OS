@@ -1,5 +1,11 @@
 # Style Reverse — блок 133
 
+## 133.229 — настройки Reverse в существующем Управлении (кандидат)
+
+База `8a479ad918115f91f3b4d91abaa4ba5491254242`, ветка `feature/styleos-reverse-229-management-policy`. Рабочая принятая 227 (8/8 PASS). CI 228 [49532144044](https://github.com/LPYURA2/OS/actions/runs/49532144044) ещё выполняется. Новый кандидат включает 228 и проверяется целиком.
+
+В существующем окне Управления добавлены три согласованных режима (без срока, 7 дней, выключено), выбор требует показанного кадра и второго клика/Enter, Esc и потеря фокуса отменяют намерение. Read/set через existing protected installed gate, exact review/session/volume/sequence and expected mode, rebind after scope. Host controller fixture checks unpresented confirmation, cancel, accepted mode, focus loss. Не создавались экраны, не менялись размеры окна, палитра, прежние кнопки и guest serial schema. Figma не открывалась: использованы существующие компоненты, визуальная сверка и guest policy scenario остаются. Реальные часы и автоматический запуск expiry, штатная маршрутизация удаления при отключении ещё не завершены; no new feature scope. CI pending, no local build. Style Shield через Управление после Link; main/Alpha/StyleFS unchanged.
+
 ## 133.228 — отключение Reverse в защищённом маршруте (кандидат)
 
 База `0a867489493fb174712444cf61fb557acfb65727`, ветка `feature/styleos-reverse-228-disable-policy`. [CI 227](https://github.com/LPYURA2/OS/actions/runs/49378337001) 8/8 PASS; рабочая ветка fast-forward до 227 без force. Объём Reverse заморожен по решению владельца. Style Shield открывается через Управление, после Link; без новых макетов.

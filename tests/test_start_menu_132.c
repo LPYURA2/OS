@@ -54,6 +54,8 @@ static struct {struct desk_box box;} win[6];
 static bool management_focus,close133_waiting;
 static unsigned management_reads,management_clears,management_steps;
 static uint64_t mock_sequence,mock_clear,mock_left,mock_history;
+static enum reverse_retention_mode mock_mode;
+static unsigned policy_changes;
 static bool management_foreground(void){return management_focus&&!menu;}
 enum po64_status s133_reverse_management_review(struct reverse_management_review *r,
                                                 struct reverse_storage_usage *u)
@@ -63,6 +65,21 @@ enum po64_status s133_reverse_management_review(struct reverse_management_review
         .last_id=mock_clear?mock_clear:mock_history,.clear_id=mock_clear};
     *u=(struct reverse_storage_usage){.history_entries=mock_history,
         .retained_bytes=mock_left*4096,.cleanup_records=mock_clear?mock_left:0};
+    return PO64_OK;
+}
+enum po64_status s133_reverse_management_policy(const struct reverse_management_review *r,
+    enum reverse_retention_mode *out)
+{
+    if (r->sequence != mock_sequence) return PO64_STALE;
+    *out = mock_mode;
+    return PO64_OK;
+}
+enum po64_status s133_reverse_management_set_policy(const struct reverse_management_review *r,
+    enum reverse_retention_mode expected, enum reverse_retention_mode desired, bool confirmed)
+{
+    assert(confirmed);
+    if (r->sequence != mock_sequence || expected != mock_mode) return PO64_STALE;
+    mock_mode = desired; ++policy_changes; ++mock_sequence;
     return PO64_OK;
 }
 enum po64_status s133_reverse_management_entry(const struct reverse_management_review *r,
@@ -99,9 +116,28 @@ static void test_management_controller(void)
     menu=false;management_focus=true;close133_waiting=false;
     win[MANAGEMENT].box=(struct desk_box){40,20,620,430};
     mock_sequence=1;mock_clear=0;mock_left=2;mock_history=2;
+    mock_mode=REVERSE_RETENTION_UNLIMITED;policy_changes=0;
     management_reads=management_clears=management_steps=0;
     management_opened();management_tick();
     assert(management.valid&&management.has_entry&&management_reads==1);
+    struct desk_box week=management_policy_button(win[MANAGEMENT].box,1);
+    management_click(week.x+1,week.y+1);
+    management_click(week.x+1,week.y+1);
+    management_tick();
+    assert(management.policy_confirm&&!management.presented&&!policy_changes);
+    size_t policy_writes=desk_present(&(struct desk_damage){.all=true},management_scene);
+    management_presented(policy_writes,true);
+    assert(management_key(1,0)&&!policy_changes);
+    management_click(week.x+1,week.y+1);
+    policy_writes=desk_present(&(struct desk_damage){.all=true},management_scene);
+    management_presented(policy_writes,true);
+    assert(management_key(0x1c,0));management_tick();
+    assert(policy_changes==1&&management.valid&&management.mode==REVERSE_RETENTION_WEEK);
+    struct desk_box disabled=management_policy_button(win[MANAGEMENT].box,2);
+    management_click(disabled.x+1,disabled.y+1);
+    management_focus=false;management_tick();
+    assert(!management.policy_confirm&&policy_changes==1);
+    management_focus=true;management_opened();management_tick();
     struct desk_box clear=management_button(win[MANAGEMENT].box,3);
     management_click(clear.x+1,clear.y+1);
     management_click(clear.x+1,clear.y+1);

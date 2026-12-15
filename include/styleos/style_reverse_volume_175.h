@@ -307,6 +307,11 @@ enum po64_status s133_reverse_summary(struct rev175_volume_id *,struct rev173_su
 enum po64_status s133_reverse_undo(uint64_t expected);
 enum po64_status s133_reverse_management_review(
     struct reverse_management_review *, struct reverse_storage_usage *);
+enum po64_status s133_reverse_management_policy(
+    const struct reverse_management_review *, enum reverse_retention_mode *);
+enum po64_status s133_reverse_management_set_policy(
+    const struct reverse_management_review *, enum reverse_retention_mode expected,
+    enum reverse_retention_mode desired, bool confirmed);
 enum po64_status s133_reverse_management_entry(
     const struct reverse_management_review *, uint64_t newest_offset,
     struct reverse_history_display *);
