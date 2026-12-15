@@ -3,7 +3,8 @@
  * operations are deferred until after input dispatch, never from drawing. */
 enum management_request {
     MANAGEMENT_IDLE, MANAGEMENT_REFRESH, MANAGEMENT_ENTRY,
-    MANAGEMENT_CLEAR, MANAGEMENT_RESUME, MANAGEMENT_POLICY, MANAGEMENT_RESTORE
+    MANAGEMENT_CLEAR, MANAGEMENT_RESUME, MANAGEMENT_POLICY, MANAGEMENT_RESTORE,
+    MANAGEMENT_RECOVER_AS
 };
 struct management_state {
     struct reverse_management_review review;
@@ -15,6 +16,7 @@ struct management_state {
     enum po64_status status, restore_status;
     bool valid, has_entry, confirm, presented, cleaning, policy_confirm;
     bool restore_presented, restore_reported;
+    bool recovery_confirm, recovery_presented;
 };
 static struct management_state management;
 
@@ -38,10 +40,28 @@ static bool management_can_restore(void)
            reverse_history_can_undo(&management.entry);
 }
 
+static bool management_can_recover(void)
+{
+    const struct reverse_history_display *entry = &management.entry;
+    return management.valid && management.has_entry && !management.cleaning &&
+           !management.confirm && !management.policy_confirm &&
+           management.mode != REVERSE_RETENTION_DISABLED &&
+           entry->kind == REVERSE_DISPLAY_DELETE && entry->phase == REV169_COMMITTED &&
+           entry->retained_state == REVERSE_RETAINED_NAME_CONFLICT &&
+           entry->recovery_length && entry->recovery_length <= REVERSE_RECOVERY_NAME_MAX &&
+           win[MANAGEMENT].box.w >= 32 + 16 * (int)entry->recovery_length;
+}
+
+static void management_cancel_recovery(void)
+{
+    management.recovery_confirm = management.recovery_presented = false;
+}
+
 static void management_queue(enum management_request request)
 {
     if (management.request != MANAGEMENT_IDLE || management.cleaning) return;
     management.request = request;
+    management_cancel_recovery();
     management.restore_presented = management.restore_reported = false;
     management.confirm = management.presented = management.policy_confirm = false;
     shell_refreshed = true;
@@ -52,6 +72,7 @@ static void management_read_entry(void)
     /* A completed frame authorizes only the entry it actually displayed.
      * Invalidate that presentation even for an internal refresh. */
     management.restore_presented = false;
+    management_cancel_recovery();
     management.has_entry = false;
     if (!management.usage.history_entries) return;
     if (management.offset >= management.usage.history_entries)
@@ -79,7 +100,9 @@ static void management_tick(void)
 {
     if (!management_foreground() || close133_waiting) {
         management.restore_presented = false;
-        if (management.cleaning || management.confirm || management.policy_confirm || management.request) {
+        if (management.cleaning || management.confirm || management.policy_confirm ||
+            management.recovery_confirm || management.request) {
+            management_cancel_recovery();
             management.cleaning = management.confirm = management.presented = management.policy_confirm = false;
             management.request = MANAGEMENT_IDLE;
             management.valid = false;
@@ -119,9 +142,12 @@ static void management_tick(void)
 #endif
             management_refresh();
         }
-    } else if (request == MANAGEMENT_RESTORE && management_can_restore()) {
-        const enum po64_status result = s133_reverse_management_restore(
-            &management.review, management.entry.id);
+    } else if ((request == MANAGEMENT_RESTORE && management_can_restore()) ||
+               (request == MANAGEMENT_RECOVER_AS && management_can_recover())) {
+        const enum po64_status result = request == MANAGEMENT_RECOVER_AS
+            ? s133_reverse_management_recover_as(&management.review, management.entry.id,
+                management.entry.recovery_name, management.entry.recovery_length)
+            : s133_reverse_management_restore(&management.review, management.entry.id);
         management.valid = management.has_entry = false;
         management.restore_presented = false;
         management.offset = 0;
@@ -256,7 +282,10 @@ static void management_draw(struct desk_box b)
             management_number(x, b.y + 180, r, "Запись: ", management.offset + 1);
             desk_text(x, b.y + 204, r, kind, GOLD);
             management_name(x, b.y + 228, r, e->before_name, e->before_length);
-            management_name(x, b.y + 252, r, e->after_name, e->after_length);
+            if (management.recovery_confirm && management_can_recover())
+                management_name(x, b.y + 252, r, e->recovery_name, e->recovery_length);
+            else
+                management_name(x, b.y + 252, r, e->after_name, e->after_length);
             const char *state = management_phase(e->phase);
             if (e->kind == REVERSE_DISPLAY_DELETE && e->phase == REV169_COMMITTED) {
                 switch (e->retained_state) {
@@ -278,13 +307,18 @@ static void management_draw(struct desk_box b)
             "Обновите историю", MUTED);
     }
     const struct desk_box restore = management_restore_button(b);
-    const bool can_restore = management_can_restore();
+    const bool can_recover = management_can_recover();
+    const bool can_restore = management_can_restore() || can_recover;
+    const char *action = can_recover ? (management.recovery_confirm ? "Подтвердить" : "Другое имя") :
+        management.has_entry && management.entry.kind == REVERSE_DISPLAY_MOVE
+            ? "Отменить" : "Восстановить";
     desk_round(restore, PANEL);
     if (can_restore) desk_outline(restore, GOLD);
     desk_text(restore.x + 8, restore.y + 6, restore.x + restore.w - 8,
-              management.has_entry && management.entry.kind == REVERSE_DISPLAY_MOVE
-                  ? "Отменить" : "Восстановить", can_restore ? LIGHT : MUTED);
-    if (management.policy_confirm)
+              action, can_restore ? LIGHT : MUTED);
+    if (management.recovery_confirm)
+        desk_text(x, b.y + b.h - 118, r, "Восстановить под указанным именем?", GOLD);
+    else if (management.policy_confirm)
         desk_text(x, b.y + b.h - 118, r,
             management.desired == REVERSE_RETENTION_WEEK ? "Хранить 7 дней? Подтвердить очистку старых данных." :
             management.desired == REVERSE_RETENTION_DISABLED ? "Выключить Reverse? История сохранится." :
@@ -295,7 +329,7 @@ static void management_draw(struct desk_box b)
         desk_text(x, b.y + b.h - 118, r, "Очистка подтверждённых данных...", GOLD);
     else if (management.restore_reported)
         desk_text(x, b.y + b.h - 118, r,
-            management.restore_status == PO64_OK ? "Действие отменено" :
+            management.restore_status == PO64_OK ? "Операция выполнена" :
             management.restore_status == PO64_STALE ? "Имя занято или история изменилась. Отказ." :
             management.restore_status == PO64_UNCERTAIN ? "Состояние не подтверждено" :
             "Отмена недоступна", GOLD);
@@ -321,7 +355,17 @@ static void management_click(int x, int y)
 {
     const struct desk_box b = win[MANAGEMENT].box;
     if (contains(management_restore_button(b), x, y)) {
-        if (management.restore_presented && management_can_restore())
+        if (management.request != MANAGEMENT_IDLE) return;
+        if (management.restore_presented && management_can_recover()) {
+            if (management.recovery_confirm && management.recovery_presented)
+                management_queue(MANAGEMENT_RECOVER_AS);
+            else if (!management.recovery_confirm) {
+                management.recovery_confirm = true;
+                management.recovery_presented = false;
+                management.restore_reported = false;
+                shell_refreshed = true;
+            }
+        } else if (management.restore_presented && management_can_restore())
             management_queue(MANAGEMENT_RESTORE);
         return;
     }
@@ -329,6 +373,7 @@ static void management_click(int x, int y)
         if (!contains(management_policy_button(b, i), x, y)) continue;
         if (!management.valid || management.cleaning || management.request != MANAGEMENT_IDLE) return;
         management.restore_presented = management.restore_reported = false;
+        management_cancel_recovery();
         const enum reverse_retention_mode desired = (enum reverse_retention_mode)(i + 1);
         if (desired == management.mode) {
             management.policy_confirm = management.presented = false;
@@ -346,6 +391,7 @@ static void management_click(int x, int y)
     for (unsigned i = 0; i < 4; ++i) {
         if (!contains(management_button(b, i), x, y)) continue;
         management.restore_presented = management.restore_reported = false;
+        management_cancel_recovery();
         if (i == 0) management_queue(MANAGEMENT_REFRESH);
         else if (i == 1 && management.valid && management.offset && !management.cleaning) {
             --management.offset; management_queue(MANAGEMENT_ENTRY);
@@ -372,6 +418,7 @@ static bool management_key(unsigned key, unsigned mods)
 {
     if (mods) return false;
     if (key == 1) {
+        management_cancel_recovery();
         management.restore_presented = management.restore_reported = false;
         management.confirm = management.presented = management.cleaning = management.policy_confirm = false;
         management.request = MANAGEMENT_IDLE;
@@ -379,6 +426,10 @@ static bool management_key(unsigned key, unsigned mods)
         return true;
     }
     if (key == 0x3f) { management_queue(MANAGEMENT_REFRESH); return true; }
+    if (key == 0x1c && management.recovery_confirm && management.recovery_presented &&
+        management_can_recover()) {
+        management_queue(MANAGEMENT_RECOVER_AS); return true;
+    }
     if (key == 0x1c && management.policy_confirm && management.presented) {
         management_queue(MANAGEMENT_POLICY); return true;
     }
@@ -401,7 +452,10 @@ static void management_presented(size_t writes, bool full)
     if (!management_foreground() || !full ||
         writes != (size_t)width * (size_t)height) return;
     if (management.confirm || management.policy_confirm) management.presented = true;
-    management.restore_presented = management_can_restore();
+    management.restore_presented = management_can_restore() || management_can_recover();
+    management.recovery_presented = management.recovery_confirm && management_can_recover();
+    if (management.recovery_presented)
+        arch_puts("STYLEOS MANAGEMENT256 RECOVERY READY\n");
     /* Numeric evidence from an actual completed frame in either build.
      * No file names, protected paths or account identifiers. */
     arch_puts("STYLEOS MANAGEMENT221 FRAME");

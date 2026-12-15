@@ -143,6 +143,20 @@ def verify_recoverable_delete(output, disk, public, package, program, alice):
                                     alice, expected, identity)
 
 
+def select_retained_deletion(desktop, frame):
+    left, top, width, height = management_bounds(desktop.screen("conflict-history"))
+    button_width = (width - 48) // 3
+    older_x = left + 16 + 2 * (button_width + 8) + button_width // 2
+    older_y = top + height - 90 + 17
+    for _ in range(frame[2] - 1):
+        start = len(management_frames(desktop))
+        desktop.click(older_x, older_y)
+        frame = management_wait(desktop, start, lambda item: item[0] == 1)
+        if frame[9] == 2:
+            return frame
+    raise RuntimeError("retained deletion was not presented")
+
+
 def verify_conflicting_name_refusal(output, disk, public, package, program,
                                     alice, original_bytes, original_identity):
     """An older deletion cannot overwrite a newer document with the same name."""
@@ -167,17 +181,7 @@ def verify_conflicting_name_refusal(output, disk, public, package, program,
         frame = management_open(desktop)
         require(frame[9] == 1 and frame[3] == original_bytes.stat().st_size,
                 "replacement move or retained original missing from history")
-        left, top, width, height = management_bounds(desktop.screen("conflict-history"))
-        button_width = (width - 48) // 3
-        older_x = left + 16 + 2 * (button_width + 8) + button_width // 2
-        older_y = top + height - 90 + 17
-        # Find the newest deletion behind the replacement's newer action.
-        for _ in range(frame[2] - 1):
-            start = len(management_frames(desktop))
-            desktop.click(older_x, older_y)
-            frame = management_wait(desktop, start, lambda item: item[0] == 1)
-            if frame[9] == 2:
-                break
+        frame = select_retained_deletion(desktop, frame)
         require(frame[9] == 2 and frame[3] == original_bytes.stat().st_size,
                 "could not present the retained deletion")
         receipt_prefix = b"STYLEOS MANAGEMENT242 RESTORE "
@@ -198,13 +202,22 @@ def verify_conflicting_name_refusal(output, disk, public, package, program,
         frame = management_open(desktop)
         require(frame[3] == original_bytes.stat().st_size and frame[9] == 1,
                 "refusal discarded original retained bytes or changed the history tail")
+        frame = select_retained_deletion(desktop, frame)
+        require(frame[3] == original_bytes.stat().st_size, "retained original missing")
+        click_reviewed_action(desktop, "recovery-proposal")
+        wait(desktop, b"STYLEOS MANAGEMENT256 RECOVERY READY", seconds=120)
+        desktop.screen("recovery-confirmation")
+        undo_reviewed_action(desktop, "recovery-confirm")
         management_close(desktop)
         poweroff_live_desktop(desktop, desktop.screen("retained-conflict-poweroff"), ())
     verify(program, disk, public, package)
     check_document(program, disk, public, replacement_bytes, alice[1],
                    "audit.txt", replacement_identity)
-    print("REVERSE253 newer same-name file preserved, older deletion refused, "
-          "retained bytes still present after cold boot PASS", flush=True)
+    restored_name = f"restored-{original_identity:016x}.txt"
+    check_document(program, disk, public, original_bytes, alice[1],
+                   restored_name, original_identity)
+    print("REVERSE256 conflict: separate confirmation and both cold exact files PASS",
+          flush=True)
 
 
 if __name__ == "__main__":

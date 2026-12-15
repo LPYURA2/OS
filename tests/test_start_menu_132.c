@@ -65,7 +65,8 @@ static bool management_focus,close133_waiting;
 static unsigned management_reads,management_clears,management_steps;
 static uint64_t mock_sequence,mock_clear,mock_left,mock_history;
 static enum reverse_retention_mode mock_mode;
-static unsigned policy_changes, restore_calls;
+static unsigned policy_changes, restore_calls, recovery_calls;
+static bool mock_conflict;
 static enum po64_status mock_restore_status;
 static bool management_foreground(void){return management_focus&&!menu;}
 enum po64_status s133_reverse_management_review(struct reverse_management_review *r,
@@ -102,6 +103,11 @@ enum po64_status s133_reverse_management_entry(const struct reverse_management_r
         .kind=REVERSE_DISPLAY_DELETE,.phase=REV169_COMMITTED,.undo_candidate=offset==0,.before_length=1,
         .retained_state=REVERSE_RETAINED_AVAILABLE,
         .before_name={'a'}};
+    if (mock_conflict && offset == 1) {
+        e->retained_state = REVERSE_RETAINED_NAME_CONFLICT;
+        e->recovery_length = 5;
+        memcpy(e->recovery_name, "b.txt", 5);
+    }
     return PO64_OK;
 }
 enum po64_status s133_reverse_management_restore(
@@ -110,6 +116,15 @@ enum po64_status s133_reverse_management_restore(
     assert(r->sequence == mock_sequence && expected == mock_history);
     ++restore_calls;
     return mock_restore_status;
+}
+enum po64_status s133_reverse_management_recover_as(
+    const struct reverse_management_review *r, uint64_t expected,
+    const uint8_t *name, uint16_t length)
+{
+    assert(r->sequence == mock_sequence && expected == mock_history - 1);
+    assert(length == 5 && !memcmp(name, "b.txt", 5));
+    ++recovery_calls;
+    return PO64_STALE;
 }
 enum po64_status s133_reverse_management_clear(const struct reverse_management_review *r,
                                                bool confirmed,uint64_t *id)
@@ -172,6 +187,37 @@ static void test_management_controller(void)
     management_click(restore.x + 1, restore.y + 1);
     management_tick();
     assert(restore_calls == 1 && mock_left == 2);
+
+    /* A conflicting older deletion requires a separately presented name. */
+    mock_conflict = true;
+    recovery_calls = 0;
+    management_read_entry();
+    restore_writes = desk_present(&(struct desk_damage){.all=true}, management_scene);
+    management_presented(restore_writes, true);
+    assert(management_can_recover() && management.restore_presented);
+    management_click(restore.x + 1, restore.y + 1);
+    management_click(restore.x + 1, restore.y + 1);
+    management_tick();
+    assert(management.recovery_confirm && !recovery_calls);
+    management_presented(restore_writes - 1, true);
+    management_click(restore.x + 1, restore.y + 1);
+    management_tick();
+    assert(!recovery_calls);
+    management_focus = false;
+    management_tick();
+    assert(!management.recovery_confirm && !recovery_calls);
+    management_focus = true;
+    management_opened(); management_tick();
+    management_click(older.x + 1, older.y + 1); management_tick();
+    restore_writes = desk_present(&(struct desk_damage){.all=true}, management_scene);
+    management_presented(restore_writes, true);
+    management_click(restore.x + 1, restore.y + 1);
+    restore_writes = desk_present(&(struct desk_damage){.all=true}, management_scene);
+    management_presented(restore_writes, true);
+    assert(management.recovery_presented);
+    management_click(restore.x + 1, restore.y + 1); management_tick();
+    assert(recovery_calls == 1 && management.restore_status == PO64_STALE);
+    mock_conflict = false;
 
     /* Eligibility is fail-closed for every noncommitted phase and kind. */
     struct reverse_history_display candidate = {

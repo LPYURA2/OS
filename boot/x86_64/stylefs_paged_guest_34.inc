@@ -3071,6 +3071,52 @@ enum po64_status s133_reverse_management_restore(
     return tea133_rebound(snapshot, binding.session, status);
 }
 
+/* The shell passes only the name displayed in its confirmed review.
+ * Derive the parent from the authenticated deletion record, never the UI.
+ * Each protected read must rebind the restricted mount before admission. */
+enum po64_status s133_reverse_management_recover_as(
+    const struct reverse_management_review *review, uint64_t expected_id,
+    const uint8_t *name, uint16_t length)
+{
+    if (!review || !name || !length || length > REVERSE_RECOVERY_NAME_MAX ||
+        !expected_id || expected_id <= review->clear_id ||
+        expected_id > review->last_id) return PO64_INVALID;
+    struct reverse_history_display display;
+    enum po64_status status = s133_reverse_management_entry(
+        review, review->last_id - expected_id, &display);
+    if (status != PO64_OK) return status;
+    if (display.id != expected_id || display.kind != REVERSE_DISPLAY_DELETE ||
+        display.retained_state != REVERSE_RETAINED_NAME_CONFLICT ||
+        display.recovery_length != length) return PO64_STALE;
+    for (uint16_t i = 0; i < length; ++i)
+        if (name[i] != display.recovery_name[i]) return PO64_STALE;
+
+    struct po64_snapshot snapshot;
+    struct sp133_catalog_binding binding;
+    struct rev175_volume_id volume;
+    status = reverse_management_admit(&snapshot, &binding, &volume);
+    if (status != PO64_OK) return status;
+    if (!reverse_management_review_matches(review, &binding, volume,
+                                           snapshot.sequence)) return PO64_STALE;
+    struct reverse_history_entry entry;
+    status = reverse_scoped_history_entry(&s34_work.volume.objects, usr_global(),
+        &binding, snapshot, volume, review->last_id, review->clear_id,
+        review->last_id - expected_id, &entry);
+    status = tea133_rebound(snapshot, binding.session, status);
+    if (status != PO64_OK) return status;
+    if (entry.record.id != expected_id || entry.record.phase != REV169_COMMITTED)
+        return PO64_STALE;
+    struct sd64_key destination = {.parent = entry.record.before.parent,
+                                   .length = length};
+    for (uint16_t i = 0; i < length; ++i) destination.name[i] = name[i];
+
+    status = reverse_management_admit(&snapshot, &binding, &volume);
+    if (status != PO64_OK) return status;
+    status = reverse_reviewed_recover_as(&s34_work.volume.objects, usr_global(),
+        &binding, snapshot, volume, review, expected_id, &destination, true);
+    return tea133_rebound(snapshot, binding.session, status);
+}
+
 /* Explicit controller actions only. These are not scheduled by the
  * desktop loop; cancellation never enters the storage gate. */
 __attribute__((noinline)) enum po64_status s133_reverse_management_clear(

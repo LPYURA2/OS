@@ -178,14 +178,16 @@ enum reverse_retained_state {
     REVERSE_RETAINED_NAME_CONFLICT,
     REVERSE_RETAINED_UNAVAILABLE,
 };
+enum { REVERSE_RECOVERY_NAME_MAX = 40 };
 struct reverse_history_display {
     uint64_t id, bytes;
     enum rev169_phase phase;
     enum reverse_display_kind kind;
     enum reverse_retained_state retained_state;
     bool undo_candidate;
-    uint16_t before_length, after_length;
+    uint16_t before_length, after_length, recovery_length;
     uint8_t before_name[SD64_NAME], after_name[SD64_NAME];
+    uint8_t recovery_name[REVERSE_RECOVERY_NAME_MAX];
 };
 /* Common read-only eligibility check for presentation and supervisor admission.
  * This is not authorization: the provider must still verify identity, policy,
@@ -374,6 +376,9 @@ enum po64_status s133_reverse_management_entry(
 /* Trusted UI: only an exact reviewed latest committed move or retained deletion. */
 enum po64_status s133_reverse_management_restore(
     const struct reverse_management_review *, uint64_t expected_id);
+enum po64_status s133_reverse_management_recover_as(
+    const struct reverse_management_review *, uint64_t expected_id,
+    const uint8_t *name, uint16_t length);
 enum po64_status s133_reverse_management_clear(
     const struct reverse_management_review *, bool confirmed, uint64_t *clear_id);
 enum po64_status s133_reverse_management_clear_step(

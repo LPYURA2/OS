@@ -950,6 +950,56 @@ static __attribute__((noinline)) enum po64_status reverse_inspect_retained_file(
     return PO64_OK;
 }
 
+/* A short, literal, collision-checked proposal. Preserve a simple file
+ * extension where possible; never truncate a UTF-8 character. The exact
+ * proposed name must be presented and separately confirmed by the user. */
+static __attribute__((noinline)) enum po64_status reverse_propose_recovery_name(
+    struct po64_service *fs, struct po64_snapshot at,
+    const struct rev169_record *record, struct reverse_history_display *out)
+{
+    const struct sd64_key *original = &record->before;
+    uint16_t extension = original->length;
+    for (uint16_t i = 1; i < original->length; ++i)
+        if (original->name[i] == '.') extension = i;
+    if (original->length - extension > 9 || extension + 1 == original->length)
+        extension = original->length;
+    for (uint16_t i = extension + 1; i < original->length; ++i) {
+        const uint8_t c = original->name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9'))) {
+            extension = original->length;
+            break;
+        }
+    }
+
+    for (unsigned attempt = 0; attempt < 10; ++attempt) {
+        struct sd64_key name = {.parent = original->parent};
+        const char prefix[] = "restored-";
+        for (unsigned i = 0; i < sizeof prefix - 1; ++i)
+            name.name[name.length++] = (uint8_t)prefix[i];
+        rev170_hex(name.name + name.length, record->object);
+        name.length += 16;
+        if (attempt) {
+            name.name[name.length++] = '-';
+            name.name[name.length++] = (uint8_t)('0' + attempt);
+        }
+        for (uint16_t i = extension; i < original->length; ++i)
+            name.name[name.length++] = original->name[i];
+        if (name.length > REVERSE_RECOVERY_NAME_MAX || !valid_name(&name))
+            return PO64_INVALID;
+        struct po64_row occupied;
+        enum po64_status status = po159_lookup(fs, at, &name, &occupied);
+        if (status == PO64_OK) continue;
+        if (status != PO64_END) return status;
+        out->recovery_length = name.length;
+        for (uint16_t i = 0; i < name.length; ++i)
+            out->recovery_name[i] = name.name[i];
+        return PO64_OK;
+    }
+    /* No safe automatic proposal. Do not select or replace an occupied name. */
+    return PO64_OK;
+}
+
 static __attribute__((noinline)) enum po64_status reverse_project_history(
     struct po64_service *fs, struct po64_snapshot at,
     const struct sp133_catalog_binding *binding,
@@ -977,6 +1027,10 @@ static __attribute__((noinline)) enum po64_status reverse_project_history(
             status = reverse_inspect_retained_file(fs, at, binding, record,
                                                    &retained, &result.retained_state);
             if (status != PO64_OK) return status;
+            if (result.retained_state == REVERSE_RETAINED_NAME_CONFLICT) {
+                status = reverse_propose_recovery_name(fs, at, record, &result);
+                if (status != PO64_OK) return status;
+            }
         } else {
             struct po132_route route;
             status = po132_directory_route(fs, at, binding->profile,
@@ -1055,8 +1109,11 @@ static __attribute__((noinline)) enum po64_status reverse_read_history_entry(
         record->volume_hi == request->volume.hi &&
         record->volume_lo == request->volume.lo;
     if (request->display) {
-        return reverse_project_history(fs, at, binding, &request->entry,
-                                       request->volume, request->display);
+        enum po64_status projected = reverse_project_history(
+            fs, at, binding, &request->entry, request->volume, request->display);
+        if (projected == PO64_OK && (history.pending.id || history.last_id == UINT64_MAX))
+            request->display->recovery_length = 0;
+        return projected;
     }
     return PO64_OK;
 }

@@ -1,7 +1,7 @@
 name: StyleOS 133 Deep Drop stream
 on:
   push:
-    branches: [feature/styleos-signature-functions-133, feature/styleos-reverse-234-weekly-acceptance, feature/styleos-reverse-235-installed-maintenance, feature/styleos-reverse-236-calendar-evidence, feature/styleos-reverse-237-dated-installed-operations, feature/styleos-reverse-238-installed-weekly-idle, feature/styleos-reverse-239-installed-expiry, feature/styleos-reverse-240-production-delete, feature/styleos-reverse-241-management-host, feature/styleos-reverse-242-production-restore, feature/styleos-243-compact-allocation, feature/styleos-251-iso-reverse-integration, feature/styleos-252-reviewed-file-undo, feature/styleos-253-reverse-conflict-guard, feature/styleos-254-recover-conflicting-file, feature/styleos-255-retained-file-review]
+    branches: [feature/styleos-signature-functions-133, feature/styleos-reverse-234-weekly-acceptance, feature/styleos-reverse-235-installed-maintenance, feature/styleos-reverse-236-calendar-evidence, feature/styleos-reverse-237-dated-installed-operations, feature/styleos-reverse-238-installed-weekly-idle, feature/styleos-reverse-239-installed-expiry, feature/styleos-reverse-240-production-delete, feature/styleos-reverse-241-management-host, feature/styleos-reverse-242-production-restore, feature/styleos-243-compact-allocation, feature/styleos-251-iso-reverse-integration, feature/styleos-252-reviewed-file-undo, feature/styleos-253-reverse-conflict-guard, feature/styleos-254-recover-conflicting-file, feature/styleos-255-retained-file-review, feature/styleos-256-confirmed-conflict-recovery]
   workflow_dispatch:
 permissions:
   contents: read
