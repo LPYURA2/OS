@@ -53,7 +53,7 @@ def keys(d, *names):
 
 
 @contextlib.contextmanager
-def guest(out, disk, protected=False, memory_mib=4096, peer=None, cpus=1, *, rtc_utc=False, rtc_base=None):
+def guest(out, disk, protected=False, memory_mib=4096, peer=None, cpus=1, *, rtc_utc=False, rtc_base=None, iso=None):
     out.mkdir()
     code = firmware_path("OVMF_CODE", "OVMF_CODE")
     var = firmware_path("OVMF_VARS", "OVMF_VARS")
@@ -69,6 +69,18 @@ def guest(out, disk, protected=False, memory_mib=4096, peer=None, cpus=1, *, rtc
                "-blockdev", json.dumps({"driver": "file", "filename": str(disk), "node-name": "install-file"}),
                "-blockdev", json.dumps({"driver": "raw", "file": "install-file", "node-name": "install-raw"}),
                "-device", "ide-hd,id=installed,bus=styleos-ide.1,unit=0,drive=install-raw,bootindex=1"]
+    if iso is not None:
+        require(iso.is_file() and not iso.samefile(disk),
+                "ISO must be independent read-only media")
+        require(peer is None, "blank-install test admits only one target disk")
+        command += [
+            "-blockdev", json.dumps({"driver": "file", "filename": str(iso),
+                                     "node-name": "installer-file", "read-only": True}),
+            "-blockdev", json.dumps({"driver": "raw", "file": "installer-file",
+                                     "node-name": "installer-raw", "read-only": True}),
+            "-device", "ide-cd,id=installer,bus=styleos-ide.0,unit=0,"
+                       "drive=installer-raw,bootindex=0",
+        ]
     if rtc_base is not None:
         require(rtc_utc, "explicit fixture RTC requires UTC convention")
         command += ["-rtc", f"base={rtc_base},clock=host"]

@@ -1,0 +1,38 @@
+name: StyleOS 244 blank ISO installation blocker
+on:
+  push:
+    branches: [feature/styleos-244-blank-iso-regression]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  blank-iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install ordinary guest dependencies
+        run: |
+          set -euo pipefail
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_opts=(-o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y clang lld qemu-system-x86 ovmf dosfstools mtools xorriso
+      - name: Build ordinary desktop ISO
+        run: make system SYSTEM_OUT=build/iso-244-system
+      - name: Reproduce blank-target installation blocker (not acceptance)
+        run: |
+          python3 tools/test_iso_blank_244.py --iso build/iso-244-system/x86_64/StyleOS-owned-shell-865.iso --output build/iso-244-guest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: styleos-blank-iso-244-evidence
+          path: |
+            build/iso-244-guest/**/*.log
+            build/iso-244-guest/**/command.json
+            build/iso-244-guest/**/*.ppm
+            build/iso-244-guest/*.txt
+            build/iso-244-guest/disk-stats.json
+            build/iso-244-system/x86_64/owned-shell-compiler.json
