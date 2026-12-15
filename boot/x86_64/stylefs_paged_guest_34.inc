@@ -3242,6 +3242,30 @@ static bool reverse_acceptance_clock_refusal(void)
     return true;
 }
 
+/* CI-only evidence from the existing installed calendar service.
+ * The host explicitly selects UTC and checks the converted timestamp.
+ * This observation does not authorize any journal mutation. */
+static bool reverse_acceptance_calendar(void)
+{
+    extern bool s132_system_calendar(struct rtc_calendar_132 *);
+    struct rtc_calendar_132 calendar;
+    uint64_t seconds;
+
+    for (unsigned attempt = 0; attempt < 4096; ++attempt) {
+        if (s132_system_calendar(&calendar)) {
+            if (!reverse_calendar_to_utc_seconds(&calendar, true, &seconds)) {
+                return false;
+            }
+            arch_puts("STYLEOS REVERSE236 CALENDAR");
+            field("utc", seconds);
+            arch_putc('\n');
+            return true;
+        }
+        __asm__ volatile("pause" ::: "memory");
+    }
+    return false;
+}
+
 /* CI-only trusted shell action. Never expose a raw history ID or a
  * mutation capability to applications. Read the protected latest record
  * and use exactly that ID through the ordinary candidate undo entry. */
@@ -3249,6 +3273,10 @@ void reverse_acceptance_undo(void)
 {
     if (!reverse_acceptance_clock_refusal()) {
         arch_puts("STYLEOS REVERSE235 CLOCK REFUSAL FAILED\n");
+        return;
+    }
+    if (!reverse_acceptance_calendar()) {
+        arch_puts("STYLEOS REVERSE236 CALENDAR FAILED\n");
         return;
     }
     struct rev175_volume_id volume;

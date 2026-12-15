@@ -2,6 +2,7 @@
 """Disposable installed Reverse candidate, not a shipping image or full acceptance."""
 
 import argparse
+from functools import partial
 from pathlib import Path
 import re
 import subprocess
@@ -14,9 +15,12 @@ from system_update import raw_public
 from test_installed_stylefs_guest import complete_serial_lines, require, wait
 from test_space_lifecycle_guest_133 import poweroff_live_desktop
 from test_users_guest_132 import (
-    DISK_BYTES, SESSION, fresh, guest, initial_welcome, keys, private_file,
+    DISK_BYTES, SESSION, fresh, guest as installed_guest, initial_welcome, keys, private_file,
     open_idle_explorer, session, verify, welcome_ordinal,
 )
+
+# The UTC convention belongs to this disposable test, not to arbitrary PCs.
+guest = partial(installed_guest, rtc_utc=True)
 
 BARRIER = b"STYLEOS REVERSE194 BARRIER"
 EDIT = b"STYLEOS SYSTEM EXPLORER RECEIPT"
@@ -154,10 +158,25 @@ def cold_other_profile_refusal(desktop, alice, bob):
           flush=True)
 
 
+def request_checked_undo(desktop):
+    """Compare the real guest calendar with the host's UTC interval."""
+    before = int(time.time())
+    keys(desktop, "ctrl-alt-z")
+    refusal = wait(desktop, b"STYLEOS REVERSE235 CLOCK REFUSAL", seconds=120)
+    require(refusal == b"STYLEOS REVERSE235 CLOCK REFUSAL",
+            "installed adapter did not refuse missing clock authority")
+    sample = wait(desktop, b"STYLEOS REVERSE236 CALENDAR", seconds=120)
+    after = int(time.time())
+    fields = re.fullmatch(rb"STYLEOS REVERSE236 CALENDAR utc=0x([0-9a-f]+)", sample)
+    require(fields, "invalid or unavailable installed calendar")
+    stamp = int(fields[1], 16)
+    require(before - 2 <= stamp <= after + 2,
+            f"guest UTC {stamp} outside host interval {before}..{after}")
+
+
 def refuse_at_boundary(desktop, screenshot):
     """An authenticated profile with a boundary has no undoable latest."""
-    keys(desktop, "ctrl-alt-z")
-    wait(desktop, b"STYLEOS REVERSE235 CLOCK REFUSAL", seconds=120)
+    request_checked_undo(desktop)
     summary = wait(desktop, b"STYLEOS REVERSE196 SUMMARY ", seconds=120)
     fields = re.fullmatch(
         rb"STYLEOS REVERSE196 SUMMARY latest=0x([0-9a-f]+)"
@@ -192,8 +211,7 @@ def cold_undo_document(desktop, alice, object_id, previous_id=0):
             alice[:2], "undo profile mismatch")
     wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
     initialize_login_pointer(desktop, "reverse-undo-login")
-    keys(desktop, "ctrl-alt-z")
-    wait(desktop, b"STYLEOS REVERSE235 CLOCK REFUSAL", seconds=120)
+    request_checked_undo(desktop)
     summary = wait(desktop, b"STYLEOS REVERSE196 SUMMARY ", seconds=120)
     fields = re.fullmatch(
         rb"STYLEOS REVERSE196 SUMMARY latest=0x([0-9a-f]+)"
