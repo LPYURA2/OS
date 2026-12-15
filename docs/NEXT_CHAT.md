@@ -1,5 +1,9 @@
 ## 133.227 — durable expiry prefix (кандидат)
 
+## 133.232 — исправление stale fixture в проверке отключённого Reverse (кандидат)
+
+База `f3257ff7a1ca800c03c4e9994bcc98eaedf1cc98`, ветка `feature/styleos-reverse-232-refresh-fixture`. Принятая рабочая 227 (8/8). CI 228 6 PASS, 229 5 PASS на сверке; 230 broker-host FAIL, 231 выполняется. [Ошибка 230, job 152502767955](https://github.com/LPYURA2/OS/actions/runs/49533241866/job/152502767955): gcc-catalog, test_native_tea_catalog_133.c:1846, assertion explorer_dispatch_barrier_create(...) == PO64_OK. Код fixture удаляет два файла напрямую перед сменой политики; ex133_catalog_rebind intentionally never advances an already stale listing. Это установленный дефект подготовки fixture, гипотеза причины конкретного отказа до повторного CI (исходный status не напечатан). Исправлено явным штатным ex119_refresh обеих scopes до защищённой смены режима и после успешного create; добавлены exact current snapshot assertion и вывод фактического status при отказе. Не ослаблены production guards, sanitizer flags, existing assertions or tests. Новый CI включает 228–232. No local build or PASS claim. RTC production trust/automatic cleanup and full ordinary route acceptance still open. No scope expansion; Shield through Управление after Link. Main/Alpha/StyleFS/UI unchanged.
+
 ## 133.231 — гостевая проверка согласованных настроек Reverse (кандидат)
 
 База `c5ee531ebdbe67bad58efb77c6013a9cc5d5ec38`, ветка `feature/styleos-reverse-231-policy-cold-guest`. Рабочая принятая 227 (8/8 PASS). CI 228–230 ещё выполняются/в очереди; 231 не принят. Функциональный объём заморожен, Style Shield через Управление после Link.

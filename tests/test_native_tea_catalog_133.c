@@ -1827,6 +1827,11 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
   struct po64_row created_row=find(&created);
   assert(po64_change_file(&fs,snap(),&created_row,0)==PO64_OK);
   puts("REVERSE186 idle clipboard: CUT/COPY restored on defer, invalidated after exact source move PASS");
+  /* The fixture removed two files directly above, outside the Explorer
+   * queues. Refresh both listings before the policy excursion. Rebind
+   * deliberately does not advance an already stale listing receipt. */
+  assert(ex119_refresh(s,o.pid,o.handle,o.root)==PO64_OK);
+  assert(ex119_refresh(&second->scope,peer.pid,peer.handle,peer.root)==PO64_OK);
   /* The real queue must accept a policy-authorized no-write boundary,
    * but still reject an OK-only callback without a restricted remount. */
   old=snap();
@@ -1842,11 +1847,18 @@ static void reverse179_handoff_test(struct ex112_queue *first,struct ex112_queue
   put(disabled_packet+12,created.length,4);put(disabled_packet+16,s->snapshot.mount,8);
   put(disabled_packet+24,s->snapshot.sequence,8);put(disabled_packet+32,s->current,8);
   memcpy(disabled_packet+64,created.name,created.length);
+  assert(s->snapshot.mount==fs.mount_id&&s->snapshot.sequence==fs.pair.sequence);
   assert(ex120_submit_edit(first,o.pid,o.handle,o.root,disabled_packet,sizeof disabled_packet,&request)==PO64_OK);
-  assert(explorer_dispatch_barrier_create(first,request,reverse_create_barrier,&x)==PO64_OK);
+  const enum po64_status disabled_dispatch =
+      explorer_dispatch_barrier_create(first,request,reverse_create_barrier,&x);
+  if(disabled_dispatch!=PO64_OK)
+   fprintf(stderr,"REVERSE230 disabled create dispatch status=%u\n",(unsigned)disabled_dispatch);
+  assert(disabled_dispatch==PO64_OK);
   assert(ex112_take(first,o.pid,o.handle,o.root,request,receipt,sizeof receipt)==PO64_OK);
   created_row=find(&created);
   assert(created_row.entry.kind==SD64_FILE);
+  assert(ex119_refresh(s,o.pid,o.handle,o.root)==PO64_OK);
+  assert(ex119_refresh(&second->scope,peer.pid,peer.handle,peer.root)==PO64_OK);
   old=snap();
   assert(rev175_scoped_summary(&fs,s->users,&binding,old,&summary)==PO64_OK&&summary.last_id==last);
   assert(ex133_catalog_rebind(first,&volume,old)==PO64_OK&&ex133_catalog_rebind(second,&volume,old)==PO64_OK);
