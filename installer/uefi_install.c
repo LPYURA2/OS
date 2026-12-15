@@ -457,8 +457,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
     say(table, "Checking target, signature and installing. Do not remove media or power off.\n");
     const enum si245_status result = si245_install(&work, &io, &ids, &media, true);
     target.confirmed = false;
+    /* Keep machine-readable receipts off UEFI ConOut, which may mirror serial. */
     arch_puts("STYLEOS INSTALL246 RESULT status=");
-    number(table, result);
+    serial_number(result);
     arch_putc('\n');
     if (result != SI245_OK) {
         say(table, "\nInstallation refused or incomplete. Do not boot this target.\n");
