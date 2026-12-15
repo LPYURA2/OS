@@ -322,7 +322,7 @@ enum pp64_status pp130_plan_fenced(struct bs_service *b,const struct pp64_layout
  size_t nc=0,np=0;
  enum pp64_status rc=retained_inventory(b,l,w,a,cap,current,previous,rcap,expected,&nc,&np);
  if(rc!=PP64_OK)return rc;
- enum sfs64_alloc_status ar=sfs64_allocate_fenced(l->data_sectors,l->data_start,
+ enum sfs64_alloc_status ar=sfs64_allocate_fenced_compact(l->data_sectors,l->data_start,
   (struct sfs64_inventory){current,nc},(struct sfs64_inventory){previous,np},hold,bytes,out,slots,count);
  return ar==SFS64_ALLOC_OK?PP64_OK:ar==SFS64_ALLOC_FULL||ar==SFS64_ALLOC_OUTPUT?PP64_FULL:PP64_INVALID;
 }

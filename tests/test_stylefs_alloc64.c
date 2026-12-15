@@ -90,6 +90,127 @@ static void update_budget(void)
     assert(sfs64_space_query(20,4,empty,empty,&space)==SFS64_ALLOC_OK&&space.free_sectors==16);
     puts("STYLEFS UPDATE PLAN PASS: separate rounding, snapshot union, insufficient space, fragmented runs, 100 GiB, 64-bit aggregate, retained roots");
 }
+
+static void compact_fragment_budget(void)
+{
+    /* Reproduce the audit's failure at the actual file-manifest limit:
+     * 247 early one-sector holes followed by a large contiguous tail. */
+    enum { SLOTS = 247 };
+    struct sfs64_run occupied[SLOTS], out[SLOTS], before[SLOTS];
+    for (size_t i = 0; i < SLOTS; ++i)
+        occupied[i] = (struct sfs64_run){2 + 2 * i, 1};
+    const struct sfs64_inventory live = {occupied, SLOTS}, empty = {0};
+    struct sfs64_space stats;
+    const uint64_t bytes = (SLOTS + 1u) * UINT64_C(512);
+    assert(sfs64_space_fenced(1000, 1, live, empty, empty, &stats) == SFS64_ALLOC_OK);
+    assert(stats.free_sectors == 752 && stats.largest_run == 505);
+    memset(out, 0x5a, sizeof out);
+    memcpy(before, out, sizeof before);
+    size_t n = 0;
+    assert(sfs64_allocate_fenced(1000, 1, live, empty, empty, bytes,
+                                 out, SLOTS, &n) == SFS64_ALLOC_OUTPUT);
+    assert(n == SLOTS + 1 && !memcmp(out, before, sizeof out));
+    assert(sfs64_allocate_fenced_compact(1000, 1, live, empty, empty, bytes,
+                                         out, SLOTS, &n) == SFS64_ALLOC_OK);
+    assert(n == 1);
+    eq(out[0], 495, SLOTS + 1);
+
+    /* A retained root and a held extent divide the tail. The compact
+     * planner must still exclude their union and use multiple holes. */
+    const struct sfs64_run old_runs[] = {{2, 1}, {505, 100}};
+    const struct sfs64_run held_runs[] = {{605, 100}, {805, 100}};
+    const struct sfs64_inventory old = {old_runs, 2}, held = {held_runs, 2};
+    assert(sfs64_allocate_fenced_compact(1000, 1, live, old, held, 180 * 512,
+                                         out, 2, &n) == SFS64_ALLOC_OK);
+    assert(n == 2);
+    eq(out[0], 705, 100);
+    eq(out[1], 905, 80);
+    memcpy(before, out, sizeof before);
+    n = 99;
+    assert(sfs64_allocate_fenced_compact(1000, 1, live, old, held, 200 * 512,
+                                         out, 2, &n) == SFS64_ALLOC_OUTPUT);
+    assert(n == 3 && !memcmp(out, before, sizeof out));
+    n = 99;
+    assert(sfs64_allocate_fenced_compact(1000, 1, live, old, held, 1000 * 512,
+                                         out, SLOTS, &n) == SFS64_ALLOC_FULL);
+    assert(n == 99 && !memcmp(out, before, sizeof out));
+
+    /* Tie lengths: choose an exact deterministic subset in physical order. */
+    const struct sfs64_run ties[] = {{2, 1}, {4, 1}, {9, 1}, {14, 1}};
+    assert(sfs64_allocate_fenced_compact(19, 1, (struct sfs64_inventory){ties, 4},
+                                         empty, empty, 7 * 512,
+                                         out, 2, &n) == SFS64_ALLOC_OK);
+    assert(n == 2);
+    eq(out[0], 5, 4);
+    eq(out[1], 10, 3);
+
+    puts("STYLEFS COMPACT: legacy 248-run refusal, contiguous fallback, "
+         "retained/held exclusion, true extent exhaustion and full disk PASS");
+}
+
+static void compact_small_oracle(void)
+{
+    /* Enumerate every 8-sector occupancy mask and every extent budget.
+     * A separate hole-length oracle proves when any <= slots solution exists. */
+    const struct sfs64_inventory empty = {0};
+    for (unsigned mask = 0; mask < 256; ++mask) {
+        struct sfs64_run occupied[8], out[8], before[8];
+        unsigned lengths[8] = {0}, streak = 0, holes = 0;
+        size_t used = 0;
+        for (unsigned i = 0; i <= 8; ++i) {
+            if (i == 8 || (mask & (1u << i))) {
+                if (streak) lengths[holes++] = streak;
+                streak = 0;
+                if (i < 8) occupied[used++] = (struct sfs64_run){i+1, 1};
+            } else {
+                ++streak;
+            }
+        }
+        for (unsigned i = 0; i < holes; ++i)
+            for (unsigned j = i + 1; j < holes; ++j)
+                if (lengths[j] > lengths[i]) {
+                    unsigned tmp = lengths[i]; lengths[i] = lengths[j]; lengths[j] = tmp;
+                }
+        unsigned free = 0;
+        for (unsigned i = 0; i < holes; ++i) free += lengths[i];
+        for (unsigned slots = 1; slots <= 8; ++slots) {
+            unsigned feasible = 0;
+            for (unsigned i = 0; i < holes && i < slots; ++i) feasible += lengths[i];
+            for (unsigned need = 0; need <= 9; ++need) {
+                size_t n = 99;
+                memset(out, 0xa5, sizeof out);
+                memcpy(before, out, sizeof out);
+                enum sfs64_alloc_status rc = sfs64_allocate_fenced_compact(
+                    9, 1, (struct sfs64_inventory){occupied, used}, empty, empty,
+                    (uint64_t)need * 512, out, slots, &n);
+                if (need > free) {
+                    assert(rc == SFS64_ALLOC_FULL && n == 99);
+                    assert(!memcmp(out, before, sizeof out));
+                } else if (need > feasible) {
+                    assert(rc == SFS64_ALLOC_OUTPUT && n > slots);
+                    assert(!memcmp(out, before, sizeof out));
+                } else {
+                    assert(rc == SFS64_ALLOC_OK && n <= slots);
+                    unsigned total = 0, selected = 0;
+                    for (size_t i = 0; i < n; ++i) {
+                        assert(out[i].first >= 1 && out[i].sectors &&
+                               out[i].first + out[i].sectors <= 9);
+                        if (i) assert(out[i-1].first + out[i-1].sectors < out[i].first);
+                        for (uint64_t j = 0; j < out[i].sectors; ++j) {
+                            unsigned bit = 1u << (out[i].first + j - 1);
+                            assert(!(bit & (mask | selected)));
+                            selected |= bit;
+                            ++total;
+                        }
+                    }
+                    assert(total == need);
+                }
+            }
+        }
+    }
+    puts("STYLEFS COMPACT: independent 20480-request extent-budget oracle PASS");
+}
+
 int main(void)
 {
     const struct sfs64_run live[]={{10,5},{20,5},{L,100}};
@@ -127,5 +248,7 @@ int main(void)
     eq(out[0],4,sfs64_sectors(UINT64_MAX));
     update_budget();
     exhaustive();
+    compact_fragment_budget();
+    compact_small_oracle();
     puts("STYLEFS ALLOC64 PASS: 65536 snapshot pairs / 655360 requests, union protection, fragmentation, full disk, 64-bit limits, map roundtrip");
 }

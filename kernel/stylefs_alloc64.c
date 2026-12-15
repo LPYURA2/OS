@@ -147,3 +147,99 @@ enum sfs64_alloc_status sfs64_allocate_fenced(uint64_t cap,uint64_t start,
 {
     return allocate_sectors(cap,start,a,b,c,sfs64_sectors(bytes),out,slots,count);
 }
+
+/* Sum actual holes at or above a threshold. The disjoint union cannot
+ * exceed the data geometry; neither a bitmap nor an unbounded sort is
+ * needed. This scan is used only if ordinary first-fit exceeds the
+ * caller's extent-manifest budget. */
+static uint64_t gap_sectors_at_least(struct scan initial, uint64_t threshold)
+{
+    uint64_t sectors = 0;
+    struct sfs64_run hole;
+    while (gap(&initial, &hole)) {
+        if (hole.sectors >= threshold) sectors += hole.sectors;
+    }
+    return sectors;
+}
+
+enum sfs64_alloc_status sfs64_allocate_fenced_compact(
+    uint64_t cap, uint64_t start, struct sfs64_inventory a,
+    struct sfs64_inventory b, struct sfs64_inventory c, uint64_t bytes,
+    struct sfs64_run *out, size_t slots, size_t *count)
+{
+    if (!count) return SFS64_ALLOC_INVALID;
+
+    const uint64_t need = sfs64_sectors(bytes);
+    size_t first_fit_count = 0;
+    const enum sfs64_alloc_status status = allocate_sectors(
+        cap, start, a, b, c, need, out, slots, &first_fit_count);
+    if (status == SFS64_ALLOC_OK) {
+        *count = first_fit_count;
+        return status;
+    }
+    if (status != SFS64_ALLOC_OUTPUT) return status;
+    if (!slots) {
+        *count = first_fit_count;
+        return status;
+    }
+
+    /* The dry run proved enough total free space, but not enough extent
+     * slots. Select the smallest set of largest holes. Find the largest
+     * length T for which all holes of length >= T still cover need.
+     * At most 64 passes, constant extra memory, no occupied sector chosen. */
+    const struct scan initial = {
+        .cursor = start, .capacity = cap, .a = a, .b = b, .c = c,
+    };
+    uint64_t low = 1, high = cap - start;
+    while (low < high) {
+        const uint64_t span = high - low;
+        const uint64_t middle = low + span / 2 + span % 2;
+        if (gap_sectors_at_least(initial, middle) >= need)
+            low = middle;
+        else
+            high = middle - 1;
+    }
+    const uint64_t threshold = low;
+
+    struct scan scan = initial;
+    struct sfs64_run hole;
+    uint64_t larger_sectors = 0;
+    size_t larger_count = 0;
+    while (gap(&scan, &hole)) {
+        if (hole.sectors > threshold) {
+            if (larger_count == SIZE_MAX) return SFS64_ALLOC_INVALID;
+            ++larger_count;
+            larger_sectors += hole.sectors;
+        }
+    }
+    /* Maximality of threshold means larger holes alone cannot satisfy need. */
+    if (larger_sectors >= need) return SFS64_ALLOC_INVALID;
+    const uint64_t missing = need - larger_sectors;
+    const uint64_t equal_count = missing / threshold + (missing % threshold != 0);
+    if (equal_count > SIZE_MAX - larger_count) return SFS64_ALLOC_INVALID;
+    const size_t required = larger_count + (size_t)equal_count;
+    if (required > slots) {
+        *count = required;
+        return SFS64_ALLOC_OUTPUT;
+    }
+
+    /* Only after proving the whole compact plan fits do we touch output.
+     * Keep physical order, choosing equal-length holes by increasing offset.
+     * The immutable inventories guarantee this second dry-run result. */
+    scan = initial;
+    uint64_t equal_left = equal_count;
+    uint64_t left = need;
+    size_t used = 0;
+    while (left && gap(&scan, &hole)) {
+        if (hole.sectors < threshold) continue;
+        if (hole.sectors == threshold) {
+            if (!equal_left) continue;
+            --equal_left;
+        }
+        if (hole.sectors > left) hole.sectors = left;
+        out[used++] = hole;
+        left -= hole.sectors;
+    }
+    *count = used;
+    return SFS64_ALLOC_OK;
+}

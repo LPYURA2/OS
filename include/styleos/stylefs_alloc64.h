@@ -47,4 +47,12 @@ enum sfs64_alloc_status sfs64_space_fenced(uint64_t,uint64_t,struct sfs64_invent
     struct sfs64_inventory,struct sfs64_inventory,struct sfs64_space *);
 enum sfs64_alloc_status sfs64_allocate_fenced(uint64_t,uint64_t,struct sfs64_inventory,
     struct sfs64_inventory,struct sfs64_inventory,uint64_t,struct sfs64_run *,size_t,size_t *);
+/* Preserve ordinary first-fit when it fits. If it exceeds a nonzero
+ * manifest budget, retry using the minimum number of largest holes.
+ * Inventories and output obey the same trusted immutable/disjoint contract.
+ * OUTPUT: no writes to the output runs; count reports required slots.
+ * With zero slots, retain the original first-fit sizing convention. */
+enum sfs64_alloc_status sfs64_allocate_fenced_compact(
+    uint64_t,uint64_t,struct sfs64_inventory,struct sfs64_inventory,
+    struct sfs64_inventory,uint64_t,struct sfs64_run *,size_t,size_t *);
 #endif
