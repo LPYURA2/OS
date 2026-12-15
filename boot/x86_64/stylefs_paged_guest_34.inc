@@ -3239,10 +3239,10 @@ enum po64_status s133_reverse_undo(uint64_t expected){
  return tea133_rebound(old,binding.session,rc);
 }
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
-/* CI-only check of the actual installed weekly worker. The existing
- * Management test selects a policy while all retained data are fresh.
- * The review after this call must use the newly restricted mount. */
-void reverse_acceptance_weekly_idle(enum reverse_retention_mode mode)
+/* CI-only check of one actual installed weekly step. The host checks
+ * which receipt is expected for its disposable clock and disk fixture.
+ * The next Management review must use the newly restricted mount. */
+void reverse_acceptance_weekly_step(enum reverse_retention_mode mode)
 {
     struct po64_service *fs = &s34_work.volume.objects;
     struct po64_snapshot before, after;
@@ -3263,16 +3263,31 @@ void reverse_acceptance_weekly_idle(enum reverse_retention_mode mode)
         ? PO64_END : PO64_DENIED;
     const enum po64_status status = s133_reverse_weekly_maintenance(
         true, now, &result);
-    if (status != expected || po64_snapshot(fs, &after) != PO64_OK ||
+    const bool changed = mode == REVERSE_RETENTION_WEEK && status == PO64_OK;
+    if ((!changed && status != expected) ||
+        po64_snapshot(fs, &after) != PO64_OK ||
         sp133_catalog_bind(fs, users, &restored) != PO64_OK ||
         actor.account != restored.account || actor.profile != restored.profile ||
         actor.session != restored.session || actor.epoch != restored.epoch ||
-        before.mount == after.mount || before.sequence != after.sequence ||
-        result.retired_through != UINT64_MAX ||
-        result.reclaimed_bytes != UINT64_MAX || !result.boundary_published) {
+        before.mount == after.mount ||
+        (changed ? after.sequence <= before.sequence : after.sequence != before.sequence) ||
+        (changed ? (!result.retired_through ||
+                    (result.boundary_published && result.reclaimed_bytes))
+                 : (result.retired_through != UINT64_MAX ||
+                    result.reclaimed_bytes != UINT64_MAX || !result.boundary_published))) {
         arch_puts("STYLEOS REVERSE238 FAIL WEEKLY IDLE");
         field("mode", mode);
         field("status", status);
+        arch_putc('\n');
+        return;
+    }
+    if (changed) {
+        arch_puts("STYLEOS REVERSE239 WEEKLY STEP");
+        field("through", result.retired_through);
+        field("bytes", result.reclaimed_bytes);
+        field("published", result.boundary_published);
+        field("before", before.sequence);
+        field("after", after.sequence);
         arch_putc('\n');
         return;
     }

@@ -77,6 +77,14 @@ static void management_tick(void)
     const enum management_request request = management.request;
     management.request = MANAGEMENT_IDLE;
     if (request == MANAGEMENT_REFRESH) {
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+        /* An explicit refresh of an already reviewed WEEK policy drives
+         * at most one step in this test build. Opening the panel is read-only. */
+        if (management.valid && management.mode == REVERSE_RETENTION_WEEK) {
+            extern void reverse_acceptance_weekly_step(enum reverse_retention_mode);
+            reverse_acceptance_weekly_step(management.mode);
+        }
+#endif
         management.offset = 0;
         management_refresh();
     } else if (request == MANAGEMENT_ENTRY && management.valid) {
@@ -89,10 +97,10 @@ static void management_tick(void)
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
             /* The disposable guest checks the real worker, not a mock policy.
              * Refresh only after the worker has restored the restricted mount. */
-            extern void reverse_acceptance_weekly_idle(enum reverse_retention_mode);
+            extern void reverse_acceptance_weekly_step(enum reverse_retention_mode);
             if (management.mode == REVERSE_RETENTION_WEEK ||
                 management.desired == REVERSE_RETENTION_WEEK) {
-                reverse_acceptance_weekly_idle(management.desired);
+                reverse_acceptance_weekly_step(management.desired);
             }
 #endif
             management_refresh();
@@ -333,6 +341,10 @@ static void management_presented(size_t writes, bool full)
     arch_putc('\n');
     /* Keep the established frame schema intact. The policy evidence is
      * independent and emitted only after actual foreground presentation. */
+    arch_puts("STYLEOS MANAGEMENT239 STORAGE");
+    process_field(" valid=", management.valid);
+    process_field(" free=", management.valid ? management.usage.free_sectors : 0);
+    arch_putc('\n');
     arch_puts("STYLEOS MANAGEMENT231 POLICY");
     process_field(" valid=", management.valid);
     process_field(" mode=", management.valid ? management.mode : 0);

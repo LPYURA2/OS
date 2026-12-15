@@ -2,6 +2,7 @@
 """Disposable installed Reverse candidate, not a shipping image or full acceptance."""
 
 import argparse
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 import re
@@ -62,7 +63,7 @@ def assert_barrier_receipts(lines, expected_profiles):
                 "create receipt did not follow its own boundary")
 
 
-def rename_document(desktop, profile):
+def rename_document(desktop, profile, name="reverse195.txt"):
     """Use the native editor and Explorer, then check the exact move receipt.
 
     This candidate does not yet record native editor saves. The editor
@@ -75,7 +76,7 @@ def rename_document(desktop, profile):
     wait(desktop, b"SFS129 DOCUMENT SAVE PASS", seconds=180)
     keys(desktop, "alt-f4")
     wait(desktop, close, seconds=120, occurrence=closed + 1)
-    return rename_existing_document(desktop, profile)
+    return rename_existing_document(desktop, profile, name)
 
 
 def rename_existing_document(desktop, profile, name="reverse195.txt"):
@@ -622,7 +623,7 @@ def policy_wait(desktop, start, predicate):
     raise RuntimeError("expected Management policy frame not presented")
 
 
-def management_policy_choose(desktop, current, desired, confirm):
+def management_policy_choose(desktop, current, desired, confirm, *, expect_expiry=False):
     """Use the ordinary rendered controls; no test-only policy setter."""
     frame = desktop.screen("management-policy-selection")
     work = frame.h - 54
@@ -642,6 +643,9 @@ def management_policy_choose(desktop, current, desired, confirm):
     keys(desktop, "ret" if confirm else "esc")
     mode = desired if confirm else current
     policy_wait(desktop, start, lambda f: f == (1, mode, 0, 0))
+    if expect_expiry:
+        require(confirm and mode == 2, "expiry requires confirmed WEEK")
+        return weekly_step_receipt(desktop, 1)
     if confirm and 2 in (current, desired):
         receipt = wait(desktop, weekly_marker, seconds=120,
                        occurrence=weekly_count + 1)
@@ -673,6 +677,122 @@ def management_close(desktop):
                 complete_serial_lines(desktop.uart.read_bytes()))
     keys(desktop, "alt-f4")
     wait(desktop, prefix, seconds=120, occurrence=count + 1)
+
+
+WEEKLY_STEP = b"STYLEOS REVERSE239 WEEKLY STEP"
+
+
+def weekly_step_receipt(desktop, occurrence):
+    receipt = wait(desktop, WEEKLY_STEP, seconds=120, occurrence=occurrence)
+    fields = re.fullmatch(
+        WEEKLY_STEP + rb" through=0x([0-9a-f]+) bytes=0x([0-9a-f]+)"
+        rb" published=0x([0-9a-f]+) before=0x([0-9a-f]+)"
+        rb" after=0x([0-9a-f]+)", receipt)
+    require(fields, "malformed weekly step receipt")
+    through, released, published, before, after = (
+        int(value, 16) for value in fields.groups())
+    require(through and published in (0, 1) and before < after,
+            "weekly step did not advance durable storage")
+    return through, released, published
+
+
+def weekly_storage_free(desktop):
+    lines = complete_serial_lines(desktop.uart.read_bytes())
+    prefix = b"STYLEOS MANAGEMENT239 STORAGE"
+    matches = [re.fullmatch(prefix + rb" valid=1 free=(\d+)", line)
+               for line in lines if line.startswith(prefix)]
+    require(matches and matches[-1], "missing completed storage frame")
+    return int(matches[-1][1])
+
+
+def weekly_refresh(desktop, frame_start, remaining):
+    frame = desktop.screen("weekly-refresh")
+    work = frame.h - 54
+    height = min(work - 24, 430)
+    width = min(frame.w - 24, 620)
+    top = (work - height) // 2
+    left = (frame.w - width) // 2
+    desktop.click(left + 16 + (width - 48) // 6, top + height - 73)
+    return management_wait(desktop, frame_start,
+                           lambda f: f[0] == 1 and f[4] == remaining)
+
+
+def weekly_login(desktop, alice, label):
+    initial_welcome(desktop)
+    keys(desktop, "ret")
+    require(session(wait(desktop, SESSION, seconds=120))[:2] == alice[:2],
+            "wrong weekly fixture owner")
+    wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
+    initialize_login_pointer(desktop, label)
+
+
+def installed_weekly_expiry(output, disk, program, public, package, expected, alice):
+    """Cold expiry on a disposable disk copy, never the main regression image."""
+    with tempfile.TemporaryDirectory(prefix="weekly-disk-", dir=output) as temp:
+        copy = Path(temp) / "weekly.raw"
+        subprocess.run(["cp", "--reflink=auto", "--sparse=always", disk, copy],
+                       check=True)
+        def future_base():
+            return (datetime.now(timezone.utc) + timedelta(days=8)).strftime(
+                "%Y-%m-%dT%H:%M:%S")
+
+        with guest(output / "weekly-publish", copy, rtc_base=future_base()) as desktop:
+            weekly_login(desktop, alice, "weekly-publish-login")
+            fresh_object = rename_document(desktop, alice[1], "reverse239.txt")
+            initial = management_open(desktop)
+            require(initial[3] == 3 and initial[4] == 0,
+                    "weekly fixture must retain exactly three old bytes")
+            through, released, published = management_policy_choose(
+                desktop, 1, 2, True, expect_expiry=True)
+            retired = management_frames(desktop)[-1]
+            require(published == 1 and released == 0 and
+                    retired[5] == through and retired[4] > 0 and
+                    retired[3] == 3 and retired[2] > 0,
+                    "expiry must retire the old prefix before any reclamation")
+            management_close(desktop)
+            poweroff_live_desktop(desktop, desktop.screen("weekly-publish-poweroff"), ())
+        verify(program, copy, public, package)
+        check_document(program, copy, public, expected, alice[1],
+                       "reverse239.txt", fresh_object)
+
+        with guest(output / "weekly-reclaim", copy, rtc_base=future_base()) as desktop:
+            weekly_login(desktop, alice, "weekly-reclaim-login")
+            cold = management_open(desktop)
+            require(cold == retired, "published expiry did not survive cold boot")
+            free_before = weekly_storage_free(desktop)
+            released_total = 0
+            remaining = cold[4]
+            for occurrence in range(1, remaining + 1):
+                start = len(management_frames(desktop))
+                current = weekly_refresh(desktop, start, remaining - occurrence)
+                target, released, published = weekly_step_receipt(desktop, occurrence)
+                require(target == through and published == 0,
+                        "cleanup changed the published expiry boundary")
+                released_total += released
+            require(released_total == 3 and current[3] == 0 and
+                    current[2] == cold[2] and current[5] == through,
+                    "weekly cleanup did not reclaim exactly the retained payload")
+            start = len(management_frames(desktop))
+            current = weekly_refresh(desktop, start, 0)
+            idle = wait(desktop, b"STYLEOS REVERSE238 WEEKLY IDLE", seconds=120)
+            fields = re.fullmatch(
+                rb"STYLEOS REVERSE238 WEEKLY IDLE mode=0x([0-9a-f]+)"
+                rb" status=0x([0-9a-f]+) before=0x([0-9a-f]+)"
+                rb" after=0x([0-9a-f]+)", idle)
+            require(fields and int(fields[1], 16) == 2 and
+                    int(fields[2], 16) == 10 and fields[3] == fields[4] and
+                    current[3] == 0 and current[5] == through,
+                    "weekly worker was not idle after cleanup")
+            print(f"REVERSE239 free sectors before={free_before} "
+                  f"after={weekly_storage_free(desktop)}", flush=True)
+            management_close(desktop)
+            poweroff_live_desktop(desktop, desktop.screen("weekly-reclaim-poweroff"), ())
+        verify(program, copy, public, package)
+        check_document(program, copy, public, expected, alice[1],
+                       "reverse239.txt", fresh_object)
+        absent_document(program, copy, public, expected, alice[1], "reverse195.txt")
+        print("REVERSE239 installed expiry, cold bounded reclaim, "
+              "three retained bytes and live document verification PASS", flush=True)
 
 
 def cold_management_cancel(desktop, alice):
@@ -850,6 +970,7 @@ def main(efi, output):
         cold_delete_after_move(desktop, alice, retained_object)
     verify(program, disk, public, package)
     absent_document(program, disk, public, expected_delete, alice[1], "reverse195.txt")
+    installed_weekly_expiry(output, disk, program, public, package, expected_delete, alice)
     with guest(output / "cold-management-retained-clear", disk) as desktop:
         retained_clear_id = cold_management_clear(desktop, alice, expected_retained=3)
     verify(program, disk, public, package)
