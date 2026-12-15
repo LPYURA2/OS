@@ -35,9 +35,7 @@ static bool management_can_restore(void)
     return management.valid && management.has_entry && !management.cleaning &&
            !management.confirm && !management.policy_confirm &&
            management.mode != REVERSE_RETENTION_DISABLED &&
-           management.entry.kind == REVERSE_DISPLAY_DELETE &&
-           management.entry.phase == REV169_COMMITTED &&
-           management.entry.undo_candidate;
+           reverse_history_can_undo(&management.entry);
 }
 
 static void management_queue(enum management_request request)
@@ -272,7 +270,8 @@ static void management_draw(struct desk_box b)
     desk_round(restore, PANEL);
     if (can_restore) desk_outline(restore, GOLD);
     desk_text(restore.x + 8, restore.y + 6, restore.x + restore.w - 8,
-              "Восстановить", can_restore ? LIGHT : MUTED);
+              management.has_entry && management.entry.kind == REVERSE_DISPLAY_MOVE
+                  ? "Отменить" : "Восстановить", can_restore ? LIGHT : MUTED);
     if (management.policy_confirm)
         desk_text(x, b.y + b.h - 118, r,
             management.desired == REVERSE_RETENTION_WEEK ? "Хранить 7 дней? Подтвердить очистку старых данных." :
@@ -284,10 +283,10 @@ static void management_draw(struct desk_box b)
         desk_text(x, b.y + b.h - 118, r, "Очистка подтверждённых данных...", GOLD);
     else if (management.restore_reported)
         desk_text(x, b.y + b.h - 118, r,
-            management.restore_status == PO64_OK ? "Файл восстановлен" :
+            management.restore_status == PO64_OK ? "Действие отменено" :
             management.restore_status == PO64_STALE ? "Имя занято или история изменилась. Отказ." :
             management.restore_status == PO64_UNCERTAIN ? "Состояние не подтверждено" :
-            "Восстановление недоступно", GOLD);
+            "Отмена недоступна", GOLD);
     const char *labels[] = {"Обновить", "Новее", "Старее",
         management.confirm ? "Подтвердить очистку" :
         management.cleaning ? "Остановить очистку" :

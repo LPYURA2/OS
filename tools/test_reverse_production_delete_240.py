@@ -14,7 +14,7 @@ from test_installed_stylefs_guest import require, wait
 from test_reverse_installed_194 import (
     absent_document, check_document, cold_delete_after_move,
     management_close, management_frames, management_open, policy_wait,
-    rename_document, weekly_login,
+    rename_document, rename_existing_document, weekly_login,
 )
 from test_space_lifecycle_guest_133 import poweroff_live_desktop
 from test_users_guest_132 import DISK_BYTES, fresh, guest, verify
@@ -43,6 +43,20 @@ def main(efi, output):
     verify_recoverable_delete(output, disk, public, package, program, alice)
 
 
+def undo_reviewed_action(desktop, screenshot_label):
+    """Click the existing reviewed action, then require a successful commit."""
+    screen = desktop.screen(screenshot_label)
+    work_height = screen.h - 54
+    height = min(work_height - 24, 430)
+    width = min(screen.w - 24, 620)
+    top = (work_height - height) // 2
+    left = (screen.w - width) // 2
+    desktop.click(left + width - 96, top + 287)
+    receipt = wait(desktop, b"STYLEOS MANAGEMENT242 RESTORE ", seconds=120)
+    require(receipt == b"STYLEOS MANAGEMENT242 RESTORE status=0 retained=0",
+            "ordinary Management undo did not commit")
+
+
 def verify_recoverable_delete(output, disk, public, package, program, alice):
     """Exercise ordinary UI on an already configured disposable system.
 
@@ -56,6 +70,29 @@ def verify_recoverable_delete(output, disk, public, package, program, alice):
         weekly_login(desktop, alice, "production-audit-login")
         identity = rename_document(desktop, alice[1], "audit.txt")
         poweroff_live_desktop(desktop, desktop.screen("audit-created"), ())
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1], "audit.txt", identity)
+
+    original_name = f"Документ-{identity}.txt"
+    absent_document(program, disk, public, expected, alice[1], original_name)
+    with guest(output / "cold-undo-rename", disk) as desktop:
+        weekly_login(desktop, alice, "production-cold-undo-rename")
+        frame = management_open(desktop)
+        require(frame[8] == 1 and frame[9] == 1 and frame[3] == 0,
+                "cold rename review missing or not a move")
+        undo_reviewed_action(desktop, "audit-undo-rename-before")
+        management_close(desktop)
+        poweroff_live_desktop(desktop, desktop.screen("audit-rename-undone"), ())
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1], original_name, identity)
+    absent_document(program, disk, public, expected, alice[1], "audit.txt")
+    print("REVERSE252 normal image: cold reviewed rename undo PASS", flush=True)
+
+    with guest(output / "rename-audit-again", disk) as desktop:
+        weekly_login(desktop, alice, "production-rename-again-login")
+        require(rename_existing_document(desktop, alice[1], "audit.txt") == identity,
+                "second rename changed file identity")
+        poweroff_live_desktop(desktop, desktop.screen("audit-renamed-again"), ())
     verify(program, disk, public, package)
     check_document(program, disk, public, expected, alice[1], "audit.txt", identity)
 
@@ -87,16 +124,7 @@ def verify_recoverable_delete(output, disk, public, package, program, alice):
         frame = management_open(desktop)
         require(frame[3] == expected.stat().st_size and frame[9] == 2,
                 "cold restore fixture lost retained payload")
-        screen = desktop.screen("audit-restore-before")
-        work = screen.h - 54
-        height = min(work - 24, 430)
-        width = min(screen.w - 24, 620)
-        top = (work - height) // 2
-        left = (screen.w - width) // 2
-        desktop.click(left + width - 96, top + 287)
-        receipt = wait(desktop, b"STYLEOS MANAGEMENT242 RESTORE ", seconds=120)
-        require(receipt == b"STYLEOS MANAGEMENT242 RESTORE status=0 retained=0",
-                "ordinary Management restore did not commit")
+        undo_reviewed_action(desktop, "audit-restore-before")
         desktop.screen("audit-restored")
         management_close(desktop)
         poweroff_live_desktop(desktop, desktop.screen("audit-restored-poweroff"), ())

@@ -3040,7 +3040,7 @@ __attribute__((noinline)) enum po64_status s133_reverse_management_entry(
     return status;
 }
 
-/* Restore the exact latest retained deletion from an authenticated review.
+/* Undo the exact latest supported file action from an authenticated review.
  * Readback and mutation are synchronous in the same supervisor turn; no
  * application scheduling or queue pumping between them. The second admission
  * checks that the original durable sequence, volume and session still match. */
@@ -3054,8 +3054,7 @@ enum po64_status s133_reverse_management_restore(
     enum po64_status status = s133_reverse_management_entry(
         review, review->last_id - expected_id, &entry);
     if (status != PO64_OK) return status;
-    if (entry.id != expected_id || !entry.undo_candidate ||
-        entry.kind != REVERSE_DISPLAY_DELETE || entry.phase != REV169_COMMITTED)
+    if (entry.id != expected_id || !reverse_history_can_undo(&entry))
         return PO64_DENIED;
 
     struct po64_snapshot snapshot;

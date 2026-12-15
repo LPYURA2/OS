@@ -177,6 +177,16 @@ struct reverse_history_display {
     uint16_t before_length, after_length;
     uint8_t before_name[SD64_NAME], after_name[SD64_NAME];
 };
+/* Common read-only eligibility check for presentation and supervisor admission.
+ * This is not authorization: the provider must still verify identity, policy,
+ * current journal tail and destination before committing. */
+static inline bool reverse_history_can_undo(const struct reverse_history_display *entry)
+{
+    return entry && entry->id && entry->undo_candidate &&
+        entry->phase == REV169_COMMITTED &&
+        (entry->kind == REVERSE_DISPLAY_MOVE || entry->kind == REVERSE_DISPLAY_DELETE);
+}
+
 enum po64_status reverse_scoped_history_display(
     struct po64_service *, const struct usr_runtime *,
     const struct sp133_catalog_binding *, struct po64_snapshot,
@@ -337,7 +347,7 @@ enum po64_status s133_reverse_management_set_policy(
 enum po64_status s133_reverse_management_entry(
     const struct reverse_management_review *, uint64_t newest_offset,
     struct reverse_history_display *);
-/* Trusted UI: only an exact reviewed latest committed retained file. */
+/* Trusted UI: only an exact reviewed latest committed move or retained deletion. */
 enum po64_status s133_reverse_management_restore(
     const struct reverse_management_review *, uint64_t expected_id);
 enum po64_status s133_reverse_management_clear(
