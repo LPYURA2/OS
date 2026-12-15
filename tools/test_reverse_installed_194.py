@@ -636,9 +636,26 @@ def management_policy_choose(desktop, current, desired, confirm):
     desktop.click(x, top + 61)
     policy_wait(desktop, start, lambda f: f == (1, current, 1, desired))
     start = len(policy_frames(desktop))
+    weekly_marker = b"STYLEOS REVERSE238 WEEKLY IDLE"
+    weekly_count = sum(line.startswith(weekly_marker) for line in
+                       complete_serial_lines(desktop.uart.read_bytes()))
     keys(desktop, "ret" if confirm else "esc")
     mode = desired if confirm else current
     policy_wait(desktop, start, lambda f: f == (1, mode, 0, 0))
+    if confirm and 2 in (current, desired):
+        receipt = wait(desktop, weekly_marker, seconds=120,
+                       occurrence=weekly_count + 1)
+        fields = re.fullmatch(
+            weekly_marker + rb" mode=0x([0-9a-f]+) status=0x([0-9a-f]+)"
+            rb" before=0x([0-9a-f]+) after=0x([0-9a-f]+)", receipt)
+        require(fields, "malformed weekly maintenance receipt")
+        actual, status, before, after = (int(value, 16) for value in fields.groups())
+        require(actual == mode and status == (10 if mode == 2 else 2)
+                and before == after, "weekly maintenance changed fresh history")
+    elif not confirm:
+        require(sum(line.startswith(weekly_marker) for line in
+                    complete_serial_lines(desktop.uart.read_bytes())) == weekly_count,
+                "cancelled policy invoked weekly maintenance")
 
 
 def management_clear_button(desktop):
@@ -678,7 +695,11 @@ def cold_management_cancel(desktop, alice):
     require(cancelled == initial, "cancel changed review or storage totals")
     management_policy_choose(desktop, 1, 2, False)
     management_policy_choose(desktop, 1, 2, True)
+    require(management_frames(desktop)[-1] == initial,
+            "weekly maintenance modified fresh retained data")
     management_policy_choose(desktop, 2, 1, True)
+    print("REVERSE238 installed weekly worker: fresh data preserved, unlimited refused PASS",
+          flush=True)
     require(management_frames(desktop)[-1] == initial,
             "changing retention preference altered retained history")
     management_close(desktop)

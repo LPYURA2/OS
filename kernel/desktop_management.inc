@@ -85,7 +85,18 @@ static void management_tick(void)
         management.status = s133_reverse_management_set_policy(&management.review,
             management.mode, management.desired, true);
         management.valid = management.has_entry = false;
-        if (management.status == PO64_OK) management_refresh();
+        if (management.status == PO64_OK) {
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+            /* The disposable guest checks the real worker, not a mock policy.
+             * Refresh only after the worker has restored the restricted mount. */
+            extern void reverse_acceptance_weekly_idle(enum reverse_retention_mode);
+            if (management.mode == REVERSE_RETENTION_WEEK ||
+                management.desired == REVERSE_RETENTION_WEEK) {
+                reverse_acceptance_weekly_idle(management.desired);
+            }
+#endif
+            management_refresh();
+        }
     } else if (request == MANAGEMENT_CLEAR && management.valid) {
         uint64_t id;
         management.status = s133_reverse_management_clear(&management.review, true, &id);

@@ -3239,6 +3239,51 @@ enum po64_status s133_reverse_undo(uint64_t expected){
  return tea133_rebound(old,binding.session,rc);
 }
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
+/* CI-only check of the actual installed weekly worker. The existing
+ * Management test selects a policy while all retained data are fresh.
+ * The review after this call must use the newly restricted mount. */
+void reverse_acceptance_weekly_idle(enum reverse_retention_mode mode)
+{
+    struct po64_service *fs = &s34_work.volume.objects;
+    struct po64_snapshot before, after;
+    struct sp133_catalog_binding actor, restored;
+    const struct usr_runtime *users = usr_global();
+    struct reverse_maintenance_result result = {
+        .retired_through = UINT64_MAX,
+        .reclaimed_bytes = UINT64_MAX,
+        .boundary_published = true,
+    };
+    const uint64_t now = reverse_operation_time();
+    if (!now || po64_snapshot(fs, &before) != PO64_OK ||
+        sp133_catalog_bind(fs, users, &actor) != PO64_OK) {
+        arch_puts("STYLEOS REVERSE238 FAIL WEEKLY ADMISSION\n");
+        return;
+    }
+    const enum po64_status expected = mode == REVERSE_RETENTION_WEEK
+        ? PO64_END : PO64_DENIED;
+    const enum po64_status status = s133_reverse_weekly_maintenance(
+        true, now, &result);
+    if (status != expected || po64_snapshot(fs, &after) != PO64_OK ||
+        sp133_catalog_bind(fs, users, &restored) != PO64_OK ||
+        actor.account != restored.account || actor.profile != restored.profile ||
+        actor.session != restored.session || actor.epoch != restored.epoch ||
+        before.mount == after.mount || before.sequence != after.sequence ||
+        result.retired_through != UINT64_MAX ||
+        result.reclaimed_bytes != UINT64_MAX || !result.boundary_published) {
+        arch_puts("STYLEOS REVERSE238 FAIL WEEKLY IDLE");
+        field("mode", mode);
+        field("status", status);
+        arch_putc('\n');
+        return;
+    }
+    arch_puts("STYLEOS REVERSE238 WEEKLY IDLE");
+    field("mode", mode);
+    field("status", status);
+    field("before", before.sequence);
+    field("after", after.sequence);
+    arch_putc('\n');
+}
+
 /* The installed adapter must reject missing clock authority before opening
  * the protected storage gate. Check the actual mounted snapshot and output. */
 static bool reverse_acceptance_clock_refusal(void)
