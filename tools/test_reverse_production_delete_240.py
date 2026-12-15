@@ -10,7 +10,7 @@ import tempfile
 from install_stylefs import helper, install_signed_pool
 from sign_installed_generation import sign
 from system_update import raw_public
-from test_installed_stylefs_guest import require
+from test_installed_stylefs_guest import require, wait
 from test_reverse_installed_194 import (
     absent_document, check_document, cold_delete_after_move,
     management_close, management_frames, management_open, policy_wait,
@@ -71,6 +71,29 @@ def main(efi, output):
     verify(program, disk, public, package)
     absent_document(program, disk, public, expected, alice[1], "audit.txt")
     print("REVERSE240 normal image: ordinary Delete retained audit.txt after cold boot PASS",
+          flush=True)
+
+    with guest(output / "cold-restore", disk) as desktop:
+        weekly_login(desktop, alice, "production-cold-restore-login")
+        frame = management_open(desktop)
+        require(frame[3] == expected.stat().st_size and frame[9] == 2,
+                "cold restore fixture lost retained payload")
+        screen = desktop.screen("audit-restore-before")
+        work = screen.h - 54
+        height = min(work - 24, 430)
+        width = min(screen.w - 24, 620)
+        top = (work - height) // 2
+        left = (screen.w - width) // 2
+        desktop.click(left + width - 96, top + 287)
+        receipt = wait(desktop, b"STYLEOS MANAGEMENT242 RESTORE ", seconds=120)
+        require(receipt == b"STYLEOS MANAGEMENT242 RESTORE status=0 retained=0",
+                "ordinary Management restore did not commit")
+        desktop.screen("audit-restored")
+        management_close(desktop)
+        poweroff_live_desktop(desktop, desktop.screen("audit-restored-poweroff"), ())
+    verify(program, disk, public, package)
+    check_document(program, disk, public, expected, alice[1], "audit.txt", identity)
+    print("REVERSE242 ordinary Management restore: cold exact identity and bytes PASS",
           flush=True)
 
 

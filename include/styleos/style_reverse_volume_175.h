@@ -337,6 +337,9 @@ enum po64_status s133_reverse_management_set_policy(
 enum po64_status s133_reverse_management_entry(
     const struct reverse_management_review *, uint64_t newest_offset,
     struct reverse_history_display *);
+/* Trusted UI: only an exact reviewed latest committed retained file. */
+enum po64_status s133_reverse_management_restore(
+    const struct reverse_management_review *, uint64_t expected_id);
 enum po64_status s133_reverse_management_clear(
     const struct reverse_management_review *, bool confirmed, uint64_t *clear_id);
 enum po64_status s133_reverse_management_clear_step(

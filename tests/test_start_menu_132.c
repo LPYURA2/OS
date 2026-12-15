@@ -65,7 +65,8 @@ static bool management_focus,close133_waiting;
 static unsigned management_reads,management_clears,management_steps;
 static uint64_t mock_sequence,mock_clear,mock_left,mock_history;
 static enum reverse_retention_mode mock_mode;
-static unsigned policy_changes;
+static unsigned policy_changes, restore_calls;
+static enum po64_status mock_restore_status;
 static bool management_foreground(void){return management_focus&&!menu;}
 enum po64_status s133_reverse_management_review(struct reverse_management_review *r,
                                                 struct reverse_storage_usage *u)
@@ -98,9 +99,16 @@ enum po64_status s133_reverse_management_entry(const struct reverse_management_r
     if(r->sequence!=mock_sequence)return PO64_STALE;
     if(offset>=mock_history)return PO64_END;
     *e=(struct reverse_history_display){.id=mock_history-offset,
-        .kind=REVERSE_DISPLAY_DELETE,.phase=REV169_COMMITTED,.before_length=1,
+        .kind=REVERSE_DISPLAY_DELETE,.phase=REV169_COMMITTED,.undo_candidate=offset==0,.before_length=1,
         .before_name={'a'}};
     return PO64_OK;
+}
+enum po64_status s133_reverse_management_restore(
+    const struct reverse_management_review *r, uint64_t expected)
+{
+    assert(r->sequence == mock_sequence && expected == mock_history);
+    ++restore_calls;
+    return mock_restore_status;
 }
 enum po64_status s133_reverse_management_clear(const struct reverse_management_review *r,
                                                bool confirmed,uint64_t *id)
@@ -130,6 +138,19 @@ static void test_management_controller(void)
     management_reads=management_clears=management_steps=0;
     management_opened();management_tick();
     assert(management.valid&&management.has_entry&&management_reads==1);
+    restore_calls = 0;
+    mock_restore_status = PO64_STALE;
+    struct desk_box restore = management_restore_button(win[MANAGEMENT].box);
+    management_click(restore.x+1,restore.y+1);
+    management_tick();
+    assert(!restore_calls);
+    size_t restore_writes = desk_present(&(struct desk_damage){.all=true},management_scene);
+    management_presented(restore_writes,true);
+    management_click(restore.x+1,restore.y+1);
+    management_tick();
+    assert(restore_calls==1 && management.restore_reported &&
+           management.restore_status==PO64_STALE && mock_left==2);
+    management_opened();management_tick();
     struct desk_box week=management_policy_button(win[MANAGEMENT].box,1);
     management_click(week.x+1,week.y+1);
     management_click(week.x+1,week.y+1);

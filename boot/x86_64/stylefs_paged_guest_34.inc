@@ -3040,6 +3040,38 @@ __attribute__((noinline)) enum po64_status s133_reverse_management_entry(
     return status;
 }
 
+/* Restore the exact latest retained deletion from an authenticated review.
+ * Readback and mutation are synchronous in the same supervisor turn; no
+ * application scheduling or queue pumping between them. The second admission
+ * checks that the original durable sequence, volume and session still match. */
+enum po64_status s133_reverse_management_restore(
+    const struct reverse_management_review *review, uint64_t expected_id)
+{
+    if (!review || !expected_id || expected_id <= review->clear_id ||
+        expected_id > review->last_id) return PO64_INVALID;
+
+    struct reverse_history_display entry;
+    enum po64_status status = s133_reverse_management_entry(
+        review, review->last_id - expected_id, &entry);
+    if (status != PO64_OK) return status;
+    if (entry.id != expected_id || !entry.undo_candidate ||
+        entry.kind != REVERSE_DISPLAY_DELETE || entry.phase != REV169_COMMITTED)
+        return PO64_DENIED;
+
+    struct po64_snapshot snapshot;
+    struct sp133_catalog_binding binding;
+    struct rev175_volume_id volume;
+    status = reverse_management_admit(&snapshot, &binding, &volume);
+    if (status != PO64_OK) return status;
+    if (!reverse_management_review_matches(review, &binding, volume,
+                                           snapshot.sequence)) return PO64_STALE;
+    /* The existing protected undo checks current policy, latest ID, exact
+     * object/revision and absent destination BEFORE publishing an intent. */
+    status = rev177_scoped_undo(&s34_work.volume.objects, usr_global(),
+                               &binding, snapshot, volume, expected_id);
+    return tea133_rebound(snapshot, binding.session, status);
+}
+
 /* Explicit controller actions only. These are not scheduled by the
  * desktop loop; cancellation never enters the storage gate. */
 __attribute__((noinline)) enum po64_status s133_reverse_management_clear(
