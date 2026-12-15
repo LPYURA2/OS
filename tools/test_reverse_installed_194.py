@@ -172,6 +172,7 @@ def request_checked_undo(desktop):
     stamp = int(fields[1], 16)
     require(before - 2 <= stamp <= after + 2,
             f"guest UTC {stamp} outside host interval {before}..{after}")
+    return stamp
 
 
 def refuse_at_boundary(desktop, screenshot):
@@ -211,7 +212,7 @@ def cold_undo_document(desktop, alice, object_id, previous_id=0):
             alice[:2], "undo profile mismatch")
     wait(desktop, b"STYLEOS DESKTOP READY", seconds=120)
     initialize_login_pointer(desktop, "reverse-undo-login")
-    request_checked_undo(desktop)
+    now = request_checked_undo(desktop)
     summary = wait(desktop, b"STYLEOS REVERSE196 SUMMARY ", seconds=120)
     fields = re.fullmatch(
         rb"STYLEOS REVERSE196 SUMMARY latest=0x([0-9a-f]+)"
@@ -226,6 +227,15 @@ def cold_undo_document(desktop, alice, object_id, previous_id=0):
     require(latest > barrier > 0 and not pending and profile == alice[1]
             and obj == object_id and size == 3,
             "wrong cold durable history record")
+    dated = wait(desktop, b"STYLEOS REVERSE237 DATED ", seconds=120)
+    date_fields = re.fullmatch(
+        rb"STYLEOS REVERSE237 DATED id=0x([0-9a-f]+) created=0x([0-9a-f]+)",
+        dated,
+    )
+    require(date_fields, "malformed durable operation date")
+    dated_id, created = (int(value, 16) for value in date_fields.groups())
+    require(dated_id == latest and 0 < created <= now + 2,
+            "missing or contradictory cold operation date")
     if previous_id is None:
         previous_id = latest - 1
         require(previous_id > barrier, "missing preceding tracked rename")

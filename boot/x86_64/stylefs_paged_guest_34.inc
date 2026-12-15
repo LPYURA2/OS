@@ -2763,6 +2763,27 @@ static enum po64_status tea133_rebound(struct po64_snapshot old,uint32_t sid,enu
  return tea133_rebound_mode(old,sid,rc,false);
 }
 #include <styleos/style_reverse_volume_175.h>
+/* A date may be recorded only under the explicit UTC convention of the
+ * isolated Reverse acceptance fixture. The shipping clock still has no
+ * admitted UTC convention; unknown dates never authorize expiry. */
+static uint64_t reverse_operation_time(void)
+{
+#ifdef STYLEOS_REVERSE_ACCEPTANCE
+    extern bool s132_system_calendar(struct rtc_calendar_132 *);
+    struct rtc_calendar_132 calendar;
+    uint64_t seconds;
+
+    for (unsigned attempt = 0; attempt < 4096; ++attempt) {
+        if (s132_system_calendar(&calendar)) {
+            return reverse_calendar_to_utc_seconds(&calendar, true, &seconds)
+                ? seconds : 0;
+        }
+        __asm__ volatile("pause" ::: "memory");
+    }
+#endif
+    return 0;
+}
+
 #ifdef STYLEOS_REVERSE_ACCEPTANCE
 /* This path is synchronous and trusted: no application callback, no draft
  * modification, no grant or ordinary mutation while the private mount is open. */
@@ -2795,8 +2816,8 @@ static __attribute__((noinline)) bool reverse_text_boundary(struct po64_snapshot
         return false;
     }
     bool history_disabled = false;
-    status = reverse_scoped_boundary(fs, users, &binding, before, volume, 0,
-                                     &history_disabled);
+    status = reverse_scoped_boundary(fs, users, &binding, before, volume,
+                                     reverse_operation_time(), &history_disabled);
     status = tea133_rebound_mode(before, binding.session, status, true);
     if (status != PO64_OK ||
         sp133_catalog_bind(fs, users, &restored) != PO64_OK ||
@@ -3137,15 +3158,16 @@ reverse_commit_explorer_move(void *context, const struct ex178_move_plan *plan)
     if (status != PO64_OK) {
         return status;
     }
+    const uint64_t created_at = reverse_operation_time();
     if (plan->retain_file) {
-        status = reverse_scoped_retain_file(
+        status = reverse_scoped_retain_file_at(
             &s34_work.volume.objects, usr_global(), &admission.binding,
-            admission.snapshot, admission.volume, &plan->source);
+            admission.snapshot, admission.volume, &plan->source, created_at);
     } else {
-        status = rev177_scoped_move(
+        status = reverse_scoped_move_at(
             &s34_work.volume.objects, usr_global(), &admission.binding,
             admission.snapshot, admission.volume, &plan->source,
-            &plan->destination);
+            &plan->destination, created_at);
     }
     status = tea133_rebound(admission.snapshot, admission.binding.session,
                             status);
@@ -3184,7 +3206,7 @@ reverse_commit_explorer_barrier(void *context, struct nf85_owner actor,
     bool disabled = false;
     status = reverse_scoped_boundary(
         &s34_work.volume.objects, usr_global(), &admission.binding,
-        admission.snapshot, admission.volume, 0, &disabled);
+        admission.snapshot, admission.volume, reverse_operation_time(), &disabled);
     status = tea133_rebound(admission.snapshot, admission.binding.session,
                             status);
     if (status == PO64_OK) *history_disabled = disabled;
@@ -3247,23 +3269,14 @@ static bool reverse_acceptance_clock_refusal(void)
  * This observation does not authorize any journal mutation. */
 static bool reverse_acceptance_calendar(void)
 {
-    extern bool s132_system_calendar(struct rtc_calendar_132 *);
-    struct rtc_calendar_132 calendar;
-    uint64_t seconds;
-
-    for (unsigned attempt = 0; attempt < 4096; ++attempt) {
-        if (s132_system_calendar(&calendar)) {
-            if (!reverse_calendar_to_utc_seconds(&calendar, true, &seconds)) {
-                return false;
-            }
-            arch_puts("STYLEOS REVERSE236 CALENDAR");
-            field("utc", seconds);
-            arch_putc('\n');
-            return true;
-        }
-        __asm__ volatile("pause" ::: "memory");
+    const uint64_t seconds = reverse_operation_time();
+    if (!seconds) {
+        return false;
     }
-    return false;
+    arch_puts("STYLEOS REVERSE236 CALENDAR");
+    field("utc", seconds);
+    arch_putc('\n');
+    return true;
 }
 
 /* CI-only trusted shell action. Never expose a raw history ID or a
@@ -3302,6 +3315,11 @@ void reverse_acceptance_undo(void)
         arch_puts("STYLEOS REVERSE196 NO UNDO\n");
         return;
     }
+    /* Report the persisted record date separately from the legacy grammar. */
+    arch_puts("STYLEOS REVERSE237 DATED");
+    field("id", before.latest.id);
+    field("created", before.latest.created_at);
+    arch_putc('\n');
     status = s133_reverse_undo(before.latest.id);
     arch_puts("STYLEOS REVERSE196 UNDO");
     field("id", before.latest.id);
