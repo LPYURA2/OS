@@ -1,6 +1,7 @@
 #include "efi.h"
 #include <styleos/arch.h>
 #include <styleos/installer_245.h>
+#include "hardware_inventory.h"
 
 /* Independent firmware application, before ExitBootServices. No format
  * entry is linked into the ordinary desktop or the installed loader. */
@@ -285,6 +286,86 @@ static void number(struct efi_system_table *table, uint64_t value)
     say(table, text);
 }
 
+static void serial_number(uint64_t value)
+{
+    char reverse[20];
+    unsigned n = 0;
+    do { reverse[n++] = (char)('0' + value % 10); value /= 10; } while (value);
+    while (n) arch_putc(reverse[--n]);
+}
+
+static void field247(const char *key, uint64_t value)
+{
+    arch_puts(key);
+    serial_number(value);
+}
+
+static void pci_observed(void *ctx, unsigned segment, unsigned bus,
+    unsigned device, unsigned function, uint16_t vendor, uint16_t product,
+    uint8_t base, uint8_t sub, uint8_t interface)
+{
+    (void)ctx;
+    arch_puts("STYLEOS INSTALL247 PCI");
+    field247(" segment=", segment); field247(" bus=", bus);
+    field247(" device=", device); field247(" function=", function);
+    field247(" vendor=", vendor); field247(" product=", product);
+    field247(" class=", base); field247(" subclass=", sub);
+    field247(" interface=", interface);
+    arch_putc('\n');
+}
+
+static void hardware_review(struct efi_system_table *table)
+{
+    struct si247_hardware r;
+    si247_collect(table->boot_services, &r, pci_observed, 0);
+    arch_puts("STYLEOS INSTALL247 CPU vendor=");
+    arch_puts(r.vendor);
+    field247(" known=", r.cpu_known);
+    field247(" present=", r.cpu.present);
+    field247(" enabled=", r.cpu.enabled);
+    field247(" cores=", r.cpu.cores);
+    arch_putc('\n');
+    arch_puts("STYLEOS INSTALL247 MEMORY");
+    field247(" known=", r.memory_known);
+    field247(" conventional=", r.conventional_bytes);
+    arch_putc('\n');
+    arch_puts("STYLEOS INSTALL247 DISPLAY");
+    field247(" known=", r.display_known);
+    field247(" width=", r.width);
+    field247(" height=", r.height);
+    arch_putc('\n');
+    arch_puts("STYLEOS INSTALL247 PCI SUMMARY");
+    field247(" complete=", r.pci_complete);
+    field247(" total=", r.pci_count);
+    field247(" storage=", r.storage_count);
+    field247(" display=", r.display_count);
+    field247(" network=", r.network_count);
+    field247(" audio=", r.audio_count);
+    field247(" usb=", r.usb_count);
+    arch_putc('\n');
+
+    say(table, "Hardware detected by firmware (driver support not verified):\n");
+    say(table, "CPU: "); say(table, r.vendor);
+    if (r.cpu_known) {
+        say(table, ", enabled logical CPUs: "); number(table, r.cpu.enabled);
+    } else say(table, ", topology unknown");
+    say(table, "\nAvailable conventional memory: ");
+    if (r.memory_known) { number(table, r.conventional_bytes / 1048576); say(table, " MiB"); }
+    else say(table, "unknown");
+    say(table, "\nFirmware display: ");
+    if (r.display_known) {
+        number(table, r.width); say(table, " x "); number(table, r.height);
+    } else say(table, "unknown");
+    say(table, "\nPCI devices observed: "); number(table, r.pci_count);
+    say(table, r.pci_complete ? " (firmware census)\n" : " (partial/unknown)\n");
+    say(table, "Storage: "); number(table, r.storage_count);
+    say(table, "  Display: "); number(table, r.display_count);
+    say(table, "  Network: "); number(table, r.network_count);
+    say(table, "  Audio: "); number(table, r.audio_count);
+    say(table, "  USB: "); number(table, r.usb_count);
+    say(table, "\n");
+}
+
 static bool confirm(struct efi_system_table *table)
 {
     struct console_input *in = table->con_in;
@@ -328,6 +409,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
     efi_watchdog_fn watchdog = *(efi_watchdog_fn *)((uint8_t *)bs + EFI_WATCHDOG_OFFSET);
     if (!watchdog || watchdog(0, 0, 0, 0) != EFI_SUCCESS) return EFI_DEVICE_ERROR;
 
+    say(table, "\nStyleOS installation\n");
+    hardware_review(table);
+
     static struct target target;
     struct si245_ids ids;
     struct si245_layout layout;
@@ -338,7 +422,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
         poweroff(table);
     }
 
-    say(table, "\nStyleOS installation\n");
     say(table, "One writable fixed disk. Capacity: ");
     number(table, target.sectors / 2048);
     say(table, " MiB. Source media is read-only.\n");

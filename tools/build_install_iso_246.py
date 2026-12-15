@@ -76,6 +76,7 @@ def build(package, public, output):
         payload(package, public, esp, directory / "installer_payload.h")
         vendor = ROOT / "third_party/monocypher"
         sources = [ROOT / "installer/uefi_install.c", ROOT / "installer/install_core.c",
+                   ROOT / "installer/hardware_inventory.c", ROOT / "kernel/acpi_madt_806.c",
                    ROOT / "kernel/runtime.c", ROOT / "arch/x86_64/serial.c",
                    *(ROOT / "kernel" / f"{s}.c" for s in
                      (*SOURCES, "pool_control_130", "update_reserve_130",

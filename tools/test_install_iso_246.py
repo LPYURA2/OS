@@ -27,6 +27,51 @@ def blank(path, size):
         f.truncate(size)
 
 
+def check_hardware(desktop, memory_mib, cpus):
+    lines = complete_serial_lines(desktop.uart.read_bytes())
+    ready = lines.index(b"STYLEOS INSTALL246 CONFIRM READY")
+    def record(prefix, pattern):
+        selected = [line for line in lines[:ready] if line.startswith(prefix)]
+        require(len(selected) == 1, f"missing/duplicate hardware receipt: {prefix!r}")
+        match = re.fullmatch(pattern, selected[0])
+        require(match, f"invalid hardware receipt: {selected[0]!r}")
+        return match
+    cpu = record(b"STYLEOS INSTALL247 CPU ",
+                 rb"STYLEOS INSTALL247 CPU vendor=([^ ]{12}) known=(\d+) present=(\d+) enabled=(\d+) cores=(\d+)")
+    require(cpu[1] in (b"GenuineIntel", b"AuthenticAMD") and
+            int(cpu[2]) == 1 and int(cpu[3]) == cpus and int(cpu[4]) == cpus
+            and 0 < int(cpu[5]) <= cpus, "firmware CPU inventory mismatch")
+    memory = record(b"STYLEOS INSTALL247 MEMORY ",
+                    rb"STYLEOS INSTALL247 MEMORY known=(\d+) conventional=(\d+)")
+    capacity = memory_mib * 1048576
+    require(int(memory[1]) == 1 and capacity * 3 // 4 < int(memory[2]) <= capacity,
+            "firmware memory inventory mismatch")
+    display = record(b"STYLEOS INSTALL247 DISPLAY ",
+                     rb"STYLEOS INSTALL247 DISPLAY known=(\d+) width=(\d+) height=(\d+)")
+    require(int(display[1]) == 1 and int(display[2]) >= 320 and int(display[3]) >= 240,
+            "missing firmware display")
+    summary = record(b"STYLEOS INSTALL247 PCI SUMMARY ",
+                     rb"STYLEOS INSTALL247 PCI SUMMARY complete=(\d+) total=(\d+) storage=(\d+) display=(\d+) network=(\d+) audio=(\d+) usb=(\d+)")
+    rows = []
+    for line in lines[:ready]:
+        if not line.startswith(b"STYLEOS INSTALL247 PCI segment="):
+            continue
+        row = re.fullmatch(rb"STYLEOS INSTALL247 PCI segment=(\d+) bus=(\d+) device=(\d+) function=(\d+) vendor=(\d+) product=(\d+) class=(\d+) subclass=(\d+) interface=(\d+)", line)
+        require(row, "invalid PCI row")
+        rows.append(tuple(map(int, row.groups())))
+    require(int(summary[1]) == 1 and int(summary[2]) == len(rows) and
+            len({r[:4] for r in rows}) == len(rows), "PCI census incomplete")
+    require(int(summary[3]) == sum(r[6] == 1 for r in rows) > 0 and
+            int(summary[4]) == sum(r[6] == 3 for r in rows) > 0,
+            "missing storage/display PCI functions")
+    require(int(summary[5]) == sum(r[6] == 2 for r in rows) and
+            int(summary[6]) == sum(r[6] == 4 and r[7] in (1, 3) for r in rows) and
+            int(summary[7]) == sum(r[6] == 12 and r[7] == 3 for r in rows),
+            "PCI categories inconsistent")
+    print(f"INSTALL247 firmware hardware inventory: {cpus} CPUs, {memory_mib} MiB configured, "
+          f"{len(rows)} PCI functions PASS", flush=True)
+
+
 def main(efi, output):
     output.mkdir(parents=True, exist_ok=False)
     version = subprocess.check_output(["qemu-system-x86_64", "--version"], text=True)
@@ -48,8 +93,9 @@ def main(efi, output):
     disk = output / "installed.raw"
     size = 1024 * 1024 * 1024
     blank(disk, size)
-    with guest(output / "cancel", disk, protected=True, iso=iso) as desktop:
+    with guest(output / "cancel", disk, protected=True, memory_mib=2048, cpus=2, iso=iso) as desktop:
         wait(desktop, b"STYLEOS INSTALL246 CONFIRM READY", seconds=120)
+        check_hardware(desktop, 2048, 2)
         desktop.screen("installer-confirm-cancel")
         desktop.key("esc")
         wait(desktop, b"STYLEOS INSTALL246 CANCELLED", seconds=120)
@@ -60,6 +106,7 @@ def main(efi, output):
 
     with guest(output / "install", disk, protected=True, iso=iso) as desktop:
         wait(desktop, b"STYLEOS INSTALL246 CONFIRM READY", seconds=120)
+        check_hardware(desktop, 4096, 1)
         desktop.screen("installer-confirm")
         desktop.key("ret")
         wait(desktop, b"STYLEOS INSTALL246 COMPLETE", seconds=600)

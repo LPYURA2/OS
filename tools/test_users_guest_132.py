@@ -118,7 +118,7 @@ def guest(out, disk, protected=False, memory_mib=4096, peer=None, cpus=1, *, rtc
                 d.call("qmp_capabilities")
                 d.call("cont")
                 require(len(d.call("query-cpus-fast"))==cpus,"QEMU CPU configuration mismatch")
-                if cpus>1:
+                if cpus>1 and iso is None:
                     wait(d,b"STYLEOS PM132 AP STARTED ",seconds=120)
                     verify_ap_start(complete_serial_lines(uart.read_bytes()),cpus)
                 yield d
