@@ -1,7 +1,7 @@
 name: StyleOS 246 actual ISO installation
 on:
   push:
-    branches: [feature/styleos-246-install-iso, feature/styleos-247-installer-hardware, feature/styleos-248-installer-serial-receipt]
+    branches: [feature/styleos-246-install-iso, feature/styleos-247-installer-hardware, feature/styleos-248-installer-serial-receipt, feature/styleos-249-firmware-inventory]
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,14 @@ jobs:
           apt_opts=(-o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           sudo apt-get "${apt_opts[@]}" update
           sudo apt-get "${apt_opts[@]}" install -y clang lld openssl qemu-system-x86 ovmf dosfstools mtools xorriso
+      - name: Firmware inventory host tests
+        run: |
+          set -euo pipefail
+          mkdir -p build/installer-firmware
+          for cc in gcc clang; do
+            "$cc" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -Iinstaller -Iboot/x86_64 tests/test_installer_firmware.c -o "build/installer-firmware/$cc"
+            "build/installer-firmware/$cc"
+          done
       - name: Build ordinary signed-generation source
         run: make system SYSTEM_OUT=build/iso-246-system
       - name: Real installer from ISO and disk-only first setup

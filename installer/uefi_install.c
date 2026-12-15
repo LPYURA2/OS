@@ -2,6 +2,7 @@
 #include <styleos/arch.h>
 #include <styleos/installer_245.h>
 #include "hardware_inventory.h"
+#include "firmware_inventory.h"
 
 /* Independent firmware application, before ExitBootServices. No format
  * entry is linked into the ordinary desktop or the installed loader. */
@@ -314,6 +315,34 @@ static void pci_observed(void *ctx, unsigned segment, unsigned bus,
     arch_putc('\n');
 }
 
+static const char *firmware_flag_name(enum firmware_flag flag)
+{
+    if (flag == FIRMWARE_ON) return "on";
+    if (flag == FIRMWARE_OFF) return "off";
+    return "unknown";
+}
+
+static void firmware_review(struct efi_system_table *table)
+{
+    const struct installer_firmware r = installer_read_firmware(table);
+    arch_puts("STYLEOS INSTALL249 FIRMWARE");
+    field247(" uefi=", r.uefi_revision);
+    field247(" revision=", r.firmware_revision);
+    field247(" secure_boot=", r.secure_boot);
+    field247(" setup_mode=", r.setup_mode);
+    arch_putc('\n');
+
+    say(table, "Firmware: UEFI x64 ");
+    number(table, r.uefi_revision >> 16);
+    say(table, ".");
+    number(table, r.uefi_revision & 65535u);
+    say(table, "\nSecure Boot reported: ");
+    say(table, firmware_flag_name(r.secure_boot));
+    say(table, "; Setup Mode: ");
+    say(table, firmware_flag_name(r.setup_mode));
+    say(table, "\nSecure Boot compatibility not verified.\n");
+}
+
 static void hardware_review(struct efi_system_table *table)
 {
     struct si247_hardware r;
@@ -410,6 +439,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, struct efi_system_table *table)
     if (!watchdog || watchdog(0, 0, 0, 0) != EFI_SUCCESS) return EFI_DEVICE_ERROR;
 
     say(table, "\nStyleOS installation\n");
+    firmware_review(table);
     hardware_review(table);
 
     static struct target target;

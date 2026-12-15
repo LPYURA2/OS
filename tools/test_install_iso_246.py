@@ -36,6 +36,15 @@ def check_hardware(desktop, memory_mib, cpus):
         match = re.fullmatch(pattern, selected[0])
         require(match, f"invalid hardware receipt: {selected[0]!r}")
         return match
+    firmware = record(b"STYLEOS INSTALL249 FIRMWARE ",
+                      rb"STYLEOS INSTALL249 FIRMWARE uefi=(\d+) revision=(\d+) secure_boot=([012]) setup_mode=([012])")
+    require(2 <= int(firmware[1]) >> 16 and int(firmware[1]) <= 0xffffffff and
+            int(firmware[2]) <= 0xffffffff and
+            not (firmware[3] == b"2" and firmware[4] == b"2"),
+            "invalid firmware observation")
+    print(f"INSTALL249 firmware reported UEFI {int(firmware[1]) >> 16}."
+          f"{int(firmware[1]) & 65535}, Secure Boot code {firmware[3].decode()}, "
+          f"Setup Mode code {firmware[4].decode()} (0=unknown,1=off,2=on)", flush=True)
     cpu = record(b"STYLEOS INSTALL247 CPU ",
                  rb"STYLEOS INSTALL247 CPU vendor=([^ ]{12}) known=(\d+) present=(\d+) enabled=(\d+) cores=(\d+)")
     require(cpu[1] in (b"GenuineIntel", b"AuthenticAMD") and
