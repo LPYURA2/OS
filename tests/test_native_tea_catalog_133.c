@@ -2958,6 +2958,16 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     uint64_t reset;
     assert(reverse_scoped_clear_history(&fs, users, &binding, snap(), volume_id,
         history.last_id, true, &reset) == PO64_OK);
+    /* A stopped manual clear must not be resumed by the weekly worker. */
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_UNLIMITED, REVERSE_RETENTION_WEEK, true) == PO64_OK);
+    struct reverse_maintenance_result maintenance = {.retired_through = UINT64_MAX};
+    unchanged = writes;
+    assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
+        volume_id, true, now, &maintenance) == PO64_BUSY);
+    assert(writes == unchanged && maintenance.retired_through == UINT64_MAX);
+    assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
+        REVERSE_RETENTION_WEEK, REVERSE_RETENTION_UNLIMITED, true) == PO64_OK);
     uint64_t reclaimed;
     enum po64_status cleanup;
     do {
@@ -3005,7 +3015,7 @@ static void reverse_user_clear_test(struct usr_runtime *users)
     assert(reverse_scoped_storage_usage(&fs, users, &binding, snap(),
         volume_id, &usage) == PO64_OK);
     assert(usage.cleanup_records == 2 && usage.expired_bytes == 5);
-    struct reverse_maintenance_result maintenance = {.retired_through = UINT64_MAX};
+    maintenance = (struct reverse_maintenance_result){.retired_through = UINT64_MAX};
     unchanged = writes;
     assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
         volume_id, false, now, &maintenance) == PO64_DENIED);
@@ -3044,11 +3054,43 @@ static void reverse_user_clear_test(struct usr_runtime *users)
         reset + 2) == PO64_OK);
     row = find(&fresh);
     assert(row.entry.target == fresh_object);
+
+    /* A second week retires the undone move and the earlier expiry marker.
+     * The automatic worker publishes one boundary, then reclaims only one
+     * retired journal row per call, leaving the live original file alone. */
+    const uint64_t next_week = now + UINT64_C(604800);
+    unchanged = writes;
+    assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
+        volume_id, true, next_week - 1, &maintenance) == PO64_END);
+    assert(writes == unchanged);
+    assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
+        volume_id, true, next_week, &maintenance) == PO64_OK);
+    assert(maintenance.boundary_published &&
+           maintenance.retired_through == reset + 3 && !maintenance.reclaimed_bytes);
+    cold();
+    assert(po132_restrict_profile(&fs, profile, parent, account, session) == PO64_OK);
+    assert(sp133_catalog_bind(&fs, users, &binding) == PO64_OK);
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
+            volume_id, true, next_week, &maintenance) == PO64_OK);
+        assert(!maintenance.boundary_published &&
+               maintenance.retired_through == reset + 3 && !maintenance.reclaimed_bytes);
+    }
+    unchanged = writes;
+    assert(reverse_scoped_weekly_step(&fs, users, &binding, snap(),
+        volume_id, true, next_week, &maintenance) == PO64_END);
+    assert(writes == unchanged);
+    assert(rev175_scoped_summary(&fs, users, &binding, snap(), &history) == PO64_OK);
+    assert(history.clear_id == reset + 3 && history.first_id == reset + 4 &&
+           history.last_id == reset + 4 && !history.latest.id);
+    row = find(&fresh);
+    assert(row.entry.target == fresh_object && row.bytes == 5);
     assert(po64_change_file(&fs, snap(), &row, 0) == PO64_OK);
     assert(reverse_scoped_retention_set(&fs, users, &binding, snap(),
         REVERSE_RETENTION_WEEK, REVERSE_RETENTION_UNLIMITED, true) == PO64_OK);
     puts("REVERSE227 durable prefix: cold restart, exact reclamation, fresh undo PASS");
     puts("REVERSE233 weekly resume: policy pause, untrusted refusal, bounded reclamation PASS");
+    puts("REVERSE234 weekly publication: repeated expiry, cold resume, manual stop, live file preserved PASS");
 }
 
 /* A separate installation for the extended Reverse workload. Retain all

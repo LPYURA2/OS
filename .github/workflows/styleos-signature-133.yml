@@ -1,7 +1,7 @@
 name: StyleOS 133 Deep Drop stream
 on:
   push:
-    branches: [feature/styleos-signature-functions-133, feature/styleos-reverse-232-refresh-fixture]
+    branches: [feature/styleos-signature-functions-133, feature/styleos-reverse-234-weekly-acceptance]
   workflow_dispatch:
 permissions:
   contents: read

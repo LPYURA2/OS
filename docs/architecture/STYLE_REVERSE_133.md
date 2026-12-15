@@ -1,5 +1,11 @@
 # Style Reverse — блок 133
 
+## 133.234 — приёмка объединённого недельного обслуживания (кандидат)
+
+База `53e2ee34647b5a5dbb692e49825896c099d38515`, ветка `feature/styleos-reverse-234-weekly-acceptance`. [CI 228](https://github.com/LPYURA2/OS/actions/runs/49532144044) 8/8, [CI 229](https://github.com/LPYURA2/OS/actions/runs/49532631816) 8/8; 230/231 7/8 (один и тот же stale fixture); [CI 232](https://github.com/LPYURA2/OS/actions/runs/49534362762) 8/8 PASS, исправление подтверждено, repeat 227 8/8. Рабочая ветка fast-forward до 232 `cfbe1d92d9db6de5f0f3275e4d4b0ca0cd2f51ee`, behind 0, без force. Guest log 152506650766 подтверждает REVERSE231 cold disabled preference and explicit re-enable PASS дважды, REVERSE221 PASS. Scope Reverse frozen; Shield opens via Управление after Link.
+
+Включён полный CI 233–234. Добавлены проверки unified weekly worker: stopped manual clear remains stopped; second expiry cycle publishes a boundary only at exact seven-day limit, cold reboot and two bounded reclamation steps, idle no writes, exact live file remains. Existing policy and protected-scope guards unchanged, no tests removed. No new runtime clock, no actual scheduler activation; production trusted UTC and complete shipping mutation fencing remain blockers. Local build not run, no PASS for 234 until exact CI. Main/Alpha/StyleFS/UI unchanged.
+
 ## 133.233 — единый шаг недельного обслуживания (кандидат)
 
 База `cfbe1d92d9db6de5f0f3275e4d4b0ca0cd2f51ee`, ветка `feature/styleos-reverse-233-maintenance-step`. Рабочая принятая 227 (8/8). CI 230/231 broker-host: один и тот же отказ stale fixture на 1846, CI 232 [49534362762](https://github.com/LPYURA2/OS/actions/runs/49534362762) выполняется; проверка исправления не завершена. Workflow 233 намеренно не расширен, чтобы не создавать ещё один параллельный полный прогон до результата 232.
