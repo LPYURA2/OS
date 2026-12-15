@@ -1,0 +1,39 @@
+name: StyleOS 246 actual ISO installation
+on:
+  push:
+    branches: [feature/styleos-246-install-iso]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install-iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install ordinary guest dependencies
+        run: |
+          set -euo pipefail
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_opts=(-o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y clang lld openssl qemu-system-x86 ovmf dosfstools mtools xorriso
+      - name: Build ordinary signed-generation source
+        run: make system SYSTEM_OUT=build/iso-246-system
+      - name: Real installer from ISO and disk-only first setup
+        run: |
+          set -euo pipefail
+          python3 tools/test_install_iso_246.py --efi build/iso-246-system/x86_64/BOOTX64.EFI --output build/iso-246-guest | tee build/iso-246-guest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: styleos-iso-246-evidence
+          path: |
+            build/iso-246-guest.log
+            build/iso-246-guest/**/*.log
+            build/iso-246-guest/**/command.json
+            build/iso-246-guest/**/*.ppm
+            build/iso-246-guest/*.txt
+            build/iso-246-system/x86_64/owned-shell-compiler.json
